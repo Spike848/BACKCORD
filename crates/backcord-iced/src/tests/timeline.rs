@@ -185,6 +185,7 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
             done: 37,
             failed: 0,
             total: 250,
+            left: None,
         });
         state.paced_jobs = 1;
     });
@@ -202,6 +203,7 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
         total: 250,
         failures: Vec::new(),
         stopped: true,
+        jobs: 1,
     });
     let _ = app.sync();
     assert!(app.client.state().paced.is_none(), "the banner went");
@@ -215,6 +217,7 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
             done: 2,
             failed: 0,
             total: 9,
+            left: None,
         })
     };
     change(&mut app, |state| {
@@ -223,6 +226,22 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
     });
     assert!(shows(&app, "Moving members: 2 of 9…"));
     assert!(shows(&app, "Deleting messages: 2 of 9…"));
+    // How long the rest takes, once that's known.
+    for (left, words) in [
+        (12, "Moving members: 37 of 212… About 15 s left"),
+        (175, "Moving members: 37 of 212… About 3 min left"),
+    ] {
+        change(&mut app, |state| {
+            state.paced_moves = Some(PacedRun {
+                kind: PacedKind::Move,
+                done: 35,
+                failed: 2,
+                total: 212,
+                left: Some(left),
+            });
+        });
+        assert!(shows(&app, words), "{words}");
+    }
     change(&mut app, |state| state.paced = None);
     app.client.sent.clear();
     interact(&mut app, |ui| {

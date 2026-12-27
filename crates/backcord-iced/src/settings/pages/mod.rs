@@ -26,6 +26,7 @@ mod advanced;
 mod billing;
 mod devices;
 mod discord;
+pub mod discord_changes;
 #[cfg(test)]
 pub use discord::blocked_matching;
 pub use discord::blocked_pictures;

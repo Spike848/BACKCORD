@@ -1,4 +1,4 @@
-//! A video file's H264 or H265 pictures on the graphics card, for
+//! A video file's H264, H265 or AV1 pictures on the graphics card, for
 //! native/video.c, which reads the file and calls this through
 //! [`CardFunctions`]. Pictures come in the order they show; each takes its
 //! time from the packet it came from. Whatever goes wrong is a failure, on
@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use backcord_discord::rtp::Codec;
 
 use super::{
-    CardFunctions, CardPlanes, Hardware as _, annex_b,
+    CardFunctions, CardPlanes, Hardware as _, annex_b, av1,
     gpu::{self, GpuDecoder, MOST_TURNS, Output},
 };
 
@@ -47,13 +47,23 @@ struct Waiting {
     hidden: bool,
 }
 
+/// How a file keeps its packets, with what goes before each keyframe.
+enum Kept {
+    Nal {
+        hevc: bool,
+        configuration: annex_b::Configuration,
+    },
+    /// AV1's are as the decoder takes them; the file's sequence header, in
+    /// the OBUs here, is what the decoder forgets as the file moves.
+    Av1(Vec<u8>),
+}
+
 struct FileDecoder {
     decoder: GpuDecoder,
-    hevc: bool,
-    configuration: annex_b::Configuration,
+    kept: Kept,
     waiting: Vec<Waiting>,
     held: u32,
-    /// The packet being given, in Annex B.
+    /// The packet being given, as the decoder takes it.
     packet: Vec<u8>,
     ended: bool,
     /// A picture came since the file opened.
@@ -63,14 +73,27 @@ struct FileDecoder {
 }
 
 impl FileDecoder {
-    fn open(hevc: bool, extradata: &[u8]) -> Result<Self> {
-        let configuration = annex_b::configuration(hevc, extradata)
-            .context("not 4:2:0 pictures a card decodes, or damaged")?;
-        let codec = if hevc { Codec::H265 } else { Codec::H264 };
+    fn open(codec: Codec, extradata: &[u8]) -> Result<Self> {
+        const NOT_ITS: &str = "not 4:2:0 pictures a card decodes, or damaged";
+        let (kept, deep) = if codec == Codec::Av1 {
+            let (sequence, units) = av1::configuration(extradata).context(NOT_ITS)?;
+            if !sequence.fits_card() {
+                bail!(NOT_ITS);
+            }
+            (Kept::Av1(units.to_vec()), false)
+        } else {
+            let hevc = codec == Codec::H265;
+            let configuration = annex_b::configuration(hevc, extradata).context(NOT_ITS)?;
+            let deep = configuration.deep;
+            let kept = Kept::Nal {
+                hevc,
+                configuration,
+            };
+            (kept, deep)
+        };
         Ok(Self {
-            decoder: gpu::open_file(codec, configuration.deep)?,
-            hevc,
-            configuration,
+            decoder: gpu::open_file(codec, deep)?,
+            kept,
             waiting: Vec::new(),
             held: 0,
             packet: Vec::new(),
@@ -82,13 +105,27 @@ impl FileDecoder {
 
     fn send(&mut self, data: &[u8], waiting: Waiting, keyframe: bool) -> Result<()> {
         self.packet.clear();
-        if keyframe {
-            self.packet.extend(&self.configuration.sets);
-        }
-        let length = self.configuration.length;
-        if annex_b::append(self.hevc, length, data, &mut self.packet).is_none() {
-            // A damaged packet is skipped, as the processor's decoders do.
-            return Ok(());
+        match &self.kept {
+            Kept::Nal {
+                hevc,
+                configuration,
+            } => {
+                if keyframe {
+                    self.packet.extend(&configuration.sets);
+                }
+                let length = configuration.length;
+                if annex_b::append(*hevc, length, data, &mut self.packet).is_none() {
+                    // A damaged packet is skipped, as the processor's
+                    // decoders do.
+                    return Ok(());
+                }
+            }
+            Kept::Av1(units) => {
+                if keyframe {
+                    self.packet.extend(units);
+                }
+                self.packet.extend(data);
+            }
         }
         self.held += 1;
         if self.held > MOST_HELD {
@@ -120,8 +157,7 @@ impl FileDecoder {
                     return Ok(None);
                 }
             };
-            // SAFETY: a live sample.
-            let time = unsafe { picture.GetSampleTime() }.context("a picture without its time")?;
+            let time = picture.time().context("a picture without its time")?;
             // Windows may round a time: the nearest given is the picture's.
             let nearest = self
                 .waiting
@@ -154,13 +190,18 @@ fn failed(error: &anyhow::Error) -> c_int {
     -1
 }
 
-unsafe extern "C" fn open(hevc: c_int, extradata: *const c_uchar, size: c_int) -> *mut c_void {
+unsafe extern "C" fn open(codec: c_int, extradata: *const c_uchar, size: c_int) -> *mut c_void {
     if extradata.is_null() || size <= 0 {
         return std::ptr::null_mut();
     }
     // SAFETY: video.c's extradata holds `size` bytes for this call.
     let extradata = unsafe { std::slice::from_raw_parts(extradata, size as usize) };
-    match FileDecoder::open(hevc != 0, extradata) {
+    let codec = match codec {
+        0 => Codec::H264,
+        1 => Codec::H265,
+        _ => Codec::Av1,
+    };
+    match FileDecoder::open(codec, extradata) {
         Ok(decoder) => {
             tracing::info!(
                 engine = decoder.decoder.engine(),

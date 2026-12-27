@@ -80,6 +80,10 @@ pub enum Action {
     /// written; with `true`, Backspace in an empty first option puts the
     /// command's name back to pick another.
     CloseCommand(bool),
+    /// [`Self::PickCommand`], [`Self::SetCommandOption`],
+    /// [`Self::FocusCommandOption`] or [`Self::CloseCommand`] for the
+    /// composer beside, which writes a command of its own.
+    CommandBeside(Box<Action>),
     /// Hides an ephemeral message, the item, as Discord's "Dismiss message"
     /// does: only here, with no request. Phase 1d; application/ephemeral.rs.
     DismissEphemeral(String),
@@ -1274,6 +1278,14 @@ pub enum Action {
         user: String,
     },
     ClearPicks,
+    /// Pick these people and nobody else, as a box over them does.
+    PickThese(Vec<Picked>),
+    /// Move those of these people Discord moves, wherever each is now, to
+    /// the voice channel `to`.
+    MovePeople {
+        people: Vec<Picked>,
+        to: String,
+    },
     /// Open the dialog of a timeout, a kick, a ban, an unfriending or a
     /// block for everyone picked whom this account may.
     AskPicked(PersonAsk),

@@ -17,7 +17,7 @@ code has it, what was done, and what the rest would cost.
 | Soundboard sounds | C: FFmpeg (`soundboard.rs`) | Main |
 | People's voices | C: libopus (`backcord-discord/src/opus.rs`) | Main |
 | People's cameras | C: FFmpeg H264, libvpx VP8; the graphics card (`decode.rs`) | Main |
-| Streams watched | C: as cameras, with dav1d and HEVC | `--stream-worker`, a process for each |
+| Streams watched | C: as cameras, with dav1d and HEVC, and FFmpeg's AV1 for the graphics card (`native/av1_card.c`) | `--stream-worker`, a process for each |
 | A message's videos | C: FFmpeg, libvpx, dav1d; the graphics card (`video_player.rs`) | `--stream-worker` |
 | PDF, Office, ZIP, SVG, BMP, ICO, TIFF previews | Rust (`hayro`, `zip`, `resvg`, `image`) | `--preview-worker`, a process for each file |
 | Cards' YouTube, TikTok and Instagram videos | The system's web view | Its own processes |

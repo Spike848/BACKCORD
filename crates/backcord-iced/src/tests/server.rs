@@ -43,6 +43,22 @@ pub(super) fn discord_server(
     discord_server_as(extra, change, None)
 }
 
+/// The apps' commands of the open channel come, and there are none: from now
+/// on what starts with a `/` is text, and goes.
+pub(super) fn no_app_commands(app: &mut App) {
+    use backcord_core::{application::Action, chat::CommandIndex};
+    let room = app.client.state().selected.clone().expect("a channel open");
+    app.client.dispatch(Action::SetDraft("/".into()));
+    let none = serde_json::json!({
+        "version": "1", "applications": [], "application_commands": [],
+    });
+    app.client.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(CommandIndex::parse(&none, false))),
+    });
+    app.client.dispatch(Action::SetDraft(String::new()));
+}
+
 /// `discord_server`, with what READY says of the account.
 fn discord_server_as(
     extra: u64,

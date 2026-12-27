@@ -6,7 +6,7 @@
 //! list is virtualized: only rows near its viewport are built.
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, DmScreen, MenuChoice, Navigation};
+use backcord_core::application::{Action, DmScreen, MenuChoice, Navigation, Picked};
 use iced::{
     Element, Length, Padding, Point, Rectangle, Task,
     widget::{column, container, scrollable::Viewport, stack},
@@ -250,7 +250,7 @@ impl Sidebar {
 
 /// What was picked as a selection box started: DMs by room, and people by
 /// their channel and id.
-pub type Boxing = (Vec<String>, Vec<(String, String)>);
+pub type Boxing = (Vec<String>, Vec<Picked>);
 
 /// The selection box over the list: everything it touches picked, after
 /// what was picked as it started when Ctrl was held. DMs on the DM home;
@@ -261,19 +261,18 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
     let side = &mut app.sidebar;
     let base = side.boxing.get_or_insert_with(|| {
         if control {
-            (
-                side.dm_picked.clone(),
-                state
-                    .picked
-                    .iter()
-                    .map(|pick| (pick.place.clone(), pick.user.clone()))
-                    .collect(),
-            )
+            (side.dm_picked.clone(), state.picked.to_vec())
         } else {
             (Vec::new(), Vec::new())
         }
     });
     let (mut dms, mut people) = base.clone();
+    // Where each of them is in `people`, who may be a crowd.
+    let mut known: std::collections::HashMap<String, usize> = people
+        .iter()
+        .enumerate()
+        .map(|(at, pick)| (pick.user.clone(), at))
+        .collect();
     // The box is in the list's scrolled content already.
     let (top, bottom) = (area.y, area.y + area.height);
     let touches = |at: f32, height: f32| at < bottom && at + height > top;
@@ -290,16 +289,27 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
                 dms.push(room.id.clone());
             }
             let first = at + GAP + room.row_height() + room.lines_height() + GAP;
-            for (index, person) in room.people.iter().enumerate() {
-                let pick = (room.id.clone(), person.id.clone());
+            // Only a channel the box reaches is gone through.
+            if home || !touches(first, room.people.len() as f32 * PERSON) {
+                at += height;
+                continue;
+            }
+            let listed = crate::picks::listed(&state.voice, room);
+            for (index, person) in listed.into_iter().enumerate() {
                 if !touches(first + index as f32 * PERSON, PERSON) {
                     continue;
                 }
-                // Picked already, where they are now: picked twice, by the
-                // channel they were in too, they'd be let go.
-                match people.iter_mut().find(|(_, user)| *user == person.id) {
-                    Some(known) => *known = pick,
-                    None => people.push(pick),
+                let pick = Picked {
+                    place: room.id.clone(),
+                    user: person.id.clone(),
+                };
+                // Picked already, where they are now.
+                match known.get(&person.id) {
+                    Some(&at) => people[at] = pick,
+                    None => {
+                        known.insert(person.id.clone(), people.len());
+                        people.push(pick);
+                    }
                 }
             }
         }
@@ -312,20 +322,10 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
         side.dm_picked = dms;
         return Task::none();
     }
-    let now: Vec<(String, String)> = state
-        .picked
-        .iter()
-        .map(|pick| (pick.place.clone(), pick.user.clone()))
-        .collect();
-    if now == people {
+    if state.picked[..] == people[..] {
         return Task::none();
     }
-    if !now.is_empty() {
-        app.client.dispatch(Action::ClearPicks);
-    }
-    for (place, user) in people {
-        app.client.dispatch(Action::Pick { place, user });
-    }
+    app.client.dispatch(Action::PickThese(people));
     app.sync()
 }
 

@@ -1411,7 +1411,9 @@ pub fn calling() -> bool {
 /// sounds and notifications are the main window's; in the main window, a
 /// message of a conversation read in its chat window in front.
 pub fn hushes(alert: &backcord_core::chat::Alert) -> bool {
-    is_child() || (!alert.call && !alert.room.is_empty() && reading(&alert.room))
+    // A stage's chat window doesn't show an invitation to speak there.
+    let invited = alert.notice == Some(backcord_core::chat::OwnNotice::Invited);
+    is_child() || (!alert.call && !invited && !alert.room.is_empty() && reading(&alert.room))
 }
 
 /// After each change. A chat window opens its conversation once the

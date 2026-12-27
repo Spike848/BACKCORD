@@ -790,6 +790,7 @@ mod composing;
 mod developer_tools;
 mod devtools;
 mod dialogs;
+mod discord_changes;
 mod dm_folders;
 mod editor;
 mod emojiplus;

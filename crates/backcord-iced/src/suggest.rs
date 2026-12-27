@@ -110,11 +110,12 @@ pub struct Suggest {
     pub pointer: Option<iced::Point>,
     /// How far the app commands' list is scrolled, for the rows to build.
     pub command_offset: f32,
-    /// Where it goes on its own, the list as last worked out, and the pills
-    /// of the command being written.
+    /// Where it goes on its own.
     pub going: Option<crate::commands::Going>,
-    pub listed: crate::commands::Listed,
-    pub pills: crate::commands::Pills,
+    /// The commands of the channel's composer, and of the one beside: each
+    /// may write its own.
+    commands: crate::commands::Kept,
+    commands_beside: crate::commands::Kept,
 }
 
 /// What the core's mention suggestions come from: the word, the room,
@@ -178,6 +179,23 @@ impl MentionsFrom {
 }
 
 impl Suggest {
+    /// What's kept of the command of the composer `which`.
+    pub fn kept(&self, which: Writing) -> &crate::commands::Kept {
+        match which {
+            Writing::Aside => &self.commands_beside,
+            _ => &self.commands,
+        }
+    }
+
+    /// Another commands' list shows, or none: it opens at its top, its first
+    /// row lit.
+    pub fn list_anew(&mut self) {
+        self.set_index(0);
+        self.pointer = None;
+        self.command_offset = 0.0;
+        self.going = None;
+    }
+
     /// The light moves `step` rows among `count`, going round both ways; a
     /// page's worth stops at the ends.
     pub fn step(&mut self, step: i32, count: usize) {
@@ -336,6 +354,7 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
         suggest.field = which;
         suggest.mention_dismissed = None;
         suggest.emoji_dismissed = None;
+        suggest.list_anew();
     }
     let time = time_query(text, caret);
     if time.is_none() {
@@ -432,7 +451,7 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
     }
     // An app command's option offers its own people, roles and
     // channels.
-    let commanding = which == Writing::Draft && app.client.state().command_draft().is_some();
+    let commanding = crate::commands::command(app.client.state(), which).is_some();
     let found = mention::query(text, caret).filter(|_| !commanding);
     if found.is_none() {
         suggest.mention_dismissed = None;
@@ -451,10 +470,23 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
     mentions_sync(app);
     // With neither a `/` word nor a command, the commands' list is gone,
     // and opens again at its top.
-    let state = app.client.state();
-    if state.slash_query().is_none() && state.command_draft().is_none() {
+    if !crate::commands::open_in(app.client.state(), which) {
         app.composer.suggest.pointer = None;
         app.composer.suggest.command_offset = 0.0;
+    }
+}
+
+/// The keys went to the field `which`, or one of its pills was clicked: a
+/// commands' list open over another composer leaves it (Escape, Enter and
+/// the arrows are this field's), and one it left open shows again, over it.
+pub fn turn_to(app: &mut App, which: Writing) {
+    let from = app.composer.suggest.field;
+    let state = app.client.state();
+    let open = |which| crate::commands::open_in(state, which);
+    if from != which && (open(from) || open(which)) {
+        let draft = crate::composer::writing(app.ctx(), which);
+        let (text, caret) = (draft.text(), draft.caret());
+        caret_moved(app, which, &text, caret);
     }
 }
 
@@ -463,8 +495,14 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
 /// out anew when it's next shown, and a new pill comes in.
 pub fn mentions_sync(app: &mut App) {
     let state = app.client.state();
-    app.composer.suggest.listed.forget();
-    app.composer.suggest.pills.follow(state.command_draft());
+    let suggest = &mut app.composer.suggest;
+    for (which, kept) in [
+        (Writing::Draft, &mut suggest.commands),
+        (Writing::Aside, &mut suggest.commands_beside),
+    ] {
+        kept.listed.forget();
+        kept.pills.follow(crate::commands::command(state, which));
+    }
     if app.composer.suggest.mention_at.is_none() || state.mention_query.is_none() {
         app.composer.suggest.mentions.clear();
         app.composer.suggest.mentions_for = None;
@@ -490,7 +528,8 @@ pub fn dismiss_suggestions(app: &mut App) -> bool {
     match shown_suggestions(app.ctx()) {
         Some(Shown::Commands(..)) => {
             app.composer.suggest.command_offset = 0.0;
-            crate::commands::close_command(app, false)
+            let which = app.composer.suggest.field;
+            crate::commands::close_command(app, which, false)
         }
         Some(Shown::Mentions(_)) => {
             app.composer.suggest.mention_dismissed = app.composer.suggest.mention_at.take();
@@ -527,7 +566,8 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             let lit = app.composer.suggest.lit(list.rows.len());
             app.composer.suggest.set_index(0);
             let top = crate::commands::list_to_top(app);
-            app.client.dispatch(Action::PickCommand(lit));
+            let field = app.composer.suggest.field;
+            crate::commands::act(app, field, Action::PickCommand(lit));
             return Task::batch([app.sync(), top]);
         }
         Some(Shown::Mentions(found)) => {
@@ -612,7 +652,7 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
 
 /// The pictures the suggestions show, to ask for.
 pub fn suggestion_pictures(app: &App) -> Vec<String> {
-    let mut urls: Vec<String> = crate::commands::command_icon(app).into_iter().collect();
+    let mut urls: Vec<String> = crate::commands::command_icons(app).collect();
     match shown_suggestions(app.ctx()) {
         Some(Shown::Commands(..)) => urls.extend(crate::commands::command_pictures(app)),
         Some(Shown::Mentions(found)) => {
@@ -752,12 +792,12 @@ pub fn suggestions_view<'a>(
     let fit = rows_fit(ctx, which);
     match shown_suggestions(ctx)? {
         Shown::Commands(commands) => {
-            let lit = if crate::commands::waits(ctx) {
+            let lit = if crate::commands::waits(ctx, which) {
                 usize::MAX
             } else {
                 ctx.composer.suggest.lit(commands.rows.len())
             };
-            list = crate::commands::command_list_view(ctx, &commands, lit);
+            list = crate::commands::command_list_view(ctx, which, &commands, lit);
         }
         Shown::Mentions(found) => {
             let lit = ctx.composer.suggest.lit(found.len());
@@ -931,13 +971,11 @@ fn shown_suggestions<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Shown<'a>> {
     let suggest = &ctx.composer.suggest;
     // The `/` list over the composer comes first, and with a command
     // being written, it's the only one.
-    if suggest.field == Writing::Draft {
-        if let Some(list) = crate::commands::command_list(ctx) {
-            return Some(Shown::Commands(list));
-        }
-        if ctx.state.command_draft().is_some() {
-            return None;
-        }
+    if let Some(list) = crate::commands::command_list(ctx, suggest.field) {
+        return Some(Shown::Commands(list));
+    }
+    if crate::commands::command(ctx.state, suggest.field).is_some() {
+        return None;
     }
     if suggest.mention_at.is_some() && !suggest.mentions.is_empty() {
         return Some(Shown::Mentions(&suggest.mentions));

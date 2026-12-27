@@ -174,9 +174,8 @@ fn chat_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 /// a `/` word while commands are offered for it.
 fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let (laid, body) = ctx.composer.preview.as_ref()?;
-    if ctx.state.command_draft().is_some()
-        || crate::commands::command_list(ctx).is_some_and(|list| !list.rows.is_empty())
-    {
+    let list = crate::commands::command_list(ctx, Writing::Draft);
+    if ctx.state.command_draft().is_some() || list.is_some_and(|list| !list.rows.is_empty()) {
         return None;
     }
     if laid.as_str() != ctx.state.draft() {
@@ -360,10 +359,11 @@ pub enum Event {
     Dismiss(String),
     /// Files to go with the message.
     Uploads(crate::uploads::Event),
-    /// An app command's pill clicked: its option, or a file option's file;
-    /// the file chosen for that command (`CommandDraft::id`).
-    CommandOption(usize),
-    CommandFile(usize),
+    /// An app command's pill clicked in one of the composers: its option, or
+    /// a file option's file; the file chosen for that command
+    /// (`CommandDraft::id`).
+    CommandOption(Writing, usize),
+    CommandFile(Writing, usize),
     CommandFileChosen(String, usize, String),
     /// The commands' list scrolled to this far down.
     CommandsScrolled(f32),
@@ -561,9 +561,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     // Discord's composer; not in a command's option.
                     let words = draft
                         .selected()
-                        .filter(|_| {
-                            which != Writing::Draft || app.client.state().command_draft().is_none()
-                        })
+                        .filter(|_| crate::commands::command(app.client.state(), which).is_none())
                         .and_then(|range| text.get(range));
                     let link = words
                         .zip(pasted.as_deref())
@@ -669,10 +667,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Uploads(event) => crate::uploads::update(app, event),
-        Event::CommandOption(index) => {
-            Task::batch([crate::commands::focus_option(app, index), refocus(app)])
+        Event::CommandOption(which, index) => {
+            app.composer.writing_last = which;
+            crate::suggest::turn_to(app, which);
+            let focused = crate::commands::focus_option(app, which, index);
+            Task::batch([focused, operation::focus(crate::thread::field_id(which))])
         }
-        Event::CommandFile(index) => crate::commands::command_file(app, index),
+        Event::CommandFile(which, index) => {
+            app.composer.writing_last = which;
+            crate::commands::command_file(app, which, index)
+        }
         Event::CommandFileChosen(command, index, value) => {
             crate::uploads::option_file(app, &command, index, value)
         }
@@ -682,7 +686,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::CommandSection(at) => {
-            Task::batch([crate::commands::to_section(app, at), refocus(app)])
+            let field = crate::thread::field_id(app.composer.suggest.field);
+            let goes = crate::commands::to_section(app, at);
+            Task::batch([goes, operation::focus(field)])
         }
         Event::Voice(event) => crate::voice_note::update(app, event),
         Event::SlowTick => {
@@ -919,7 +925,7 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         field::Event::Edited(text, caret) => {
             edited(app, which, text, caret);
             // Other words, another list: its first row is lit, and shows.
-            if which == Writing::Draft && crate::commands::command_list(app.ctx()).is_some() {
+            if crate::commands::command_list(app.ctx(), which).is_some() {
                 app.composer.suggest.set_index(0);
                 if app.composer.suggest.command_offset > 0.0 {
                     return crate::commands::list_to_top(app);
@@ -941,13 +947,13 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         },
         field::Event::Step(step) => {
             let count = crate::suggest::suggestion_count(app);
-            if which == Writing::Draft && crate::commands::waits(app.ctx()) {
+            if crate::commands::waits(app.ctx(), which) {
                 app.composer.suggest.begin(step, count);
             } else {
                 app.composer.suggest.step(step, count);
             }
             crate::app::focus::tell_lit(|| crate::suggest::lit_words(app));
-            if which == Writing::Draft && crate::commands::command_list(app.ctx()).is_some() {
+            if crate::commands::command_list(app.ctx(), which).is_some() {
                 let lit = app.composer.suggest.lit(count);
                 return crate::commands::keep_lit_in_view(app, lit);
             }
@@ -958,7 +964,7 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
             if crate::suggest::dismiss_suggestions(app) {
                 // Closing the options to add, what was typed to find one goes
                 // with them.
-                return if which == Writing::Draft {
+                return if matches!(which, Writing::Draft | Writing::Aside) {
                     app.sync()
                 } else {
                     Task::none()
@@ -966,7 +972,7 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
             }
             // With no list over it, Escape stops writing a command and
             // empties the composer.
-            if which == Writing::Draft && crate::commands::close_command(app, false) {
+            if crate::commands::close_command(app, which, false) {
                 return app.sync();
             }
             // Under a server's or a channel's settings, Escape is
@@ -1060,14 +1066,15 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
                 app.composer.focused = focused;
             }
             if focused {
+                crate::suggest::turn_to(app, which);
                 crate::timeline::keys::leave_messages(app);
             }
             Task::none()
         }
-        field::Event::Tab(back) => crate::commands::command_tab(app, back),
-        field::Event::Past(back) => crate::commands::command_past(app, back),
+        field::Event::Tab(back) => crate::commands::command_tab(app, which, back),
+        field::Event::Past(back) => crate::commands::command_past(app, which, back),
         field::Event::BackFromEmpty => {
-            if crate::commands::close_command(app, true) {
+            if crate::commands::close_command(app, which, true) {
                 return app.sync();
             }
             Task::none()
@@ -1300,7 +1307,7 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         app.composer.suggest.clear(&mut app.client);
         return app.sync();
     }
-    if let Some(task) = crate::commands::command_enter(app) {
+    if let Some(task) = crate::commands::command_enter(app, Writing::Draft) {
         return task;
     }
     let commanding = app.client.state().command_draft().is_some();
@@ -1559,8 +1566,12 @@ pub(crate) fn keep_text(app: &mut App, which: Writing, text: String) {
         }
         Writing::Draft => {}
         Writing::Aside => {
-            app.client.dispatch(Action::SetAsideDraft(text));
+            app.client.dispatch(Action::SetAsideDraft(text.clone()));
             app.drafts.aside_known = app.client.state().aside_draft().to_owned();
+            // As above: a command picked, its option shows.
+            if app.drafts.aside_known != text {
+                app.drafts.aside.reset(&app.drafts.aside_known);
+            }
         }
         Writing::NewThread => {
             app.client.dispatch(Action::WriteNewThread {
@@ -2096,9 +2107,10 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     } else {
         message_to(header)
     };
-    let command = crate::commands::command_line(ctx);
+    let command = crate::commands::command_line(ctx, Writing::Draft);
     let commanding = command.is_some();
-    let placeholder = crate::commands::command_placeholder(ctx).unwrap_or(placeholder);
+    let placeholder =
+        crate::commands::command_placeholder(ctx, Writing::Draft).unwrap_or(placeholder);
     // Terminal: the prompt before the field says where it goes.
     let placeholder = if crate::terminal::on(theme) && !replying && !commanding {
         String::new()
@@ -2120,34 +2132,19 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             selection: theme.selection,
         },
     )
-    .padding(if commanding {
-        // As tall as a pill, a line of 24 px in it.
-        Padding::from([(crate::commands::PILL - 24.0) / 2.0, 6.0])
-    } else {
-        Padding::from([PAD, 6.0])
-    })
     .enabled(look.enabled)
     .markdown()
     .spelling(&ctx.composer.spelling, theme.danger)
     .passes(passes)
     .emoji(field_emoji(ctx, &ctx.composer.draft))
     .pastes()
-    .tabs(commanding)
     .suggesting(crate::suggest::suggesting(ctx, Writing::Draft))
-    .enter_sends(crate::commands::waits(ctx))
     // Compose Mode, in Plugins: Enter breaks the line, Ctrl+Enter sends.
     .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false))
     // Typing Settings' caret.
     .caret_look(crate::look_more::caret(&ctx.layout.prefs));
-    // Always in the same widget, so the field keeps its state (the keys) as
-    // a command comes and goes, whichever of its pills it's in.
-    let field = match command {
-        Some(line) => {
-            let pad = Padding::from([(HEIGHT - crate::commands::PILL) / 2.0, 6.0]);
-            field::Inline::among(field, line.parts, line.at, line.pill, pad)
-        }
-        None => field::Inline::alone(field),
-    };
+    let alone = (HEIGHT, Padding::from([PAD, 6.0]));
+    let field = crate::commands::with_field(ctx, Writing::Draft, field, command, alone);
     // Terminal: endcord's prompt before the field, `[channel] > `.
     let lead: Element<'a, Message> = if crate::terminal::on(theme) {
         container(crate::terminal::words(
@@ -2389,7 +2386,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     Popover::new(
         frame,
         crate::suggest::suggestions_view(ctx, Writing::Draft)
-            .or_else(|| crate::commands::option_bar(ctx)),
+            .or_else(|| crate::commands::option_bar(ctx, Writing::Draft)),
         Side::Above,
     )
     .into()
@@ -2689,44 +2686,6 @@ pub fn thread_notice<'a>(ctx: crate::ctx::Ctx<'a>, room: &str) -> Option<Element
             .small(),
         );
     }
-    let ground = theme.panel;
-    Some(
-        container(line)
-            .padding([8, 12])
-            .width(Length::Fill)
-            .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
-            .into(),
-    )
-}
-
-/// Over the composer beside, whose room's commands run only with it open in
-/// full: what it holds may be one, and didn't go as a message.
-pub fn command_notice<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
-    use backcord_iced_kit::i18n::tr;
-    let words = if ctx.state.command_beside()? {
-        tr("Commands only run with the conversation open in full.")
-    } else {
-        tr(
-            "This may be a command, and they're still loading. Press Enter again in a moment, or open the conversation in full.",
-        )
-    };
-    let theme = ctx.look.theme;
-    let line = row![
-        ctx.look.glyph(Icon::Slash, 16, theme.muted),
-        text(words)
-            .size(14)
-            .color(theme.secondary)
-            .width(Length::Fill),
-        controls::action(
-            theme,
-            tr("Open in full"),
-            controls::Kind::Primary,
-            Some(Message::Thread(crate::thread::Event::Expand)),
-        )
-        .small(),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
     let ground = theme.panel;
     Some(
         container(line)

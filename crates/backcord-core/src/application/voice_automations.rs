@@ -357,7 +357,8 @@ impl Application {
                 chat::MemberChange::Move(Some(room.to_owned())),
             ));
         }
-        effects
+        // Along with any being moved by hand.
+        self.pace(effects)
     }
 
     /// Anchor: while its person is in another voice channel this account
@@ -998,11 +999,15 @@ mod tests {
         assert!(
             matches!(
                 &effects[..],
-                [Effect::Backend(Command::Discord(DiscordCommand::Member {
-                    user,
-                    change: chat::MemberChange::Move(Some(to)),
-                    ..
-                }))] if user == "4" && to == "discord:10:13"
+                [Effect::Backend(Command::Discord(DiscordCommand::Paced { steps, .. }))]
+                    if matches!(
+                        &steps[..],
+                        [chat::PacedStep::Member {
+                            user,
+                            change: chat::MemberChange::Move(Some(to)),
+                            ..
+                        }] if user == "4" && to == "discord:10:13"
+                    )
             ),
             "Dave is moved into Den"
         );

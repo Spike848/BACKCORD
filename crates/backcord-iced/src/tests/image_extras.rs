@@ -138,6 +138,7 @@ fn fake_messages_show_here_and_send_nothing() {
         said("e:2", "bob", "second"),
     ]);
     // Off, the command is a message like any other.
+    super::server::no_app_commands(&mut app);
     assert_eq!(enter(&mut app, "/fake not yet"), ["/fake not yet"]);
     set(&mut app, Setting::On(ImageExtras::FakeMessages, true));
     assert!(enter(&mut app, "/fake I never said this").is_empty());
@@ -187,6 +188,8 @@ fn fake_messages_show_here_and_send_nothing() {
 #[test]
 fn image_commands_send_a_pictures_link() {
     let (mut app, _folder) = in_general(vec![said("e:1", "ann", "first")]);
+    // Before the backend goes: its end drops what it was asked for.
+    super::server::no_app_commands(&mut app);
     app.client.gone = true;
     assert_eq!(
         enter(&mut app, "/img meme drake | a | b"),

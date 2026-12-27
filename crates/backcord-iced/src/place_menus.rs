@@ -506,6 +506,7 @@ fn place_menu(
         .collect();
     // Voice Chat Utilities: everyone in a voice channel at once.
     if voice && !header {
+        rows.extend(crate::picks::here_row(&app.client.app, id));
         rows.extend(crate::mod_tools::voice_rows(
             &app.layout.prefs,
             &app.client.app,

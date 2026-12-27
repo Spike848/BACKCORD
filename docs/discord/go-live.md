@@ -504,11 +504,12 @@ buffer starved keyframes. Capped CRF ran past Discord's cap.
 
 On Windows, "Decode streams with the GPU" in Settings, Advanced, has the
 graphics card decode H264 and H265 (`decode/gpu.rs`), through Media
-Foundation's decoders on a Direct3D 11 device: the streams you watch, cameras
+Foundation's decoders on a Direct3D 11 device, and AV1, through FFmpeg on the
+same device (below): the streams you watch, cameras
 in a call, videos in messages, and a video file shared as a stream. The choice
 lives in `layout.json` as `gpu_decoding`, and reaches a worker with its
 `Job::Watch`, `Job::Play` or `Job::Share`, so it applies from the next one
-opened. AV1 and VP8 stay on the processor. The call's details say which decoder
+opened. VP8 stays on the processor. The call's details say which decoder
 runs and where.
 
 Until it's chosen, it's off, and turns on by itself once the card passed a
@@ -522,14 +523,16 @@ it's trying is written first: a card whose check ends the worker counts as
 failed, and one whose check BACKCORD or the computer didn't outlive is tried
 once more.
 
-- A stream always goes to the card.
+- A stream always goes to the card, but for AV1's small and unusual ones
+  (below).
 - A camera does when two others already decode and its tile has at least
   480 by 270 pixels (`Decoder::for_camera`): a few cost the processor little,
   and one thread decodes them all, waiting for the card each time. The card's
   decoder opens on a thread of its own while the processor decodes, and takes
   over at the next keyframe, which the camera is asked for.
 - A video file does when its longer side is 1920 or more and it's 4:2:0 at 8
-  bits, or in H265 at 10 (`decode/gpu_file.rs`). `native/video.c` still reads the file and
+  bits, or in H265 at 10 (`decode/gpu_file.rs`); in AV1, when it has no film
+  grain either. `native/video.c` still reads the file and
   hands over its packets, which `decode/annex_b.rs` turns into Annex B with
   the parameter sets before each keyframe. The decoder gives pictures in the
   order they show; each takes its time from the packet with the nearest time.
@@ -539,6 +542,28 @@ once more.
   crosses to memory; a card that can't do so hands it over whole. Streams
   always come whole, as their size is reported and clips keep it.
 
+AV1 goes through `vendor/ffmpeg-src`'s FFmpeg (`native/av1_card.c`,
+`decode/gpu_av1.rs`), which reads the stream and has the card decode it with
+D3D11VA: Media Foundation would need Microsoft's AV1 extension, which many
+computers lack. Its pictures come back to memory as the others do. Each AV1
+keyframe carries a sequence header, which `decode/av1.rs` reads before
+anything decodes, and the choice is made there (`Decoder::choose`):
+
+- dav1d keeps pictures of fewer than 1280 by 720 pixels, which cost the
+  processor little. A stream already on the card stays there when it gets
+  smaller, so one that goes up and down doesn't go back and forth.
+- dav1d keeps what the card isn't given: other than 8 bits, 4:2:0 and Main
+  profile, several spatial layers, a side over 8192, and film grain, which
+  FFmpeg has the card write into the picture the next ones are built on.
+  Streams deeper than 8 bits don't show on dav1d either.
+- A keyframe with another size or sequence opens a new decoder on the card,
+  as FFmpeg keeps the textures it made for the first.
+
+Whichever decoder starts does so with that very keyframe, so no picture is
+lost, nor when the card has no AV1 decoder or no room for one more, which
+shows at the keyframe too. A card that goes away between keyframes is as below:
+the last picture stays until the next keyframe.
+
 A process's decoders share one Direct3D device (`Card::shared`), let go of
 with the last of them. Each stream and each video plays in a worker process
 of its own, so each of those still has its own device: sharing one would take
@@ -546,7 +571,7 @@ one worker for all of them, and one stream's crash would then end the others.
 
 Each picture is copied back to memory as I420 and goes on as the
 processor's do, so what the card saves is the decoding, not the copy or the
-scaling to RGBA. H265 also needs Windows' HEVC extension. Media Foundation
+scaling to RGBA. H265 also needs Windows' HEVC extension; AV1 needs none. Media Foundation
 loads when a decoder first opens, since Windows N has none.
 
 The processor decodes a stream or camera instead when the card's decoder

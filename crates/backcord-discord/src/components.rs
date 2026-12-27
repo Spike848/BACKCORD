@@ -38,6 +38,8 @@ const CONTENT_INVENTORY_ENTRY: u64 = 16;
 const CONTAINER: u64 = 17;
 /// A year's recap of the account, as Discord's Checkpoint sends it.
 const CHECKPOINT_CARD: u64 = 20;
+/// The last component type BACKCORD knows of: 21 to 23 are a modal's.
+const LAST_COMPONENT: u64 = 23;
 
 /// The separator spacing that leaves a large gap.
 const LARGE: u64 = 2;
@@ -332,7 +334,12 @@ impl Parsed {
                 &component["checkpoint_data"],
             )))),
             // Kinds newer than BACKCORD, told of once for a run of them.
-            _ => (rows.last() != Some(&Row::Unknown)).then_some(Row::Unknown),
+            kind => {
+                if kind > LAST_COMPONENT {
+                    crate::changes::kind("component type", kind);
+                }
+                (rows.last() != Some(&Row::Unknown)).then_some(Row::Unknown)
+            }
         };
         rows.extend(row);
     }
@@ -828,5 +835,19 @@ mod tests {
                 top_emoji: Some("<:wave:5>".into()),
             }))
         );
+    }
+
+    #[test]
+    fn a_component_newer_than_backcord_is_noted() {
+        crate::changes::on_this_thread_alone();
+        parse(&json!([
+            {"type": 14},
+            {"type": 60, "content": "hello"},
+            {"type": 60, "content": "hello"},
+        ]));
+        let changes = crate::changes::list();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].what.detail(), "component type 60");
+        assert_eq!(changes[0].count, 2);
     }
 }

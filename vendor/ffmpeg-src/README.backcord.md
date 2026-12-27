@@ -4,10 +4,12 @@ Go Live's hardware encoders: FFmpeg 9.0.2's NVENC encoders for NVIDIA, on
 Linux and Windows, on Windows its AMF ones for AMD, and on Linux its VA-API
 ones for AMD and Intel, for H264, HEVC and AV1; and its HEVC decoder, for
 watching H265 streams, which libwebrtc's FFmpeg can't decode, with its
-x86-64 assembly. Nothing else of FFmpeg is built: no other decoders,
-formats or filters.
-`crates/backcord-core/native/hwenc.c` drives the encoders and
-`native/hevc.c` the decoder.
+x86-64 assembly; and on Windows its AV1 decoder, which reads the stream and
+has the graphics card decode the pictures through Direct3D 11 (D3D11VA):
+it can't decode on the processor, which stays dav1d's. Nothing else of
+FFmpeg is built: no other decoders, formats or filters.
+`crates/backcord-core/native/hwenc.c` drives the encoders,
+`native/hevc.c` the HEVC decoder and `native/av1_card.c` the AV1 one.
 
 `update.sh` makes everything here except `src/` and `patches/`. It downloads
 FFmpeg's release, nv-codec-headers 12.0.16.1 and AMD's AMF headers 1.5.2
@@ -30,8 +32,9 @@ configured with clang-cl.
   `asm.txt`), and configure's defines, include folders, NASM flags and
   system libraries, which `build.rs` uses as configure's makefiles would.
 - `gen/rename.h`: a `#define` giving each of FFmpeg's symbols, and the libva
-  functions it calls, a `yf_` prefix. Not clang-cl's constants or the UCRT's
-  inline stdio functions, which every Windows library defines alike.
+  functions it calls, a `yf_` prefix. Not clang-cl's constants, the UCRT's
+  inline stdio functions or the GUIDs of Windows' headers, which every
+  Windows library defines alike.
 
 `build.rs` compiles those files with `gen/rename.h` included first, and
 assembles the assembly with NASM's `--gprefix yf_`, which gives the same

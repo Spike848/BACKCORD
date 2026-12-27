@@ -11,9 +11,13 @@
 //! before, and from the first puts the command's name back. What they show
 //! and do is the core's (`application/slash.rs`): the draft carries the `/`
 //! query and each option's text, `Action::Send` runs the command.
+//!
+//! The channel's composer and the one beside each write a command of their
+//! own, in their own room: what's here is told which one it serves. The list
+//! shows over the one typed in last ([`crate::suggest::Suggest`]).
 
 use backcord_core::application::{
-    Action, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION,
+    Action, AppState, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION,
 };
 use std::{cell::Cell, collections::BTreeMap, ops::Range, rc::Rc, time::Instant};
 
@@ -28,8 +32,9 @@ use iced::{
 use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
-    composer::Event,
+    composer::{Event, Writing},
     controls::lit_style,
+    field::{Field, Inline},
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
     style::rounded,
@@ -68,22 +73,54 @@ const LIT: f32 = 0.2;
 /// field has it whole.
 const NAME_MOST: f32 = 200.0;
 const VALUE_MOST: f32 = 240.0;
+/// The widest an app's name shows at the end of its command's row.
+const SOURCE_MOST: f32 = 160.0;
+
+/// The room of the composer `which`; none for a field that writes no
+/// commands.
+pub fn room(state: &AppState, which: Writing) -> Option<&str> {
+    match which {
+        Writing::Draft => state.selected.as_deref(),
+        Writing::Aside => state.aside.as_ref().map(|aside| aside.room.as_str()),
+        _ => None,
+    }
+}
+
+/// The command being written in the composer `which`.
+pub fn command(state: &AppState, which: Writing) -> Option<&CommandDraft> {
+    state.command_draft_in(room(state, which)?)
+}
+
+/// Whether the composer `which` has a command, or its `/` list open.
+pub fn open_in(state: &AppState, which: Writing) -> bool {
+    room(state, which).is_some_and(|room| {
+        state.command_draft_in(room).is_some() || state.slash_query_in(room).is_some()
+    })
+}
+
+/// `action`, one of a command's, for the composer `which`.
+pub fn act(app: &mut App, which: Writing, action: Action) {
+    app.client.dispatch(match which {
+        Writing::Aside => Action::CommandBeside(Box::new(action)),
+        _ => action,
+    });
+}
 
 /// Enter with a command being written: a file option without its file
 /// asks for one; otherwise the core runs it (`Action::Send`).
-pub fn command_enter(app: &App) -> Option<Task<Message>> {
-    let command = app.client.state().command_draft()?;
+pub fn command_enter(app: &App, which: Writing) -> Option<Task<Message>> {
+    let command = command(app.client.state(), which)?;
     let focused = command.focused;
     let option = command.options.get(focused);
     if option.is_some_and(|option| option.is_attachment() && option.file.is_none()) {
-        return Some(command_file(app, focused));
+        return Some(command_file(app, which, focused));
     }
     None
 }
 
 /// Tab or Shift+Tab: the next or the last option.
-pub fn command_tab(app: &mut App, back: bool) -> Task<Message> {
-    let Some(command) = app.client.state().command_draft() else {
+pub fn command_tab(app: &mut App, which: Writing, back: bool) -> Task<Message> {
+    let Some(command) = command(app.client.state(), which) else {
         return Task::none();
     };
     let stops = command.stops();
@@ -96,14 +133,14 @@ pub fn command_tab(app: &mut App, back: bool) -> Task<Message> {
         .position(|stop| *stop == command.focused)
         .unwrap_or(0);
     let next = stops[(at + if back { count - 1 } else { 1 }) % count];
-    focus_option(app, next)
+    focus_option(app, which, next)
 }
 
 /// Left at the start of the option's text, or Right at its end: to the end of
 /// the one before, or the start of the next; past the first and the last,
 /// nowhere.
-pub fn command_past(app: &mut App, back: bool) -> Task<Message> {
-    let Some(command) = app.client.state().command_draft() else {
+pub fn command_past(app: &mut App, which: Writing, back: bool) -> Task<Message> {
+    let Some(command) = command(app.client.state(), which) else {
         return Task::none();
     };
     let stops = command.stops();
@@ -118,31 +155,37 @@ pub fn command_past(app: &mut App, back: bool) -> Task<Message> {
     let Some(next) = next.and_then(|next| stops.get(next).copied()) else {
         return Task::none();
     };
-    let goes = focus_option(app, next);
-    app.composer
-        .draft
-        .caret_to(if back { usize::MAX } else { 0 });
+    let goes = focus_option(app, which, next);
+    let field = crate::composer::writing(app.ctx(), which);
+    field.caret_to(if back { usize::MAX } else { 0 });
     goes
 }
 
 /// Whether Enter runs the command though the options to add are listed:
 /// nothing was typed to find one, nor the light moved to one.
-pub fn waits(ctx: crate::ctx::Ctx<'_>) -> bool {
-    ctx.state.command_draft().is_some_and(CommandDraft::on_more)
-        && ctx.state.draft().trim().is_empty()
-        && !ctx.composer.suggest.moved
+pub fn waits(ctx: crate::ctx::Ctx<'_>, which: Writing) -> bool {
+    let suggest = &ctx.composer.suggest;
+    command(ctx.state, which).is_some_and(CommandDraft::on_more)
+        && typed(ctx.state, which).trim().is_empty()
+        && !(suggest.field == which && suggest.moved)
+}
+
+/// What the composer `which` holds: its draft, or its command's option's
+/// text.
+fn typed(state: &AppState, which: Writing) -> &str {
+    room(state, which).map_or("", |room| state.composer_text(room))
 }
 
 /// The composer writes option `index`, the caret at its text's end.
-pub fn focus_option(app: &mut App, index: usize) -> Task<Message> {
+pub fn focus_option(app: &mut App, which: Writing, index: usize) -> Task<Message> {
     app.composer.suggest.set_index(0);
-    app.client.dispatch(Action::FocusCommandOption(index));
+    act(app, which, Action::FocusCommandOption(index));
     app.sync()
 }
 
 /// A file option's file, from the same dialog as the composer's files.
-pub fn command_file(app: &App, index: usize) -> Task<Message> {
-    let Some(command) = app.client.state().command_draft().map(|draft| draft.id()) else {
+pub fn command_file(app: &App, which: Writing, index: usize) -> Task<Message> {
+    let Some(command) = command(app.client.state(), which).map(CommandDraft::id) else {
         return Task::none();
     };
     Task::perform(
@@ -164,27 +207,34 @@ pub fn command_file(app: &App, index: usize) -> Task<Message> {
 /// `back`, Backspace in an empty option: the one before is written, or
 /// from the first the command's name goes back in the composer. Whether
 /// there was a command or a list.
-pub fn close_command(app: &mut App, back: bool) -> bool {
+pub fn close_command(app: &mut App, which: Writing, back: bool) -> bool {
     let state = app.client.state();
-    if state.command_draft().is_none() && state.slash_query().is_none() {
+    if !open_in(state, which) || (back && command(state, which).is_none()) {
         return false;
     }
-    if back && state.command_draft().is_none() {
-        return false;
-    }
-    app.client.dispatch(Action::CloseCommand(back));
+    act(app, which, Action::CloseCommand(back));
     true
 }
 
-/// The icon of the app whose command is being written, on the composer's line.
-pub fn command_icon(app: &App) -> Option<String> {
-    let (_, icon) = app.client.state().command_draft()?.app();
-    icon.map(str::to_owned)
+/// The icons of the apps whose commands are being written, on their
+/// composers' lines.
+pub fn command_icons(app: &App) -> impl Iterator<Item = String> + '_ {
+    [Writing::Draft, Writing::Aside]
+        .into_iter()
+        .filter_map(move |which| {
+            let (_, icon) = command(app.client.state(), which)?.app();
+            icon.map(str::to_owned)
+        })
+}
+
+/// The list that shows now, over the composer typed in last.
+fn list_shown(app: &App) -> Option<Rc<CommandList>> {
+    command_list(app.ctx(), app.composer.suggest.field)
 }
 
 /// The pictures the list shows: apps' icons, people's avatars.
 pub fn command_pictures(app: &App) -> Vec<String> {
-    command_list(app.ctx())
+    list_shown(app)
         .map(|list| {
             let icons = list.rows.iter().filter_map(|row| row.icon.as_deref());
             let icons: std::collections::BTreeSet<&str> = icons.collect();
@@ -271,13 +321,19 @@ impl Places {
 /// bring hundreds of commands.
 pub fn command_list_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    which: Writing,
     shown: &CommandList,
     lit: usize,
 ) -> iced::widget::Column<'a, Message> {
     let theme = ctx.look.theme;
     let (rows, places) = (&shown.rows[..], &shown.places);
-    let command = ctx.state.command_draft();
+    let command = command(ctx.state, which);
     let commands = command.is_none();
+    // The words of a row in the narrow composer beside keep most of it.
+    let source = commands.then_some(match which {
+        Writing::Aside => (ctx.aside_width / 4.0).min(SOURCE_MOST),
+        _ => SOURCE_MOST,
+    });
     let view = places.view();
     let offset = ctx.composer.suggest.command_offset;
     let offset = offset.min(places.reach()).max(0.0);
@@ -319,7 +375,7 @@ pub fn command_list_view<'a>(
             .align_y(Alignment::Center)
     ];
     if rows.is_empty() {
-        let room = ctx.state.selected.as_deref();
+        let room = room(ctx.state, which);
         if commands && room.is_some_and(|room| ctx.state.app_commands.loading(room)) {
             list = list.push(skeleton(theme));
         }
@@ -340,7 +396,7 @@ pub fn command_list_view<'a>(
             index as u64,
             places.tops[index],
             ROW,
-            command_row(ctx, index, &rows[index], commands, index == lit),
+            command_row(ctx, index, &rows[index], source, index == lit),
         );
     }
     // The lit row's ground, which glides to the next one lit; with none, it's
@@ -482,29 +538,30 @@ fn option_head<'a>(
     option: &'a backcord_core::application::OptionDraft,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    // The name has the room first, as in a command's row.
     row![
-        text(option.name.as_str())
+        crate::elide::elide(option.name.as_str())
             .size(13)
             .font(BOLD)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .color(theme.text),
         crate::elide::elide(option.description.as_str())
             .size(13)
             .color(theme.muted),
     ]
     .spacing(8)
+    .width(Length::Shrink)
     .align_y(Alignment::Center)
     .into()
 }
 
 /// Over the composer while an option is written with no list to show: what
 /// the option is, or that none to add fits what's typed.
-pub fn option_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+pub fn option_bar<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
-    let command = ctx.state.command_draft()?;
+    let command = command(ctx.state, which)?;
     let said: Element<'a, Message> = match command.options.get(command.focused) {
         Some(option) => option_head(ctx, option),
-        None if command.on_more() && !ctx.state.draft().trim().is_empty() => {
+        None if command.on_more() && !typed(ctx.state, which).trim().is_empty() => {
             text(backcord_iced_kit::i18n::tr("No options match your search"))
                 .size(13)
                 .color(theme.muted)
@@ -620,7 +677,7 @@ pub fn scrolled(app: &mut App, offset: f32) -> Task<Message> {
         suggest.going = None;
     }
     let was = std::mem::replace(&mut suggest.command_offset, offset);
-    let Some(list) = command_list(app.ctx()) else {
+    let Some(list) = list_shown(app) else {
         return Task::none();
     };
     let places = &list.places;
@@ -633,7 +690,7 @@ pub fn scrolled(app: &mut App, offset: f32) -> Task<Message> {
 /// A click on the rail: section `at` comes to the list's top, its first
 /// command lit.
 pub fn to_section(app: &mut App, at: usize) -> Task<Message> {
-    let Some(list) = command_list(app.ctx()) else {
+    let Some(list) = list_shown(app) else {
         return Task::none();
     };
     let places = &list.places;
@@ -654,7 +711,7 @@ pub fn pointed(app: &mut App, at: Point) {
     if last.is_none_or(|last| last == at) || going.is_some_and(|going| going.on_its_way()) {
         return;
     }
-    let Some(list) = command_list(app.ctx()) else {
+    let Some(list) = list_shown(app) else {
         return;
     };
     let places = &list.places;
@@ -670,7 +727,7 @@ pub fn pointed(app: &mut App, at: Point) {
 /// The keys moved the light to `lit`: the list scrolls as little as keeps
 /// it in view.
 pub fn keep_lit_in_view(app: &mut App, lit: usize) -> Task<Message> {
-    let Some(list) = command_list(app.ctx()) else {
+    let Some(list) = list_shown(app) else {
         return Task::none();
     };
     let places = &list.places;
@@ -701,15 +758,18 @@ pub fn list_to_top(app: &mut App) -> Task<Message> {
     scroll_list(app, 0.0)
 }
 
-/// A command, or a value of the focused option, in the list.
+/// A command, its app's name at most `source` wide, or, with none, a value of
+/// the focused option, in the list.
 fn command_row<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     choice: &CommandRow,
-    commands: bool,
+    source: Option<f32>,
     on: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    let commands = source.is_some();
+    let source_most = source.unwrap_or(SOURCE_MOST);
     let mut face = row![]
         .spacing(10)
         .align_y(Alignment::Center)
@@ -743,11 +803,13 @@ fn command_row<'a>(
     let mut words = if takes.is_empty() {
         column![name]
     } else {
-        // The lit one says what it takes, after its name.
+        // The lit one says what it takes, after its name, which has the room
+        // first: as wide as its parts, the row lays them out in order.
         let takes = crate::elide::elide(takes).size(12).color(theme.muted);
         column![
-            row![name.shrink(), takes]
+            row![name, takes]
                 .spacing(8)
+                .width(Length::Shrink)
                 .align_y(Alignment::Center)
         ]
     };
@@ -776,7 +838,7 @@ fn command_row<'a>(
                     .color(theme.muted),
             )
             .width(Length::Shrink)
-            .max_width(160)
+            .max_width(source_most)
             .clip(true),
         );
     }
@@ -817,7 +879,7 @@ pub struct CommandList {
 /// written and its text, and whether the commands are on their way.
 #[derive(PartialEq)]
 struct Asked {
-    room: Option<String>,
+    room: String,
     query: Option<String>,
     option: Option<(u64, usize, String)>,
     loading: bool,
@@ -825,18 +887,17 @@ struct Asked {
 }
 
 impl Asked {
-    fn of(state: &backcord_core::application::AppState) -> Self {
-        let room = state.selected.clone();
+    fn of(state: &AppState, room: &str) -> Self {
+        let written = |command: &CommandDraft| {
+            let typed = state.composer_text(room).to_owned();
+            (command.serial, command.focused, typed)
+        };
         Self {
-            query: state.slash_query().map(str::to_owned),
-            option: state
-                .command_draft()
-                .map(|command| (command.serial, command.focused, state.draft().to_owned())),
-            loading: room
-                .as_deref()
-                .is_some_and(|room| state.app_commands.loading(room)),
-            failed: state.app_commands.error.clone(),
-            room,
+            room: room.to_owned(),
+            query: state.slash_query_in(room).map(str::to_owned),
+            option: state.command_draft_in(room).map(written),
+            loading: state.app_commands.loading(room),
+            failed: state.app_commands.error(room).map(str::to_owned),
         }
     }
 
@@ -858,34 +919,41 @@ impl Listed {
     }
 }
 
-/// The list's rows and heading, while it's open: the commands of the
-/// `/` picker (perhaps none, with why), or the focused option's values.
-pub fn command_list(ctx: crate::ctx::Ctx<'_>) -> Option<Rc<CommandList>> {
+/// What the window keeps of a composer's command: its list as last worked
+/// out, and its pills.
+#[derive(Default)]
+pub struct Kept {
+    pub listed: Listed,
+    pub pills: Pills,
+}
+
+/// The rows and heading of the list over the composer `which`, while it's
+/// open: the commands of the `/` picker (perhaps none, with why), or the
+/// focused option's values.
+pub fn command_list(ctx: crate::ctx::Ctx<'_>, which: Writing) -> Option<Rc<CommandList>> {
     let state = ctx.state;
-    if state.slash_query().is_none() && state.command_draft().is_none() {
-        return None;
-    }
-    let asked = Asked::of(state);
-    let kept = &ctx.composer.suggest.listed.0;
+    let room = room(state, which).filter(|_| open_in(state, which))?;
+    let asked = Asked::of(state, room);
+    let kept = &ctx.composer.suggest.kept(which).listed.0;
     if let Some((known, list)) = &*kept.borrow()
         && *known == asked
     {
         return list.clone();
     }
-    let list = work_out(ctx, asked.key()).map(Rc::new);
+    let list = work_out(ctx, room, asked.key()).map(Rc::new);
     kept.replace(Some((asked, list.clone())));
     list
 }
 
-fn work_out(ctx: crate::ctx::Ctx<'_>, key: u64) -> Option<CommandList> {
-    let rows = ctx.app.command_rows();
+fn work_out(ctx: crate::ctx::Ctx<'_>, room: &str, key: u64) -> Option<CommandList> {
+    let rows = ctx.app.command_rows_in(room);
     // The app was asked and has nothing for what's typed: said, rather than
     // a list that silently isn't there.
-    let heading = if rows.is_empty() && ctx.state.no_options_match() {
+    let heading = if rows.is_empty() && ctx.state.no_options_match_in(room) {
         backcord_iced_kit::i18n::tr("No options match your search").to_owned()
     } else {
-        let heading = ctx.app.command_heading(&rows);
-        let open = if ctx.state.command_draft().is_some() {
+        let heading = ctx.app.command_heading_in(room, &rows);
+        let open = if ctx.state.command_draft_in(room).is_some() {
             !rows.is_empty()
         } else {
             !heading.is_empty()
@@ -947,10 +1015,11 @@ impl Pills {
 /// `pill`, option `index`'s, easing in when it's new.
 fn eased<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    which: Writing,
     index: usize,
     pill: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let since = ctx.composer.suggest.pills.since.get(&index);
+    let since = ctx.composer.suggest.kept(which).pills.since.get(&index);
     come::enters(pill, since, come::How::Rise(RISE))
 }
 
@@ -966,9 +1035,9 @@ pub struct Line<'a> {
 /// The app's icon, the command's name and its options, each a pill of its
 /// name and its value: the field is the value of the one being written. With
 /// none written it ends the line, after "+N more". None without a command.
-pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
+pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> Option<Line<'a>> {
     let state = ctx.state;
-    let command = state.command_draft()?;
+    let command = command(state, which)?;
     let theme = ctx.look.theme;
     let (app, icon) = command.app();
     // Cut to the line: with its subcommands' a name may be longer.
@@ -998,9 +1067,9 @@ pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
         }
         let value = option.shown();
         let press = Message::Write(if option.is_attachment() {
-            Event::CommandFile(index)
+            Event::CommandFile(which, index)
         } else {
-            Event::CommandOption(index)
+            Event::CommandOption(which, index)
         });
         // A file chosen by mistake goes with its X.
         let takes_off = option.file.as_ref().map(|_| {
@@ -1021,7 +1090,7 @@ pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
                 .on_press(press)
                 .style(lit_style(None, Color::TRANSPARENT, 4.0))
                 .by_keys(option.name.as_str(), theme.text);
-            line.parts.push(eased(ctx, index, name));
+            line.parts.push(eased(ctx, which, index, name));
             // What's typed is the field's; a file's name shows before it.
             if option.file.is_some() {
                 line.parts.push(on_line(option_value(ctx, &value)));
@@ -1044,7 +1113,7 @@ pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
             }
             let pill = pill_button(theme, face, press, theme.wash(REST * alpha));
             let pill = pill.by_keys(option.name.as_str(), theme.text);
-            line.parts.push(eased(ctx, index, pill));
+            line.parts.push(eased(ctx, which, index, pill));
         }
         if let Some(error) = &error {
             let error = text(backcord_iced_kit::i18n::t(error))
@@ -1063,14 +1132,38 @@ pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
         };
         let more = backcord_iced_kit::i18n::tf("+{} more", &[command.more().to_string()]);
         let face = container(text(more.clone()).size(14).color(ink)).padding([0, 8]);
-        let press = Message::Write(Event::CommandOption(command.options.len()));
+        let press = Message::Write(Event::CommandOption(which, command.options.len()));
         let pill = pill_button(theme, face, press, theme.wash(ground)).by_keys(more, theme.text);
-        line.parts.push(eased(ctx, command.options.len(), pill));
+        line.parts
+            .push(eased(ctx, which, command.options.len(), pill));
     }
     if line.pill.is_none() {
         line.at = line.parts.len();
     }
     Some(line)
+}
+
+/// `field` on the line of the composer `which`, `tall` as it is with one line
+/// of text: among the pills of `command`, or alone with `pad` round its
+/// text. Always in the same widget, so the field keeps its state (the keys)
+/// as a command comes and goes, whichever of its pills it's in.
+pub fn with_field<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    which: Writing,
+    field: Field<'a, Message>,
+    command: Option<Line<'a>>,
+    (tall, pad): (f32, Padding),
+) -> Inline<'a, Message> {
+    let field = field.tabs(command.is_some()).enter_sends(waits(ctx, which));
+    match command {
+        Some(line) => {
+            // As tall as a pill, a line of 24 px in it.
+            let field = field.padding(Padding::from([(PILL - 24.0) / 2.0, 6.0]));
+            let round = Padding::from([(tall - PILL) / 2.0, 6.0]);
+            Inline::among(field, line.parts, line.at, line.pill, round)
+        }
+        None => Inline::alone(field.padding(pad)),
+    }
 }
 
 /// A pill of the composer's line, on `ground`, a little lighter under the
@@ -1153,8 +1246,8 @@ fn option_value<'a>(ctx: crate::ctx::Ctx<'a>, value: &str) -> Element<'a, Messag
 /// What the empty field says while a command is written: nothing in an
 /// option's pill, as what it's for shows over the composer, but how to
 /// choose a file.
-pub fn command_placeholder(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
-    let command = ctx.state.command_draft()?;
+pub fn command_placeholder(ctx: crate::ctx::Ctx<'_>, which: Writing) -> Option<String> {
+    let command = command(ctx.state, which)?;
     Some(match command.options.get(command.focused) {
         None => backcord_iced_kit::i18n::t(format!("Press Enter to run /{}", command.name)),
         Some(option) if option.is_attachment() && option.file.is_none() => {

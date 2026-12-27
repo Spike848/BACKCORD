@@ -187,14 +187,21 @@ struct Bucket {
     reset: Instant,
     /// It refilled, and one request went to learn by how much.
     probing: bool,
+    /// When those on their way went, oldest first: an answer that tells of
+    /// a new stretch of the limit may not count them.
+    on_way: VecDeque<Instant>,
 }
 
 impl Bucket {
     /// What the bucket `before` has left after an answer that says
     /// `remaining` until `reset`. The answer doesn't count the requests
     /// still on their way, which `before` does: taken as it is, each answer
-    /// let as many more go, and Discord refused them.
+    /// let as many more go, and Discord refused them. Nor may the first
+    /// answer after a refill, which `before` knows nothing of: another may
+    /// have gone while that one took longer than [`PROBE`].
     fn answered(before: Option<&Self>, remaining: u64, reset: Instant, now: Instant) -> Self {
+        let on_way = before.map_or_else(VecDeque::new, |before| before.without_one(now));
+        let uncounted = u64::try_from(on_way.len()).unwrap_or(u64::MAX);
         let same = before.filter(|before| {
             let apart = reset
                 .saturating_duration_since(before.reset)
@@ -202,11 +209,47 @@ impl Bucket {
             !before.probing && before.reset > now && apart < SAME_RESET
         });
         Self {
-            remaining: same.map_or(remaining, |before| before.remaining.min(remaining)),
+            remaining: same.map_or_else(
+                || remaining.saturating_sub(uncounted),
+                |before| before.remaining.min(remaining),
+            ),
             reset,
             probing: false,
+            on_way,
         }
     }
+
+    /// Counts one more on its way.
+    fn sent(&mut self, now: Instant) {
+        self.on_way
+            .retain(|sent| now.saturating_duration_since(*sent) < UNANSWERED);
+        self.on_way.push_back(now);
+    }
+
+    /// Those still on their way once one was answered.
+    fn without_one(&self, now: Instant) -> VecDeque<Instant> {
+        self.on_way
+            .iter()
+            .skip(1)
+            .filter(|sent| now.saturating_duration_since(**sent) < UNANSWERED)
+            .copied()
+            .collect()
+    }
+}
+
+/// What a route's bucket lets go now, for a job that sends many and would
+/// rather choose late what each request does than queue them all here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// Discord hasn't told of the route's bucket yet.
+    Unknown,
+    /// This many requests may go now.
+    Free(usize),
+    /// The bucket refilled, by how much only the next answer says: one may
+    /// go to learn it, and nobody else until it's answered.
+    Refilled,
+    /// None may go before this long.
+    Wait(Duration),
 }
 
 /// How far apart two answers' resets may be and still mean the same one:
@@ -215,6 +258,11 @@ const SAME_RESET: Duration = Duration::from_millis(500);
 
 /// How long the others wait for the first answer after a bucket refilled.
 const PROBE: Duration = Duration::from_millis(300);
+
+/// How long a request with no answer counts as on its way: longer than
+/// answers take, and short enough that those a lost connection took with it
+/// don't hold the next for long.
+const UNANSWERED: Duration = Duration::from_secs(10);
 
 /// The routes whose buckets are kept: past it, those of buckets that
 /// refilled [`IDLE`] ago or longer go. Each channel read, written in or
@@ -255,6 +303,29 @@ impl Limits {
         }
     }
 
+    /// How many requests on `route` may go now. It takes none of them:
+    /// [`Self::acquire`] still holds each one.
+    pub fn room(&self, route: &str) -> Room {
+        self.room_at(route, Instant::now())
+    }
+
+    fn room_at(&self, route: &str, now: Instant) -> Room {
+        let inner = self.lock();
+        if let Some(until) = inner.global_until.filter(|until| *until > now) {
+            return Room::Wait(until - now);
+        }
+        let bucket = inner
+            .buckets_by_route
+            .get(route)
+            .and_then(|key| inner.buckets.get(key));
+        match bucket {
+            None => Room::Unknown,
+            Some(bucket) if bucket.reset <= now => Room::Refilled,
+            Some(bucket) if bucket.remaining == 0 => Room::Wait(bucket.reset - now),
+            Some(bucket) => Room::Free(usize::try_from(bucket.remaining).unwrap_or(usize::MAX)),
+        }
+    }
+
     /// How long a request on `route` must wait; when it needn't, the request
     /// takes one of its bucket's remaining requests.
     fn reserve(&self, route: &str, now: Instant) -> Duration {
@@ -277,12 +348,14 @@ impl Limits {
             bucket.remaining = 0;
             bucket.reset = now + PROBE;
             bucket.probing = true;
+            bucket.sent(now);
             return Duration::ZERO;
         }
         if bucket.remaining == 0 {
             return bucket.reset - now;
         }
         bucket.remaining -= 1;
+        bucket.sent(now);
         Duration::ZERO
     }
 
@@ -364,12 +437,17 @@ impl Limits {
             return;
         }
         inner.forget(now);
+        let on_way = inner
+            .buckets
+            .get(&key)
+            .map_or_else(VecDeque::new, |bucket| bucket.without_one(now));
         inner.buckets.insert(
             key.clone(),
             Bucket {
                 remaining: 0,
                 reset: now + wait,
                 probing: false,
+                on_way,
             },
         );
         inner.buckets_by_route.insert(route.to_owned(), key);
@@ -488,6 +566,38 @@ mod tests {
         );
     }
 
+    /// A job that sends many asks how many may go, which takes none.
+    #[test]
+    fn a_route_says_how_many_may_go_now() {
+        let limits = Limits::default();
+        let now = Instant::now();
+        let route = "PATCH /guilds/1/members/:id";
+        assert_eq!(limits.room_at(route, now), Room::Unknown);
+        let answer = headers(&[
+            ("x-ratelimit-bucket", "abc"),
+            ("x-ratelimit-remaining", "2"),
+            ("x-ratelimit-reset-after", "10"),
+        ]);
+        limits.update_at(route, StatusCode::OK, &answer, &Value::Null, now);
+        assert_eq!(limits.room_at(route, now), Room::Free(2));
+        assert_eq!(limits.room_at(route, now), Room::Free(2), "none taken");
+        for _ in 0..2 {
+            assert_eq!(limits.reserve(route, now), Duration::ZERO);
+        }
+        let ten = Duration::from_secs(10);
+        assert_eq!(limits.room_at(route, now), Room::Wait(ten));
+        assert_eq!(limits.room_at(route, now + ten), Room::Refilled);
+        // Another server's members have a bucket of their own; a global
+        // limit holds them too.
+        let other = "PATCH /guilds/2/members/:id";
+        assert_eq!(limits.room_at(other, now), Room::Unknown);
+        let body = json!({"retry_after": 3.0, "global": true});
+        let limited = StatusCode::TOO_MANY_REQUESTS;
+        limits.update_at(route, limited, &HeaderMap::new(), &body, now);
+        let three = Duration::from_secs(3);
+        assert_eq!(limits.room_at(other, now), Room::Wait(three));
+    }
+
     /// An answer that didn't count the requests still on their way gave
     /// their places away again, and Discord refused as many.
     #[test]
@@ -516,6 +626,8 @@ mod tests {
         let later = now + Duration::from_millis(100);
         answer("2", "4.9", later);
         assert!(!limits.reserve(route, later).is_zero(), "all three count");
+        answer("1", "4.9", later);
+        answer("0", "4.9", later);
 
         // The next window's answer counts anew.
         let next = now + Duration::from_millis(4900);
@@ -663,6 +775,61 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(limits.reserve(route, last), Duration::ZERO);
         }
+    }
+
+    /// With answers that take longer than the wait for the first, a second
+    /// went to learn a refilled bucket too, which the first one's answer
+    /// doesn't count: one too many went in each stretch, and Discord
+    /// refused it.
+    #[test]
+    fn an_answer_after_a_refill_leaves_room_for_those_on_their_way() {
+        let limits = Limits::default();
+        let start = Instant::now();
+        let route = "PATCH /guilds/1/members/:id";
+        let answer = |remaining, now| {
+            limits.update_at(
+                route,
+                StatusCode::OK,
+                &headers(&[
+                    ("x-ratelimit-bucket", "abc"),
+                    ("x-ratelimit-remaining", remaining),
+                    ("x-ratelimit-reset-after", "5"),
+                ]),
+                &Value::Null,
+                now,
+            );
+        };
+        let ms = Duration::from_millis;
+        answer("0", start);
+        let refilled = start + Duration::from_secs(5);
+        assert_eq!(limits.room_at(route, refilled), Room::Refilled);
+        assert_eq!(limits.reserve(route, refilled), Duration::ZERO);
+        assert!(matches!(limits.room_at(route, refilled), Room::Wait(_)));
+        // Not answered yet: one more may go, for one that never is.
+        let second = refilled + PROBE;
+        assert_eq!(limits.room_at(route, second), Room::Refilled);
+        assert_eq!(limits.reserve(route, second), Duration::ZERO);
+        // The first took one of ten, and the second is still to come.
+        let first = refilled + ms(400);
+        answer("9", first);
+        assert_eq!(limits.room_at(route, first), Room::Free(8));
+        answer("8", refilled + ms(700));
+        assert_eq!(limits.room_at(route, refilled + ms(700)), Room::Free(8));
+
+        // Four more go as the stretch ends, and come in the next one: the
+        // first of their answers says six are left once the rest came.
+        let late = refilled + ms(5300);
+        for _ in 0..4 {
+            assert_eq!(limits.reserve(route, late), Duration::ZERO);
+        }
+        let next = late + ms(500);
+        answer("9", next);
+        assert_eq!(limits.room_at(route, next), Room::Free(6));
+        // One whose answer never comes is forgotten.
+        let long = late + UNANSWERED + ms(1);
+        assert_eq!(limits.reserve(route, long), Duration::ZERO);
+        answer("9", long + ms(100));
+        assert_eq!(limits.room_at(route, long + ms(100)), Room::Free(9));
     }
 
     #[test]

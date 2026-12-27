@@ -32,7 +32,16 @@ impl Api {
     /// The account the token belongs to.
     pub async fn me(&self) -> Result<User> {
         let body = self.json(self.request(Method::GET, "/users/@me")).await?;
-        serde_json::from_value(body).context("could not understand Discord's answer")
+        User::deserialize(&body)
+            .inspect_err(|_| {
+                use crate::changes::Shape;
+                crate::changes::broken(
+                    "/users/@me",
+                    &body,
+                    &[("id", Shape::Text), ("username", Shape::Text)],
+                );
+            })
+            .context("could not understand Discord's answer")
     }
 
     /// Streams the games Discord detects to `file`, so no whole copy of the
@@ -102,7 +111,7 @@ impl Api {
         let status = response.status();
         let body = noted_bytes(response, self.stall).await?;
         anyhow::ensure!(status.is_success(), "Discord refused the token: {status}");
-        serde_json::from_slice(&body).context("could not understand Discord's answer")
+        understand("/oauth2/@me", &body)
     }
 
     /// A Rich Presence invite in a DM, as Discord's client sends one: an
@@ -403,12 +412,7 @@ impl Api {
         if response.status() == StatusCode::ACCEPTED {
             return Ok(None);
         }
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        Ok(Some(
-            serde_json::from_slice(&body).context("could not understand Discord's answer")?,
-        ))
+        understood(response, self.stall).await.map(Some)
     }
 
     /// The message that each of up to 25 message requests is waiting with,

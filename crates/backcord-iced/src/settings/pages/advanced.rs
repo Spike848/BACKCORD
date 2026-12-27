@@ -293,7 +293,7 @@ impl<'a> Page<'a> {
         if cfg!(windows) {
             parts.push(self.flip(
                 tr("Decode streams with the GPU"),
-                tr("Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264 or H265, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check."),
+                tr("Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264, H265 or AV1, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check."),
                 self.cx.layout.voice.decodes_on_gpu(),
                 Pref::GpuDecoding,
             ));

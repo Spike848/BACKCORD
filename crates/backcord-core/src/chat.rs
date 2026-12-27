@@ -1497,8 +1497,8 @@ pub enum DiscordCommand {
     StopPurgeSent,
     /// A bulk action on many picked things, as one job: its steps one at a
     /// time, paced for `kind` and waiting out Discord's limits, none of
-    /// them dropped; jobs asked for while one runs wait their turn, those
-    /// that move people in a turn of their own.
+    /// them dropped; jobs asked for while one runs wait their turn. Those
+    /// that move people have a turn of their own, and join the one going on.
     /// [`Event::PacedProgress`] follows each step, [`Event::PacedDone`]
     /// the end.
     Paced {

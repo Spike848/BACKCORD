@@ -560,8 +560,21 @@ pub fn required_action(app: &mut crate::app::App, required: Required) -> iced::T
     iced::Task::batch([opened, app.sync()])
 }
 
-/// While a bulk action on many picked goes, how far it is, with its own
-/// Stop: people's moves go beside the others.
+/// About how long a job of `left` seconds still takes: by fives, then in
+/// minutes, so it doesn't change at each step.
+fn time_left(left: u64) -> String {
+    use backcord_iced_kit::i18n::tf;
+    if left <= 55 {
+        let seconds = left.max(1).div_ceil(5) * 5;
+        tf("About {} s left", &[seconds.to_string()])
+    } else {
+        tf("About {} min left", &[left.div_ceil(60).to_string()])
+    }
+}
+
+/// While a bulk action on many picked goes, how far it is and about how
+/// long the rest takes, with its own Stop: people's moves go beside the
+/// others.
 fn paced_banner<'a>(
     ctx: crate::ctx::Ctx<'a>,
     run: Option<&backcord_core::application::PacedRun>,
@@ -579,6 +592,10 @@ fn paced_banner<'a>(
         },
         &counts,
     );
+    let words = match run.left {
+        Some(left) => format!("{words} {}", time_left(left)),
+        None => words,
+    };
     let stop = action(
         ctx.look.theme,
         backcord_iced_kit::i18n::tr("Stop"),

@@ -154,6 +154,9 @@ impl Settings {
             self.storage.asking = None;
             self.plugin_leaving = None;
             self.close_extra(cx);
+            if section == Section::DiscordChanges {
+                self.changes_looked = backcord_core::backcord_discord::changes::look();
+            }
         }
         if before.is_some_and(|before| before != section && changes_account(before)) {
             cx.dispatch(Action::Security(SecurityInput::Edit(None)));
@@ -385,6 +388,7 @@ impl Settings {
                 return shown.chain(search::reveal(PAGE, name, true));
             }
             Event::Trust(event) => return self.trust(event, cx),
+            Event::DiscordChanges(event) => return self.discord_changes(event, cx),
             Event::Drop(drop) => {
                 self.open = (self.open != Some(drop)).then_some(drop);
                 // The entrance sounds open at their top.

@@ -937,9 +937,44 @@ pub(crate) fn written(kind: u64) -> bool {
     )
 }
 
+/// Whether BACKCORD knows a message type, shown or not.
+fn known_kind(kind: u64) -> bool {
+    matches!(
+        kind,
+        0..=12 | 14..=32 | 35..=42 | 44 | 46 | 47 | 49 | 52..=55 | 58..=62 | 64 | 65 | 67
+    )
+}
+
+/// Notes what a message that couldn't be read has that's new: its type, or
+/// a field gone or changed. An update may leave out what stayed as it was.
+fn changed(value: &Value) {
+    use crate::changes::{Shape, fields, kind};
+    match value["type"].as_u64() {
+        Some(new) if !known_kind(new) => kind("message type", new),
+        None if value["author"].is_null() => {}
+        _ => {
+            let wanted = [
+                ("type", Shape::Number),
+                ("id", Shape::Text),
+                ("author.id", Shape::Text),
+            ];
+            fields("message", value, &wanted);
+        }
+    }
+}
+
 /// A message object, from the API or the gateway. Kinds BACKCORD doesn't show,
-/// such as boosts, give `None`.
+/// such as boosts, give `None`; those it doesn't know are noted
+/// ([`crate::changes`]).
 pub fn parse(value: &Value) -> Option<Message> {
+    let message = shown_message(value);
+    if message.is_none() {
+        changed(value);
+    }
+    message
+}
+
+fn shown_message(value: &Value) -> Option<Message> {
     let kind = value["type"].as_u64().unwrap_or(DEFAULT);
     // A thread's first message shows the one it was started from, as
     // Discord's client does; with that one gone, a notice says so.
@@ -2080,5 +2115,42 @@ mod tests {
         let poll = message.poll.as_ref().unwrap();
         assert_eq!((poll.answers[0].votes, poll.answers[0].me), (2, false));
         assert_eq!(poll.answers[1].votes, 1);
+    }
+
+    /// A type Discord added, and fields gone or changed, are noted; the types
+    /// BACKCORD knows and an update that leaves things out aren't.
+    #[test]
+    fn a_message_unlike_those_known_is_noted_by_type_and_field() {
+        crate::changes::on_this_thread_alone();
+        let author = json!({"id": "2", "username": "ann"});
+        for quiet in [
+            json!({"id": "1", "type": 14, "author": author}),
+            json!({"id": "1", "type": 0, "author": author, "content": "hello"}),
+            json!({"id": "1", "channel_id": "3", "embeds": []}),
+            json!(null),
+        ] {
+            parse(&quiet);
+        }
+        assert!(crate::changes::list().is_empty());
+        for changed in [
+            json!({"id": "1", "type": 90, "author": author, "content": "hello"}),
+            json!({"id": 1, "type": 0, "author": author}),
+            json!({"id": "1", "type": 0, "author": {"name": "ann"}}),
+        ] {
+            assert!(parse(&changed).is_none());
+        }
+        let mut noted: Vec<String> = crate::changes::list()
+            .iter()
+            .map(|change| change.what.detail())
+            .collect();
+        noted.sort();
+        assert_eq!(
+            noted,
+            [
+                "message type 90",
+                "message: author.id, text -> missing",
+                "message: id, text -> number",
+            ]
+        );
     }
 }

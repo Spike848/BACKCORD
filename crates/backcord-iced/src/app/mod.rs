@@ -504,6 +504,11 @@ impl App {
         backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(true));
         backcord_core::data_saver::set(layout.prefs.data_saver.unwrap_or(false));
         crate::data_use::start(client.root(), layout.prefs.data_month.clone());
+        // One file for the main window alone, and none in the tests, which
+        // make many windows in one process.
+        if !cfg!(test) && !crate::chatwin::is_child() {
+            backcord_core::backcord_discord::changes::start(client.root());
+        }
         backcord_core::extras::set_reverse_image_search(
             layout.prefs.reverse_image_search.unwrap_or(false),
         );
@@ -930,6 +935,7 @@ impl App {
                 self.client.take_alerts();
                 self.shell.notified.clear();
                 self.shell.rung.clear();
+                self.shell.invited = None;
                 self.shell.notices.clear();
                 if let Some(notifier) = &self.shell.notifier {
                     notifier.clear();

@@ -228,6 +228,9 @@ pub enum OwnNotice {
     /// A spot opened up in the full voice channel waited on; its body is
     /// the channel's name.
     Spot,
+    /// This account was invited to speak on the stage it's on; its body is
+    /// the stage's name. It goes once it's answered or taken back.
+    Invited,
     /// Voice Alerts', Anti Mod's or Typing Alerts': someone watched did
     /// something. Its title is the plug-in's name, English like its body;
     /// it shows in front of its conversation too.

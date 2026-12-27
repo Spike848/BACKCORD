@@ -725,6 +725,37 @@ impl Discord {
         self.api.modify_member_voice(guild, user, &body).await
     }
 
+    /// How many changes to `guild`'s members, a move in voice among them,
+    /// Discord's limits let go now.
+    pub fn members_room(&self, guild: &str) -> crate::limits::Room {
+        self.api.members_room(guild)
+    }
+
+    /// Whether who is in voice is known now: online, and Discord said so.
+    pub fn voice_known(&self) -> bool {
+        let snapshot = self.snapshots.borrow();
+        snapshot.status == Status::Online && !snapshot.voice_unknown
+    }
+
+    /// The voice channel `user` is in, in `guild`, as Discord last said. One
+    /// no server lists, as a channel this account can't see, counts too.
+    pub fn voice_place(&self, guild: &str, user: &str) -> Option<String> {
+        let snapshot = self.snapshots.borrow();
+        let elsewhere = |channel: &str| {
+            snapshot
+                .servers
+                .iter()
+                .any(|server| server.id != guild && server.channel(channel).is_some())
+        };
+        snapshot
+            .voice
+            .iter()
+            .filter(|(_, people)| people.iter().any(|person| person.user_id == user))
+            .map(|(channel, _)| channel)
+            .find(|channel| !elsewhere(channel))
+            .cloned()
+    }
+
     /// Removes a member from a server.
     pub async fn kick(&self, guild: &str, user: &str, reason: &str) -> Result<()> {
         self.api.kick(guild, user, reason).await

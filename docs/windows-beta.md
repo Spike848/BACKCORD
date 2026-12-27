@@ -216,7 +216,7 @@ the device gone) is opened again 2 s later, twice as long after each time up
 to a minute; it used to stay silent for the rest of the stream.
 
 Streams you watch, calls with several cameras and large videos in messages can
-be decoded by the graphics card when they're in H264 or H265, with
+be decoded by the graphics card when they're in H264, H265 or AV1, with
 "Decode streams with the GPU", which turns on by itself once the card has passed
 a check ([Go Live](discord/go-live.md)).
 

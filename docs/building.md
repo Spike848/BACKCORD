@@ -208,12 +208,13 @@ files named here are in `crates/backcord-core/native/`.
   with libvpx, `picture.c` scales with libyuv, and `camera.cc` captures
   through libwebrtc's capture module.
 - `vendor/ffmpeg-src` holds only the GPU encoders, which `hwenc.c` drives,
-  and the HEVC decoder for watched H265 streams, in `hevc.c`.
+  the HEVC decoder for watched H265 streams, in `hevc.c`, and on Windows
+  the AV1 decoder that has the graphics card decode, in `av1_card.c`.
 - `vendor/x264-src` encodes H264 on the CPU, in `h264.c`, for Go Live and
   the camera.
 
-Playing a file never touches `vendor/ffmpeg-src`, so what plays is what
-libwebrtc's FFmpeg was built with. Check a symbol in the archive:
+But for HEVC, and AV1 on Windows' graphics card, playing a file never touches
+`vendor/ffmpeg-src`, so what plays is what libwebrtc's FFmpeg was built with. Check a symbol in the archive:
 
 ```sh
 nm $LK_CUSTOM_WEBRTC/lib/libwebrtc.a | grep ' T avformat_open_input'

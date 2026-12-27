@@ -1945,6 +1945,111 @@ async fn until<T>(
     .expect("timed out waiting for Discord")
 }
 
+/// Asks one of the fake's controls, and returns its whole answer, in lower
+/// case.
+async fn crowd_control(method: &str, path: &str, body: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = backcord_discord::client::test_server().unwrap();
+    let address = server.trim_start_matches("http://").trim_end_matches('/');
+    let mut control = tokio::net::TcpStream::connect(address).await.unwrap();
+    let length = body.len();
+    let asked = format!(
+        "{method} /_control/{path} HTTP/1.1\r\nHost: {address}\r\n\
+         Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+    );
+    control.write_all(asked.as_bytes()).await.unwrap();
+    // By its length: Bun can leave the connection open a while after.
+    let mut answer = Vec::new();
+    loop {
+        let text = String::from_utf8_lossy(&answer).to_lowercase();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|length| length.trim().parse::<usize>().ok());
+            if length.is_some_and(|length| body.len() >= length) {
+                assert!(text.starts_with("http/1.1 200"), "{text}");
+                return text;
+            }
+        }
+        let read = control.read_buf(&mut answer).await.unwrap();
+        assert!(read > 0, "cut short: {text}");
+    }
+}
+
+/// Sixty people moved from one voice channel to another, by a limit of 10
+/// each second and a half: every one goes, in about the time that takes,
+/// and Discord refuses none.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn sixty_people_move_as_fast_as_the_limit_lets() {
+    use crate::chat::{MemberChange, PacedKind, PacedStep};
+    const CROWD: &str = "1400000000000000109";
+    const HALL: &str = "1400000000000000108";
+    let discord = fake_discord().await;
+    crowd_control("POST", "move-limit", r#"{"limit":10,"window":1.5}"#).await;
+    crowd_control("POST", "voice-crowd", "60").await;
+    let in_voice = |channel: &'static str, count: usize| {
+        let mut snapshots = discord.snapshots();
+        async move {
+            let there = snapshots.wait_for(|snapshot| {
+                snapshot
+                    .voice
+                    .get(channel)
+                    .is_some_and(|people| people.len() == count)
+            });
+            let there = tokio::time::timeout(Duration::from_secs(10), there).await;
+            assert!(there.is_ok(), "{count} in {channel}");
+        }
+    };
+    in_voice(CROWD, 60).await;
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let steps = (0..60_u64)
+        .map(|at| PacedStep::Member {
+            server: discord::server_id(FAKE_GUILD),
+            user: (1_400_000_000_000_100_000 + at).to_string(),
+            change: MemberChange::Move(Some(discord::room_id(FAKE_GUILD, HALL))),
+        })
+        .collect();
+    let began = std::time::Instant::now();
+    let left = paced::command(
+        Command::Discord(DiscordCommand::Paced {
+            kind: PacedKind::Move,
+            steps,
+        }),
+        Ok(&discord),
+        &done,
+        &events,
+    );
+    assert!(left.is_none());
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Event::PacedDone {
+                done,
+                total,
+                failures,
+                ..
+            } = received.recv().await.expect("the job goes on")
+            {
+                return (done, total, failures);
+            }
+        }
+    })
+    .await
+    .expect("the job ends");
+    let took = began.elapsed();
+    assert_eq!(ended, (60, 60, Vec::new()));
+    in_voice(HALL, 60).await;
+    // Five waits of 1.5 s, and little more.
+    assert!(took >= Duration::from_secs(7), "{took:?}");
+    assert!(took < Duration::from_secs(12), "{took:?}");
+    let limit = crowd_control("GET", "move-limit", "").await;
+    assert!(limit.contains(r#""refused":0"#), "{limit}");
+    crowd_control("POST", "voice-crowd", "0").await;
+    crowd_control("POST", "move-limit", "{}").await;
+}
+
 /// The sign-in card's "Log in with token": the window's click links with
 /// the token through `discord_link`, and the fake's token signs in.
 #[test]

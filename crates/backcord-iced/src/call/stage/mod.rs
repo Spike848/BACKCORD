@@ -1045,6 +1045,12 @@ fn join_view(app: &App) -> Element<'_, Message> {
                     .color(theme.text)
                     .align_x(Alignment::Center),
             )
+            .push(live.event.map(|event| {
+                text(crate::call::stage_channel::event_words(&event.name))
+                    .size(14)
+                    .color(theme.secondary)
+                    .align_x(Alignment::Center)
+            }))
             .push(
                 text(format!(
                     "{} · {}",

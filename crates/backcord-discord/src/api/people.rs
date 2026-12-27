@@ -112,8 +112,7 @@ impl Api {
     /// Opens the DM with `user`, or finds the one already open; returns its channel id.
     pub async fn open_dm(&self, user: &str) -> Result<String> {
         let channel = self.open_dm_channel(user).await?;
-        channel["id"]
-            .as_str()
+        crate::changes::text("/users/@me/channels", &channel, "id")
             .map(str::to_owned)
             .context("Discord didn't open the DM.")
     }
@@ -132,7 +131,10 @@ impl Api {
                 &body,
             ))
             .await?;
-        anyhow::ensure!(channel["id"].is_string(), "Discord didn't open the DM.");
+        anyhow::ensure!(
+            crate::changes::text("/users/@me/channels", &channel, "id").is_some(),
+            "Discord didn't open the DM."
+        );
         Ok(channel)
     }
 
@@ -146,8 +148,7 @@ impl Api {
                 &body,
             ))
             .await?;
-        channel["id"]
-            .as_str()
+        crate::changes::text("/users/@me/channels", &channel, "id")
             .map(str::to_owned)
             .context("Discord didn't make the group.")
     }

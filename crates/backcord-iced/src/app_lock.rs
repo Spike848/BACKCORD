@@ -171,6 +171,7 @@ pub fn shut(app: &mut App) -> Task<Message> {
     // window.
     app.shell.notified.clear();
     app.shell.rung.clear();
+    app.shell.invited = None;
     app.shell.notices.clear();
     if let Some(notifier) = &app.shell.notifier {
         notifier.clear();
@@ -209,6 +210,10 @@ pub fn open(app: &mut App) -> Task<Message> {
     app.shell.notified.retain(|(room, _)| room != ROOM);
     if let Some(notifier) = &app.shell.notifier {
         notifier.read(ROOM);
+    }
+    // An invitation to speak that still stands was taken away as it shut.
+    if let Some(invitation) = app.client.app.standing_invitation() {
+        app.client.notify(invitation);
     }
     crate::away::LAST_USE.store(
         backcord_core::clock::now_ms(),

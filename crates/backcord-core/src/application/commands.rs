@@ -7,7 +7,8 @@
 //! [`Event::CommandIndexChanged`], autocomplete is asked only on a
 //! keystroke, and a command runs only on Enter or a menu choice.
 //!
-//! This holds the open room's index ([`AppCommands`]) and says which of its
+//! This holds the indexes of the open room and of the one beside
+//! ([`AppCommands`]) and says which of its
 //! commands the person may use there ([`Application::slash_commands`],
 //! [`Application::commands_for_target`]); the picker, the options and
 //! running a command (application/slash.rs) build on it, and the "Apps"
@@ -16,38 +17,52 @@
 use super::*;
 use crate::chat::{CommandIndex, CommandRun};
 
-/// The open room's apps' commands, once the person typed `/` there.
+/// The apps' commands of the open room and of the one beside, once the person
+/// typed `/` there: one more takes the place of a room's that shows no more.
 #[derive(Default)]
 pub struct AppCommands {
-    /// The room whose index was asked for, until it comes.
-    asked: Option<String>,
-    /// A room and its index, merged from its server's or DM's and the
+    /// The rooms whose index was asked for, until each comes.
+    asked: Vec<String>,
+    /// Each room's index, merged from its server's or DM's and the
     /// account's own; the service keeps the indexes themselves.
-    kept: Option<(String, Arc<CommandIndex>)>,
-    /// Why the open room's index couldn't load.
-    pub error: Option<String>,
+    kept: Vec<(String, Arc<CommandIndex>)>,
+    /// Why a room's index couldn't load.
+    errors: Vec<(String, String)>,
 }
 
 impl AppCommands {
     /// `room`'s index, once it came.
     pub fn index(&self, room: &str) -> Option<&Arc<CommandIndex>> {
-        self.kept
-            .as_ref()
-            .filter(|(kept, _)| kept == room)
-            .map(|(_, index)| index)
+        let mut kept = self.kept.iter();
+        kept.find(|(kept, _)| kept == room).map(|(_, index)| index)
     }
 
-    /// No answer can come any more: the index under way fails, so the next
-    /// `/` asks for it again.
+    /// Why `room`'s index couldn't load.
+    pub fn error(&self, room: &str) -> Option<&str> {
+        let mut errors = self.errors.iter();
+        errors
+            .find(|(of, _)| of == room)
+            .map(|(_, why)| why.as_str())
+    }
+
+    /// No answer can come any more: the indexes under way fail, so the next
+    /// `/` asks for them again.
     pub(super) fn stopped(&mut self) {
-        if self.asked.take().is_some() {
-            self.error = Some(STOPPED.into());
-        }
+        let asked = std::mem::take(&mut self.asked);
+        self.errors
+            .extend(asked.into_iter().map(|room| (room, STOPPED.into())));
+    }
+
+    /// Nobody can tell yet which commands `room` has: its index isn't here,
+    /// and Discord didn't refuse it. One the connection's end cut short may
+    /// still come.
+    pub(super) fn unknown(&self, room: &str) -> bool {
+        self.index(room).is_none() && self.error(room).is_none_or(|why| why == STOPPED)
     }
 
     /// Whether `room`'s index was asked for and hasn't come yet.
     pub fn loading(&self, room: &str) -> bool {
-        self.asked.as_deref() == Some(room)
+        self.asked.iter().any(|asked| asked == room)
     }
 }
 
@@ -79,109 +94,62 @@ pub enum CommandTarget {
     User,
 }
 
-/// Whether two rooms are of one server, DMs being of none.
-fn same_server(one: &str, other: &str) -> bool {
-    let server = |room| {
-        let (guild, _) = discord::parse_room(room)?;
-        (guild != discord::DM_GUILD).then_some(guild)
-    };
-    server(one).is_some() && server(one) == server(other)
-}
-
 impl Application {
     /// [`Action::SlashQuery`], [`Action::PickCommand`],
     /// [`Action::SetCommandOption`], [`Action::FocusCommandOption`],
     /// [`Action::CloseCommand`], [`Action::RunAppCommand`],
-    /// [`Action::AskUsedOptions`] and [`Action::AskAppCommands`].
+    /// [`Action::AskUsedOptions`] and [`Action::AskAppCommands`]: for the
+    /// open room's composer, or for the one beside in an
+    /// [`Action::CommandBeside`].
     pub(super) fn command_action(&mut self, action: Action) -> Vec<Effect> {
+        let (action, beside) = match action {
+            Action::CommandBeside(action) => (*action, true),
+            action => (action, false),
+        };
         match action {
-            Action::SlashQuery(query) => self.slash_query_action(query),
-            Action::AskUsedOptions(item) => self.ask_used_options(item),
-            Action::PickCommand(index) => self.pick_command(index),
-            Action::SetCommandOption { index, value } => self.set_command_option(index, value),
-            Action::FocusCommandOption(index) => self.focus_option(index),
-            Action::CloseCommand(back) => self.close_command(back),
-            Action::RunAppCommand {
-                command: _,
-                target: None,
-            } => match self.state.selected.clone() {
-                Some(room) => self.run_written_command(&room),
-                None => vec![],
-            },
+            Action::SlashQuery(query) => return self.slash_query_action(query),
+            Action::AskUsedOptions(item) => return self.ask_used_options(item),
             Action::RunAppCommand {
                 command,
                 target: Some(target),
-            } => self.run_menu_command(&command, &target),
-            Action::AskAppCommands => self.ask_command_index().into_iter().collect(),
+            } => return self.run_menu_command(&command, &target),
+            _ => {}
+        }
+        let Some(room) = self.state.composer_room(beside) else {
+            return vec![];
+        };
+        match action {
+            Action::PickCommand(index) => self.pick_command(&room, index),
+            Action::SetCommandOption { index, value } => {
+                self.set_command_option(&room, index, value)
+            }
+            Action::FocusCommandOption(index) => self.focus_option(&room, index),
+            Action::CloseCommand(back) => self.close_command(&room, back),
+            Action::RunAppCommand { target: None, .. } => self.run_written_command(&room),
+            Action::AskAppCommands => self.ask_commands_in(&room).into_iter().collect(),
             _ => vec![],
         }
     }
 
-    /// Asks for the open room's command index, unless it's kept or on its
-    /// way: the person just typed `/`, or opened a message's or a person's
-    /// menu, whose "Apps" lists its message or user commands.
-    pub(super) fn ask_command_index(&mut self) -> Option<Effect> {
-        let room = self.state.selected.clone()?;
-        if !self.state.discord_online || !is_discord_room(&room) {
+    /// Asks for the command index of `room`, the open one or the one beside,
+    /// unless it's kept or on its way: the person just typed `/`, or opened
+    /// a message's or a person's menu, whose "Apps" lists its message or
+    /// user commands.
+    pub(super) fn ask_commands_in(&mut self, room: &str) -> Option<Effect> {
+        if !self.state.discord_online || !is_discord_room(room) {
             return None;
         }
+        let commands = &self.state.app_commands;
+        if commands.index(room).is_some() || commands.loading(room) {
+            return None;
+        }
+        let shown = self.shown_rooms();
         let commands = &mut self.state.app_commands;
-        if commands.index(&room).is_some() || commands.loading(&room) {
-            return None;
-        }
-        commands.asked = Some(room.clone());
-        commands.error = None;
-        Some(Effect::Backend(Command::Discord(
-            DiscordCommand::CommandIndex { room },
-        )))
-    }
-
-    /// Whether `text`, after its `/`, starts with the first word of a command
-    /// `room` offers; none while they aren't here. A server's commands are the
-    /// same in a thread as in its channel, whose index does.
-    pub(super) fn names_command(&self, room: &str, text: &str) -> Option<bool> {
-        #[cfg(feature = "discord")]
-        {
-            let first = |text: &str| {
-                let word = text.split(char::is_whitespace).next();
-                word.unwrap_or_default().to_lowercase()
-            };
-            let asked = first(text);
-            // No command's name is empty or has a `/`, as a path does.
-            if asked.is_empty() || asked.contains('/') {
-                return Some(false);
-            }
-            let (kept, index) = self.state.app_commands.kept.as_ref()?;
-            if kept != room && !same_server(kept, room) {
-                return None;
-            }
-            let commands = self.usable_slash_commands(room, index, "");
-            Some(commands.iter().any(|command| first(&command.name) == asked))
-        }
-        #[cfg(not(feature = "discord"))]
-        {
-            let _ = (room, text);
-            Some(false)
-        }
-    }
-
-    /// Asks for the commands of `room`, which shows beside the open one:
-    /// the open one's do in the same server. Another DM's wait while the open
-    /// one's picker needs its own, as one index is kept.
-    pub(super) fn ask_commands_beside(&mut self, room: &str) -> Option<Effect> {
-        let open = self.state.selected.clone()?;
-        if same_server(&open, room) {
-            return self.ask_command_index();
-        }
-        if !self.state.discord_online
-            || !is_discord_room(room)
-            || self.slash_open_in(&open)
-            || self.state.app_commands.asked.is_some()
-        {
-            return None;
-        }
-        self.state.app_commands.asked = Some(room.to_owned());
-        self.state.app_commands.error = None;
+        commands.asked.retain(|asked| shown.contains(asked));
+        commands.asked.push(room.to_owned());
+        commands
+            .errors
+            .retain(|(of, _)| of != room && shown.contains(of));
         Some(Effect::Backend(Command::Discord(
             DiscordCommand::CommandIndex {
                 room: room.to_owned(),
@@ -189,44 +157,61 @@ impl Application {
         )))
     }
 
+    /// The rooms with a composer on screen: the open one and the one beside.
+    fn shown_rooms(&self) -> Vec<String> {
+        [false, true]
+            .into_iter()
+            .filter_map(|beside| self.state.composer_room(beside))
+            .collect()
+    }
+
     /// [`Event::InteractionCreated`], [`Event::CommandIndex`],
     /// [`Event::CommandIndexChanged`] and [`Event::AutocompleteChoices`].
     pub(super) fn command_event(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::CommandIndex { room, index } => {
+                let shown = self.shown_rooms();
                 let commands = &mut self.state.app_commands;
-                if commands.asked.as_deref() != Some(room.as_str()) {
+                let Some(at) = commands.asked.iter().position(|asked| *asked == room) else {
+                    return vec![];
+                };
+                commands.asked.remove(at);
+                commands
+                    .errors
+                    .retain(|(of, _)| *of != room && shown.contains(of));
+                commands
+                    .kept
+                    .retain(|(of, _)| *of != room && shown.contains(of));
+                // One late for a room that shows no more is let go: opened
+                // again with a `/`, it asks again, and the service has it.
+                if !shown.contains(&room) {
                     return vec![];
                 }
-                commands.asked = None;
                 match index {
                     Ok(index) => {
-                        commands.kept = Some((room.clone(), index));
-                        commands.error = None;
+                        commands.kept.push((room.clone(), index));
                         // A command written whole while they loaded is read
                         // again: left as text, Enter posted it for all.
-                        if self.state.selected.as_ref() == Some(&room)
-                            && self.state.slash_query().is_some()
-                        {
-                            let draft = self.state.draft().to_owned();
+                        if self.state.slash_query_in(&room).is_some() {
+                            let draft = self.state.draft_in(&room).to_owned();
                             return self.slash_draft(&room, &draft).unwrap_or_default();
                         }
                     }
-                    Err(why) => commands.error = Some(why),
+                    Err(why) => commands.errors.push((room, why)),
                 }
                 vec![]
             }
             Event::CommandIndexChanged { guild } => {
-                let asked = self.forget_command_index(guild.as_deref());
-                // One the open picker waited for is asked for again, as
-                // Discord's client fetches an index it's showing that went
-                // out of date.
-                match asked {
-                    Some(room) if self.slash_open_in(&room) => {
-                        self.ask_command_index().into_iter().collect()
-                    }
-                    _ => vec![],
-                }
+                let gone = self.forget_command_index(guild.as_deref());
+                // One an open picker shows, or waited for, is asked for
+                // again, as Discord's client fetches an index it's showing
+                // that went out of date.
+                gone.into_iter()
+                    .filter(|room| self.state.shows_room(room) && self.slash_open_in(room))
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .filter_map(|room| self.ask_commands_in(room))
+                    .collect()
             }
             Event::AutocompleteChoices { nonce, choices } => {
                 self.slash_autocomplete(&nonce, &choices)
@@ -239,10 +224,11 @@ impl Application {
         }
     }
 
-    /// Drops the kept index if it's `guild`'s or a DM's, which may be with
-    /// one of its bots, or with none whichever it is, so the next `/` asks
-    /// again. Gives the room of one on its way, whose answer is dropped.
-    fn forget_command_index(&mut self, guild: Option<&str>) -> Option<String> {
+    /// Drops the kept indexes that are `guild`'s or a DM's, which may be with
+    /// one of its bots, or with none all of them, so the next `/` asks
+    /// again. Gives their rooms, and those of the ones on their way, whose
+    /// answers are dropped.
+    fn forget_command_index(&mut self, guild: Option<&str>) -> Vec<String> {
         let commands = &mut self.state.app_commands;
         let of_guild = |room: &str| {
             #[cfg(feature = "discord")]
@@ -256,17 +242,16 @@ impl Application {
                 true
             }
         };
-        if commands
-            .kept
-            .as_ref()
-            .is_some_and(|(room, _)| of_guild(room))
-        {
-            commands.kept = None;
-        }
-        if commands.asked.as_deref().is_some_and(of_guild) {
-            return commands.asked.take();
-        }
-        None
+        let (dropped, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut commands.kept)
+            .into_iter()
+            .partition(|(room, _)| of_guild(room));
+        commands.kept = kept;
+        let (mut gone, asked): (Vec<_>, Vec<_>) = std::mem::take(&mut commands.asked)
+            .into_iter()
+            .partition(|room| of_guild(room));
+        commands.asked = asked;
+        gone.extend(dropped.into_iter().map(|(room, _)| room));
+        gone
     }
 
     /// The slash commands the person may use in `room`, whose `query`

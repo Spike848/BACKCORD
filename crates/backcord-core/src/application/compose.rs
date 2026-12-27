@@ -43,18 +43,24 @@ impl Application {
     }
 
     pub(super) fn set_draft(&mut self, body: String) -> Vec<Effect> {
-        let Some(id) = self.state.selected.clone() else {
-            return vec![];
-        };
+        match self.state.selected.clone() {
+            Some(room) => self.write_in(&room, body),
+            None => vec![],
+        }
+    }
+
+    /// What the composer of a room on screen, the selected one or the one
+    /// beside, holds now.
+    pub(super) fn write_in(&mut self, room: &str, body: String) -> Vec<Effect> {
         // `/` opens the app command picker; with a command being written,
         // the text is its focused option's. See application/slash.rs.
-        match self.slash_draft(&id, &body) {
-            Some(mut effects) if self.state.command_draft().is_none() => {
-                effects.extend(self.set_draft_in(id, body));
+        match self.slash_draft(room, &body) {
+            Some(mut effects) if !self.writes_command_in(room) => {
+                effects.extend(self.set_draft_in(room.to_owned(), body));
                 effects
             }
             Some(effects) => effects,
-            None => self.set_draft_in(id, body),
+            None => self.set_draft_in(room.to_owned(), body),
         }
     }
 
@@ -770,17 +776,32 @@ impl Application {
 
     pub(super) fn send(&mut self) -> Vec<Effect> {
         match self.state.selected.clone() {
-            Some(id) if self.state.command_draft().is_some() => self.run_written_command(&id),
-            // Until the room's commands come, `/` and what follows may be one
-            // of them: it isn't sent as a message.
-            Some(id)
-                if self.state.slash_query().is_some() && self.state.app_commands.loading(&id) =>
-            {
-                vec![]
-            }
-            Some(id) => self.send_in(id),
+            Some(room) => self.send_from(room),
             None => vec![],
         }
+    }
+
+    /// Enter in the composer of a room on screen, the selected one or the
+    /// one beside: its command runs, or its message goes.
+    pub(super) fn send_from(&mut self, room: String) -> Vec<Effect> {
+        if self.writes_command_in(&room) {
+            return self.run_written_command(&room);
+        }
+        // Until the room's commands come, `/` and what follows may be one
+        // of them: it isn't sent as a message.
+        if self.state.slash_query_in(&room).is_some() {
+            if self.state.app_commands.loading(&room) {
+                return vec![];
+            }
+            // Nor with a list that went and isn't on its way: it's asked
+            // for. Offline nothing can be, and the text goes as ever.
+            if self.state.app_commands.unknown(&room)
+                && let Some(ask) = self.ask_commands_in(&room)
+            {
+                return vec![ask];
+            }
+        }
+        self.send_in(room)
     }
 
     /// Sends `text` in a room as its composer would, leaving what the

@@ -838,9 +838,6 @@ Open Soundboard	Apri soundboard
 Open chat	Apri chat
 Open in browser	Apri nel browser
 Open in full view	Apri a schermo intero
-Open in full	Apri per intero
-Commands only run with the conversation open in full.	I comandi funzionano solo con la conversazione aperta per intero.
-This may be a command, and they're still loading. Press Enter again in a moment, or open the conversation in full.	Potrebbe essere un comando, e si stanno ancora caricando. Premi di nuovo Invio tra un momento, o apri la conversazione per intero.
 Open it again	Aprilo di nuovo
 Open sticker picker	Apri il selettore sticker
 Open the captcha again	Apri di nuovo il captcha
@@ -8335,6 +8332,7 @@ Disconnect All	Disconnetti tutti
 Server Mute All	Silenzia tutti nel server
 Server Unmute All	Riattiva tutti nel server
 Move All to My Channel	Sposta tutti nel mio canale
+Pick everyone here	Seleziona tutti qui
 Bot Commands	Comandi bot
 Warn	Avverti
 What your moderation bot's commands start with.	Con cosa iniziano i comandi del tuo bot di moderazione.
@@ -11157,6 +11155,8 @@ No henchman reacted: Discord refused their reactions.	Nessuno sgherro ha reagito
 No henchman reacted: their logins didn't work; see the log.	Nessuno sgherro ha reagito: l'accesso non ha funzionato, vedi il log.
 Deleting messages: {} of {}…	Eliminazione messaggi: {} di {}…
 Moving members: {} of {}…	Spostamento membri: {} di {}…
+About {} s left	Ancora circa {} s
+About {} min left	Ancora circa {} min
 Changing members: {} of {}…	Modifica membri: {} di {}…
 Changing servers: {} of {}…	Modifica server: {} di {}…
 {} of {} messages deleted.	{0} di {1} {1#messaggio eliminato|messaggi eliminati}.
@@ -12417,7 +12417,7 @@ Its file changed or is gone, so it wasn't sent by itself.	Il suo file è cambiat
 Files you had attached here were moved, changed or deleted, so they're no longer attached.	I file che avevi allegato qui sono stati spostati, modificati o eliminati, quindi non sono più allegati.
 Files you had attached here are larger than this conversation takes now, so they weren't attached again.	I file che avevi allegato qui sono più grandi di quanto questa conversazione accetta ora, quindi non sono stati allegati di nuovo.
 Some files you had attached here were moved, changed or deleted, and others are larger than this conversation takes now, so they weren't attached again.	Alcuni file che avevi allegato qui sono stati spostati, modificati o eliminati, e altri sono più grandi di quanto questa conversazione accetta ora, quindi non sono stati allegati di nuovo.
-Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264 or H265, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check.	Le dirette che guardi, le chiamate con più videocamere e i video grandi nei messaggi usano il decodificatore della scheda video quando sono in H264 o H265, dal prossimo che apri. Se non può, BACKCORD decodifica con il processore. Finché non scegli, BACKCORD lo attiva da solo quando la scheda ha superato una breve verifica.
+Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264, H265 or AV1, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check.	Le dirette che guardi, le chiamate con più videocamere e i video grandi nei messaggi usano il decodificatore della scheda video quando sono in H264, H265 o AV1, dal prossimo che apri. Se non può, BACKCORD decodifica con il processore. Finché non scegli, BACKCORD lo attiva da solo quando la scheda ha superato una breve verifica.
 Your settings couldn't be read, so BACKCORD put back the ones from its last start.	Impossibile leggere le impostazioni: BACKCORD ha ripristinato quelle dell'ultimo avvio.
 Your settings couldn't be read, so BACKCORD started with the defaults.	Impossibile leggere le impostazioni: BACKCORD è partito con quelle predefinite.
 Your settings can't be saved: the disk is full, or BACKCORD's folder can't be written to. BACKCORD keeps trying.	Impossibile salvare le impostazioni: il disco è pieno o non si può scrivere nella cartella di BACKCORD. BACKCORD continua a riprovare.
@@ -13003,6 +13003,18 @@ Plugin permissions	Permessi dei plugin
 NEEDED TO WORK	SERVE PER FUNZIONARE
 OUTSIDE SERVICES	SERVIZI ESTERNI
 WHAT CUSTOM PLUGINS MAY USE	COSA POSSONO USARE I PLUGIN PERSONALI
+What Discord changed	Cosa è cambiato su Discord
+BACKCORD notices by itself when Discord sends something it doesn't know, or no longer sends what it needs. Only names and types are kept, on this computer: no messages, names of people, ids or passwords. Nothing is sent.	BACKCORD si accorge da solo quando Discord manda qualcosa che non conosce, o non manda più quello che gli serve. Restano solo nomi tecnici e tipi, su questo computer: niente messaggi, nomi di persone, id o password. Non viene inviato niente.
+Nothing noticed so far.	Per ora niente di nuovo.
+New event	Evento nuovo
+New gateway message	Messaggio nuovo del gateway
+New call message	Messaggio nuovo delle chiamate
+Answer BACKCORD can't read	Risposta che BACKCORD non sa leggere
+Field gone	Campo sparito
+Field of another type	Campo di un altro tipo
+Request refused in a new way	Richiesta rifiutata in un modo nuovo
+New kind	Tipo nuovo
+First seen: {}. Last seen: {}. Times: {}. Discord build: {}	Visto la prima volta: {}. L'ultima: {}. Volte: {}. Build di Discord: {}
 PROBLEM REPORT	REPORT DEI PROBLEMI
 What BACKCORD can talk to outside this computer. Each of them sees your IP address, as any site does, unless a proxy or a tunnel is on. Nothing else is contacted, and BACKCORD has no server of its own.	Con cosa può parlare BACKCORD fuori da questo computer. Ognuno vede il tuo indirizzo IP, come qualsiasi sito, a meno che non sia acceso un proxy o un tunnel. Non viene contattato altro, e BACKCORD non ha un server suo.
 No custom plugins are installed.	Nessun plugin personale installato.
@@ -13308,3 +13320,6 @@ End this Stage?	Terminare questo Stage?
 It ends for everyone listening. Leave Quietly leaves it going for the others.	Finisce per tutti quelli che ascoltano. Esci in silenzio lo lascia continuare per gli altri.
 Only speakers can share video on a Stage.	Solo chi parla può condividere video in uno Stage.
 You join its audience, muted.	Entri nel suo pubblico, con il microfono disattivato.
+Event: {}	Evento: {}
+Start the event "{}"	Avvia l'evento "{}"
+Its event "{}" ends too.	Finisce anche il suo evento "{}".

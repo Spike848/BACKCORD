@@ -77,7 +77,7 @@ reactions here), spoilers and selection work the same on either side;
 selecting stays on one side. It loads earlier messages as its top comes
 into view, tells the core which of its messages show, and its composer
 (`thread::SideComposer`) has its own draft, reply bar (rising in as the
-channel's does), files and Send.
+channel's does), files, apps' commands (`/`, writing.md) and Send.
 A quote clicked there shows its message there, at the view's top and tinted
 (`thread::jump_quoted`, `Aside::lit`, apart from the channel's tint and its
 way back to a reply); one not loaded opens the thread in full view

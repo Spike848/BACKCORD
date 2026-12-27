@@ -14,6 +14,8 @@ pub struct PacedRun {
     pub done: usize,
     pub failed: usize,
     pub total: usize,
+    /// About how many seconds the rest take, once it can be told.
+    pub left: Option<u64>,
 }
 
 /// How many reasons a job's notice lists for the steps that failed.
@@ -115,18 +117,19 @@ fn summary(
     }
 }
 
-/// The notice that names those who may not go where a group goes.
+/// The notice that names those who may not go where a group goes, or the
+/// first few of many.
 fn not_moved(names: &[String]) -> String {
     format!(
         "Not moved: {}. That channel is closed to them.",
-        names.join(", ")
+        picks::together(names)
     )
 }
 
 impl Application {
     /// `effects` with Discord's deletions and menu changes to members
     /// gathered into paced jobs, one for each kind; a job of one goes as
-    /// it was, unless others were left out of it, whom its notice names too.
+    /// it was, but for someone moved in voice, who joins those being moved.
     /// The rest go as they are.
     pub fn pace(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let mut refused = std::mem::take(&mut self.move_refused);
@@ -151,8 +154,9 @@ impl Application {
             }
         }
         for (kind, mut steps) in jobs {
-            let alone = kind != PacedKind::Move || refused.is_empty();
-            if steps.len() == 1 && alone {
+            // One moved alone is a job too: moved again before Discord
+            // answered, they wait for it, and end where they were sent last.
+            if steps.len() == 1 && kind != PacedKind::Move {
                 rest.extend(steps.pop().map(|(_, effect)| effect));
                 continue;
             }
@@ -160,7 +164,7 @@ impl Application {
             // People moved go in a moment: their banner waits for the job
             // to say it's taking longer.
             if kind == PacedKind::Move {
-                if refused.is_empty() {
+                if refused.is_empty() && !self.moves_going() {
                     self.forget_move_notice();
                 }
                 self.move_jobs.push_back(std::mem::take(&mut refused));
@@ -171,6 +175,7 @@ impl Application {
                     done: 0,
                     failed: 0,
                     total: steps.len(),
+                    left: None,
                 });
             }
             rest.push(Effect::Backend(Command::Discord(DiscordCommand::Paced {
@@ -250,7 +255,9 @@ impl Application {
     /// A group is about to be moved: the last moves' notice goes, and those
     /// who may not go, `refused`, are named.
     pub(super) fn group_move(&mut self, refused: Vec<String>) {
-        self.forget_move_notice();
+        if !self.moves_going() {
+            self.forget_move_notice();
+        }
         if !refused.is_empty() {
             self.tell_moves(not_moved(&refused));
         }
@@ -277,18 +284,36 @@ impl Application {
         done: usize,
         failed: usize,
         total: usize,
+        left: Option<u64>,
     ) {
         let run = PacedRun {
             kind,
             done,
             failed,
             total,
+            left,
         };
         if kind == PacedKind::Move {
             self.state.paced_moves = Some(run);
         } else {
             self.state.paced = Some(run);
         }
+    }
+
+    /// People moved while others were joined their job: `jobs` of them end
+    /// as one, which leaves out whom any of them did.
+    pub(super) fn moves_joined(&mut self, kind: PacedKind, jobs: usize) {
+        if kind != PacedKind::Move || jobs < 2 {
+            return;
+        }
+        let jobs = jobs.min(self.move_jobs.len());
+        let refused = self.move_jobs.drain(..jobs).flatten().collect();
+        self.move_jobs.push_front(refused);
+    }
+
+    /// Whether people are being moved now.
+    pub(super) fn moves_going(&self) -> bool {
+        !self.move_jobs.is_empty()
     }
 
     /// A job ended: the notice says how it went, and the banner goes once
@@ -445,6 +470,11 @@ mod tests {
                 scrub: false,
             })
         };
+        let muted = Effect::Backend(Command::Discord(DiscordCommand::Member {
+            server: "discord:10".into(),
+            user: "2".into(),
+            change: MemberChange::ServerMute(true),
+        }));
         let moved = |user: &str| {
             Effect::Backend(Command::Discord(DiscordCommand::Member {
                 server: "discord:10".into(),
@@ -452,7 +482,7 @@ mod tests {
                 change: MemberChange::Move(Some("discord:10:13".into())),
             }))
         };
-        let effects: Vec<Effect> = (0..250).map(delete).chain([moved("2")]).collect();
+        let effects: Vec<Effect> = (0..250).map(delete).chain([muted]).collect();
         let paced = app.pace(effects);
         let [
             Effect::Backend(Command::Discord(DiscordCommand::Paced { kind, steps })),
@@ -470,7 +500,7 @@ mod tests {
         ));
         assert_eq!((app.state.paced_jobs, app.move_jobs.len()), (1, 1));
         // Each has its banner, and its Stop.
-        app.paced_progress(PacedKind::Move, 1, 0, 3);
+        app.paced_progress(PacedKind::Move, 1, 0, 3, None);
         assert_eq!(app.state.paced.as_ref().map(|run| run.total), Some(250));
         assert!(matches!(
             app.stop_paced(PacedKind::Move).as_slice(),
@@ -485,6 +515,73 @@ mod tests {
         app.paced_done(PacedKind::Move, 3, 3, &[], false);
         assert!(!app.paced_going() && app.state.paced_moves.is_none());
         assert_eq!(app.state.notice.as_deref(), Some("3 of 3 members moved."));
+    }
+
+    /// Someone moved while others are joins them, though alone; the job they
+    /// share ends both, and names whom each left out.
+    #[test]
+    fn someone_moved_meanwhile_joins_the_job_going_on() {
+        let mut app = Application::default();
+        let moves = |users: &[&str]| -> Vec<Effect> {
+            users
+                .iter()
+                .map(|user| {
+                    Effect::Backend(Command::Discord(DiscordCommand::Member {
+                        server: "discord:10".into(),
+                        user: (*user).into(),
+                        change: MemberChange::Move(Some("discord:10:13".into())),
+                    }))
+                })
+                .collect()
+        };
+        app.group_move(vec!["Dave".into()]);
+        app.pace(moves(&["2", "3"]));
+        let joined = app.pace(moves(&["4"]));
+        assert!(matches!(
+            joined.as_slice(),
+            [Effect::Backend(Command::Discord(DiscordCommand::Paced { steps, .. }))]
+                if steps.len() == 1
+        ));
+        app.group_move(vec!["Hal".into()]);
+        app.pace(moves(&["5"]));
+        assert_eq!(app.move_jobs.len(), 3);
+        app.apply(Event::PacedDone {
+            kind: PacedKind::Move,
+            done: 3,
+            total: 4,
+            failures: vec!["Missing Permissions".into()],
+            stopped: false,
+            jobs: 3,
+        });
+        assert!(!app.paced_going());
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some(
+                "Not moved: Dave, Hal. That channel is closed to them. 3 of 4 members moved. Not done: Missing Permissions"
+            )
+        );
+        // Alone, with nobody else moving, they're a job as well: dragged on
+        // before Discord answered, they'd else end where its later answer
+        // left them.
+        for user in ["2", "2"] {
+            assert!(matches!(
+                app.pace(moves(&[user])).as_slice(),
+                [Effect::Backend(Command::Discord(DiscordCommand::Paced {
+                    kind: PacedKind::Move,
+                    steps,
+                }))] if steps.len() == 1
+            ));
+        }
+    }
+
+    /// Hundreds who may not go don't fill the window with their names.
+    #[test]
+    fn many_left_out_are_named_by_the_first_few() {
+        let names: Vec<String> = (0..500).map(|at| format!("P{at}")).collect();
+        assert_eq!(
+            not_moved(&names),
+            "Not moved: P0, P1, P2 +497. That channel is closed to them."
+        );
     }
 
     /// A few people moved show no banner and no notice when it's done in a

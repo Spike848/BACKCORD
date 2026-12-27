@@ -862,7 +862,7 @@ A stage channel's call is a stage, as Discord's client runs one; see
 [docs.discord.food](https://docs.discord.food/resources/stage-instance).
 `ready::Server::stages` keeps each live stage, its topic, from READY's and
 GUILD_CREATE's `stage_instances` and STAGE_INSTANCE_CREATE, _UPDATE and
-_DELETE; each voice state's `suppress` and `request_to_speak_timestamp` say
+_DELETE, with the scheduled event it's of (`guild_scheduled_event_id`); each voice state's `suppress` and `request_to_speak_timestamp` say
 who is in the audience and who asked to speak (`VoiceMember::suppressed`,
 `requested_to_speak`). The core's `Application::call_stage` says what the
 call's view shows, and `discord_text/stage.rs` sends the changes.
@@ -955,6 +955,28 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
 - **The call's dock** says the stage's topic and this account's place there;
   invited, it has Accept and Decline, whatever channel is open. In the
   audience the call's Leave reads Leave Quietly.
+- **An invitation to speak** also notifies (`Application::tell_invitation`,
+  `OwnNotice::Invited`): "You're invited to speak." with the stage's and the
+  server's name, once for each, told from another by its request's time.
+  Discord's voice state doesn't say who invited. It's a desktop notification
+  while BACKCORD isn't in front, a card while another channel is open, and
+  nothing in front of the stage; Do Not Disturb, Focus Mode, Stream Proof,
+  Quiet Hours, a game's rules and App Lock hold it back or hide it as any
+  notification, whose sound it has. A click shows the stage. It goes once
+  it's answered or taken back, or the stage is in front
+  (`shell::clear_invitation`); App Lock takes it away as it shuts, and one
+  that still stands is told again as it opens.
+- **Scheduled events.** Discord ties a stage event to its stage itself, so
+  one request does both: starting the event (`PATCH` with `status` 2) makes
+  the stage live, ending it ends the stage, `POST /stage-instances` with
+  `guild_scheduled_event_id` starts the event, and `DELETE` completes it.
+  Start Stage offers the channel's event that's due, from 15 minutes before
+  its start, to one who may manage it: Start the event "{name}", off until
+  ticked, whose name is the topic unless one is written. A live stage of an
+  event has a calendar in its bar, which names it and opens the server's
+  events, and names it before it's joined; End Stage says the event ends
+  too. The event's card, while it goes on, says how many speak and listen,
+  with Join Stage or Open Stage (`EventsAction::GoToStage`).
 - **The soundboard** is off in the audience and while invited, "Soundboard
   disabled when suppressed".
 - **In the channel list**, a live stage has a card under its channel: Live

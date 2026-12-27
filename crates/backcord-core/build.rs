@@ -17,6 +17,7 @@ fn main() {
         "camera.cc",
         "hwenc.c",
         "hevc.c",
+        "av1_card.c",
     ] {
         println!("cargo:rerun-if-changed=native/{file}");
     }
@@ -99,8 +100,8 @@ fn main() {
     }
     use_clang_cl(&mut codecs);
     codecs.compile("backcord_codecs");
-    // hwenc.c and hevc.c see only ffmpeg-src's headers, with FFmpeg's names
-    // prefixed as in the library.
+    // hwenc.c, hevc.c and av1_card.c, which is Windows' alone, see only
+    // ffmpeg-src's headers, with FFmpeg's names prefixed as in the library.
     if hevc {
         let mut ffmpeg = cc::Build::new();
         use_clang_cl(&mut ffmpeg);
@@ -108,6 +109,9 @@ fn main() {
             .file("native/hwenc.c")
             .file("native/hevc.c")
             .warnings(true);
+        if target_os == "windows" {
+            ffmpeg.file("native/av1_card.c");
+        }
         let folders = std::env::var_os("DEP_FFMPEG_INCLUDE").expect("ffmpeg-src's headers");
         ffmpeg.includes(std::env::split_paths(&folders));
         let rename = std::env::var("DEP_FFMPEG_RENAME").expect("ffmpeg-src's renames");

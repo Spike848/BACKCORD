@@ -305,7 +305,7 @@ nix shell nixpkgs#ffmpeg -c nix develop path:./nix --command cargo test \
 It has ffmpeg make 1080p files of AV1 (in one tile and in four), H264 and VP9,
 at 30 and 60 pictures a second, plays each through `native/video.c` and prints
 the pictures a second, processor time and memory: decoded only, drawn too, and
-at the file's own pace. On Windows H264 plays on the graphics card as well.
+at the file's own pace. On Windows H264 and AV1 play on the graphics card as well.
 `BACKCORD_FFMPEG` names another ffmpeg, and `BACKCORD_VIDEO_BENCH` a folder
 that keeps the files, so another build or Windows plays the same ones.
 

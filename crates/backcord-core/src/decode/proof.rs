@@ -206,7 +206,8 @@ pub(crate) fn prove() -> Result<()> {
 }
 
 /// A moving picture of `size` encoded at 60 frames a second, and what
-/// encoded it: H264 with x264, H265 on the graphics card, where it can.
+/// encoded it: H264 with x264, H265 and AV1 on the graphics card, where it
+/// can.
 pub(super) fn moving(
     codec: Codec,
     size: (u32, u32),
@@ -220,7 +221,7 @@ pub(super) fn moving(
         60,
         12_000,
         crate::encode::Effort::Light,
-        codec == Codec::H265,
+        matches!(codec, Codec::H265 | Codec::Av1),
         Colours::Bt709,
     )
     .ok()?;

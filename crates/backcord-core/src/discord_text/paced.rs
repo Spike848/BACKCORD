@@ -2,26 +2,31 @@
 //! with Ctrl deleted, the people picked in voice moved, muted, deafened or
 //! disconnected, and Voice Chat Utilities' "… All". Their steps go one at
 //! a time, a little apart as suits what they do, but for people moved in
-//! voice, who go together: up to four requests on their way at once, each
-//! let out as Discord's own headers allow (`backcord_discord::limits`),
-//! and all of them held while a 429 lasts. A 429 waits as long as
+//! voice, who go together, however many they are ([`run_moves`]): as many
+//! requests on their way at once as Discord's own headers say may go
+//! (`backcord_discord::limits`), and all of them held while a 429 or a lost
+//! connection lasts. A 429 waits as long as
 //! Discord asks and goes again, a failure of Discord's own or of the
 //! network goes again after a growing pause, and nothing is dropped: each
 //! step either goes or says why it didn't. A bot signed in deletes up to a
 //! hundred recent messages of a server channel with Discord's bulk delete,
 //! one at a time where Discord refuses it. Jobs asked for while one runs
-//! wait their turn, but people moved, whose jobs have a turn of their own;
+//! wait their turn, but people moved, whose jobs have a turn of their own
+//! and join the one going on;
 //! Stop ends the one going on and those waiting in its turn, at once: a step
 //! not sent yet never is, and one on its way keeps its outcome.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
+
+use backcord_discord::limits::Room;
+use tokio::time::Instant;
 
 use super::{commands::NOT_DISCORD, render::sent_id, *};
 use crate::chat::{MemberChange, NotificationChange, PacedKind, PacedStep};
@@ -29,8 +34,11 @@ use crate::chat::{MemberChange, NotificationChange, PacedKind, PacedStep};
 /// How far apart a job's steps go beyond what Discord's limits ask: `gap`
 /// and up to `jitter` more, at random; and the first pause after a
 /// failure of Discord's own, doubled at each one after. With `together`
-/// over 1, that many are on their way at once, with no gap but what
-/// Discord's limits ask; and `quiet` is how long the job goes before it
+/// over 1, that many are on their way at once until Discord tells of its
+/// limit, then as many as that lets go, up to [`MOST_TOGETHER`], with no
+/// gap; `waits` is how many 429s a step waits out, all of them with none, as
+/// a job with a Stop does; `patience` is how long a move may go unanswered
+/// before it goes again; and `quiet` is how long the job goes before it
 /// says how far it is, so a short one shows no banner.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pace {
@@ -39,10 +47,13 @@ pub(super) struct Pace {
     pub backoff: Duration,
     pub together: usize,
     pub quiet: Duration,
+    pub waits: Option<u32>,
+    pub patience: Duration,
 }
 
 impl Pace {
-    /// Deletions 350 to 600 ms apart, moves four at a time with no gap,
+    /// Deletions 350 to 600 ms apart, moves as many at a time as Discord
+    /// lets go, four until it says, with no gap,
     /// other changes to members, and to servers' mutes, 300 to 450 ms.
     pub(super) const fn of(kind: PacedKind) -> Self {
         let (gap, jitter, together, quiet) = match kind {
@@ -52,6 +63,8 @@ impl Pace {
         };
         Self {
             together,
+            waits: None,
+            patience: PATIENCE,
             quiet: Duration::from_millis(quiet),
             gap: Duration::from_millis(gap),
             jitter: Duration::from_millis(jitter),
@@ -66,6 +79,8 @@ impl Pace {
         backoff: Duration::from_secs(1),
         together: 1,
         quiet: Duration::ZERO,
+        waits: Some(12),
+        patience: PATIENCE,
     };
 
     /// The pause before the next step.
@@ -75,10 +90,21 @@ impl Pace {
     }
 }
 
-/// How many 429s in a row a step waits out, and how many failures of
-/// Discord's own or of the network it goes again after.
-const RATE_TRIES: u32 = 12;
+/// How many failures of Discord's own or of the network a step goes again
+/// after; people moved wait for the network however long it's gone.
 const TRANSIENT_TRIES: u32 = 4;
+
+/// How long a move waits for its answer: far longer than any takes, and
+/// short enough that one never answered doesn't keep Stop from ending the
+/// job. Moved already or not, asking again does the same.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// The least a 429 is waited out, should Discord ask for no time at all.
+const LEAST_WAIT: Duration = Duration::from_millis(20);
+
+/// The most people moved at once, however many Discord would let go: they
+/// share one HTTP/2 connection.
+const MOST_TOGETHER: usize = 16;
 
 /// What a bulk delete may take at once, and how old a message it may
 /// take: two weeks, less an hour for a clock that's off.
@@ -90,21 +116,42 @@ const BULK_AGE_MS: u64 = (14 * 24 - 1) * 3600 * 1000;
 pub(super) enum Failure {
     /// Discord asked to wait this long first.
     Wait(Duration),
-    /// Discord failed on its side, or didn't answer: it may go later.
+    /// BACKCORD asks nothing for this long, as Discord refused too many of
+    /// its requests: with the words that say so, for what no Stop can end.
+    Rest(Duration, String),
+    /// Discord failed on its side: it may go later.
     Transient(String),
+    /// Discord wasn't reached, or didn't answer.
+    Lost(String),
+    /// Whom to move isn't in voice.
+    Gone(String),
     /// Discord refused it; going again won't help.
     Refused(String),
 }
 
+/// Discord's code for a change in voice to someone who isn't there.
+const NOT_IN_VOICE: u64 = 40032;
+
 /// What a failed request's error means for going again.
 pub(super) fn classify(error: &anyhow::Error) -> Failure {
-    if let Some(wait) = backcord_discord::api::slow_down(error) {
+    use backcord_discord::api;
+    if let Some(wait) = api::slow_down(error) {
         return Failure::Wait(wait);
     }
-    if backcord_discord::api::may_work_later(error) {
-        return Failure::Transient(error.to_string());
+    let why = error.to_string();
+    if let Some(wait) = api::resting(error) {
+        return Failure::Rest(wait, why);
     }
-    Failure::Refused(error.to_string())
+    if api::may_work_later(error) {
+        return match api::lost(error) {
+            Some(_) => Failure::Lost(why),
+            None => Failure::Transient(why),
+        };
+    }
+    match api::code(error) {
+        Some(NOT_IN_VOICE) => Failure::Gone(why),
+        _ => Failure::Refused(why),
+    }
 }
 
 /// Sleeps `wait`, a quarter second at a time; false once `stopped`.
@@ -143,12 +190,16 @@ where
         };
         let wait = match answer {
             Ok(()) => return Ok(()),
-            Err(Failure::Wait(wait)) if waits < RATE_TRIES => {
+            Err(Failure::Wait(wait)) if pace.waits.is_none_or(|most| waits < most) => {
                 waits += 1;
                 tracing::info!(?wait, "Discord limited a bulk step; waiting it out");
-                wait
+                wait.max(LEAST_WAIT)
             }
-            Err(Failure::Transient(why)) if tries < TRANSIENT_TRIES => {
+            Err(Failure::Rest(wait, _)) if pace.waits.is_none() => {
+                tracing::info!(?wait, "too many refused lately; a bulk step waits");
+                wait.max(LEAST_WAIT)
+            }
+            Err(Failure::Transient(why) | Failure::Lost(why)) if tries < TRANSIENT_TRIES => {
                 tries += 1;
                 tracing::info!(%why, tries, "a bulk step failed for now; going again");
                 pace.backoff * 2u32.pow(tries - 1)
@@ -156,7 +207,13 @@ where
             Err(Failure::Wait(_)) => {
                 return Err(Some("Discord kept asking to slow down.".to_owned()));
             }
-            Err(Failure::Transient(why) | Failure::Refused(why)) => return Err(Some(why)),
+            Err(
+                Failure::Rest(_, why)
+                | Failure::Transient(why)
+                | Failure::Lost(why)
+                | Failure::Gone(why)
+                | Failure::Refused(why),
+            ) => return Err(Some(why)),
         };
         if !pause(wait, stopped).await {
             return Err(None);
@@ -172,6 +229,24 @@ pub(super) trait Doer {
     async fn bulk_delete(&self, channel: &str, ids: &[String]) -> Result<(), Failure>;
     async fn member(&self, guild: &str, user: &str, change: MemberChange) -> Result<(), Failure>;
     async fn notify(&self, guild: &str, change: NotificationChange) -> Result<(), Failure>;
+
+    /// How many changes to `guild`'s members may go now.
+    fn room(&self, _guild: &str) -> Room {
+        Room::Unknown
+    }
+    /// Where someone is in voice now.
+    fn place(&self, _guild: &str, _user: &str) -> Place {
+        Place::Unknown
+    }
+}
+
+/// Where someone to move is, as Discord last said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// It hasn't said who is in voice, as while the connection is lost.
+    Unknown,
+    Nowhere,
+    In(String),
 }
 
 struct Live(Discord);
@@ -219,6 +294,19 @@ impl Doer for Live {
             )
             .await
             .map_err(|error| classify(&error))
+    }
+
+    fn room(&self, guild: &str) -> Room {
+        self.0.members_room(guild)
+    }
+
+    fn place(&self, guild: &str, user: &str) -> Place {
+        if !self.0.voice_known() {
+            return Place::Unknown;
+        }
+        self.0
+            .voice_place(guild, user)
+            .map_or(Place::Nowhere, Place::In)
     }
 }
 
@@ -317,84 +405,326 @@ async fn step<D: Doer>(doer: &D, step: &PacedStep) -> Result<(), Failure> {
     }
 }
 
-/// A duration in whole milliseconds.
-fn millis(wait: Duration) -> u64 {
-    u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)
+/// Someone to move in voice: their server and their id.
+type Who = (String, String);
+
+/// Whom a move moves, and to which voice channel, by its room id.
+fn moved(step: &PacedStep) -> Option<(Who, &str)> {
+    match step {
+        PacedStep::Member {
+            server,
+            user,
+            change: MemberChange::Move(Some(to)),
+        } => Some(((server.clone(), user.clone()), to)),
+        _ => None,
+    }
 }
 
-/// Carries out `steps` with `pace.together` of them on their way at once,
-/// in order, each as soon as another ends. Discord's limits hold each
-/// request back as its headers say; a 429 all the same holds every one not
-/// sent yet for as long as it asks.
-async fn run_together<D: Doer>(
+/// The people a job still has to move, which more join while it goes on:
+/// each once, to where they were sent last.
+#[derive(Default)]
+pub(super) struct Moves {
+    waiting: Mutex<Waiting>,
+    /// More people joined.
+    joined: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct Waiting {
+    order: VecDeque<Who>,
+    steps: HashMap<Who, PacedStep>,
+    /// How many people the job is of, those moved already too, and of how
+    /// many groups.
+    total: usize,
+    groups: usize,
+    /// The job ended: whoever comes now starts another.
+    ended: bool,
+}
+
+impl Moves {
+    fn new(steps: Vec<PacedStep>) -> Self {
+        let moves = Self::default();
+        // A new one takes any.
+        let _ = moves.join(steps);
+        moves
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Waiting> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Adds a group; someone waiting already goes where this one sends
+    /// them, with one request. Gives it back once the job ended.
+    fn join(&self, steps: Vec<PacedStep>) -> Result<(), Vec<PacedStep>> {
+        let mut waiting = self.lock();
+        if waiting.ended {
+            return Err(steps);
+        }
+        waiting.groups += 1;
+        for step in steps {
+            let Some((who, _)) = moved(&step) else {
+                continue;
+            };
+            if waiting.steps.insert(who.clone(), step).is_none() {
+                waiting.order.push_back(who);
+                waiting.total += 1;
+            }
+        }
+        drop(waiting);
+        self.joined.notify_one();
+        Ok(())
+    }
+
+    /// Takes the first who `may` go.
+    fn next(&self, mut may: impl FnMut(&Who) -> bool) -> Option<PacedStep> {
+        let mut waiting = self.lock();
+        let at = waiting.order.iter().position(&mut may)?;
+        let who = waiting.order.remove(at)?;
+        waiting.steps.remove(&who)
+    }
+
+    /// Someone whose request didn't go waits again, before the rest, unless
+    /// they were sent elsewhere meanwhile.
+    fn again(&self, step: PacedStep) {
+        let Some((who, _)) = moved(&step) else {
+            return;
+        };
+        let mut waiting = self.lock();
+        if waiting.steps.contains_key(&who) {
+            waiting.total = waiting.total.saturating_sub(1);
+        } else {
+            waiting.order.push_front(who.clone());
+            waiting.steps.insert(who, step);
+        }
+    }
+
+    /// Someone isn't in voice any more: the job is of one less.
+    fn pass_over(&self) {
+        let mut waiting = self.lock();
+        waiting.total = waiting.total.saturating_sub(1);
+    }
+
+    fn total(&self) -> usize {
+        self.lock().total
+    }
+
+    fn groups(&self) -> usize {
+        self.lock().groups
+    }
+
+    /// Ends the job if nobody waits, or `anyway`; whether it ended.
+    fn end(&self, anyway: bool) -> bool {
+        let mut waiting = self.lock();
+        waiting.ended |= anyway || waiting.order.is_empty();
+        waiting.ended
+    }
+}
+
+/// How often a job that waits looks whether it's still wanted.
+const LOOK: Duration = Duration::from_millis(250);
+
+/// Moves everyone of `moves`, and those who join them meanwhile: as many at
+/// once as Discord's limits let go, the next as soon as one ends or the
+/// limit refills. Where each is and goes is looked at as their turn comes:
+/// who left voice is passed over, and who is there already needs no
+/// request. A 429 holds everyone for as long as it asks, a lost connection
+/// until it's back; neither counts as a failure. One Discord refuses keeps
+/// its reason, and the rest are asked for all the same: a full channel takes
+/// who is moved by someone with Move Members there.
+async fn run_moves<D: Doer>(
     doer: &D,
-    steps: Vec<PacedStep>,
+    moves: &Moves,
     pace: Pace,
     stopped: &(dyn Fn() -> bool + Sync),
     went: &(dyn Fn(&PacedStep, bool, &Report) + Sync),
 ) -> Report {
-    use futures_util::{StreamExt as _, stream::FuturesUnordered};
-    let mut report = Report {
-        total: steps.len(),
-        ..Report::default()
-    };
-    let began = tokio::time::Instant::now();
-    // Until when none goes, in milliseconds since `began`.
-    let held = AtomicU64::new(0);
-    let mut waiting = steps.into_iter().peekable();
+    use futures_util::{FutureExt as _, StreamExt as _, stream::FuturesUnordered};
+    let mut report = Report::default();
+    // Until when nobody goes, and how often the connection failed in a row.
+    let mut held = Instant::now();
+    let mut lost = 0;
+    // Those on their way; how often Discord failed at each, and when they
+    // may go again; and where this job sent each last, which Discord may
+    // not have told of yet.
+    let mut away: HashSet<Who> = HashSet::new();
+    // Those on their way since before Discord told of its limit, which its
+    // first answer doesn't count.
+    let mut blind: HashSet<Who> = HashSet::new();
+    let mut tries: HashMap<Who, (u32, Instant)> = HashMap::new();
+    let mut sent: HashMap<Who, String> = HashMap::new();
     let mut flying = FuturesUnordered::new();
     loop {
-        while !report.stopped && flying.len() < pace.together && waiting.peek().is_some() {
-            if stopped() {
-                report.stopped = true;
-                break;
+        report.stopped |= stopped();
+        report.total = moves.total();
+        let now = Instant::now();
+        let mut until = now + LOOK;
+        if held > now {
+            until = until.min(held);
+        } else if !report.stopped {
+            // How many more of each server may go now.
+            let mut free: HashMap<String, usize> = HashMap::new();
+            let mut untold: HashSet<String> = HashSet::new();
+            loop {
+                let on_way = flying.len();
+                let one = moves.next(|who| {
+                    if away.contains(who) {
+                        return false;
+                    }
+                    if let Some((_, at)) = tries.get(who)
+                        && *at > now
+                    {
+                        until = until.min(*at);
+                        return false;
+                    }
+                    if let Some(left) = free.get(&who.0) {
+                        return *left > 0;
+                    }
+                    let guild = discord::parse_server(&who.0).unwrap_or_default();
+                    let left = match doer.room(guild) {
+                        Room::Unknown => {
+                            untold.insert(who.0.clone());
+                            pace.together.saturating_sub(on_way)
+                        }
+                        // Their answers say how many are left, once all came.
+                        Room::Free(_) if blind.iter().any(|(server, _)| *server == who.0) => 0,
+                        Room::Free(most) => most.min(MOST_TOGETHER.saturating_sub(on_way)),
+                        // One goes, once those before the refill are
+                        // answered, and nobody else until it is: however
+                        // slow the answers, the limit is never passed.
+                        Room::Refilled if away.iter().any(|(server, _)| *server == who.0) => 0,
+                        Room::Refilled => {
+                            untold.insert(who.0.clone());
+                            MOST_TOGETHER.saturating_sub(on_way).min(1)
+                        }
+                        Room::Wait(wait) => {
+                            until = until.min(now + wait);
+                            0
+                        }
+                    };
+                    free.insert(who.0.clone(), left);
+                    left > 0
+                });
+                let Some(one) = one else {
+                    break;
+                };
+                let Some((who, to)) = moved(&one) else {
+                    continue;
+                };
+                let guild = discord::parse_server(&who.0).unwrap_or_default();
+                let channel = discord::parse_room(to).map_or("", |(_, channel)| channel);
+                match doer.place(guild, &who.1) {
+                    Place::Nowhere => {
+                        moves.pass_over();
+                        report.total = moves.total();
+                        continue;
+                    }
+                    Place::In(at)
+                        if at == channel && sent.get(&who).is_none_or(|last| last == to) =>
+                    {
+                        report.done += 1;
+                        went(&one, true, &report);
+                        continue;
+                    }
+                    _ => {}
+                }
+                if let Some(left) = free.get_mut(&who.0) {
+                    *left = left.saturating_sub(1);
+                }
+                if untold.contains(&who.0) {
+                    blind.insert(who.clone());
+                }
+                away.insert(who);
+                flying.push(async move {
+                    let asked = async {
+                        tokio::time::timeout(pace.patience, step(doer, &one))
+                            .await
+                            .unwrap_or_else(|_| {
+                                Err(Failure::Lost("Discord didn't answer.".to_owned()))
+                            })
+                    };
+                    let answer = backcord_discord::unsent::unless_stopped(asked, stopped).await;
+                    (one, answer)
+                });
             }
-            let Some(one) = waiting.next() else {
-                break;
-            };
-            let held = &held;
-            flying.push(async move {
-                let result = attempt(&pace, stopped, || async {
-                    loop {
-                        let left = held
-                            .load(Ordering::SeqCst)
-                            .saturating_sub(millis(began.elapsed()));
-                        if left == 0 {
-                            break;
-                        }
-                        if !pause(Duration::from_millis(left), stopped).await {
-                            // `attempt` sees the stop, and ends.
-                            return Err(Failure::Wait(Duration::ZERO));
-                        }
-                    }
-                    let result = step(doer, &one).await;
-                    if let Err(Failure::Wait(wait)) = &result {
-                        let until = millis(began.elapsed()).saturating_add(millis(*wait));
-                        held.fetch_max(until, Ordering::SeqCst);
-                    }
-                    result
-                })
-                .await;
-                (one, result)
-            });
         }
-        let Some((one, result)) = flying.next().await else {
-            break;
+        if flying.is_empty() && moves.end(report.stopped) {
+            report.total = moves.total();
+            return report;
+        }
+        let first = tokio::select! {
+            Some(answered) = flying.next(), if !flying.is_empty() => answered,
+            () = moves.joined.notified() => continue,
+            () = tokio::time::sleep_until(until) => continue,
         };
-        match result {
-            Ok(()) => {
-                report.done += 1;
-                went(&one, true, &report);
+        // All that came by now, before anyone else goes: a 429 among them
+        // holds the rest.
+        let mut answers = vec![first];
+        while let Some(Some(answered)) = flying.next().now_or_never() {
+            answers.push(answered);
+        }
+        report.total = moves.total();
+        for (one, answer) in answers {
+            let Some((who, to)) = moved(&one) else {
+                continue;
+            };
+            away.remove(&who);
+            blind.remove(&who);
+            let now = Instant::now();
+            let Some(answer) = answer else {
+                report.stopped = true;
+                continue;
+            };
+            if !matches!(answer, Err(Failure::Lost(_))) {
+                lost = 0;
             }
-            Err(None) => report.stopped = true,
-            Err(Some(why)) => {
-                tracing::warn!(%why, step = ?one, "a bulk step failed");
-                report.failures.push(why);
-                went(&one, false, &report);
+            match answer {
+                Ok(()) => {
+                    tries.remove(&who);
+                    sent.insert(who, to.to_owned());
+                    report.done += 1;
+                    went(&one, true, &report);
+                }
+                Err(Failure::Wait(wait) | Failure::Rest(wait, _)) => {
+                    tracing::info!(?wait, "Discord limited a move; everyone waits it out");
+                    held = held.max(now + wait.max(LEAST_WAIT));
+                    moves.again(one);
+                }
+                Err(Failure::Lost(why)) => {
+                    // Those on their way with it fail with it: once for them all.
+                    if held <= now {
+                        lost += 1;
+                        held = now + pace.backoff * 2u32.pow(lost.min(TRANSIENT_TRIES) - 1);
+                        tracing::info!(%why, lost, "a move didn't reach Discord; going again");
+                    }
+                    moves.again(one);
+                }
+                Err(Failure::Transient(why)) => {
+                    let tried = tries.get(&who).map_or(1, |(tried, _)| tried + 1);
+                    if tried <= TRANSIENT_TRIES {
+                        tracing::info!(%why, tried, "a move failed for now; going again");
+                        let at = now + pace.backoff * 2u32.pow(tried - 1);
+                        tries.insert(who, (tried, at));
+                        moves.again(one);
+                    } else {
+                        tries.remove(&who);
+                        report.failures.push(why);
+                        went(&one, false, &report);
+                    }
+                }
+                Err(Failure::Gone(_)) => {
+                    moves.pass_over();
+                    report.total = moves.total();
+                }
+                Err(Failure::Refused(why)) => {
+                    tracing::warn!(%why, step = ?one, "a move was refused");
+                    report.failures.push(why);
+                    went(&one, false, &report);
+                }
             }
         }
     }
-    report
 }
 
 /// Carries out `steps`, one batch at a time, `pace` apart, or several at
@@ -409,7 +739,7 @@ pub(super) async fn run<D: Doer>(
     went: &(dyn Fn(&PacedStep, bool, &Report) + Sync),
 ) -> Report {
     if pace.together > 1 {
-        return run_together(doer, steps, pace, stopped, went).await;
+        return run_moves(doer, &Moves::new(steps), pace, stopped, went).await;
     }
     let mut report = Report {
         total: steps.len(),
@@ -516,26 +846,80 @@ pub(super) fn command(
     }
 }
 
+/// What a job does: its steps, or people to move, whom more may join.
+pub(super) enum Load {
+    Steps(Vec<PacedStep>),
+    Moves(std::sync::Arc<Moves>),
+}
+
+/// How fast a job goes, as measured: Discord lets a handful go at once and
+/// then none for a while, so what counts is how many had gone, and for how
+/// long, as the last such wait ended.
+#[derive(Default)]
+struct Speed {
+    last: Duration,
+    measured: Option<(Duration, usize)>,
+}
+
+/// A stretch with nothing done this long was a wait for Discord's limits.
+const STRETCH: Duration = Duration::from_millis(700);
+/// Before a first wait, how long a job goes until its speed is told.
+const SOON: Duration = Duration::from_secs(5);
+
+impl Speed {
+    /// Another step ended `at` this long into the job, `before` it.
+    fn step(&mut self, at: Duration, before: usize) {
+        if before > 0 && at.saturating_sub(self.last) >= STRETCH {
+            self.measured = Some((at, before));
+        }
+        self.last = at;
+    }
+
+    /// About how many seconds the `left` steps take, once `gone` went in
+    /// `at`; none while it's too soon to tell.
+    fn left(&self, at: Duration, gone: usize, left: usize) -> Option<u64> {
+        let (took, of) = self
+            .measured
+            .or_else(|| (at >= SOON && gone > 0).then_some((at, gone)))?;
+        if left == 0 {
+            return None;
+        }
+        Some((took.as_secs_f64() / of as f64 * left as f64).ceil() as u64)
+    }
+}
+
 /// Carries out a job, telling the core how far it is, once it has gone on
 /// for `pace.quiet`, and how it went.
 async fn job<D: Doer>(
     doer: &D,
     kind: PacedKind,
-    steps: Vec<PacedStep>,
+    load: Load,
     pace: Pace,
     stopped: &(dyn Fn() -> bool + Sync),
     done: &UnboundedSender<Done>,
     events: &UnboundedSender<Event>,
 ) {
-    let total = steps.len();
-    let began = tokio::time::Instant::now();
+    let total = AtomicUsize::new(match &load {
+        Load::Steps(steps) => steps.len(),
+        Load::Moves(moves) => moves.total(),
+    });
+    let began = Instant::now();
     let (gone, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let speed = Mutex::new(Speed::default());
     let progress = || {
+        let (done, failed) = (gone.load(Ordering::SeqCst), failed.load(Ordering::SeqCst));
+        let total = total.load(Ordering::SeqCst);
+        let over = done + failed;
+        let left = speed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .left(began.elapsed(), over, total.saturating_sub(over));
         let _ = events.send(Event::PacedProgress {
             kind,
-            done: gone.load(Ordering::SeqCst),
-            failed: failed.load(Ordering::SeqCst),
+            done,
+            failed,
             total,
+            left,
         });
     };
     let went = |step: &PacedStep, ok: bool, report: &Report| {
@@ -549,8 +933,14 @@ async fn job<D: Doer>(
                 result: Ok(()),
             });
         }
+        let before = gone.load(Ordering::SeqCst) + failed.load(Ordering::SeqCst);
+        speed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .step(began.elapsed(), before);
         gone.store(report.done, Ordering::SeqCst);
         failed.store(report.failures.len(), Ordering::SeqCst);
+        total.store(report.total, Ordering::SeqCst);
         if began.elapsed() >= pace.quiet {
             progress();
         }
@@ -564,9 +954,18 @@ async fn job<D: Doer>(
         std::future::pending::<Report>().await
     };
     let now_ms = crate::clock::now_ms();
-    let report = tokio::select! {
-        report = run(doer, steps, pace, now_ms, stopped, &went) => report,
-        report = late => report,
+    let going = async {
+        match load {
+            Load::Steps(steps) => (run(doer, steps, pace, now_ms, stopped, &went).await, 1),
+            Load::Moves(moves) => {
+                let report = run_moves(doer, &moves, pace, stopped, &went).await;
+                (report, moves.groups())
+            }
+        }
+    };
+    let (report, jobs) = tokio::select! {
+        ended = going => ended,
+        report = late => (report, 1),
     };
     tracing::info!(
         ?kind,
@@ -582,8 +981,13 @@ async fn job<D: Doer>(
         total: report.total,
         failures: report.failures,
         stopped: report.stopped,
+        jobs,
     });
 }
+
+/// The people being moved now, and the epoch of their job: the next group
+/// joins them.
+static MOVING: Mutex<Option<(u64, std::sync::Arc<Moves>)>> = Mutex::new(None);
 
 fn start(
     kind: PacedKind,
@@ -602,12 +1006,30 @@ fn start(
                 total,
                 failures: vec![why.to_owned()],
                 stopped: false,
+                jobs: 1,
             });
             return;
         }
     };
     let raised = &EPOCHS[lane(kind)];
     let epoch = raised.load(Ordering::SeqCst);
+    let load = if kind == PacedKind::Move {
+        let mut moving = MOVING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let steps = match moving.as_ref().filter(|(of, _)| *of == epoch) {
+            Some((_, moves)) => match moves.join(steps) {
+                Ok(()) => return,
+                Err(steps) => steps,
+            },
+            None => steps,
+        };
+        let moves = std::sync::Arc::new(Moves::new(steps));
+        *moving = Some((epoch, moves.clone()));
+        Load::Moves(moves)
+    } else {
+        Load::Steps(steps)
+    };
     let (done, events) = (done.clone(), events.clone());
     tokio::spawn(async move {
         let _turn = turn(kind).lock().await;
@@ -615,7 +1037,7 @@ fn start(
         job(
             &Live(discord),
             kind,
-            steps,
+            load,
             Pace::of(kind),
             &stopped,
             &done,

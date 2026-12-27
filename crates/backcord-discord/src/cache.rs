@@ -70,6 +70,8 @@
 //!   Stats and Message Statistics count for this account; see [`counts`] for
 //!   `voice-stats.json` and `message-stats.json`, where every account was
 //!   counted together before.
+//! - `discord-changes.json`: what Discord changed, as BACKCORD noticed it:
+//!   names and types alone, for every account; see [`crate::changes`].
 //! - `Stalking/`: Stalking's logs, a folder for each account and in it one
 //!   for each person stalked, a file a day, each entry sealed on its own as
 //!   it's added; see [`entry_log`] and `backcord_core::stalking`. Unlinking

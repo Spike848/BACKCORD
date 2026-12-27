@@ -151,6 +151,9 @@ pub(crate) async fn receive(ws: &mut Socket, seq: &mut Option<u64>) -> Result<In
                     *seq = Some(number);
                 }
                 let op = value["op"].as_u64().unwrap_or(u64::MAX);
+                if op > crate::changes::LAST_VOICE_OPCODE && op != u64::MAX {
+                    crate::changes::voice_opcode(op);
+                }
                 crate::devtools::message(
                     crate::devtools::Source::VoiceIn,
                     crate::devtools::voice_op(op),
@@ -180,7 +183,12 @@ pub(crate) async fn receive(ws: &mut Socket, seq: &mut Option<u64>) -> Result<In
                     *seq = Some(number);
                     return Ok(Incoming::Dave(event));
                 }
-                Err(error) => tracing::debug!(%error, "unknown binary voice message"),
+                Err(error) => {
+                    if let Some(&op) = bytes.get(2) {
+                        crate::changes::unreadable_voice(op);
+                    }
+                    tracing::debug!(%error, "unknown binary voice message");
+                }
             },
             Message::Close(frame) => {
                 return Err(Closed {
@@ -276,8 +284,39 @@ fn dave_json(op: u64, data: &Value) -> Option<Event> {
         _ => return None,
     };
     event
-        .inspect_err(|error| tracing::warn!(op, %error, "an unreadable voice gateway message"))
+        .inspect_err(|error| {
+            tracing::warn!(op, %error, "an unreadable voice gateway message");
+            changed_dave(op, data);
+        })
         .ok()
+}
+
+/// Notes what a DAVE message that couldn't be read lacks, for Settings' What
+/// Discord changed.
+fn changed_dave(op: u64, data: &Value) {
+    use crate::changes::{Shape, broken};
+    match op {
+        11 => broken("voice op 11", data, &[("user_ids", Shape::List)]),
+        13 => broken("voice op 13", data, &[("user_id", Shape::Text)]),
+        21 => broken(
+            "voice op 21",
+            data,
+            &[
+                ("transition_id", Shape::Number),
+                ("protocol_version", Shape::Number),
+            ],
+        ),
+        22 => broken("voice op 22", data, &[("transition_id", Shape::Number)]),
+        24 => broken(
+            "voice op 24",
+            data,
+            &[
+                ("epoch", Shape::Number),
+                ("protocol_version", Shape::Number),
+            ],
+        ),
+        _ => {}
+    }
 }
 
 /// A binary DAVE message and its sequence number. Version 8 puts the number
@@ -1072,6 +1111,46 @@ mod tests {
             "ws://127.0.0.1:9/voice/?v=8"
         );
         assert!(gateway_url("ws://example.com/voice").is_err());
+    }
+
+    /// A call's gateway is watched like the main one: opcodes past those
+    /// known, binary ones too, and fields gone from those read.
+    #[tokio::test]
+    async fn call_messages_discord_changed_are_noted() {
+        crate::changes::on_this_thread_alone();
+        assert!(dave_json(22, &json!({"transition": 7})).is_none());
+        crate::changes::unreadable_voice(99);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for op in [5, 88] {
+                let message = json!({"op": op, "d": {"user_id": "ann"}}).to_string();
+                socket.send(Message::text(message)).await.unwrap();
+            }
+            socket
+        };
+        let url = format!("ws://{address}");
+        let connecting = websocket::connect(url.as_str(), 1 << 20);
+        let (connected, _server) = tokio::join!(connecting, server);
+        let (mut ws, _) = connected.unwrap();
+        for _ in 0..2 {
+            receive(&mut ws, &mut None).await.unwrap();
+        }
+        let mut noted: Vec<String> = crate::changes::list()
+            .iter()
+            .map(|change| change.what.detail())
+            .collect();
+        noted.sort();
+        assert_eq!(
+            noted,
+            [
+                "op 88",
+                "op 99",
+                "voice op 22: transition_id, number -> missing"
+            ]
+        );
     }
 
     /// As version 8 sends them: `seq` after `d`.

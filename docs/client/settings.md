@@ -6,7 +6,8 @@ spare (`margin`), and at most 1400 px wide, centred; on its left, on the chat's 
 a search that keeps the sections whose names hold it, the sections in
 Discord's groups and order: User Settings, Billing Settings, App Settings
 and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
-Security, Services & Privacy, Blocked accounts, Updates and Help) and PLUGINS (Plugins, Tools and
+Security, Services & Privacy, What Discord changed, Blocked accounts, Updates
+and Help) and PLUGINS (Plugins, Tools and
 Backy's pages); then What's New, which opens Updates, and Log Out, which
 asks first on whatever page shows (Back to sign in in the preview); and
 which build this is, which a click copies. Blocked accounts, Content &
@@ -613,6 +614,21 @@ out of its history (`copy_secret`).
   short numbers on their own stay, and names BACKCORD knows go even when
   they're such words. An error said in words that aren't in the list reads
   `[removed]`: add them there, never a name.
+- What Discord changed (`pages/discord_changes.rs`): what BACKCORD noticed by
+  itself (`backcord-discord/src/changes.rs`), the newest first, with Copy Report
+  and Clear; NEW marks what came since the page was last open, and nothing
+  else in the window tells of it. It has the gateway's and the calls' events
+  and opcodes BACKCORD doesn't know (`IGNORED_EVENTS` are known and of no use),
+  answers and messages it can't read, with the field gone or of another type,
+  requests refused with 404, 410 or 400 and a code it has no words for on that
+  route, and message, channel, component and relationship types newer than it.
+  Each has when it was first and last seen, how many times, and Discord's
+  build number then. Names and types alone are kept, never a value: a route
+  keeps only the words in `ROUTE_WORDS`, so a new route's words go there. The
+  code that reads a payload calls it once reading failed, so what works costs
+  nothing, and it asks Discord nothing. At most 200 are kept, in
+  `discord-changes.json`, written off the window's thread at most once a
+  minute and as BACKCORD ends.
 - Security (`pages/security.rs`): a proxy and encrypted DNS for every
   connection (`backcord-discord/src/net.rs`), which take effect on the next
   start. Every HTTP client is made through `net::configure` or

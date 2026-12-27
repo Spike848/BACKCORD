@@ -472,6 +472,22 @@ impl<'a> View<'a> {
         if !details.is_empty() {
             card = card.push(form::note(theme, details.join(" · ")));
         }
+        // One under way on a stage: how the stage goes, and the way there.
+        let stage = event
+            .room
+            .as_deref()
+            .filter(|_| event.active && event.kind == EVENT_STAGE);
+        if let Some(live) = stage.and_then(|room| self.cx.app.live_stage(room)) {
+            card = card.push(form::note_in(
+                format!(
+                    "{} · {} · {}",
+                    tr("Live stage"),
+                    t(format!("{} speaking", live.speakers)),
+                    t(format!("{} in audience", live.audience)),
+                ),
+                theme.live,
+            ));
+        }
         if self.private_room(event.room.as_deref()) {
             card = card.push(form::note(
                 theme,
@@ -489,7 +505,22 @@ impl<'a> View<'a> {
         let guild = dialog.guild();
         let link = format!("https://discord.com/events/{guild}/{}", event.id);
         let interested = event.interested_here();
+        let voice = &self.cx.state.voice;
+        let to_stage = stage.map(|room| {
+            let there = voice.active() && voice.room.as_deref() == Some(room);
+            action(
+                theme,
+                if there {
+                    tr("Open Stage")
+                } else {
+                    tr("Join Stage")
+                },
+                Kind::Success,
+                Some(act(EventsAction::GoToStage(event.id.clone()))),
+            )
+        });
         let mut acts = row![
+            to_stage,
             action(
                 theme,
                 if interested {

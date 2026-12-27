@@ -791,6 +791,9 @@ this Event and Cancel all Events in this Series.
   `status` 2, 3 or 4, Discord's manual steps; Delete asks first, then `DELETE`. An
   ended or canceled event leaves the list with its UPDATE.
 
+An event in a stage channel starts and ends its stage: see
+[Stages](voice.md#stages).
+
 Covers are asked for only while the dialog shows them, at 512 px.
 
 The host of an event in a voice or stage channel (one who may manage it,
@@ -1251,7 +1254,8 @@ updates the message, which now carries the thread, and posts a
 THREAD_CREATED notice in the channel for a public thread started without a
 message or from an older one. As Discord's client does, BACKCORD opens the
 thread beside the channel and then sends the form's first message as an
-ordinary message in it.
+ordinary message in it, unless it may be an app's command, which waits in
+the thread's composer.
 
 ## Forums
 

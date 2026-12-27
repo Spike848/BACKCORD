@@ -22,8 +22,10 @@ matrix = ["backcord-core/matrix"]
 anyhow.workspace = true
 # The pieces the screens are built from.
 backcord-iced-kit = { path = "../backcord-iced-kit" }
-# Discord's names, activities and stream worker, which the window shows.
-backcord-core = { path = "../backcord-core", default-features = false, features = ["discord"] }
+# Discord's names, activities and stream worker, which the window shows. With
+# "default" named, building this crate alone and the whole workspace make the
+# same core, rather than one each.
+backcord-core = { path = "../backcord-core", default-features = false, features = ["default", "discord"] }
 tokio.workspace = true
 tracing.workspace = true
 # A quick hasher for maps rebuilt each time the lists change (`rail::rail`'s
@@ -85,7 +87,7 @@ png = "0.18"
 iced_test = "=0.14.0"
 # The tests read the labels in English.
 backcord-iced-kit = { path = "../backcord-iced-kit", features = ["english", "test-fixtures"] }
-backcord-core = { path = "../backcord-core", default-features = false, features = ["discord", "test-fixtures"] }
+backcord-core = { path = "../backcord-core", default-features = false, features = ["default", "discord", "test-fixtures"] }
 tempfile.workspace = true
 # The Shop's measurement makes APNGs as large as Discord's effects' layers.
 png = "0.18"

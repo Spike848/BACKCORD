@@ -98,7 +98,7 @@ pub mod steal;
 mod view_as;
 mod voice_automations;
 mod voice_watch;
-pub use picks::Picked;
+pub use picks::{Picked, Picks};
 pub use reaction_faces::{FACE_PEOPLE, ReactionFaces};
 pub use server::ServerInfo;
 pub use server_lists::Boosters;
@@ -289,8 +289,8 @@ pub use shop::{
 pub use slash::{BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION, OptionDraft};
 pub use staff::{AuthorFacts, Staff};
 pub use stage::{
-    CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
-    Standing, TopicEditor,
+    CallStage, LiveStage, NamedEvent, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole,
+    StageState, Standing, TopicEditor,
 };
 pub use steal::{CopyDialog, CopyInput, Copyable};
 pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
@@ -471,7 +471,7 @@ pub struct AppState {
     pub favorites: Vec<chat::Favorite>,
     pub person_dialog: Option<PersonDialog>,
     /// The people picked together with Ctrl, whose menu acts on them all.
-    pub picked: Vec<Picked>,
+    pub picked: Picks,
     /// The invite dialog of a Discord server or channel, while it's open.
     pub invite: Option<InviteDialog>,
     /// Join a Server, while it's open.
@@ -1249,6 +1249,12 @@ pub struct Application {
     notice_pictures: Vec<String>,
     held_notices: Vec<chat::Notification>,
     late_pictures: HashSet<String>,
+    /// The invitation to speak told of last: its stage, and the time its
+    /// request has. None once it's answered or taken back.
+    speak_invited: Option<(String, u64)>,
+    /// The event of the stage this account ended, which Discord ends with
+    /// it, until its update comes: leaving meanwhile doesn't ask about it.
+    ended_event: Option<String>,
     /// The profile cards' own large pictures in `AppState::pictures`: their
     /// effects', frames' and moving banners'.
     effect_pictures: Vec<String>,

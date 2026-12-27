@@ -34,9 +34,13 @@ pub(super) fn command(
     tokio::spawn(async move {
         let (guild, channel) = (guild.as_str(), channel.as_str());
         let result = match &change {
-            StageChange::Start { topic, notify } => {
+            StageChange::Start {
+                topic,
+                notify,
+                event,
+            } => {
                 discord
-                    .start_stage(guild, channel, topic.trim(), *notify)
+                    .start_stage(guild, channel, topic.trim(), *notify, event.as_deref())
                     .await
             }
             StageChange::Topic(topic) => discord.edit_stage_topic(channel, topic.trim()).await,

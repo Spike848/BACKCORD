@@ -1576,7 +1576,9 @@ impl Application {
                 self.read_marker = Some((marker.clone(), true));
                 effects.extend(self.focus(marker));
             }
-            effects.extend(self.slash_again());
+            if let Some(room) = self.state.selected.clone() {
+                effects.extend(self.slash_again(&room));
+            }
         }
         effects
     }

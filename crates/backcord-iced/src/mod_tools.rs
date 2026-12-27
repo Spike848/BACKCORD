@@ -35,12 +35,13 @@ pub enum VoiceAll {
     MoveHere,
 }
 
-/// The most people one of its rows acts on at once.
+/// The most people one of its rows acts on at once; moving them all has no
+/// such end.
 pub const MOST_PEOPLE: usize = 99;
 
 /// The ids of the people in voice channel `room` that are `wanted`, this
 /// account left out, at most `most`.
-fn people_in(
+pub(crate) fn people_in(
     core: &Application,
     room: &str,
     most: usize,
@@ -111,7 +112,11 @@ pub fn voice_changes(core: &Application, which: VoiceAll, room: &str) -> Vec<Act
         VoiceAll::Unmute => person.server_muted,
         VoiceAll::Disconnect | VoiceAll::MoveHere => true,
     };
-    people_in(core, room, MOST_PEOPLE, wanted)
+    let most = match which {
+        VoiceAll::MoveHere => usize::MAX,
+        _ => MOST_PEOPLE,
+    };
+    people_in(core, room, most, wanted)
         .into_iter()
         .filter_map(|user| {
             let change = match which {
@@ -131,6 +136,21 @@ pub fn voice_changes(core: &Application, which: VoiceAll, room: &str) -> Vec<Act
 
 /// One of Voice Chat Utilities' rows was chosen.
 pub fn voice_all(app: &mut App, which: VoiceAll, room: &str) -> Task<Message> {
+    let core = &app.client.app;
+    if which == VoiceAll::MoveHere
+        && let Some(here) = core.state.voice.room.clone()
+    {
+        // However many they are, as people dragged go.
+        let people: Vec<_> = people_in(core, room, usize::MAX, |_| true)
+            .into_iter()
+            .map(|user| backcord_core::application::Picked {
+                place: room.to_owned(),
+                user,
+            })
+            .collect();
+        crate::picks::send(app, &people, &here);
+        return app.sync();
+    }
     // One at a time, paced, so Discord takes every one.
     app.client.begin_paced();
     for action in voice_changes(&app.client.app, which, room) {

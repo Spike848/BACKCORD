@@ -481,7 +481,7 @@ async fn runs_a_stage() {
     .await;
 
     discord
-        .start_stage(guild, hall, "Town news", true)
+        .start_stage(guild, hall, "Town news", true, None)
         .await
         .unwrap();
     let snapshot = snapshot_where(discord, |snapshot| {
@@ -594,6 +594,104 @@ async fn runs_a_stage() {
         snapshot.servers[0].stage(hall).is_none()
     })
     .await;
+}
+
+/// A stage and its scheduled event, each request doing both as on Discord:
+/// the event started makes the stage live with its name, and ended ends it;
+/// a stage started as an event starts it, and ended completes it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_stage_and_its_event_start_and_end_together() {
+    use backcord_discord::{ready::EVENT_STAGE, scheduled_event::EventForm};
+    let fixture = Fixture::start("a_stage_and_its_event_start_and_end_together").await;
+    let (discord, server, guild) = (&fixture.discord, fixture.server, fixture.guild.as_str());
+    let hall = "1400000000000000107";
+    post_control(
+        server,
+        "/_control/guild",
+        r#"{"owner": "1400000000000000001"}"#,
+    );
+    post_control(server, "/_control/stage", "");
+    snapshot_where(discord, |snapshot| {
+        snapshot.servers[0]
+            .voice_channels
+            .iter()
+            .any(|channel| channel.id == hall && channel.stage)
+    })
+    .await;
+    discord.join(guild, hall).await.unwrap();
+    let me = fixture.snapshot.user_id.clone().unwrap();
+    snapshot_where(discord, |snapshot| {
+        snapshot
+            .voice
+            .get(hall)
+            .is_some_and(|members| members.iter().any(|member| member.user_id == me))
+    })
+    .await;
+    let plan = async |name: &str| {
+        let form = EventForm {
+            kind: EVENT_STAGE,
+            channel: Some(hall.into()),
+            name: name.into(),
+            start: "2030-06-01T20:00:00Z".into(),
+            ..EventForm::default()
+        };
+        discord.save_event(guild, None, &form.body()).await.unwrap();
+        let snapshot = snapshot_where(discord, |snapshot| {
+            snapshot.servers[0]
+                .events
+                .iter()
+                .any(|event| event.name == name)
+        })
+        .await;
+        let events = &snapshot.servers[0].events;
+        let event = events.iter().find(|event| event.name == name).unwrap();
+        event.id.clone()
+    };
+    let live = |snapshot: &Snapshot, event: &str| {
+        snapshot.servers[0]
+            .stage(hall)
+            .is_some_and(|stage| stage.event.as_deref() == Some(event))
+            && snapshot.servers[0]
+                .events
+                .iter()
+                .any(|known| known.id == event && known.status == 2)
+    };
+    let over = |snapshot: &Snapshot, event: &str| {
+        snapshot.servers[0].stage(hall).is_none()
+            && snapshot.servers[0]
+                .events
+                .iter()
+                .all(|known| known.id != event)
+    };
+    let status = |status: u8| serde_json::json!({"status": status});
+
+    // By the event.
+    let talk = plan("Town talk").await;
+    discord
+        .save_event(guild, Some(&talk), &status(2))
+        .await
+        .unwrap();
+    let snapshot = snapshot_where(discord, |snapshot| live(snapshot, &talk)).await;
+    assert_eq!(snapshot.servers[0].stage(hall).unwrap().topic, "Town talk");
+    discord
+        .save_event(guild, Some(&talk), &status(3))
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| over(snapshot, &talk)).await;
+
+    // By the stage.
+    let quiz = plan("Quiz").await;
+    discord
+        .start_stage(guild, hall, "Quiz night", false, Some(&quiz))
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| live(snapshot, &quiz)).await;
+    let starts: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/stage-starts", "")).unwrap();
+    assert_eq!(starts[0]["guild_scheduled_event_id"], quiz.as_str());
+    discord.end_stage(hall).await.unwrap();
+    snapshot_where(discord, |snapshot| over(snapshot, &quiz)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -101,6 +101,16 @@ fn replies(alert: &Alert) -> bool {
         && !alert.room.starts_with("backcord:")
 }
 
+/// Whether a notification is of an invitation to speak on a stage: it keeps
+/// its own place, so it can be taken away once answered.
+#[cfg_attr(
+    not(any(target_os = "linux", windows)),
+    allow(dead_code, reason = "no notifications elsewhere")
+)]
+fn invites(alert: &Alert) -> bool {
+    alert.room.starts_with(backcord_iced::INVITED)
+}
+
 /// Whether a notification is a ringing call's, which says who calls: it stays
 /// up while it rings.
 #[cfg_attr(
@@ -349,11 +359,14 @@ mod linux {
             };
             let offers_reply = super::replies(&alert);
             // App Lock's replace each other too, with no buttons.
-            let grouped = offers_reply || alert.room == super::LOCKED;
+            let invites = super::invites(&alert);
+            let grouped = offers_reply || invites || alert.room == super::LOCKED;
             let (replaces, count) = chats
                 .get(&alert.room)
                 .filter(|_| grouped)
                 .map_or((0, 1), |&(id, count)| (id, count + 1));
+            // It's no message to count.
+            let count = if invites { 1 } else { count };
             let mut body = super::body(&alert, style);
             if let Some(line) = super::count_line(count) {
                 body = format!("{body}\n{line}");
@@ -731,9 +744,12 @@ mod windows {
                 }
             };
             // App Lock's take one place too.
-            let messages = (super::replies(&alert) || alert.room == super::LOCKED).then(|| {
+            let invites = super::invites(&alert);
+            let grouped = super::replies(&alert) || invites || alert.room == super::LOCKED;
+            let messages = grouped.then(|| {
                 let messages = chats.entry(alert.room.clone()).or_default();
-                *messages += 1;
+                // An invitation is no message to count.
+                *messages = if invites { 1 } else { *messages + 1 };
                 *messages
             });
             let place = place(
@@ -1063,6 +1079,14 @@ mod tests {
             ..alert("discord:@me:1")
         };
         assert_eq!(super::toast_actions(&unsent), "");
+        // An invitation to speak is answered on its stage, and is told apart
+        // from the stage's chat.
+        let invitation = backcord_core::chat::Alert {
+            notice: Some(backcord_core::chat::OwnNotice::Invited),
+            ..alert(&format!("{}discord:5:6", backcord_iced::INVITED))
+        };
+        assert_eq!(super::toast_actions(&invitation), "");
+        assert!(super::invites(&invitation) && !super::invites(&alert("discord:5:6")));
         // An awaited event's start is no message: nobody to answer.
         let event = backcord_core::chat::Alert {
             event: true,

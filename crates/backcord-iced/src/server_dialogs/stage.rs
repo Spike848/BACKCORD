@@ -4,7 +4,7 @@
 //! The core keeps both (`AppState::stage`).
 
 use backcord_core::application::{STAGE_TOPIC_LIMIT, StageInput};
-use backcord_iced_kit::i18n::tr;
+use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, Length, widget::text};
 
 use super::{Event, View, message};
@@ -65,6 +65,17 @@ impl<'a> View<'a> {
                 .into(),
         ];
         if starting {
+            // The channel's event that's due: ticked, the stage is its.
+            if let Some(due) = &editor.due {
+                body.push(
+                    form::switch(
+                        t(format!("Start the event \"{}\"", due.name)),
+                        editor.for_event,
+                        (!editor.busy).then(|| act(StageInput::ForEvent(!editor.for_event))),
+                    )
+                    .view(self.cx.look),
+                );
+            }
             body.push(form::note(
                 theme,
                 tr("Only people in this server see this Stage."),
@@ -81,7 +92,7 @@ impl<'a> View<'a> {
             }
         }
         if let Some(error) = &editor.error {
-            body.push(form::error(theme, backcord_iced_kit::i18n::t(error.clone())).into());
+            body.push(form::error(theme, t(error.clone())).into());
         }
         body.push(buttons(vec![
             action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
@@ -107,7 +118,7 @@ impl<'a> View<'a> {
         }
         let theme = self.cx.look.theme;
         let close = act(StageInput::AskEnd(false));
-        let body = vec![
+        let mut body = vec![
             self.cx
                 .look
                 .dialog_head(tr("End this Stage?"), close.clone()),
@@ -115,24 +126,31 @@ impl<'a> View<'a> {
                 theme,
                 tr("It ends for everyone listening. Leave Quietly leaves it going for the others."),
             ),
-            buttons(vec![
-                action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
-                action(
-                    theme,
-                    tr("Leave Quietly"),
-                    Kind::Plain,
-                    Some(Message::Call(crate::call::Event::Leave)),
-                )
-                .into(),
-                action(
-                    theme,
-                    tr("End Stage"),
-                    Kind::Danger,
-                    Some(act(StageInput::End)),
-                )
-                .into(),
-            ]),
         ];
+        // Discord ends the event with its stage.
+        if let Some(event) = self.cx.app.call_stage().and_then(|stage| stage.event) {
+            body.push(form::note(
+                theme,
+                t(format!("Its event \"{}\" ends too.", event.name)),
+            ));
+        }
+        body.push(buttons(vec![
+            action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())).into(),
+            action(
+                theme,
+                tr("Leave Quietly"),
+                Kind::Plain,
+                Some(Message::Call(crate::call::Event::Leave)),
+            )
+            .into(),
+            action(
+                theme,
+                tr("End Stage"),
+                Kind::Danger,
+                Some(act(StageInput::End)),
+            )
+            .into(),
+        ]));
         Some(self.cx.look.framed(body, WIDTH, close))
     }
 }

@@ -130,6 +130,9 @@ pub struct Shell {
     pub notified: Vec<(String, bool)>,
     /// The calls whose notification shows, which goes as they stop ringing.
     pub rung: Vec<String>,
+    /// The stage whose invitation to speak notified, until it's answered,
+    /// taken back or in front.
+    pub invited: Option<String>,
     /// Hands the desktop's words to the window's event loop.
     pub tell: Option<Tell>,
     /// A Discord link handed to this start or a later one, kept until
@@ -178,6 +181,12 @@ pub struct Shell {
     /// of the times it was, while Voice's "Leave when alone" is on.
     pub alone: Option<u64>,
     pub alone_count: u64,
+}
+
+/// The "conversation" the notification of an invitation to speak on
+/// `stage` is of.
+fn invitation(stage: &str) -> String {
+    format!("{}{stage}", desktop::INVITED)
 }
 
 /// Whether an alert flashes the taskbar: `wanted` in Settings, the window
@@ -1080,7 +1089,15 @@ impl App {
                     self.client
                         .dispatch(Action::ChannelSettings(ChannelInput::Close));
                 }
-                self.client.dispatch(Action::OpenChat(room));
+                // An invitation to speak: its stage, where the answers are.
+                let action = match room.strip_prefix(desktop::INVITED) {
+                    Some(stage) if self.client.app.speak_invitation() == Some(stage) => {
+                        Action::GoToCall
+                    }
+                    Some(stage) => Action::Open(stage.to_owned()),
+                    None => Action::OpenChat(room),
+                };
+                self.client.dispatch(action);
                 Task::batch([open, closed, self.sync()])
             }
             // Answered from the notification, the window stays as it is.
@@ -1476,6 +1493,9 @@ impl App {
             for room in self.shell.rung.drain(..) {
                 notifier.rung(&room);
             }
+            if let Some(stage) = self.shell.invited.take() {
+                notifier.read(&invitation(&stage));
+            }
         }
         // A volume held as it quits stays where it was heard last.
         self.win.menu = None;
@@ -1617,6 +1637,7 @@ impl App {
         self.clear_read_notifications();
         tasks.push(self.clear_seen_notices());
         self.clear_answered_calls();
+        tasks.push(self.clear_invitation());
         if let Some(bytes) = self.client.take_copied_picture() {
             desktop::desktop().copy_picture(bytes);
         }
@@ -1780,6 +1801,16 @@ impl App {
                 crate::call::play(self, sound);
             }
         }
+        let alert = if alert.notice == Some(OwnNotice::Invited)
+            && !reading
+            && alert.room != crate::app_lock::ROOM
+        {
+            let room = invitation(&alert.room);
+            self.shell.invited = Some(alert.room);
+            Alert { room, ..alert }
+        } else {
+            alert
+        };
         let prefs = &self.layout.prefs;
         let mut task = Task::none();
         if focused
@@ -1917,6 +1948,26 @@ impl App {
             }
             rings
         });
+    }
+
+    /// Takes away the notification of an invitation to speak that was
+    /// answered or taken back, or whose stage is in front.
+    fn clear_invitation(&mut self) -> Task<Message> {
+        let Some(stage) = &self.shell.invited else {
+            return Task::none();
+        };
+        let front = self.shell.focused
+            && self.client.state().selected.as_ref() == Some(stage)
+            && !crate::call::dm::screen_over(self);
+        if !front && self.client.app.speak_invitation() == Some(stage.as_str()) {
+            return Task::none();
+        }
+        let room = invitation(stage);
+        self.shell.invited = None;
+        if let Some(notifier) = &self.shell.notifier {
+            notifier.read(&room);
+        }
+        self.shell.notices.gone(&room)
     }
 
     /// Opens a Discord link a start handed over, once Discord is online and

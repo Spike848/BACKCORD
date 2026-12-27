@@ -1248,8 +1248,9 @@ fails. One that couldn't be had isn't asked for again for 5 seconds, as
 Discord's client waits; while Discord is still building one (202), it's
 asked again 5 seconds later, up to three times. Up to 16 indexes are kept,
 the one used longest ago going first. A DM's that Discord refuses leaves
-the account's own. An index changing while the open picker waits for it is
-asked for again.
+the account's own. An index changing while an open picker shows it or
+waits for it is asked for again. The window holds those of the rooms on
+screen alone (`AppCommands`): one that comes late for another is let go.
 
 A command is offered where the person may use it, step by step as Discord's
 client decides:
@@ -1323,10 +1324,15 @@ composer offers the slash commands:
   command (one written with the thread beside, say) and shows once it's gone.
   A draft starting with `/` is read again as its channel opens or as it comes
   from the disk, asking for the commands, so Enter doesn't post one written
-  while they loaded. A thread or conversation beside has no list yet, unlike
-  Discord's: Enter there on what starts as a command does, or may while the
-  commands load, sends nothing, and a notice offers Open in full
-  (`holds_beside`); paths, built-in commands and other text go. A message
+  while they loaded. A thread or conversation beside has the same list, and a
+  command of its own (`Action::CommandBeside`), which runs in that thread: both
+  composers may hold one at once, and a thread's waits with it when it closes.
+  One put whole in either while its commands load waits for them
+  (`may_be_command`), and Enter asks for a list that isn't here
+  (`send_from`); paths, built-in commands, Custom Commands and, offline or
+  with the list refused, any text go. A new thread's first message is read
+  the same way as the thread's timeline comes: one that may be a command
+  stays in its composer. A message
   waiting behind a command another takes the place of (Use Command, Bot
   Commands) comes back once that one is picked, sent or deleted
   (`settle_behind`). A message

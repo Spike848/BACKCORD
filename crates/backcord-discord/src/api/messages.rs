@@ -120,7 +120,7 @@ impl Api {
         }
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(messages) => Ok(messages),
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list("/users/@me/mentions", None, Some(&other))),
         }
     }
 
@@ -137,9 +137,13 @@ impl Api {
     pub async fn notification_items(&self) -> Result<Vec<Value>> {
         let path = "/users/@me/notification-center/items?limit=50&with_mentions=false";
         let mut answer = self.json(self.request(Method::GET, path)).await?;
-        match answer["items"].take() {
-            Value::Array(items) => Ok(items),
-            _ => bail!("could not understand Discord's answer"),
+        match answer.get_mut("items").map(Value::take) {
+            Some(Value::Array(items)) => Ok(items),
+            other => Err(not_a_list(
+                "/users/@me/notification-center/items",
+                Some("items"),
+                other.as_ref(),
+            )),
         }
     }
 
@@ -173,7 +177,7 @@ impl Api {
         }
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(messages) => Ok(messages),
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list("/channels/:x/messages", None, Some(&other))),
         }
     }
 
@@ -193,7 +197,7 @@ impl Api {
         }
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(messages) => Ok(messages),
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list("/channels/:x/messages", None, Some(&other))),
         }
     }
 
@@ -206,7 +210,7 @@ impl Api {
             Value::Array(messages) => Ok(messages
                 .into_iter()
                 .find(|message| message["id"].as_str() == Some(id))),
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list("/channels/:x/messages", None, Some(&other))),
         }
     }
 
@@ -554,7 +558,11 @@ impl Api {
         }
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(users) => Ok(users),
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list(
+                "/channels/:x/messages/:x/reactions/:x",
+                None,
+                Some(&other),
+            )),
         }
     }
 
@@ -599,9 +607,17 @@ impl Api {
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Object(mut answer) => match answer.remove("users") {
                 Some(Value::Array(users)) => Ok(users),
-                _ => bail!("could not understand Discord's answer"),
+                users => Err(not_a_list(
+                    "/channels/:x/polls/:x/answers/:x",
+                    Some("users"),
+                    users.as_ref(),
+                )),
             },
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list(
+                "/channels/:x/polls/:x/answers/:x",
+                None,
+                Some(&other),
+            )),
         }
     }
 
@@ -636,9 +652,13 @@ impl Api {
             }
             answer => answer?,
         };
-        match answer["results"].take() {
-            Value::Array(results) => Ok(results),
-            _ => bail!("could not understand Discord's answer"),
+        match answer.get_mut("results").map(Value::take) {
+            Some(Value::Array(results)) => Ok(results),
+            other => Err(not_a_list(
+                "/users/@me/saved-messages",
+                Some("results"),
+                other.as_ref(),
+            )),
         }
     }
 
@@ -702,8 +722,8 @@ impl Api {
         }
         let mut answer = self.json(self.request(Method::GET, &path)).await?;
         let more = answer["has_more"].as_bool().unwrap_or_default();
-        match answer["items"].take() {
-            Value::Array(items) => {
+        match answer.get_mut("items").map(Value::take) {
+            Some(Value::Array(items)) => {
                 let next = items
                     .last()
                     .filter(|_| more)
@@ -715,7 +735,11 @@ impl Api {
                     .collect();
                 Ok((messages, next))
             }
-            _ => bail!("could not understand Discord's answer"),
+            other => Err(not_a_list(
+                "/channels/:x/messages/pins",
+                Some("items"),
+                other.as_ref(),
+            )),
         }
     }
 
@@ -761,12 +785,7 @@ impl Api {
                 });
             return Ok(Searched::Indexing(seconds));
         }
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        let page =
-            serde_json::from_slice(&body).context("could not understand Discord's answer")?;
-        Ok(Searched::Page(page))
+        understood(response, self.stall).await.map(Searched::Page)
     }
 
     /// Shows others that this account is typing in `channel`.

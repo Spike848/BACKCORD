@@ -1104,7 +1104,12 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // `deaf` or `channel_id`, null to disconnect them, changes the voice state
 // of someone in the server's voice, which VOICE_STATE_UPDATE says, and GET
 // /_control/voice-changes lists each. POST /_control/voice-reset puts Carol
-// and Dave back in the Lounge as they started. Each answers with
+// and Dave back in the Lounge as they started. Moves answer with a rate
+// limit's headers, 10 in each 10 seconds, and a 429 beyond them; POST
+// /_control/move-limit with {limit, window}, in seconds, sets another, and
+// GET says it, with how many moves it refused. POST /_control/voice-crowd
+// with a number makes the voice channels Crowd and Hall and puts that many
+// people in Crowd; 0 takes them all away. Each answers with
 // GUILD_MEMBER_UPDATE, or GUILD_MEMBER_REMOVE and GUILD_BAN_ADD, and the
 // member list's operations. GET /_control/audit-log lists the reasons given,
 // and POST /_control/members-reset puts everyone back but keeps the log.
@@ -1188,6 +1193,30 @@ const BANNED: User[] = [
 /** What Alice's PATCH of a member changed in voice, oldest first, for GET
  *  /_control/voice-changes. */
 const voiceChanges: Record<string, unknown>[] = [];
+/** The rate limit of moves in voice: how many in how many seconds, how many
+ *  went since it last refilled, when it does, and how many it refused. */
+const moveLimit = { limit: 10, window: 10, taken: 0, reset: 0, refused: 0 };
+/** Takes a move from the limit: its headers, and whether it may go. */
+function takeMove() {
+  const now = Date.now();
+  if (moveLimit.reset <= now) Object.assign(moveLimit, { taken: 0, reset: now + moveLimit.window * 1000 });
+  const goes = moveLimit.taken < moveLimit.limit;
+  if (goes) moveLimit.taken++;
+  else moveLimit.refused++;
+  const after = (moveLimit.reset - now) / 1000;
+  const headers: Record<string, string> = {
+    "x-ratelimit-bucket": "fake-member-moves",
+    "x-ratelimit-limit": String(moveLimit.limit),
+    "x-ratelimit-remaining": String(moveLimit.limit - moveLimit.taken),
+    "x-ratelimit-reset": String(moveLimit.reset / 1000),
+    "x-ratelimit-reset-after": after.toFixed(3),
+  };
+  return { goes, after, headers };
+}
+/** The people of POST /_control/voice-crowd, by id, and their channels. */
+const crowd: string[] = [];
+const CROWD = "1400000000000000109";
+const HALL = "1400000000000000108";
 const auditLog: { action: string; user: string; reason: string | null }[] = [];
 /** The server's audit log as Discord keeps it, oldest first: a few entries
  *  by Bob and Alice from before the run, then each kick, ban, unban,
@@ -3073,6 +3102,7 @@ function guildChannels(): GuildChannel[] {
     channel(LOUNGE, "Lounge", 2, 1, CATEGORY),
     channel(CREATE_ROOM, "Create Room", 2, 2, CATEGORY),
     ...(roomMade ? [channel(ALICES_ROOM, "Alice's room", 2, 3, CATEGORY)] : []),
+    ...(crowd.length ? [channel(CROWD, "Crowd", 2, 5, CATEGORY), channel(HALL, "Hall", 2, 6, CATEGORY)] : []),
     ...(stageMade ? [channel(TOWN_HALL, "Town Hall", 13, 4, CATEGORY)] : []),
     ...rooms.map((id, n) => channel(id, `room-${n + 1}`, 0, 2 + n, CATEGORY)),
     ...madeChannels.values(),
@@ -5782,10 +5812,15 @@ function questRoutes(req: Request, method: string, path: string): Promise<Respon
 // as a moderator would. GET /_control/stage-changes lists each voice state
 // PATCH, oldest first, with its user (@me for her own) and body. A start's
 // `send_start_notification` (telling @everyone) needs Mention @everyone too;
-// GET /_control/stage-starts lists each start's body.
+// GET /_control/stage-starts lists each start's body. A start may name a
+// scheduled event of Town Hall (`guild_scheduled_event_id`), one Alice made
+// ("madeEvents"): it goes active with it, and completes as the stage is
+// deleted. A stage event started or ended by its own PATCH makes the stage,
+// its name the topic, over one already live, or deletes it. As on Discord,
+// one request does both.
 const TOWN_HALL = "1400000000000000107";
 let stageMade = false;
-const stageInstances = new Map<string, { id: string; guild_id: string; channel_id: string; topic: string; privacy_level: number; invite_code: null; discoverable_disabled: boolean; guild_scheduled_event_id: null }>();
+const stageInstances = new Map<string, { id: string; guild_id: string; channel_id: string; topic: string; privacy_level: number; invite_code: null; discoverable_disabled: boolean; guild_scheduled_event_id: string | null }>();
 const stageChanges: { user: string; body: unknown }[] = [];
 const stageStarts: unknown[] = [];
 let stageIds = 0;
@@ -5793,6 +5828,28 @@ let stageIds = 0;
 /** Whether Alice moderates Town Hall: Manage Channels, Mute Members and Move Members. */
 function aliceModerates(): boolean {
   return aliceMay(4) && aliceMay(22) && aliceMay(24);
+}
+
+/** Puts a stage live on Town Hall with `topic`, of the event `event` or none,
+ *  over one already there. */
+function startStage(topic: string, event: any, privacy = 2) {
+  const stage = {
+    id: String(1400000000000000800n + BigInt(++stageIds)), guild_id: GUILD, channel_id: TOWN_HALL, topic,
+    privacy_level: privacy, invite_code: null, discoverable_disabled: false,
+    guild_scheduled_event_id: event ? String(event.id) : null,
+  };
+  if (event) event.entity_id = stage.id;
+  stageInstances.set(TOWN_HALL, stage);
+  dispatch("STAGE_INSTANCE_CREATE", stage);
+  return stage;
+}
+
+/** Ends the stage live on `channel`, if there is one. */
+function endStage(channel: string) {
+  const stage = stageInstances.get(channel);
+  if (!stage) return;
+  stageInstances.delete(channel);
+  dispatch("STAGE_INSTANCE_DELETE", stage);
 }
 
 /** Answers the stage's requests, or null for any other. */
@@ -5807,13 +5864,15 @@ async function stages(req: Request, method: string, path: string): Promise<Respo
     const topic = String(sent.topic ?? "");
     if (topic.length < 1 || topic.length > 120) return fieldError("topic", "BASE_TYPE_BAD_LENGTH", "Must be between 1 and 120 in length.");
     if (stageInstances.has(TOWN_HALL)) return json({ message: "Stage already has an instance", code: 150006 }, 400);
-    const stage = {
-      id: String(1400000000000000800n + BigInt(++stageIds)), guild_id: GUILD, channel_id: TOWN_HALL, topic,
-      privacy_level: Number(sent.privacy_level ?? 2), invite_code: null, discoverable_disabled: false, guild_scheduled_event_id: null,
-    };
-    stageInstances.set(TOWN_HALL, stage);
+    const named = sent.guild_scheduled_event_id;
+    const event = named ? madeEvents.get(String(named)) : null;
+    if (named && (event?.status !== 1 || event.channel_id !== TOWN_HALL)) return notFound("Unknown Guild Scheduled Event", 10070);
     stageStarts.push(sent);
-    dispatch("STAGE_INSTANCE_CREATE", stage);
+    const stage = startStage(topic, event, Number(sent.privacy_level ?? 2));
+    if (event) {
+      event.status = 2;
+      dispatch("GUILD_SCHEDULED_EVENT_UPDATE", madeEvent(event));
+    }
     return json(stage);
   }
   if ((m = path.match(/^\/stage-instances\/(\d+)$/))) {
@@ -5832,8 +5891,13 @@ async function stages(req: Request, method: string, path: string): Promise<Respo
       return json(stage);
     }
     if (method === "DELETE") {
-      stageInstances.delete(m[1]!);
-      dispatch("STAGE_INSTANCE_DELETE", stage);
+      endStage(m[1]!);
+      const event = stage.guild_scheduled_event_id ? madeEvents.get(stage.guild_scheduled_event_id) : null;
+      if (event?.status === 2) {
+        event.status = 3;
+        madeEvents.delete(event.id);
+        dispatch("GUILD_SCHEDULED_EVENT_UPDATE", madeEvent(event));
+      }
       return empty();
     }
   }
@@ -12182,6 +12246,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       const voiceFields = ["mute", "deaf", "channel_id"].filter((field) => field in body);
       if (voiceFields.length) {
         if (("mute" in body && !aliceMay(22)) || ("deaf" in body && !aliceMay(23)) || ("channel_id" in body && !aliceMay(24))) return refused();
+        const limited = body.channel_id ? takeMove() : undefined;
+        if (limited && !limited.goes) {
+          const body = { message: "You are being rate limited.", retry_after: limited.after, global: false };
+          return Response.json(body, { status: 429, headers: { ...limited.headers, "retry-after": String(Math.ceil(limited.after)) } });
+        }
         if (!inVoice) return json({ message: "Target user is not connected to voice.", code: 40032 }, 400);
         const to = body.channel_id;
         if (to && !guild().channels.some((channel) => channel.id === to && channel.type === 2)) {
@@ -12197,6 +12266,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         }
         moved(user.id, before, origin);
         voiceChanges.push({ user: user.id, ...Object.fromEntries(voiceFields.map((field) => [field, body[field]])) });
+        if (limited) return Response.json({ ...member(user), guild_id: undefined }, { headers: limited.headers });
       }
       if ("communication_disabled_until" in body) {
         const until = body.communication_disabled_until;
@@ -12469,6 +12539,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     if (body.image) event.image = `cover${event.id}e`;
     if (event.status > 2) madeEvents.delete(event.id);
+    // A stage event's stage starts and ends with it.
+    if (event.entity_type === 1 && event.channel_id === TOWN_HALL) {
+      if (body.status === 2) startStage(event.name, event);
+      if (body.status === 3) endStage(TOWN_HALL);
+    }
     dispatch("GUILD_SCHEDULED_EVENT_UPDATE", madeEvent(event));
     return json(madeEvent(event));
   }
@@ -14072,6 +14147,32 @@ const server = Bun.serve<SocketData>({
       activityRunning = !url.searchParams.has("stop");
       dispatch("EMBEDDED_ACTIVITY_UPDATE_V2", activityInstance());
       return new Response(`Watch Together ${activityRunning ? "runs" : "ended"} in the Lounge\n`);
+    }
+    if (path === "/_control/move-limit") {
+      if (req.method === "POST") {
+        const body: any = await req.json().catch(() => ({}));
+        Object.assign(moveLimit, { limit: 10, window: 10, taken: 0, reset: 0, refused: 0 }, body);
+      }
+      return Response.json(moveLimit);
+    }
+    if (req.method === "POST" && path === "/_control/voice-crowd") {
+      const count = Number(await req.text());
+      const made = () => guild().channels.filter((made) => made.id === CROWD || made.id === HALL);
+      for (const user of crowd) {
+        const before = voice.get(user);
+        voice.delete(user);
+        moved(user, before, origin);
+      }
+      for (const gone of made()) dispatch("CHANNEL_DELETE", gone);
+      crowd.length = 0;
+      for (let at = 0; at < count; at++) crowd.push(String(1400000000000100000n + BigInt(at)));
+      for (const channel of made()) dispatch("CHANNEL_CREATE", channel);
+      crowd.forEach((id, at) => {
+        userById.set(id, { id, username: `crowd${at}`, global_name: `Crowd ${at}`, avatar: null });
+        voice.set(id, { guild: GUILD, channel: CROWD, self_mute: false, self_deaf: false, session: `voice-crowd-${at}` });
+        moved(id, undefined, origin);
+      });
+      return new Response(`${count} people in Crowd\n`);
     }
     if (req.method === "POST" && path === "/_control/voice-reset") {
       // Bob, Carol and Dave back in the Lounge as they started, after a

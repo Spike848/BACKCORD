@@ -8,6 +8,8 @@ const FRIEND: u64 = 1;
 const BLOCKED: u64 = 2;
 const INCOMING_REQUEST: u64 = 3;
 const OUTGOING_REQUEST: u64 = 4;
+/// The last one BACKCORD knows of: 5 and 6 are people Discord suggests.
+const LAST_RELATIONSHIP: u64 = 6;
 
 /// The activity type of a custom status.
 const CUSTOM_ACTIVITY: u64 = 4;
@@ -181,6 +183,8 @@ impl Tracker {
             .as_str()
             .or_else(|| relationship["user_id"].as_str())
         else {
+            let wanted = [("id", crate::changes::Shape::Text)];
+            crate::changes::fields("relationship", relationship, &wanted);
             return;
         };
         // An update may leave out what hasn't changed.
@@ -240,6 +244,7 @@ impl Tracker {
                 self.requests
                     .insert(id.to_owned(), (kind == INCOMING_REQUEST, spam, since));
             }
+            _ if kind > LAST_RELATIONSHIP => crate::changes::kind("relationship type", kind),
             _ => {}
         }
     }
@@ -914,5 +919,35 @@ mod tests {
             .learn_user(&json!({"id": "3", "username": "robert", "global_name": "Bobby"}));
         let blocked = tracker.snapshot().blocked_list;
         assert_eq!(blocked[0].username.as_deref(), Some("robert"));
+    }
+
+    /// Kinds of relationships and channels Discord added are noted by number,
+    /// those BACKCORD knows and doesn't show aren't.
+    #[test]
+    fn kinds_newer_than_backcord_are_noted() {
+        crate::changes::on_this_thread_alone();
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "970003", "username": "ann"}],
+            "relationships": [{"id": "970003", "type": 6}, {"id": "970004", "type": 12}],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["970003"]}],
+            "guilds": [{
+                "id": "10",
+                "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "0", "position": 0}],
+                "channels": [
+                    {"id": "11", "name": "rules", "type": 0, "position": 0},
+                    {"id": "12", "name": "hub", "type": 14, "position": 1},
+                    {"id": "13", "name": "new", "type": 40, "position": 2},
+                ],
+            }],
+        });
+        let _tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let mut noted: Vec<String> = crate::changes::list()
+            .iter()
+            .map(|change| change.what.detail())
+            .collect();
+        noted.sort();
+        assert_eq!(noted, ["channel type 40", "relationship type 12"]);
     }
 }

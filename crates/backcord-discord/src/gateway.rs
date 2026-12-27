@@ -1299,6 +1299,7 @@ impl Connection {
                         self.losing.send_replace(false);
                         self.own.resumed();
                     }
+                    Event::Other(ref name) => crate::changes::event(name),
                     _ => {}
                 }
                 return Ok(Some(Dispatch { event, data }));
@@ -1317,7 +1318,8 @@ impl Connection {
                 self.session_id = None;
                 return Err(Invalidated.into());
             }
-            _ => {}
+            Some(HELLO) | None => {}
+            Some(op) => crate::changes::opcode(op),
         }
         Ok(None)
     }
@@ -1520,6 +1522,7 @@ impl Connection {
 /// Logs a gateway payload BACKCORD couldn't read: how long it was and how
 /// it starts and ends, cut before any login it may carry.
 fn unreadable(error: &serde_json::Error, payload: &[u8]) {
+    crate::changes::unreadable("gateway");
     let text = String::from_utf8_lossy(payload);
     let safe = text.find("token").map_or(&*text, |at| &text[..at]);
     let start: String = safe.chars().take(300).collect();
@@ -2180,6 +2183,32 @@ mod tests {
             Event::Other("GUILD_INTEGRATIONS_UPDATE".into())
         );
         assert_eq!(other.data["id"], "7");
+    }
+
+    /// An event and an opcode Discord added are noted by name and number
+    /// alone, and the events after them still come.
+    #[tokio::test]
+    async fn what_discord_added_is_noted_without_what_it_holds() {
+        crate::changes::on_this_thread_alone();
+        let discord = Discord::new().await;
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        peer.dispatch("GUILD_INTEGRATIONS_UPDATE", json!({"id": "7"}))
+            .await;
+        peer.dispatch("GUILD_TELEPORT_START", json!({"content": "hello there"}))
+            .await;
+        peer.send(json!({"op": 77, "d": {"content": "hello there"}}))
+            .await;
+        peer.dispatch("TYPING_START", json!({})).await;
+        for _ in 0..2 {
+            let other = next(&mut gateway).await.unwrap().event;
+            assert!(matches!(other, Event::Other(_)), "{other:?}");
+        }
+        assert_eq!(next(&mut gateway).await.unwrap().event, Event::TypingStart);
+        let changes = crate::changes::list();
+        let mut noted: Vec<String> = changes.iter().map(|change| change.what.detail()).collect();
+        noted.sort();
+        assert_eq!(noted, ["GUILD_TELEPORT_START", "op 77"]);
+        assert!(!crate::changes::report("1", &changes).contains("hello"));
     }
 
     #[tokio::test]

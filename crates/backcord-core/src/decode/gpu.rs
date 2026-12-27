@@ -1,7 +1,7 @@
 //! Decoding on the graphics card, on Windows: Media Foundation's H264 and
-//! H265 decoders, given a Direct3D 11 device, which drive the card's own
-//! video decoder. A process's decoders share one device, which goes with
-//! the last of them. Here are a watched stream's and a camera's, a picture
+//! H265 decoders, and FFmpeg's for AV1 (`gpu_av1.rs`), given a Direct3D 11
+//! device, which drive the card's own video decoder. A process's decoders
+//! share one device, which goes with the last of them. Here are a watched stream's and a camera's, a picture
 //! for each frame; `gpu_file.rs` has a video file's. Whole access units in; each picture
 //! is copied back to memory as I420, as the processor's decoders give
 //! theirs. Whatever it can't do is an error, on which the parent module's
@@ -63,11 +63,13 @@ use windows::{
     core::{GUID, HRESULT, Interface, PCSTR, s, w},
 };
 
+#[cfg(hevcdec)]
+use super::gpu_av1::{self, Av1};
 use super::{CardPlanes, Hardware, Picture, gpu_scale::Scaler};
 use crate::picture::Colours;
 
 /// The largest picture taken, as the processor's decoders have it.
-const MAX_SIDE: u32 = 8192;
+pub(super) const MAX_SIDE: u32 = 8192;
 /// A frame's time in Media Foundation's units of 100 ns. Only the order
 /// matters: the player paces the pictures by their RTP time.
 const FRAME: i64 = 166_667;
@@ -231,14 +233,30 @@ fn find(codec: Codec, slow: Option<Duration>, deep: bool) -> Result<GpuDecoder> 
     let (subtype, engine) = match codec {
         Codec::H264 => (MFVideoFormat_H264, "Media Foundation H264"),
         Codec::H265 => (MFVideoFormat_HEVC, "Media Foundation HEVC"),
-        // dav1d and libvpx take little of the processor.
-        Codec::Av1 | Codec::Vp8 => bail!("{codec:?} is decoded on the processor"),
+        #[cfg(hevcdec)]
+        Codec::Av1 => {
+            let card = Card::shared(media_foundation()?)?;
+            let source = Source::Av1(Av1::open(&card.device)?);
+            return Ok(GpuDecoder::new(source, card, slow));
+        }
+        #[cfg(not(hevcdec))]
+        Codec::Av1 => bail!("this build of BACKCORD has no AV1 decoder for the graphics card"),
+        // libvpx takes little of the processor.
+        Codec::Vp8 => bail!("{codec:?} is decoded on the processor"),
     };
     let mf = media_foundation()?;
     let mut failure = anyhow!("Windows has no {codec:?} decoder");
     for activate in decoders(mf, subtype)? {
-        match GpuDecoder::with(mf, &activate, subtype, engine, slow, deep) {
-            Ok(decoder) => return Ok(decoder),
+        let card = Card::shared(mf)?;
+        match SystemDecoder::open(
+            mf,
+            &card,
+            &activate,
+            (subtype, engine),
+            slow.is_some(),
+            deep,
+        ) {
+            Ok(decoder) => return Ok(GpuDecoder::new(Source::System(decoder), card, slow)),
             Err(error) => failure = error,
         }
     }
@@ -248,10 +266,58 @@ fn find(codec: Codec, slow: Option<Duration>, deep: bool) -> Result<GpuDecoder> 
 /// What a decoder answers when asked for a picture.
 pub(super) enum Output {
     /// With how it reads, as the next may come at another size.
-    Picture(IMFSample, Shape),
+    Picture(Taken, Shape),
     /// Nothing yet, but it may have one if asked again.
     Again,
     NeedsFrame,
+}
+
+/// A decoder's picture, still on the card.
+pub(super) enum Taken {
+    /// Media Foundation's, whose sample keeps its texture.
+    Sample(IMFSample),
+    /// FFmpeg's: a texture, which of its pictures, and the picture's time in
+    /// units of 100 ns. The decoder keeps it as it is until its next one.
+    #[cfg(hevcdec)]
+    Texture(ID3D11Texture2D, u32, i64),
+}
+
+impl Taken {
+    /// Its time, in units of 100 ns.
+    pub(super) fn time(&self) -> Option<i64> {
+        match self {
+            // SAFETY: a live sample.
+            Self::Sample(sample) => unsafe { sample.GetSampleTime() }.ok(),
+            #[cfg(hevcdec)]
+            Self::Texture(_, _, time) => Some(*time),
+        }
+    }
+
+    /// The texture it's in, and which of the texture's pictures it is.
+    fn texture(&self) -> Result<(ID3D11Texture2D, u32)> {
+        let sample = match self {
+            Self::Sample(sample) => sample,
+            #[cfg(hevcdec)]
+            Self::Texture(texture, index, _) => return Ok((texture.clone(), *index)),
+        };
+        // SAFETY: calls on live objects; GetResource gives an owned pointer
+        // to the interface asked for.
+        unsafe {
+            let buffer: IMFDXGIBuffer = sample
+                .GetBufferByIndex(0)?
+                .cast()
+                .context("Windows decodes this stream on the processor")?;
+            let mut raw = std::ptr::null_mut();
+            buffer.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
+            if raw.is_null() {
+                bail!("the picture has no texture");
+            }
+            Ok((
+                ID3D11Texture2D::from_raw(raw),
+                buffer.GetSubresourceIndex()?,
+            ))
+        }
+    }
 }
 
 /// How a decoder's pictures read.
@@ -259,32 +325,44 @@ pub(super) enum Output {
 pub(super) struct Shape {
     /// Their size, without the rows and columns that only fill the codec's
     /// blocks.
-    size: (u32, u32),
+    pub(super) size: (u32, u32),
     /// The colours the stream says they have, as [`Picture`]'s.
-    said: Option<Colours>,
+    pub(super) said: Option<Colours>,
     /// The stream says BT.2020's, which [`Colours`] hasn't.
-    wide: bool,
-    full_range: bool,
+    pub(super) wide: bool,
+    pub(super) full_range: bool,
     /// 10 bits a sample, in P010, rather than NV12's 8.
-    deep: bool,
+    pub(super) deep: bool,
 }
 
-pub(super) struct GpuDecoder {
+/// What drives the card's video decoder.
+enum Source {
+    System(SystemDecoder),
+    #[cfg(hevcdec)]
+    Av1(Av1),
+}
+
+/// One of Windows' own decoders, for H264 or H265.
+struct SystemDecoder {
     mf: &'static MediaFoundation,
     engine: &'static str,
     transform: IMFTransform,
+    /// Whether the file's pictures are 10 bits deep.
+    deep: bool,
+    /// The pictures to come.
+    shape: Shape,
+}
+
+pub(super) struct GpuDecoder {
+    source: Source,
     card: Arc<Card>,
     /// The longest a live frame may take, time and again; none for a file.
     slow: Option<Duration>,
-    /// Whether the file's pictures are 10 bits deep.
-    deep: bool,
     /// The texture the processor reads pictures from, and its size and format.
     staging: Option<(ID3D11Texture2D, (u32, u32, DXGI_FORMAT))>,
     /// What makes pictures smaller on the card, and whether it failed.
     scaler: Option<Scaler>,
     unscaled: bool,
-    /// The pictures to come.
-    shape: Shape,
     /// The last picture in 4:2:0, in `planes`, or `deep_planes` for a deep
     /// one; its size, and how it read.
     planes: Vec<u8>,
@@ -301,16 +379,16 @@ pub(super) struct GpuDecoder {
     behind: u32,
 }
 
-impl GpuDecoder {
-    fn with(
+impl SystemDecoder {
+    /// `live` for a stream's or a camera's frames, not a file's.
+    fn open(
         mf: &'static MediaFoundation,
+        card: &Card,
         activate: &IMFActivate,
-        subtype: GUID,
-        engine: &'static str,
-        slow: Option<Duration>,
+        (subtype, engine): (GUID, &'static str),
+        live: bool,
         deep: bool,
     ) -> Result<Self> {
-        let card = Card::shared(mf)?;
         // SAFETY: calls on live objects; the decoder holds the manager it's
         // lent.
         let transform = unsafe {
@@ -323,7 +401,7 @@ impl GpuDecoder {
             }
             // Live, a picture out for each frame in. One that doesn't know
             // these does without.
-            if slow.is_some() {
+            if live {
                 attributes.SetUINT32(&MF_LOW_LATENCY, 1).ok();
             }
             attributes
@@ -350,21 +428,8 @@ impl GpuDecoder {
             mf,
             engine,
             transform,
-            card,
-            slow,
             deep,
-            staging: None,
-            scaler: None,
-            unscaled: false,
             shape: Shape::default(),
-            planes: Vec::new(),
-            deep_planes: Vec::new(),
-            made: (0, 0),
-            made_shape: Shape::default(),
-            skipped: 0,
-            given: 0,
-            held: 0,
-            behind: 0,
         };
         decoder.choose_output()?;
         // SAFETY: a live decoder with both its types set.
@@ -444,17 +509,14 @@ impl GpuDecoder {
         Ok(None)
     }
 
-    /// Gives the decoder `frame`, in Annex B, showing at `time`, in units
-    /// of 100 ns.
-    pub(super) fn give(&mut self, frame: &[u8], time: i64) -> Result<()> {
+    fn give(&mut self, frame: &[u8], time: i64) -> Result<()> {
         let sample = self.sample(frame, time)?;
         // SAFETY: a live decoder, and a sample made for it.
         unsafe { self.transform.ProcessInput(0, &sample, 0) }
             .context("the graphics card's decoder didn't take a frame")
     }
 
-    /// No more frames come: the decoder gives the pictures it held back.
-    pub(super) fn end(&mut self) -> Result<()> {
+    fn end(&mut self) -> Result<()> {
         // SAFETY: a live decoder.
         unsafe {
             self.transform
@@ -465,8 +527,7 @@ impl GpuDecoder {
         Ok(())
     }
 
-    /// Forgets the frames given, before others from elsewhere in the file.
-    pub(super) fn flush(&mut self) -> Result<()> {
+    fn flush(&mut self) -> Result<()> {
         // SAFETY: a live decoder.
         unsafe {
             self.transform
@@ -497,7 +558,7 @@ impl GpuDecoder {
         }
     }
 
-    pub(super) fn output(&mut self) -> Result<Output> {
+    fn output(&mut self) -> Result<Output> {
         let mut outputs = [MFT_OUTPUT_DATA_BUFFER::default()];
         let mut status = 0;
         // SAFETY: one output for the decoder's one stream, whose samples it
@@ -507,15 +568,75 @@ impl GpuDecoder {
         let sample = ManuallyDrop::into_inner(output.pSample);
         drop(ManuallyDrop::into_inner(output.pEvents));
         match done {
-            Ok(()) => {
-                Ok(sample.map_or(Output::Again, |sample| Output::Picture(sample, self.shape)))
-            }
+            Ok(()) => Ok(sample.map_or(Output::Again, |sample| {
+                Output::Picture(Taken::Sample(sample), self.shape)
+            })),
             Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(Output::NeedsFrame),
             Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                 self.choose_output()?;
                 Ok(Output::Again)
             }
             Err(error) => Err(error).context("the graphics card's decoder failed"),
+        }
+    }
+}
+
+impl GpuDecoder {
+    fn new(source: Source, card: Arc<Card>, slow: Option<Duration>) -> Self {
+        Self {
+            source,
+            card,
+            slow,
+            staging: None,
+            scaler: None,
+            unscaled: false,
+            planes: Vec::new(),
+            deep_planes: Vec::new(),
+            made: (0, 0),
+            made_shape: Shape::default(),
+            skipped: 0,
+            given: 0,
+            held: 0,
+            behind: 0,
+        }
+    }
+
+    /// Gives the decoder `frame`, in Annex B or as AV1's OBUs, showing at
+    /// `time`, in units of 100 ns.
+    pub(super) fn give(&mut self, frame: &[u8], time: i64) -> Result<()> {
+        match &mut self.source {
+            Source::System(decoder) => decoder.give(frame, time),
+            #[cfg(hevcdec)]
+            Source::Av1(decoder) => decoder.give(frame, time),
+        }
+    }
+
+    pub(super) fn output(&mut self) -> Result<Output> {
+        match &mut self.source {
+            Source::System(decoder) => decoder.output(),
+            #[cfg(hevcdec)]
+            Source::Av1(decoder) => decoder.output(),
+        }
+    }
+
+    /// No more frames come: the decoder gives the pictures it held back.
+    pub(super) fn end(&mut self) -> Result<()> {
+        match &mut self.source {
+            Source::System(decoder) => decoder.end(),
+            #[cfg(hevcdec)]
+            Source::Av1(decoder) => decoder.end(),
+        }
+    }
+
+    /// Forgets the frames given, before others from elsewhere in the file.
+    pub(super) fn flush(&mut self) -> Result<()> {
+        match &mut self.source {
+            Source::System(decoder) => decoder.flush(),
+            #[cfg(hevcdec)]
+            Source::Av1(decoder) => {
+                decoder.flush();
+                Ok(())
+            }
         }
     }
 
@@ -587,31 +708,15 @@ impl GpuDecoder {
         made
     }
 
-    /// Copies the picture in `sample` from the card into the decoder's planes;
+    /// Copies the picture `taken` from the card into the decoder's planes;
     /// smaller when it's much larger than `shown`, the size it's drawn at.
     pub(super) fn read_back(
         &mut self,
-        sample: &IMFSample,
+        taken: &Taken,
         shape: Shape,
         shown: Option<(u32, u32)>,
     ) -> Result<()> {
-        // SAFETY: calls on live objects; GetResource gives an owned pointer
-        // to the interface asked for.
-        let (texture, index) = unsafe {
-            let buffer: IMFDXGIBuffer = sample
-                .GetBufferByIndex(0)?
-                .cast()
-                .context("Windows decodes this stream on the processor")?;
-            let mut raw = std::ptr::null_mut();
-            buffer.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
-            if raw.is_null() {
-                bail!("the picture has no texture");
-            }
-            (
-                ID3D11Texture2D::from_raw(raw),
-                buffer.GetSubresourceIndex()?,
-            )
-        };
+        let (texture, index) = taken.texture()?;
         let reduced = shown
             .and_then(|shown| reduced(shape.size, shown))
             .and_then(|to| Some((self.smaller(&texture, index, &shape, to)?, 0, to)));
@@ -726,8 +831,8 @@ impl GpuDecoder {
     }
 }
 
-// SAFETY: Windows' decoders and the device take calls from any thread, and one
-// thread uses a decoder at a time.
+// SAFETY: Windows' decoders, FFmpeg's and the device take calls from any
+// thread, and one thread uses a decoder at a time.
 unsafe impl Send for GpuDecoder {}
 
 /// Says that pictures come from the card at their own size.
@@ -917,8 +1022,7 @@ impl GpuDecoder {
         self.held = 0;
         // Whole: what a stream is shown and clipped at follows its size.
         self.read_back(&picture, shape, None)?;
-        // SAFETY: a live sample.
-        let shown = unsafe { picture.GetSampleTime() }.map_or(given, |time| time / FRAME);
+        let shown = picture.time().map_or(given, |time| time / FRAME);
         let slow = self.slow.is_some_and(|slow| started.elapsed() >= slow);
         if given - shown >= LATE || slow {
             self.behind += 1;
@@ -934,7 +1038,11 @@ impl GpuDecoder {
 
 impl Hardware for GpuDecoder {
     fn engine(&self) -> &'static str {
-        self.engine
+        match &self.source {
+            Source::System(decoder) => decoder.engine,
+            #[cfg(hevcdec)]
+            Source::Av1(_) => gpu_av1::ENGINE,
+        }
     }
 
     fn decode(&mut self, frame: &[u8]) -> Result<bool> {

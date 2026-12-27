@@ -856,20 +856,26 @@ impl<'a> super::View<'a> {
             listed.sort_by_key(|(live, _)| live.unwrap_or(usize::MAX));
         }
         // Only those near the list's viewport are built: a stage's crowd is
-        // hundreds. While someone is dragged all are, so theirs, which hears
-        // the drop, stays as the list scrolls.
-        let (first, last) = if self.s.moving_person.is_some() {
-            (0, listed.len())
-        } else {
+        // hundreds. The one dragged is too wherever the list scrolls: their
+        // row hears the drop.
+        let (first, last) = {
             let top = self.people_top(room);
             self.s.viewport().range(listed.len(), PERSON, top)
         };
+        let dragged = self
+            .s
+            .moving_person
+            .as_ref()
+            .and_then(|moving| listed.iter().position(|(_, one)| one.id == moving.user));
         let keys: Vec<u64> = listed.iter().map(|(_, person)| key(&person.id)).collect();
         let ways = moving.map(|(moves, moved)| (moves, moved.ways(&keys)));
         let glides = ways.as_ref().map(|(_, (glides, _))| glides);
         self.s.unfold.drew(&room.id, &keys, glides);
         let mut people = Rows::new(listed.len() as f32 * PERSON);
-        for (index, (live, person)) in listed.into_iter().enumerate().take(last).skip(first) {
+        for (index, (live, person)) in listed.into_iter().enumerate() {
+            if !(first..last).contains(&index) && dragged != Some(index) {
+                continue;
+            }
             let live = live.map(|place| &voice.participants[place]);
             let (id, top) = (keys[index], index as f32 * PERSON);
             let face = self.voice_person(&room.id, person, live);

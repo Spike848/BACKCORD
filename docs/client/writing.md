@@ -355,6 +355,15 @@ optional one off, and from the first puts the command's name back. Use Apps
 in the +'s menu opens the App Launcher, as the Apps button does. What they show and do is the core's
 (`application/slash.rs`): `AppState::draft` gives the query or the option's
 text, which the command keeps itself, never among the rooms' drafts, and `Action::Send` runs the command.
+The composer beside (a thread's, or Side by Side's) does all of it too, for its own room: the same
+code is told which composer it serves (`Writing`), its actions go in
+`Action::CommandBeside` and `Action::SendAside` runs its command, past Secret
+Guard and Undo Send, which are for messages. Each composer keeps its own command
+(`commands::Kept` the list and pills), files given to one's file option go to
+that one's, and the list shows over the composer with the keys
+(`suggest::turn_to`): going back to the other shows the one left open there. In
+the narrow panel an app's name takes a quarter of a row at most, and the pills
+wrap.
 
 The expression picker (`picker/`): in a Discord
 room the composer's GIF and sticker button (one for both: the GIFs, or

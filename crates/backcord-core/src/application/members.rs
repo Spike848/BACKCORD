@@ -391,6 +391,30 @@ impl Application {
     /// account's own leaves out what it can't do to itself.
     #[cfg(feature = "discord")]
     pub(super) fn member_choices(&self, place: &str, user: &str) -> Vec<MenuChoice> {
+        self.member_choices_among(place, user, None)
+    }
+
+    /// [`Self::member_choices`], or for one `among` many, what a menu of
+    /// them all may offer of it, with where they may go worked out for them
+    /// all and whether this one is in the voice channel `place`.
+    #[cfg(feature = "discord")]
+    pub(super) fn member_choices_among(
+        &self,
+        place: &str,
+        user: &str,
+        among: Option<(&mut super::picks::Ways<'_>, bool)>,
+    ) -> Vec<MenuChoice> {
+        let alone = among.is_none();
+        let (in_voice, moves) = match among {
+            Some((ways, in_voice)) => (in_voice, in_voice && ways.any(place, user)),
+            None => {
+                let in_voice = self.voice_person(place, user).is_some();
+                (
+                    in_voice,
+                    in_voice && !self.move_targets(place, user).is_empty(),
+                )
+            }
+        };
         let state = &self.state;
         let me = state.relation(user) == Relation::Me;
         let mut choices = vec![MenuChoice::Profile];
@@ -437,7 +461,6 @@ impl Application {
         // In a voice channel they're in: muting them or their soundboard,
         // or not showing their camera, for this account, or its own mute and deafen in the call it's in
         // there.
-        let in_voice = self.voice_person(place, user).is_some();
         if in_voice && !me {
             choices.extend([
                 MenuChoice::LocalMute,
@@ -460,7 +483,8 @@ impl Application {
         if !me {
             choices.extend(state.relationship_choices(user));
         }
-        if self.may_in_server(place, Permission::ManageRoles)
+        if alone
+            && self.may_in_server(place, Permission::ManageRoles)
             && !self.server_roles(place).is_empty()
         {
             choices.push(MenuChoice::Roles);
@@ -468,7 +492,7 @@ impl Application {
         if self.offers_mod_view(place, user) {
             choices.push(MenuChoice::ModView);
         }
-        if in_voice && !self.move_targets(place, user).is_empty() {
+        if moves {
             choices.push(MenuChoice::MoveTo);
         }
         if in_voice {

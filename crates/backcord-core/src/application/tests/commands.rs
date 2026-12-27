@@ -78,18 +78,20 @@ fn a_slash_asks_for_the_index_once_until_discord_says_it_changed() {
         guild: Some("20".into()),
     });
     assert!(app.state.app_commands.index(GENERAL).is_some());
-    app.apply(Event::CommandIndexChanged {
+    // With its list open, it's asked for again at once.
+    let effects = app.apply(Event::CommandIndexChanged {
         guild: Some("10".into()),
     });
+    assert_eq!(asked(&effects), Some(GENERAL));
     assert!(app.state.app_commands.index(GENERAL).is_none());
     let effects = app.dispatch(Action::SlashQuery(String::new()));
-    assert_eq!(asked(&effects), Some(GENERAL));
+    assert_eq!(asked(&effects), None, "on its way");
     app.apply(Event::CommandIndex {
         room: GENERAL.into(),
         index: Err("Discord said no".into()),
     });
     assert_eq!(
-        app.state.app_commands.error.as_deref(),
+        app.state.app_commands.error(GENERAL),
         Some("Discord said no")
     );
 }

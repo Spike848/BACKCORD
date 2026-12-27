@@ -366,11 +366,7 @@ impl Api {
             .execute(with_json(self.request(Method::POST, &path), body))
             .await?;
         let indexing = response.status() == StatusCode::ACCEPTED;
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        let body: Value =
-            serde_json::from_slice(&body).context("could not understand Discord's answer")?;
+        let body = understood(response, self.stall).await?;
         Ok(if indexing {
             MembersSearch::Indexing(body["retry_after"].as_f64().unwrap_or(5.0))
         } else {
@@ -609,6 +605,12 @@ impl Api {
         let path = format!("/guilds/{guild}/members/{user}");
         self.empty(with_json(self.request(Method::PATCH, &path), body))
             .await
+    }
+
+    /// How many changes to `guild`'s members Discord's limits let go now.
+    pub fn members_room(&self, guild: &str) -> limits::Room {
+        let path = format!("/guilds/{guild}/members/0");
+        self.limits.room(&limits::route(&Method::PATCH, &path))
     }
 
     /// Gives a member a role, or with `add` false takes it away.

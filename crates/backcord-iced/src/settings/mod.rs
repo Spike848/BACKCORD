@@ -69,6 +69,8 @@ pub use pages::batches;
 pub use pages::blocked_matching;
 pub use pages::chat_extras_page;
 #[cfg(test)]
+pub use pages::discord_changes;
+#[cfg(test)]
 pub use pages::help_places;
 pub use pages::localedit;
 pub use pages::look_plugins;
@@ -267,6 +269,9 @@ pub enum Section {
     /// Services & Privacy: who BACKCORD talks to, what custom
     /// plug-ins may use, and the problem report (`pages/trust.rs`).
     Services,
+    /// What Discord changed, as BACKCORD noticed
+    /// (`pages/discord_changes.rs`).
+    DiscordChanges,
     Games,
     /// Content & Social: who can send DMs and friend requests, spam and
     /// media filters, and who sees the full profile.
@@ -341,6 +346,7 @@ impl Section {
             Section::Appearance => "themes",
             Section::Performance => "performance",
             Section::Services => "outside-services",
+            Section::DiscordChanges => "discord-changes",
             Section::Games => "games",
             Section::Privacy => "privacy",
             Section::ActivityPrivacy => "activity-privacy",
@@ -386,6 +392,7 @@ impl Section {
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
             Section::Services => backcord_iced_kit::i18n::tr("Services & Privacy"),
+            Section::DiscordChanges => backcord_iced_kit::i18n::tr("What Discord changed"),
             Section::Games => backcord_iced_kit::i18n::tr("Registered Games"),
             Section::Privacy => backcord_iced_kit::i18n::tr("Content & Social"),
             Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
@@ -430,6 +437,7 @@ impl Section {
             Section::Appearance => Icon::Palette,
             Section::Performance => Icon::Settings,
             Section::Services => Icon::Globe,
+            Section::DiscordChanges => Icon::Search,
             Section::Games => Icon::Play,
             Section::Privacy => Icon::Shield,
             Section::ActivityPrivacy => Icon::Gamepad,
@@ -621,6 +629,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Performance,
             Section::Security,
             Section::Services,
+            Section::DiscordChanges,
             Section::Discord,
             Section::About,
             Section::Help,
@@ -810,6 +819,9 @@ pub struct Settings {
     /// Services & Privacy's problem report, shown before it's
     /// copied.
     pub report: pages::trust::Report,
+    /// When What Discord changed was last opened before now, in
+    /// milliseconds since 1970: what came after is marked new.
+    pub changes_looked: u64,
     /// Gift Inventory's code as typed, and whether Redeem found no code in
     /// it.
     pub redeem: String,
@@ -976,6 +988,8 @@ pub enum Event {
     ToPlugin(&'static str),
     /// Services & Privacy's problem report.
     Trust(pages::trust::Event),
+    /// What Discord changed's buttons.
+    DiscordChanges(pages::discord_changes::Event),
     /// A dropdown opened or closed.
     Drop(Drop),
     CopyVersion,

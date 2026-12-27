@@ -700,6 +700,18 @@ pub(crate) fn send_now(app: &mut App, words: String, reply: Option<String>) {
     }
     app.client.dispatch(Action::SetDraft(words));
     app.client.dispatch(Action::Send);
+    // Nothing went while the channel's commands load: it stays there for
+    // Enter, unless something was written, which comes back.
+    let state = app.client.state();
+    let room = state.selected.as_deref().unwrap_or_default();
+    let waits = state.slash_query().is_some() && state.app_commands.loading(room);
+    if waits {
+        if kept.trim().is_empty() {
+            return;
+        }
+        let why = tr("Loading commands…").to_owned();
+        app.client.dispatch(Action::Notice(why));
+    }
     app.client.dispatch(Action::SetDraft(kept));
 }
 

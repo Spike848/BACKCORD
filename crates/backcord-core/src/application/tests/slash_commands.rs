@@ -1108,16 +1108,22 @@ fn an_options_text_is_never_a_threads_message_beside() {
         room: THREAD.into(),
         messages: timeline(vec![]),
     });
-    assert_eq!(app.state.aside_draft(), "");
-    assert!(sent(app.dispatch(Action::SendAside)).is_none());
-    // What's written beside is a message, and the option keeps its text.
-    app.dispatch(Action::SetAsideDraft("See you there".into()));
-    assert_eq!(app.state.aside_draft(), "See you there");
+    // The command goes on beside, its option's text never a message.
+    assert_eq!(app.state.aside_draft(), "secret");
+    let effects = app.dispatch(Action::SetAsideDraft("secrets".into()));
+    assert!(saved(&effects).is_none(), "nothing on disk");
+    assert_eq!(app.state.draft_in(THREAD), "");
+    // A message kept there meanwhile waits behind it.
+    app.dispatch(Action::KeepDraft {
+        room: THREAD.into(),
+        body: "See you there".into(),
+    });
+    assert_eq!(app.state.aside_draft(), "secrets");
     app.dispatch(Action::CloseAside);
     go(&mut app, THREAD);
     let command = app.state.command_draft().expect("still written");
-    assert_eq!(command.options[0].text, "secret");
-    assert_eq!(app.state.draft(), "secret");
+    assert_eq!(command.options[0].text, "secrets");
+    assert_eq!(app.state.draft(), "secrets");
     // The command stopped, the message is there to send.
     app.dispatch(Action::CloseCommand(false));
     assert!(app.state.command_draft().is_none());
@@ -1202,13 +1208,17 @@ fn a_draft_with_a_slash_is_read_again_as_its_channel_opens() {
         let command = app.state.command_draft().expect("picked");
         assert_eq!((&*command.name, app.state.draft()), ("echo", "a song"));
     };
-    // The commands come while another channel is open.
+    // The commands come while another channel is open: they're let go, and
+    // asked for again as it's back.
     let mut app = with_thread();
     app.dispatch(Action::SetDraft("/".into()));
     app.dispatch(Action::SetDraft("/echo a song".into()));
     go(&mut app, THREAD);
     come(&mut app);
+    assert!(app.state.app_commands.index(CHANNEL).is_none());
     go(&mut app, CHANNEL);
+    assert!(app.state.app_commands.loading(CHANNEL));
+    come(&mut app);
     picked(&app);
     // They come once it's back, Enter waiting for them.
     let mut app = with_thread();
@@ -1243,55 +1253,278 @@ fn writing_beside(text: &str) -> Application {
     app
 }
 
-fn asks_for_commands(effects: &[Effect]) -> bool {
-    effects.iter().any(|effect| {
-        matches!(
-            effect,
-            Effect::Backend(Command::Discord(DiscordCommand::CommandIndex { .. }))
-        )
+/// The command run among `effects`: its room and its options.
+fn ran_in(effects: Vec<Effect>) -> Option<(String, serde_json::Value)> {
+    effects.into_iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Discord(DiscordCommand::RunCommand(run))) => {
+            Some((run.room, run.options))
+        }
+        _ => None,
     })
 }
 
-/// A thread beside runs no commands: Enter posted "/echo secret" there.
-#[test]
-fn a_command_beside_stays_until_its_thread_opens_in_full() {
-    let mut app = writing_beside("/echo secret");
-    assert_eq!(app.state.command_beside(), None);
-    // Not known yet, it's held, and the commands are asked for, once.
-    let effects = app.dispatch(Action::SendAside);
-    assert!(asks_for_commands(&effects));
-    assert!(sent(effects).is_none());
-    assert_eq!(app.state.command_beside(), Some(false));
-    let effects = app.dispatch(Action::SendAside);
-    assert!(!asks_for_commands(&effects) && sent(effects).is_none());
+/// The rooms whose commands `effects` ask for.
+fn asks_for_commands(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::CommandIndex { room })) => {
+                Some(room.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The commands of `room` come.
+fn commands_come(app: &mut Application, room: &str) {
     app.apply(Event::CommandIndex {
-        room: CHANNEL.into(),
+        room: room.into(),
         index: Ok(command_index()),
     });
-    // It's one: Undo Send holds no message of it either.
-    assert!(sent(app.dispatch(Action::SendAside)).is_none());
-    assert_eq!(app.state.command_beside(), Some(true));
-    app.dispatch(Action::Sendguard(SendguardAct::HoldAside(
+}
+
+fn beside(action: Action) -> Action {
+    Action::CommandBeside(Box::new(action))
+}
+
+/// The thread beside and its channel each write a command of their own, from
+/// their own list, and each runs in its own room.
+#[test]
+fn a_command_beside_runs_in_its_thread_and_the_channel_keeps_its_own() {
+    let mut app = writing_beside("");
+    // Both lists load at once: neither takes the other's answer away.
+    let effects = app.dispatch(Action::SetDraft("/".into()));
+    assert_eq!(asks_for_commands(&effects), [CHANNEL]);
+    let effects = app.dispatch(Action::SetAsideDraft("/".into()));
+    assert_eq!(asks_for_commands(&effects), [THREAD]);
+    commands_come(&mut app, CHANNEL);
+    assert!(app.state.app_commands.loading(THREAD));
+    commands_come(&mut app, THREAD);
+    assert!(app.state.app_commands.index(CHANNEL).is_some(), "kept");
+    app.dispatch(Action::SetDraft("/pi".into()));
+    app.dispatch(Action::SetAsideDraft("/ech".into()));
+    assert_eq!(app.state.slash_query(), Some("pi"));
+    assert_eq!(app.state.slash_query_in(THREAD), Some("ech"));
+    assert_eq!(app.command_rows()[0].name, "ping");
+    assert_eq!(app.command_rows_in(THREAD)[0].name, "echo");
+    // Escape in the thread's closes its list alone.
+    app.dispatch(beside(Action::CloseCommand(false)));
+    assert_eq!(app.state.slash_query_in(THREAD), None);
+    assert_eq!(app.state.slash_query(), Some("pi"));
+    app.dispatch(Action::SetAsideDraft(String::new()));
+    app.dispatch(Action::SetAsideDraft("/ech".into()));
+    // A command in each, with its own text.
+    app.dispatch(Action::SetDraft("/echo here".into()));
+    app.dispatch(beside(Action::PickCommand(0)));
+    app.dispatch(Action::SetAsideDraft("there".into()));
+    assert_eq!(app.state.draft(), "here");
+    assert_eq!(app.state.aside_draft(), "there");
+    assert_eq!(app.state.draft_in(THREAD), "", "no draft of the thread's");
+    app.dispatch(beside(Action::FocusCommandOption(1)));
+    app.dispatch(beside(Action::SetCommandOption {
+        index: 1,
+        value: "2".into(),
+    }));
+    let focused = |app: &Application, room: &str| {
+        let command = app.state.command_draft_in(room).expect("written");
+        (command.focused, command.options[1].text.clone())
+    };
+    assert_eq!(focused(&app, THREAD), (1, "2".to_owned()));
+    assert_eq!(focused(&app, CHANNEL), (0, String::new()));
+    // Enter beside runs it in the thread; Undo Send holds none.
+    let (room, options) = ran_in(app.dispatch(Action::Sendguard(SendguardAct::HoldAside(
         std::time::SystemTime::now() + std::time::Duration::from_secs(5),
-    )));
+    ))))
+    .expect("it ran");
     assert!(app.sendguard_held().is_empty());
-    assert_eq!(app.state.aside_draft(), "/echo secret", "nothing is lost");
-    // Written over, the notice goes.
-    app.dispatch(Action::SetAsideDraft("/echo secrets".into()));
-    assert_eq!(app.state.command_beside(), None);
-    // In full it's the command.
-    app.dispatch(Action::ExpandAside);
-    assert_eq!(app.state.selected.as_deref(), Some(THREAD));
+    assert_eq!(room, THREAD);
+    assert_eq!(options[0]["value"], "there");
+    assert_eq!(options[1]["value"], 2);
+    assert!(app.state.command_draft_in(THREAD).is_none());
+    // It shows as sending among the thread's messages alone.
+    let sending = |messages: &[Arc<ChatMessage>]| {
+        let mut rows = messages.iter();
+        rows.any(|message| message.item.starts_with("c:"))
+    };
+    let aside = app.state.aside.as_ref().expect("beside");
+    assert!(sending(&aside.messages));
+    assert!(!sending(&app.state.messages));
+    // A timeline that comes keeps the row.
     app.apply(Event::Timeline {
         room: THREAD.into(),
-        messages: timeline(vec![]),
+        messages: timeline(vec![message("d:1", false)]),
     });
-    app.apply(Event::CommandIndex {
+    let aside = app.state.aside.as_ref().expect("beside");
+    assert!(sending(&aside.messages));
+    assert_eq!(aside.messages.len(), 2);
+    // The channel's own command is as it was, and runs there.
+    assert_eq!(app.state.draft(), "here");
+    let (room, options) = ran_in(app.dispatch(Action::Send)).expect("it ran");
+    assert_eq!(room, CHANNEL);
+    assert_eq!(options[0]["value"], "here");
+}
+
+/// A command half written beside waits with its thread, closed or opened in
+/// full.
+#[test]
+fn a_command_beside_waits_with_its_thread() {
+    let mut app = writing_beside("/");
+    commands_come(&mut app, THREAD);
+    app.dispatch(Action::SetAsideDraft("/echo secret".into()));
+    app.dispatch(Action::CloseAside);
+    assert_eq!(app.state.aside_draft(), "");
+    assert_eq!(app.state.draft(), "", "none of the channel's");
+    app.dispatch(Action::OpenAside(THREAD.into()));
+    assert_eq!(app.state.aside_draft(), "secret");
+    app.dispatch(Action::ExpandAside);
+    assert_eq!(app.state.selected.as_deref(), Some(THREAD));
+    let command = app.state.command_draft().expect("still written");
+    assert_eq!((&*command.name, app.state.draft()), ("echo", "secret"));
+}
+
+/// Put whole in the composer beside before its commands came, a command was
+/// posted for all to read: it waits for them, and is picked as they come.
+#[test]
+fn a_command_put_whole_beside_waits_for_the_commands() {
+    let mut app = writing_beside("");
+    let effects = app.dispatch(Action::SetAsideDraft("/echo secret".into()));
+    assert_eq!(asks_for_commands(&effects), [THREAD]);
+    let effects = app.dispatch(Action::SendAside);
+    assert!(asks_for_commands(&effects).is_empty() && sent(effects).is_none());
+    commands_come(&mut app, THREAD);
+    let command = app.state.command_draft_in(THREAD).expect("picked");
+    assert_eq!(
+        (&*command.name, app.state.aside_draft()),
+        ("echo", "secret")
+    );
+    assert!(app.state.command_draft().is_none());
+    // A draft kept with its `/` is read again as its thread shows beside.
+    let mut app = with_thread();
+    app.dispatch(Action::KeepDraft {
         room: THREAD.into(),
-        index: Ok(command_index()),
+        body: "/echo secret".into(),
     });
+    let effects = app.dispatch(Action::OpenAside(THREAD.into()));
+    assert_eq!(asks_for_commands(&effects), [THREAD]);
+    commands_come(&mut app, THREAD);
+    assert!(app.state.command_draft_in(THREAD).is_some());
+}
+
+/// The same in the channel's own composer: put whole there before its
+/// commands came, a command was posted for all to read.
+#[test]
+fn a_command_put_whole_in_the_channel_waits_for_the_commands() {
+    let (mut app, room) = in_discord_channel();
+    let effects = app.dispatch(Action::SetDraft("/echo secret".into()));
+    assert_eq!(asks_for_commands(&effects), [CHANNEL]);
+    assert!(app.dispatch(Action::Send).is_empty());
+    commands_come(&mut app, &room);
     let command = app.state.command_draft().expect("picked");
-    assert_eq!((&*command.name, app.state.draft()), ("echo", "secrets"));
+    assert_eq!((&*command.name, app.state.draft()), ("echo", "secret"));
+
+    // What names no command goes once they're here, a path at once.
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/nothing here".into()));
+    assert!(app.dispatch(Action::Send).is_empty());
+    commands_come(&mut app, &room);
+    let (body, _) = sent(app.dispatch(Action::Send)).expect("no command");
+    assert_eq!(body, "/nothing here");
+    let (mut app, _room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/etc/hosts is wrong".into()));
+    assert!(sent(app.dispatch(Action::Send)).is_some(), "a path");
+}
+
+/// With a room's commands gone and not on their way, Enter on `/ping`
+/// posted it for all to read: it asks for them, in either composer.
+#[test]
+fn enter_asks_for_commands_that_went() {
+    let mut app = writing_beside("/ping");
+    app.dispatch(Action::SetDraft("/ping".into()));
+    app.state.app_commands = Default::default();
+    let effects = app.dispatch(Action::Send);
+    assert_eq!(asks_for_commands(&effects), [CHANNEL]);
+    assert!(sent(effects).is_none());
+    let effects = app.dispatch(Action::SendAside);
+    assert_eq!(asks_for_commands(&effects), [THREAD]);
+    assert!(sent(effects).is_none());
+    // Discord refuses them: the text isn't held for ever.
+    app.apply(Event::CommandIndex {
+        room: CHANNEL.into(),
+        index: Err("no".into()),
+    });
+    let (body, _) = sent(app.dispatch(Action::Send)).expect("sent");
+    assert_eq!(body, "/ping");
+    // Nor is anything asked for offline.
+    app.state.app_commands = Default::default();
+    app.state.discord_online = false;
+    assert!(asks_for_commands(&app.dispatch(Action::SendAside)).is_empty());
+}
+
+/// Discord says the server's commands changed while both lists are open:
+/// each is asked for again.
+#[test]
+fn both_open_lists_are_asked_for_again_as_the_commands_change() {
+    let mut app = writing_beside("/ping");
+    commands_come(&mut app, THREAD);
+    app.dispatch(Action::SetDraft("/ping".into()));
+    commands_come(&mut app, CHANNEL);
+    let effects = app.apply(Event::CommandIndexChanged {
+        guild: Some("10".into()),
+    });
+    let mut asked = asks_for_commands(&effects);
+    asked.sort_unstable();
+    assert_eq!(asked, [CHANNEL, THREAD]);
+    assert!(sent(app.dispatch(Action::SendAside)).is_none());
+}
+
+/// The commands of a room that shows no more, coming late, threw out those
+/// of one on screen.
+#[test]
+fn late_commands_of_a_closed_room_leave_those_shown() {
+    let mut app = writing_beside("/");
+    commands_come(&mut app, THREAD);
+    app.dispatch(Action::SetDraft("/".into()));
+    commands_come(&mut app, CHANNEL);
+    let closed = "discord:10:99";
+    assert!(app.ask_commands_in(closed).is_some());
+    commands_come(&mut app, closed);
+    let commands = &app.state.app_commands;
+    assert!(commands.index(CHANNEL).is_some() && commands.index(THREAD).is_some());
+    assert!(commands.index(closed).is_none());
+}
+
+/// A new thread's first message goes as its timeline comes; one that may be
+/// an app's command waits there for the thread's commands instead.
+#[test]
+fn a_new_threads_first_message_goes_unless_it_may_be_a_command() {
+    let start = |first: &str| {
+        let mut app = with_thread();
+        let mut form = super::threads::starting_thread(first);
+        form.room = CHANNEL.into();
+        app.state.new_thread = Some(form);
+        let effects = app.apply(Event::ThreadStarted {
+            room: CHANNEL.into(),
+            result: Ok(THREAD.into()),
+        });
+        assert!(asks_for_commands(&effects).is_empty(), "not read yet");
+        let effects = app.apply(Event::Timeline {
+            room: THREAD.into(),
+            messages: timeline(vec![]),
+        });
+        (app, effects)
+    };
+    let (_app, effects) = start("Hello");
+    assert_eq!(sent(effects).expect("sent").0, "Hello");
+    let (_app, effects) = start("/shrug hi");
+    assert_eq!(sent(effects).expect("sent").0, r"hi ¯\_(ツ)_/¯");
+
+    let (mut app, effects) = start("/echo hi");
+    assert_eq!(asks_for_commands(&effects), [THREAD]);
+    assert!(sent(effects).is_none());
+    commands_come(&mut app, THREAD);
+    let command = app.state.command_draft_in(THREAD).expect("picked");
+    assert_eq!((&*command.name, app.state.aside_draft()), ("echo", "hi"));
 }
 
 /// What only looks like a command goes: a path at once, a word no command
@@ -1308,10 +1541,7 @@ fn text_with_a_slash_goes_beside_when_it_is_no_command() {
 
     let mut app = writing_beside("/nothing here");
     assert!(sent(app.dispatch(Action::SendAside)).is_none());
-    app.apply(Event::CommandIndex {
-        room: CHANNEL.into(),
-        index: Ok(command_index()),
-    });
+    commands_come(&mut app, THREAD);
     let (body, _) = sent(app.dispatch(Action::SendAside)).expect("no command");
     assert_eq!(body, "/nothing here");
 }

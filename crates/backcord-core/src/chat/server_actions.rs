@@ -253,10 +253,12 @@ pub struct RoleLink {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageChange {
     /// Start it with this topic, as its moderator, and speak; `notify`
-    /// tells @everyone.
+    /// tells @everyone, and `event` is the scheduled event it starts, by its
+    /// Discord id.
     Start {
         topic: String,
         notify: bool,
+        event: Option<String>,
     },
     Topic(String),
     End,

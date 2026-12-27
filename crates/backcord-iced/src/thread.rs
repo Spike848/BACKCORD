@@ -47,6 +47,8 @@ const LEAST: f32 = 320.0;
 const MOST: f32 = 800.0;
 /// The room the conversation keeps beside it.
 pub const CHAT_KEPT: f32 = 420.0;
+/// A side composer's field, with one line of text.
+const TALL: f32 = 50.0;
 /// The thread's list and composer, for the app's scroll and focus tasks.
 pub const LIST: &str = "aside";
 pub const COMPOSER: &str = "aside-composer";
@@ -516,6 +518,10 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
         let draft = state.aside_draft().to_owned();
         app.drafts.aside.reset(&draft);
         app.drafts.aside_known = draft;
+        // Its commands' list is its own.
+        if app.composer.suggest.field == Writing::Aside {
+            app.composer.suggest.list_anew();
+        }
     }
     let (name, thread, direct) = state
         .aside_room()
@@ -858,19 +864,28 @@ pub fn aside_rows_in_view(app: &App) -> std::ops::Range<usize> {
 }
 
 fn send_aside(app: &mut App) -> Task<Message> {
+    if let Some(task) = crate::commands::command_enter(app, Writing::Aside) {
+        return task;
+    }
     send_aside_gated(app, crate::sendguard::Passed::default())
 }
 
 /// The thread's draft sent, past Secret Guard's and Confirm Mass Mentions'
-/// questions unless `passed` says they were answered (`sendguard.rs`).
+/// questions unless `passed` says they were answered (`sendguard.rs`). A
+/// command written there is no message: it runs, unasked and at once.
 pub(crate) fn send_aside_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<Message> {
-    if let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Aside, passed) {
+    let commanding = crate::commands::command(app.client.state(), Writing::Aside).is_some();
+    if !commanding
+        && let Some(asks) = crate::sendguard::gate(app, crate::sendguard::Target::Aside, passed)
+    {
         return asks;
     }
-    app.client
-        .dispatch(Action::SetAsideDraft(app.drafts.aside.text()));
+    if !commanding {
+        app.client
+            .dispatch(Action::SetAsideDraft(app.drafts.aside.text()));
+    }
     // Undo Send, in Plugins: the message waits under its bar.
-    if crate::sendguard::hold(app, None, true).is_none() {
+    if commanding || crate::sendguard::hold(app, None, true).is_none() {
         app.client.dispatch(Action::SendAside);
     }
     app.composer.suggest.clear(&mut app.client);
@@ -929,7 +944,8 @@ const DIM: f32 = 0xa0 as f32 / 255.0;
 
 /// A composer of a panel beside the conversation, as the thread and forms
 /// have: a reply's bar over it, the files waiting, the Attach button, the
-/// field (one of [`Writing`]'s), and Send.
+/// field (one of [`Writing`]'s), and Send. The thread's writes apps' commands
+/// as the channel's does (`commands.rs`).
 pub struct SideComposer<'a> {
     which: Writing,
     placeholder: String,
@@ -985,10 +1001,12 @@ impl<'a> SideComposer<'a> {
     pub fn view(self, cx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         let theme = cx.look.theme;
         let draft = crate::composer::writing(cx, self.which);
+        let command = crate::commands::command_line(cx, self.which);
+        let placeholder = crate::commands::command_placeholder(cx, self.which);
         let field = Field::new(
             draft,
             Id::new(field_id(self.which)),
-            self.placeholder,
+            placeholder.unwrap_or(self.placeholder),
             on_field(self.which),
             field::Colors {
                 ground: iced::Color::TRANSPARENT,
@@ -998,12 +1016,6 @@ impl<'a> SideComposer<'a> {
             },
         )
         .emoji(crate::composer::field_emoji(cx, draft))
-        .padding(Padding {
-            top: 13.0,
-            right: 6.0,
-            bottom: 13.0,
-            left: 6.0,
-        })
         .enabled(self.enabled)
         .markdown()
         .spelling(&cx.composer.spelling, theme.danger)
@@ -1022,6 +1034,8 @@ impl<'a> SideComposer<'a> {
         } else {
             field
         };
+        let alone = (TALL, Padding::from([(TALL - 24.0) / 2.0, 6.0]));
+        let field = crate::commands::with_field(cx, self.which, field, command, alone);
         let lift = |button: Element<'static, Message>| -> Element<'a, Message> {
             container(button).padding(Padding::ZERO.bottom(8)).into()
         };
@@ -1073,7 +1087,8 @@ impl<'a> SideComposer<'a> {
             .style(move |_| rounded(ground, radius));
         let frame = Popover::new(
             frame,
-            crate::suggest::suggestions_view(cx, self.which),
+            crate::suggest::suggestions_view(cx, self.which)
+                .or_else(|| crate::commands::option_bar(cx, self.which)),
             Side::Above,
         );
         let mut over = column![];
@@ -1323,7 +1338,9 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
     } else {
         backcord_iced_kit::i18n::t(format!("Message {}", aside.name))
     };
-    let can_send = state.can_send_in(&aside.room);
+    // A command says itself what it still needs.
+    let can_send = state.can_send_in(&aside.room)
+        || (writes && crate::commands::command(state, Writing::Aside).is_some());
     let sending = state.sending.is_some();
     let mut composer = SideComposer::new(Writing::Aside, placeholder)
         .enabled(writes)
@@ -1347,12 +1364,11 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
             .aside_can_attach()
             .then_some(Message::Thread(Event::Attach)),
     );
-    // Undo Send's bar, Discord's notice over a locked thread's composer,
-    // level with it, and why a command there didn't run.
+    // Undo Send's bar, and Discord's notice over a locked thread's composer,
+    // level with it.
     let over = [
         crate::sendguard::bar(ctx, &aside.room),
         crate::composer::thread_notice(ctx, &aside.room),
-        crate::composer::command_notice(ctx),
     ];
     // Always in a column of their own, so the field keeps the keys as they
     // come and go.

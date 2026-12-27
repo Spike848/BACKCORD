@@ -60,11 +60,9 @@ const OPTION_SUGGESTIONS: usize = 10;
 /// The picker and the command being written in a channel's composer.
 #[derive(Default)]
 pub struct Slash {
-    /// The room the picker is open in, and what follows the `/`.
-    query: Option<(String, String)>,
-    /// The picker was closed with Escape; it stays closed until the draft
-    /// no longer starts with `/`.
-    dismissed: bool,
+    /// What each room's composer has after its `/`: the open one's and the
+    /// one beside have a picker of their own.
+    pickers: HashMap<String, Picker>,
     /// The commands being written, one a channel, the newest last: each waits
     /// in its own as another is opened.
     commands: Vec<CommandDraft>,
@@ -74,18 +72,22 @@ pub struct Slash {
     sent: Vec<SentCommand>,
     /// The commands this account used, which come first in the picker.
     pub(super) used: CommandsUsed,
-    /// A built-in command picked in a room: the composer's text stays its
-    /// while it starts with the command's name, an app's of the same name
-    /// notwithstanding.
-    built_in: Option<(String, BuiltIn)>,
     /// What messages' commands were used with, by item, the newest last.
     used_with: Vec<(String, UsedOptions)>,
-    /// What was sent in the composer beside, by room, and may be a command:
-    /// it stays there. With whether it is one, the commands being here.
-    beside: Option<(String, String, bool)>,
     /// Messages that waited behind a command, by room, while another is
     /// written in the draft: each comes back once that's empty.
     behind: HashMap<String, String>,
+}
+
+/// A room's draft starts with `/`.
+enum Picker {
+    /// The picker follows what's after the `/`. Closed with Escape, it stays
+    /// so until the draft no longer starts with one.
+    Open { query: String, dismissed: bool },
+    /// A built-in command was picked: the composer's text stays its while it
+    /// starts with the command's name, an app's of the same name
+    /// notwithstanding.
+    BuiltIn(BuiltIn),
 }
 
 impl Slash {
@@ -264,6 +266,11 @@ impl CommandDraft {
     /// Its app's name, and its icon's address.
     pub fn app(&self) -> (&str, Option<&str>) {
         (&self.app_name, self.app_icon.as_deref())
+    }
+
+    /// The room it's written in.
+    pub fn room(&self) -> &str {
+        &self.room
     }
 
     /// Which command it is and where it's written: its room, its app and its
@@ -517,13 +524,20 @@ fn number(value: &Value) -> String {
 impl AppState {
     /// The command being written in the selected room's composer.
     pub fn command_draft(&self) -> Option<&CommandDraft> {
-        let room = self.selected.as_deref()?;
+        self.command_draft_in(self.selected.as_deref()?)
+    }
+
+    /// The command being written in the composer of `room`, the open one or
+    /// the one beside.
+    pub fn command_draft_in(&self, room: &str) -> Option<&CommandDraft> {
         self.slash.written(room)
     }
 
-    fn command_here(&mut self) -> Option<&mut CommandDraft> {
-        let room = self.selected.as_deref()?;
-        self.slash.written_mut(room)
+    /// The command being written, in whichever room, shown or not, whose
+    /// [`CommandDraft::id`] is `id`.
+    pub fn command_with_id(&self, id: &str) -> Option<&CommandDraft> {
+        let mut commands = self.slash.commands.iter();
+        commands.find(|command| command.id() == id)
     }
 
     /// What the command the message `item` answers was used with, once asked
@@ -544,30 +558,30 @@ impl AppState {
     /// The `/` picker is open over the selected room's composer, with what
     /// follows the `/`.
     pub fn slash_query(&self) -> Option<&str> {
-        let room = self.selected.as_deref()?;
-        match &self.slash.query {
-            Some((at, query))
-                if at == room && !self.slash.dismissed && self.draft_in(room).starts_with('/') =>
-            {
-                Some(query)
-            }
-            _ => None,
-        }
+        self.slash_query_in(self.selected.as_deref()?)
     }
 
-    /// What the thread beside's composer holds was kept from going as a
-    /// message, commands running only in the open room: true when it's one,
-    /// false while its commands aren't here to tell.
-    pub fn command_beside(&self) -> Option<bool> {
-        let (room, draft, known) = self.slash.beside.as_ref()?;
-        let shown = self.aside.as_ref().is_some_and(|aside| aside.room == *room);
-        (shown && self.aside_draft() == draft).then_some(*known)
+    /// [`Self::slash_query`] over the composer of `room`.
+    pub fn slash_query_in(&self, room: &str) -> Option<&str> {
+        match self.slash.pickers.get(room) {
+            Some(Picker::Open {
+                query,
+                dismissed: false,
+            }) if self.draft_in(room).starts_with('/') => Some(query),
+            _ => None,
+        }
     }
 
     /// The app answered that nothing fits what the focused option holds,
     /// where the app suggests its values: the list says so.
     pub fn no_options_match(&self) -> bool {
-        let Some(command) = self.command_draft() else {
+        let room = self.selected.as_deref();
+        room.is_some_and(|room| self.no_options_match_in(room))
+    }
+
+    /// [`Self::no_options_match`] for the command written in `room`.
+    pub fn no_options_match_in(&self, room: &str) -> bool {
+        let Some(command) = self.command_draft_in(room) else {
             return false;
         };
         let Some(option) = command.options.get(command.focused) else {
@@ -585,15 +599,10 @@ impl AppState {
             })
     }
 
-    /// The values the focused option may take, matching what was typed.
-    fn option_suggestions(&self) -> Vec<Suggestion> {
-        self.option_suggestions_among(&OnceCell::new())
-    }
-
-    /// [`Self::option_suggestions`], with the people, roles and channels a
-    /// mention would offer worked out at most once into `known`.
-    fn option_suggestions_among(&self, known: &OnceCell<Vec<Candidate>>) -> Vec<Suggestion> {
-        let Some(command) = self.command_draft() else {
+    /// The values the focused option of the command written in `room` may
+    /// take, matching what was typed.
+    fn option_suggestions(&self, room: &str) -> Vec<Suggestion> {
+        let Some(command) = self.command_draft_in(room) else {
             return vec![];
         };
         let Some(option) = command.options.get(command.focused) else {
@@ -636,8 +645,8 @@ impl AppState {
                 })
                 .collect(),
             USER | ROLE | MENTIONABLE | CHANNEL => {
+                let known = self.mention_candidates_in(room);
                 let candidates: Vec<&Candidate> = known
-                    .get_or_init(|| self.mention_candidates())
                     .iter()
                     .filter(|candidate| takes(option, candidate))
                     .collect();
@@ -658,22 +667,16 @@ impl AppState {
         }
     }
 
-    /// The option's value as `/interactions` takes it, none when it's
-    /// empty, or why it can't be sent. The wording is BACKCORD's: Discord's
-    /// own is not documented.
-    fn option_value(&self, option: &OptionDraft) -> Result<Option<Value>, String> {
-        self.option_sent(option, &OnceCell::new())
-    }
-
-    /// [`Self::option_value_among`], as it goes to the app: text written in
+    /// [`Self::option_value`], as it goes to the app: text written in
     /// an option names people, roles, channels and emoji in Discord's form,
     /// as a message's does. A choice goes as the app gave it.
     fn option_sent(
         &self,
+        room: &str,
         option: &OptionDraft,
         known: &OnceCell<Vec<Candidate>>,
     ) -> Result<Option<Value>, String> {
-        let value = self.option_value_among(option, known)?;
+        let value = self.option_value(room, option, known)?;
         let chosen = option
             .chosen
             .as_ref()
@@ -684,7 +687,8 @@ impl AppState {
         Ok(value.map(|value| match value {
             Value::String(typed) => {
                 let named = if typed.contains(['@', '#']) {
-                    mention::wire(&typed, known.get_or_init(|| self.mention_candidates()))
+                    let known = known.get_or_init(|| self.mention_candidates_in(room));
+                    mention::wire(&typed, known)
                 } else {
                     typed
                 };
@@ -694,10 +698,13 @@ impl AppState {
         }))
     }
 
-    /// [`Self::option_value`], with the people, roles and channels a
-    /// mention would offer worked out at most once into `known`.
-    fn option_value_among(
+    /// The option's value as `/interactions` takes it, none when it's
+    /// empty, or why it can't be sent. The wording is BACKCORD's: Discord's
+    /// own is not documented. The people, roles and channels a mention in
+    /// `room` would offer are worked out at most once into `known`.
+    fn option_value(
         &self,
+        room: &str,
         option: &OptionDraft,
         known: &OnceCell<Vec<Candidate>>,
     ) -> Result<Option<Value>, String> {
@@ -781,7 +788,7 @@ impl AppState {
                 }
                 let name = typed.trim_start_matches(['@', '#']);
                 let candidates: Vec<&Candidate> = known
-                    .get_or_init(|| self.mention_candidates())
+                    .get_or_init(|| self.mention_candidates_in(room))
                     .iter()
                     .filter(|candidate| takes(option, candidate))
                     .collect();
@@ -810,11 +817,13 @@ impl AppState {
         command
             .options
             .iter()
-            .map(|option| match self.option_value_among(option, &known) {
-                Err(error) => Some(error),
-                Ok(None) if option.required && command.tried => Some("Required".into()),
-                Ok(_) => None,
-            })
+            .map(
+                |option| match self.option_value(&command.room, option, &known) {
+                    Err(error) => Some(error),
+                    Ok(None) if option.required && command.tried => Some("Required".into()),
+                    Ok(_) => None,
+                },
+            )
             .collect()
     }
 }
@@ -875,8 +884,14 @@ impl Application {
     /// their place: what it lists, that the commands are on their way, or
     /// why they aren't.
     pub fn command_heading(&self, rows: &[CommandRow]) -> String {
+        let room = self.state.selected.as_deref();
+        room.map_or_else(String::new, |room| self.command_heading_in(room, rows))
+    }
+
+    /// [`Self::command_heading`] over the composer of `room`.
+    pub fn command_heading_in(&self, room: &str, rows: &[CommandRow]) -> String {
         let state = &self.state;
-        if let Some(command) = state.command_draft() {
+        if let Some(command) = state.command_draft_in(room) {
             if command.on_more() {
                 return "OPTIONS".into();
             }
@@ -886,14 +901,14 @@ impl Application {
                 .map(|option| option.name.to_uppercase())
                 .unwrap_or_default();
         }
-        let (Some(room), Some(_)) = (state.selected.as_deref(), state.slash_query()) else {
+        if state.slash_query_in(room).is_none() {
             return String::new();
-        };
+        }
         if state.app_commands.loading(room) {
             return "Loading commands…".into();
         }
-        if let Some(error) = &state.app_commands.error {
-            return error.clone();
+        if let Some(error) = state.app_commands.error(room) {
+            return error.to_owned();
         }
         if rows.is_empty() {
             "No commands match".into()
@@ -907,14 +922,20 @@ impl Application {
     /// The rows the list above the composer shows: the commands the picker
     /// offers, or the values the focused option may take.
     pub fn command_rows(&self) -> Vec<CommandRow> {
+        let room = self.state.selected.as_deref();
+        room.map_or_else(Vec::new, |room| self.command_rows_in(room))
+    }
+
+    /// [`Self::command_rows`] over the composer of `room`.
+    pub fn command_rows_in(&self, room: &str) -> Vec<CommandRow> {
         let state = &self.state;
-        if let Some(command) = state.command_draft() {
+        if let Some(command) = state.command_draft_in(room) {
             if command.on_more() {
                 if command.choices_dismissed {
                     return vec![];
                 }
                 return command
-                    .to_add(state.draft())
+                    .to_add(command.typed())
                     .into_iter()
                     .map(|index| &command.options[index])
                     .map(|option| {
@@ -923,12 +944,12 @@ impl Application {
                     .collect();
             }
             return state
-                .option_suggestions_among(&OnceCell::new())
+                .option_suggestions(room)
                 .into_iter()
                 .map(|found| CommandRow::value(found.name, found.detail, found.picture))
                 .collect();
         }
-        let (Some(room), Some(query)) = (state.selected.as_deref(), state.slash_query()) else {
+        let Some(query) = state.slash_query_in(room) else {
             return vec![];
         };
         self.offered(room, query)
@@ -1140,29 +1161,25 @@ impl Application {
         effects
     }
 
-    /// The selected room's draft changed: opens or follows the `/` picker,
-    /// or, with a command being written, changes its focused option. Gives
-    /// back `None` when the draft is the composer's ordinary text.
+    /// The draft of `room`, the open one or the one beside, changed: opens or
+    /// follows its `/` picker, or, with a command being written there,
+    /// changes its focused option. Gives back `None` when the draft is the
+    /// composer's ordinary text.
     pub(super) fn slash_draft(&mut self, room: &str, body: &str) -> Option<Vec<Effect>> {
         if self.writes_command_in(room) {
             return Some(self.edit_option(room, body));
         }
         // A built-in command picked keeps its text, the picker closed,
         // while it starts with its name.
-        match self.state.slash.built_in.take() {
-            Some((at, command)) if at == room && crate::built_in::starts(body, command) => {
-                self.state.slash.built_in = Some((at, command));
-                self.state.slash.query = None;
-                self.state.slash.dismissed = false;
-                return None;
-            }
-            _ => {}
+        if let Some(Picker::BuiltIn(command)) = self.state.slash.pickers.get(room)
+            && crate::built_in::starts(body, *command)
+        {
+            return None;
         }
         let writing = Network::of(room) == Network::Discord && !self.state.preview;
         let query = body.strip_prefix('/').filter(|_| writing);
         let Some(query) = query else {
-            self.state.slash.query = None;
-            self.state.slash.dismissed = false;
+            self.state.slash.pickers.remove(room);
             return None;
         };
         if query.contains(char::is_whitespace) && !self.state.app_commands.loading(room) {
@@ -1170,18 +1187,18 @@ impl Application {
             // client, the rest going to its first option; a name a
             // subcommand's starts keeps the picker; anything else is text.
             if let Some((picked, rest)) = self.named_command(room, query) {
-                let mut effects = self.write_command(room.to_owned(), picked);
+                let mut effects = self.write_command(room, picked);
                 // A whole command pasted fills each option it names; other
                 // text goes to the first.
-                let command = self.state.command_draft();
+                let command = self.state.command_draft_in(room);
                 let takes_text = command.is_some_and(|command| !command.options.is_empty());
                 if let Some(parts) = command.and_then(|command| command.written_out(&rest)) {
-                    effects.extend(self.fill_options(parts));
+                    effects.extend(self.fill_options(room, parts));
                 } else if takes_text && !rest.is_empty() {
                     if command.is_some_and(|command| command.focused != 0) {
-                        effects.extend(self.focus_option(0));
+                        effects.extend(self.focus_option(room, 0));
                     }
-                    effects.extend(self.set_draft(rest));
+                    effects.extend(self.write_in(room, rest));
                 }
                 return Some(effects);
             }
@@ -1190,19 +1207,32 @@ impl Application {
             if crate::built_in::asked(body)
                 .is_some_and(|(command, _)| self.built_ins_in(room).contains(&command))
             {
-                self.state.slash.query = None;
-                self.state.slash.dismissed = false;
+                self.state.slash.pickers.remove(room);
                 return None;
             }
             // A word for each of a command's, as Discord's fuzzy search
-            // takes `/r a` for `/role add`, keeps the picker too.
-            if self.slash_commands(room, query).is_empty() {
-                self.state.slash.query = None;
-                self.state.slash.dismissed = false;
+            // takes `/r a` for `/role add`, keeps the picker too; and so
+            // does text put whole in a composer, until its commands come to
+            // tell whether it's one. A Custom Command's is the person's own.
+            let unknown =
+                self.may_be_command(room, query) && crate::compose_plus::command(body).is_none();
+            if !unknown && self.slash_commands(room, query).is_empty() {
+                self.state.slash.pickers.remove(room);
                 return None;
             }
         }
-        Some(self.follow_slash(room.to_owned(), query.to_owned()))
+        Some(self.follow_slash(room, query))
+    }
+
+    /// Whether `query`, after its `/`, may start with a command's name, the
+    /// commands of `room` not being here to tell and still to be asked for.
+    /// No command's name is empty or has a `/`, as a path does.
+    fn may_be_command(&self, room: &str, query: &str) -> bool {
+        let word = query.split(char::is_whitespace).next().unwrap_or_default();
+        !word.is_empty()
+            && !word.contains('/')
+            && self.state.discord_online
+            && self.state.app_commands.unknown(room)
     }
 
     /// The command whose whole name `query` starts with, followed by a
@@ -1238,46 +1268,60 @@ impl Application {
     /// message was lost at the next Tab, or went to the app.
     pub(super) fn leave_command(&mut self, room: &str) {
         self.state.slash.take_written(room);
-        if self.slash_open_in(room) {
-            self.state.slash.query = None;
-        }
+        self.state.slash.pickers.remove(room);
     }
 
-    /// The open room's draft came back with it, or from the disk: one
-    /// starting with `/` is read as if typed now, its commands asked for.
-    /// Left as text, Enter posted a command written while they loaded.
-    /// A picker closed there with Escape stays so.
-    pub(super) fn slash_again(&mut self) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
-            return vec![];
-        };
-        let draft = self.state.draft_in(&room).to_owned();
-        let closed = self.state.slash.dismissed && self.slash_open_in(&room);
-        if self.state.preview || !draft.starts_with('/') || closed || self.writes_command_in(&room)
+    /// The draft of `room`, the open one or the one beside, came back with
+    /// it, or from the disk: one starting with `/` is read as if typed now,
+    /// its commands asked for. Left as text, Enter posted a command written
+    /// while they loaded. A picker closed there with Escape stays so.
+    pub(super) fn slash_again(&mut self, room: &str) -> Vec<Effect> {
+        let draft = self.state.draft_in(room).to_owned();
+        if self.state.preview
+            || !draft.starts_with('/')
+            || self.slash_dismissed_in(room)
+            || self.writes_command_in(room)
         {
             return vec![];
         }
-        self.state.slash.dismissed = false;
-        let mut effects: Vec<Effect> = self.ask_command_index().into_iter().collect();
-        effects.extend(self.slash_draft(&room, &draft).unwrap_or_default());
+        let mut effects: Vec<Effect> = self.ask_commands_in(room).into_iter().collect();
+        effects.extend(self.slash_draft(room, &draft).unwrap_or_default());
         effects
     }
 
     /// The `/` picker is open in `room`.
     pub(super) fn slash_open_in(&self, room: &str) -> bool {
-        self.state
-            .slash
-            .query
-            .as_ref()
-            .is_some_and(|(at, _)| at == room)
+        let picker = self.state.slash.pickers.get(room);
+        matches!(picker, Some(Picker::Open { .. }))
     }
 
-    /// The draft is `/` and `query` after it: the picker follows it, and
-    /// the room's commands are asked for unless they're kept or on their
-    /// way.
-    fn follow_slash(&mut self, room: String, query: String) -> Vec<Effect> {
-        self.state.slash.query = Some((room, query));
-        let mut effects: Vec<Effect> = self.ask_command_index().into_iter().collect();
+    /// The `/` picker of `room` was closed with Escape.
+    fn slash_dismissed_in(&self, room: &str) -> bool {
+        let picker = self.state.slash.pickers.get(room);
+        matches!(
+            picker,
+            Some(Picker::Open {
+                dismissed: true,
+                ..
+            })
+        )
+    }
+
+    /// The draft of `room` is `/` and `query` after it: its picker follows
+    /// it, and the room's commands are asked for unless they're kept or on
+    /// their way.
+    fn follow_slash(&mut self, room: &str, query: &str) -> Vec<Effect> {
+        let picker = Picker::Open {
+            query: query.to_owned(),
+            dismissed: self.slash_dismissed_in(room),
+        };
+        // One whose draft went, sent or deleted, is no use any more.
+        let state = &mut self.state;
+        let drafts = &state.drafts;
+        let pickers = &mut state.slash.pickers;
+        pickers.retain(|at, _| drafts.get(at).is_some_and(|draft| draft.starts_with('/')));
+        pickers.insert(room.to_owned(), picker);
+        let mut effects: Vec<Effect> = self.ask_commands_in(room).into_iter().collect();
         // The commands used come first, as Discord's settings count them.
         if self.state.discord_linked && self.state.slash.used.ask() {
             effects.push(Effect::Backend(Command::Discord(
@@ -1290,7 +1334,7 @@ impl Application {
     /// [`Action::AskUsedOptions`]: asked of Discord once, and again after it
     /// failed.
     pub(super) fn ask_used_options(&mut self, item: String) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
+        let Some(room) = self.state.room_of(&item).cloned() else {
             return vec![];
         };
         if self.state.preview || matches!(self.state.used_options(&item), Some(None | Some(Ok(_))))
@@ -1353,7 +1397,6 @@ impl Application {
         };
         let written = self.writes_command_in(&room);
         self.leave_command(&room);
-        self.state.slash.dismissed = false;
         if !written {
             return;
         }
@@ -1401,36 +1444,6 @@ impl Application {
         });
     }
 
-    /// Enter in the composer beside, whose room's commands run only with it
-    /// open in full: what may be one stays there, and a notice says so
-    /// ([`AppState::command_beside`]). None for anything else, which goes.
-    pub(super) fn holds_beside(&mut self, room: &str) -> Option<Vec<Effect>> {
-        self.state.slash.beside = None;
-        if self.state.preview
-            || Network::of(room) != Network::Discord
-            || !self.state.can_send_in(room)
-        {
-            return None;
-        }
-        let draft = self.state.draft_in(room).to_owned();
-        let query = draft.strip_prefix('/')?;
-        // A built-in command is a message.
-        if crate::built_in::asked(&draft)
-            .is_some_and(|(command, _)| self.built_ins_in(room).contains(&command))
-        {
-            return None;
-        }
-        let known = self.names_command(room, query);
-        if known == Some(false) {
-            return None;
-        }
-        self.state.slash.beside = Some((room.to_owned(), draft, known.is_some()));
-        if known.is_some() {
-            return Some(vec![]);
-        }
-        Some(self.ask_commands_beside(room).into_iter().collect())
-    }
-
     /// [`Event::AutocompleteChoices`]: the app's suggestions for the focused
     /// option, if they answer the newest keystroke.
     pub(super) fn slash_autocomplete(&mut self, nonce: &str, choices: &Value) -> Vec<Effect> {
@@ -1467,19 +1480,20 @@ impl Application {
 
     /// [`Action::PickCommand`]: a command the picker offers, which the
     /// composer then writes, or a value for the focused option.
-    pub(super) fn pick_command(&mut self, index: usize) -> Vec<Effect> {
-        if let Some(command) = self.state.command_draft() {
+    pub(super) fn pick_command(&mut self, room: &str, index: usize) -> Vec<Effect> {
+        if let Some(command) = self.state.command_draft_in(room) {
             if command.on_more() {
-                let add = command.to_add(self.state.draft());
+                let add = command.to_add(command.typed());
                 return match add.get(index) {
-                    Some(option) => self.focus_option(*option),
+                    Some(option) => self.focus_option(room, *option),
                     None => vec![],
                 };
             }
-            let Some(suggestion) = self.state.option_suggestions().into_iter().nth(index) else {
+            let mut suggestions = self.state.option_suggestions(room).into_iter();
+            let Some(suggestion) = suggestions.nth(index) else {
                 return vec![];
             };
-            let Some(command) = self.state.command_here() else {
+            let Some(command) = self.state.slash.written_mut(room) else {
                 return vec![];
             };
             let focused = command.focused;
@@ -1490,25 +1504,21 @@ impl Application {
             option.chosen = Some((suggestion.name, suggestion.value));
             command.forget_answers(focused);
             let next = command.next_stop();
-            return self.focus_option(next);
+            return self.focus_option(room, next);
         }
-        let (Some(room), Some(query)) = (
-            self.state.selected.clone(),
-            self.state.slash_query().map(str::to_owned),
-        ) else {
+        let Some(query) = self.state.slash_query_in(room).map(str::to_owned) else {
             return vec![];
         };
-        match self.offered(&room, &query).into_iter().nth(index) {
+        match self.offered(room, &query).into_iter().nth(index) {
             Some((_, Offered::App(command))) => self.write_command(room, command),
             // A built-in command: its name and a space go in the composer,
             // its text from then on.
             Some((_, Offered::BuiltIn(command))) => {
-                self.state.slash.built_in = Some((room.clone(), command));
-                self.state.slash.query = None;
-                self.state.slash.dismissed = false;
+                let pickers = &mut self.state.slash.pickers;
+                pickers.insert(room.to_owned(), Picker::BuiltIn(command));
                 self.state
                     .drafts
-                    .insert(room, format!("/{} ", command.name()));
+                    .insert(room.to_owned(), format!("/{} ", command.name()));
                 vec![]
             }
             None => vec![],
@@ -1529,19 +1539,18 @@ impl Application {
         {
             return vec![];
         }
-        self.state.slash.query = None;
-        self.write_command(room, picked)
+        self.write_command(&room, picked)
     }
 
     /// Starts writing `picked` in `room`'s composer, its options as pills.
-    fn write_command(&mut self, room: String, picked: SlashCommand) -> Vec<Effect> {
-        let Some((command, options)) = self.slash_command_spec(&room, &picked) else {
+    fn write_command(&mut self, room: &str, picked: SlashCommand) -> Vec<Effect> {
+        let Some((command, options)) = self.slash_command_spec(room, &picked) else {
             return vec![];
         };
         self.state.slash.started += 1;
         let mut draft = CommandDraft {
             serial: self.state.slash.started,
-            room: room.clone(),
+            room: room.to_owned(),
             application: picked.app,
             app_name: picked.app_name,
             app_icon: picked.app_icon,
@@ -1565,7 +1574,7 @@ impl Application {
                                 .iter()
                                 .filter_map(Value::as_u64)
                                 .collect();
-                            self.select_channels(&room, &types).map(|ids| {
+                            self.select_channels(room, &types).map(|ids| {
                                 ids.into_iter().map(str::to_owned).collect::<HashSet<_>>()
                             })
                         })
@@ -1584,35 +1593,37 @@ impl Application {
         draft.focused = draft.next_stop();
         // It takes the place of one written here; another room's waits
         // there. Past the most kept, the oldest goes.
-        let replaces = self.writes_command_in(&room);
+        let replaces = self.writes_command_in(room);
         let commands = &mut self.state.slash.commands;
         commands.retain(|command| command.room != room);
         commands.push(draft);
         if commands.len() > WRITTEN_KEPT {
             commands.remove(0);
         }
-        self.state.slash.query = None;
-        self.state.slash.dismissed = false;
+        self.state.slash.pickers.remove(room);
         // The `/word` typed to find it is not a draft to keep; what waits
         // behind a command it replaces is.
         if !replaces {
-            self.state.drafts.insert(room.clone(), String::new());
+            self.state.drafts.insert(room.to_owned(), String::new());
         }
-        let body = self.state.draft_in(&room).to_owned();
+        let body = self.state.draft_in(room).to_owned();
         let mut effects = vec![
             Effect::Backend(Command::Typing {
-                room: room.clone(),
+                room: room.to_owned(),
                 typing: false,
             }),
-            Effect::Backend(Command::SaveDraft { room, body }),
+            Effect::Backend(Command::SaveDraft {
+                room: room.to_owned(),
+                body,
+            }),
         ];
-        effects.extend(self.ask_autocomplete());
+        effects.extend(self.ask_autocomplete(room));
         effects
     }
 
     /// [`Action::FocusCommandOption`]: the composer writes that option.
-    pub(super) fn focus_option(&mut self, index: usize) -> Vec<Effect> {
-        let Some(command) = self.state.command_here() else {
+    pub(super) fn focus_option(&mut self, room: &str, index: usize) -> Vec<Effect> {
+        let Some(command) = self.state.slash.written_mut(room) else {
             return vec![];
         };
         let count = command.options.len();
@@ -1629,14 +1640,14 @@ impl Application {
         command.suggested.clear();
         command.choices_dismissed = false;
         command.typed = text;
-        self.ask_autocomplete()
+        self.ask_autocomplete(room)
     }
 
     /// Puts each value in its option, as a command pasted whole says them;
     /// the composer goes to a required one left out, else the last named. A
     /// file is still to be chosen.
-    fn fill_options(&mut self, parts: Vec<(usize, String)>) -> Vec<Effect> {
-        let Some(command) = self.state.command_here() else {
+    fn fill_options(&mut self, room: &str, parts: Vec<(usize, String)>) -> Vec<Effect> {
+        let Some(command) = self.state.slash.written_mut(room) else {
             return vec![];
         };
         let mut last = 0;
@@ -1656,14 +1667,14 @@ impl Application {
             .options
             .iter()
             .position(|option| option.required && option.is_empty());
-        self.focus_option(missing.unwrap_or(last))
+        self.focus_option(room, missing.unwrap_or(last))
     }
 
     /// Backspace in an empty option: a file chosen goes first, then an
     /// optional option, and the composer goes to the one before. None in the
     /// first, where the command's name comes back.
-    fn step_back(&mut self) -> Option<Vec<Effect>> {
-        let command = self.state.command_here()?;
+    fn step_back(&mut self, room: &str) -> Option<Vec<Effect>> {
+        let command = self.state.slash.written_mut(room)?;
         let focused = command.focused;
         let mut removed = false;
         if let Some(option) = command.options.get_mut(focused) {
@@ -1685,14 +1696,14 @@ impl Application {
             .rev()
             .find(|index| command.shows(*index));
         let to = before.or_else(|| removed.then_some(count))?;
-        Some(self.focus_option(to))
+        Some(self.focus_option(room, to))
     }
 
     /// The composer's text changed with a command being written: it's the
     /// focused option's, and an option with autocomplete asks the app.
     fn edit_option(&mut self, room: &str, body: &str) -> Vec<Effect> {
         {
-            let Some(command) = self.state.command_here() else {
+            let Some(command) = self.state.slash.written_mut(room) else {
                 return vec![];
             };
             body.clone_into(&mut command.typed);
@@ -1700,7 +1711,7 @@ impl Application {
                 command.choices_dismissed = false;
                 // An option's name and a colon adds it.
                 return match command.written_out(body) {
-                    Some(parts) => self.fill_options(parts),
+                    Some(parts) => self.fill_options(room, parts),
                     None => vec![],
                 };
             };
@@ -1715,17 +1726,17 @@ impl Application {
                 return self.search_option_members(room, body);
             }
         }
-        self.ask_autocomplete()
+        self.ask_autocomplete(room)
     }
 
     /// Asks the app what the focused option may take, for what it holds, as
     /// the option takes the composer and at each change after: nothing for
     /// one the app doesn't suggest for, nor for a value already chosen.
-    fn ask_autocomplete(&mut self) -> Vec<Effect> {
+    fn ask_autocomplete(&mut self, room: &str) -> Vec<Effect> {
         if self.state.preview {
             return vec![];
         }
-        let Some(command) = self.state.command_here() else {
+        let Some(command) = self.state.slash.written_mut(room) else {
             return vec![];
         };
         let focused = command.focused;
@@ -1753,11 +1764,12 @@ impl Application {
             command.autocomplete = None;
             return vec![];
         }
-        let Some(command) = self.state.command_draft() else {
+        let Some(command) = self.state.command_draft_in(room) else {
             return vec![];
         };
         // Autocomplete always gets the focused option as a string; the
         // others go as they would be sent, attachments left out.
+        let known = OnceCell::new();
         let mut options = Vec::new();
         for (index, option) in command.options.iter().enumerate() {
             if index == command.focused {
@@ -1766,7 +1778,7 @@ impl Application {
                     "value": option.text, "focused": true,
                 }));
             } else if option.kind != ATTACHMENT
-                && let Ok(Some(value)) = self.state.option_value(option)
+                && let Ok(Some(value)) = self.state.option_sent(room, option, &known)
             {
                 options.push(json!({"type": option.kind, "name": option.name, "value": value}));
             }
@@ -1781,7 +1793,7 @@ impl Application {
             target: None,
             files: Vec::new(),
         };
-        if let Some(command) = self.state.command_here() {
+        if let Some(command) = self.state.slash.written_mut(room) {
             command.autocomplete = Some((nonce, focused, typed));
         }
         vec![Effect::Backend(Command::Discord(
@@ -1800,7 +1812,7 @@ impl Application {
             || !in_server
             || query.is_empty()
             || mention_id(query).is_some()
-            || self.state.option_suggestions().len() >= OPTION_SUGGESTIONS
+            || self.state.option_suggestions(room).len() >= OPTION_SUGGESTIONS
             || !self.searched.insert(query.to_lowercase())
         {
             return vec![];
@@ -1815,8 +1827,13 @@ impl Application {
 
     /// [`Action::SetCommandOption`]: a file for an attachment option, or
     /// text for any other, as typed.
-    pub(super) fn set_command_option(&mut self, index: usize, value: String) -> Vec<Effect> {
-        let Some(command) = self.state.command_here() else {
+    pub(super) fn set_command_option(
+        &mut self,
+        room: &str,
+        index: usize,
+        value: String,
+    ) -> Vec<Effect> {
+        let Some(command) = self.state.slash.written_mut(room) else {
             return vec![];
         };
         let Some(option) = command.options.get_mut(index) else {
@@ -1853,23 +1870,22 @@ impl Application {
     /// to find one, leaves the command to run. With `back`, as Backspace in an
     /// empty option, the option before takes the composer, and from the
     /// first the command's name goes back in it.
-    pub(super) fn close_command(&mut self, back: bool) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
-            return vec![];
-        };
-        if self.state.command_draft().is_none() {
-            if self.state.slash_query().is_some() {
-                self.state.slash.dismissed = true;
+    pub(super) fn close_command(&mut self, room: &str, back: bool) -> Vec<Effect> {
+        if !self.writes_command_in(room) {
+            if self.state.slash_query_in(room).is_some()
+                && let Some(Picker::Open { dismissed, .. }) = self.state.slash.pickers.get_mut(room)
+            {
+                *dismissed = true;
             }
             return vec![];
         }
-        if back && let Some(effects) = self.step_back() {
+        if back && let Some(effects) = self.step_back(room) {
             return effects;
         }
         let shows_choices =
-            !self.state.option_suggestions().is_empty() || self.state.no_options_match();
+            !self.state.option_suggestions(room).is_empty() || self.state.no_options_match_in(room);
         if !back
-            && let Some(command) = self.state.command_here()
+            && let Some(command) = self.state.slash.written_mut(room)
             && (shows_choices || (command.on_more() && !command.choices_dismissed))
         {
             command.choices_dismissed = true;
@@ -1878,14 +1894,18 @@ impl Application {
             }
             return vec![];
         }
-        let Some(command) = self.state.slash.take_written(&room) else {
+        let Some(command) = self.state.slash.take_written(room) else {
             return vec![];
         };
-        // A message written there meanwhile, beside, comes back instead.
-        if back && self.state.draft_in(&room).trim().is_empty() {
+        // A message put there meanwhile comes back instead.
+        if back && self.state.draft_in(room).trim().is_empty() {
             let body = format!("/{}", command.name);
-            self.state.drafts.insert(room.clone(), body);
-            self.state.slash.query = Some((room, command.name));
+            self.state.drafts.insert(room.to_owned(), body);
+            let picker = Picker::Open {
+                query: command.name,
+                dismissed: false,
+            };
+            self.state.slash.pickers.insert(room.to_owned(), picker);
         }
         vec![]
     }
@@ -1894,25 +1914,25 @@ impl Application {
     /// be sent and none required is missing; otherwise each pill says
     /// what's wrong, and the first wrong one takes the composer.
     pub(super) fn run_written_command(&mut self, room: &str) -> Vec<Effect> {
-        let Some(command) = self.state.command_draft() else {
+        let Some(command) = self.state.command_draft_in(room) else {
             return vec![];
         };
         // What's typed to find an option to add is none's value.
-        if command.on_more() && !self.state.draft().trim().is_empty() {
+        if command.on_more() && !command.typed().trim().is_empty() {
             return vec![];
         }
         let known = OnceCell::new();
         let wrong = command.options.iter().position(|option| {
-            match self.state.option_value_among(option, &known) {
+            match self.state.option_value(room, option, &known) {
                 Err(_) => true,
                 Ok(value) => value.is_none() && option.required,
             }
         });
         if let Some(wrong) = wrong {
-            if let Some(command) = self.state.command_here() {
+            if let Some(command) = self.state.slash.written_mut(room) {
                 command.tried = true;
             }
-            return self.focus_option(wrong);
+            return self.focus_option(room, wrong);
         }
         let mut options = Vec::new();
         let mut files = Vec::new();
@@ -1928,7 +1948,7 @@ impl Application {
                     None => continue,
                 }
             } else {
-                match self.state.option_sent(option, &known) {
+                match self.state.option_sent(room, option, &known) {
                     Ok(Some(value)) => value,
                     _ => continue,
                 }
@@ -2071,13 +2091,22 @@ impl Application {
             .find(|sent| sent.run.nonce == nonce)
     }
 
-    /// Puts the open room's sent commands under its messages, and lets go
-    /// of those whose answer is among them.
+    /// Puts the sent commands of the open room, and of the one beside, under
+    /// its messages, and lets go of those whose answer is among them.
     pub(super) fn show_sent_commands(&mut self) {
-        let Some(room) = self.state.selected.as_deref() else {
-            return;
+        for beside in [false, true] {
+            if let Some(room) = self.state.composer_room(beside) {
+                self.show_sent_in(&room, beside);
+            }
+        }
+    }
+
+    fn show_sent_in(&mut self, room: &str, beside: bool) {
+        let old = match self.state.aside.as_ref().filter(|_| beside) {
+            Some(aside) => aside.messages.clone(),
+            None => self.state.messages.clone(),
         };
-        let messages = &self.state.messages;
+        let messages = &old;
         let answered = |id: &String| {
             messages
                 .iter()
@@ -2120,17 +2149,24 @@ impl Application {
         if !shown && rows.is_empty() {
             return;
         }
-        let old = self.state.messages.clone();
         let new = with_rows(&old, &rows);
         // With blocked messages hidden, the full list takes the rows too,
         // and stays the one HideBlocked brings back.
-        if let Some((all, hidden)) = self.with_blocked.as_mut()
+        let whole = if beside {
+            &mut self.aside_with_hidden
+        } else {
+            &mut self.with_blocked
+        };
+        if let Some((all, hidden)) = whole.as_mut()
             && Arc::ptr_eq(hidden, &old)
         {
             *all = with_rows(all, &rows);
             *hidden = new.clone();
         }
-        self.state.messages = new;
+        match self.state.aside.as_mut().filter(|_| beside) {
+            Some(aside) => aside.messages = new,
+            None => self.state.messages = new,
+        }
     }
 }
 

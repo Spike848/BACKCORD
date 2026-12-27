@@ -101,10 +101,11 @@ pub fn encoder(engine: &str) -> String {
 }
 
 /// Where a camera or stream coming in is decoded, by its decoder's name:
-/// "Media Foundation H264" is the graphics card's, through Windows; the
-/// others run on the CPU.
+/// "Media Foundation H264" is the graphics card's, through Windows, and so
+/// is "Direct3D 11 AV1", through FFmpeg; the others run on the CPU.
 pub fn decoder(engine: &str) -> String {
-    let place = if engine.starts_with("Media Foundation") {
+    let on_card = ["Media Foundation", "Direct3D 11"];
+    let place = if on_card.iter().any(|name| engine.starts_with(name)) {
         "GPU"
     } else {
         "CPU"
@@ -734,6 +735,7 @@ mod tests {
             decoder("Media Foundation H264"),
             "Media Foundation H264 on the GPU"
         );
+        assert_eq!(decoder("Direct3D 11 AV1"), "Direct3D 11 AV1 on the GPU");
         assert_eq!(rate(3812), "3.8 Mbit/s");
         assert_eq!(rate(800), "800 kbit/s");
     }

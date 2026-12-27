@@ -6,7 +6,8 @@
 //! starting it with a topic (telling @everyone or not), editing it, ending
 //! it, inviting someone to speak or moving them to the audience, and
 //! letting @everyone ask to speak; who moderates and how new each is; and
-//! a live stage as the channel list shows it. A change waits for Discord's
+//! a live stage as the channel list shows it, and the scheduled event it's
+//! of; and the notification of an invitation to speak. A change waits for Discord's
 //! answer before it's asked again. See "Stages" in
 //! docs/discord/voice.md.
 
@@ -28,6 +29,13 @@ pub enum StageRole {
     Invited,
 }
 
+/// A scheduled event of a stage: its Discord id and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedEvent {
+    pub id: String,
+    pub name: String,
+}
+
 /// The stage the call is on, as its view shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallStage {
@@ -35,6 +43,8 @@ pub struct CallStage {
     pub room: String,
     /// Its topic while it's live; none while nobody started it.
     pub topic: Option<String>,
+    /// The scheduled event it's of, while it's live.
+    pub event: Option<NamedEvent>,
     /// This account moderates it.
     pub moderator: bool,
     /// This account may ask to speak.
@@ -81,6 +91,8 @@ pub struct StagePerson {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveStage {
     pub topic: String,
+    /// The scheduled event it's of.
+    pub event: Option<NamedEvent>,
     /// How many speak, and how many listen in its audience.
     pub speakers: usize,
     pub audience: usize,
@@ -101,6 +113,10 @@ pub struct TopicEditor {
     pub starting: bool,
     /// Starting it tells @everyone (`send_start_notification`).
     pub notify: bool,
+    /// The channel's scheduled event that's due, as it opened to start the
+    /// stage, and whether it starts as that event.
+    pub due: Option<NamedEvent>,
+    pub for_event: bool,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -135,6 +151,8 @@ pub enum StageInput {
     WriteTopic(String),
     /// Starting it tells @everyone, or doesn't.
     Notify(bool),
+    /// Starting it starts the event that's due, or doesn't.
+    ForEvent(bool),
     SaveTopic,
     /// Asks whether to end the stage; `false` closes the question.
     AskEnd(bool),
@@ -193,6 +211,9 @@ impl Application {
             Some(CallStage {
                 room: room.to_owned(),
                 topic: server.stage(channel).map(|stage| stage.topic.clone()),
+                event: server
+                    .stage(channel)
+                    .and_then(|stage| self.named_event(room, stage.event.as_deref()?)),
                 moderator: may(crate::chat::Permission::ManageChannels)
                     && may(crate::chat::Permission::MuteMembers)
                     && may(crate::chat::Permission::MoveMembers),
@@ -291,6 +312,10 @@ impl Application {
             });
             Some(LiveStage {
                 topic: stage.topic.clone(),
+                event: stage
+                    .event
+                    .as_deref()
+                    .and_then(|event| self.named_event(room, event)),
                 speakers: all - audience,
                 audience,
             })
@@ -300,6 +325,126 @@ impl Application {
             let _ = room;
             None
         }
+    }
+
+    /// The scheduled event `event` of the server the room `room` is in, by its
+    /// Discord id; none once it has ended.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
+    fn named_event(&self, room: &str, event: &str) -> Option<NamedEvent> {
+        self.state
+            .servers
+            .iter()
+            .find(|server| server.channels.iter().any(|known| known == room))?
+            .events
+            .iter()
+            .find(|known| known.id == event)
+            .map(|known| NamedEvent {
+                id: known.id.clone(),
+                name: known.name.clone(),
+            })
+    }
+
+    /// The scheduled event of the stage channel `room` that's due, from
+    /// [`EVENT_UPCOMING`] before its start, when this account may start it.
+    fn event_due(&self, room: &str) -> Option<NamedEvent> {
+        let now = i64::try_from(crate::clock::now_ms() / 1000).unwrap_or(i64::MAX);
+        let server = self
+            .state
+            .servers
+            .iter()
+            .find(|server| server.channels.iter().any(|known| known == room))?;
+        server
+            .events
+            .iter()
+            .filter(|event| {
+                !event.active
+                    && event.kind == EVENT_STAGE
+                    && event.room.as_deref() == Some(room)
+                    && now >= event.start - EVENT_UPCOMING
+                    && self.may_manage_event(&server.id, event)
+            })
+            .min_by_key(|event| event.start)
+            .map(|event| NamedEvent {
+                id: event.id.clone(),
+                name: event.name.clone(),
+            })
+    }
+
+    /// The stage this account is invited to speak on, by its room id, until
+    /// it answers or the invitation is taken back.
+    pub fn speak_invitation(&self) -> Option<&str> {
+        self.speak_invited.as_ref().map(|(room, _)| room.as_str())
+    }
+
+    /// The call changed: an invitation to speak on its stage notifies once,
+    /// unless in Do Not Disturb. Discord doesn't say who invited. While the
+    /// call reconnects its people are unknown, and the invitation stands.
+    pub(super) fn tell_invitation(&mut self) -> Vec<Effect> {
+        let voice = &self.state.voice;
+        let Some(room) = voice.room.clone().filter(|_| voice.active()) else {
+            self.speak_invited = None;
+            return vec![];
+        };
+        let Some(me) = voice.participants.iter().find(|person| person.local) else {
+            if self.speak_invitation().is_some_and(|told| told != room) {
+                self.speak_invited = None;
+            }
+            return vec![];
+        };
+        let asked = me.requested_to_speak.filter(|_| me.invited());
+        let Some(at) = asked.filter(|_| self.is_stage(&room)) else {
+            self.speak_invited = None;
+            return vec![];
+        };
+        let invitation = Some((room, at));
+        if self.speak_invited == invitation {
+            return vec![];
+        }
+        self.speak_invited = invitation;
+        self.standing_invitation()
+            .map(Effect::Notify)
+            .into_iter()
+            .collect()
+    }
+
+    /// The notification of the invitation to speak that stands, if any, as
+    /// it's told, and again once App Lock opens, which took it away; none in
+    /// Do Not Disturb.
+    pub fn standing_invitation(&self) -> Option<chat::Alert> {
+        let state = &self.state;
+        let (room, _) = self.speak_invited.as_ref()?;
+        if state.do_not_disturb() {
+            return None;
+        }
+        let name = state
+            .rooms
+            .iter()
+            .find(|known| known.id == *room)
+            .map_or_else(String::new, |known| known.name.clone());
+        let server = state
+            .servers
+            .iter()
+            .find(|server| server.channels.contains(room));
+        let body = match server {
+            Some(server) => format!("{name} ({})", server.name),
+            None => name,
+        };
+        Some(chat::Alert {
+            room: room.clone(),
+            title: "You're invited to speak.".into(),
+            body,
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(chat::OwnNotice::Invited),
+            english_body: false,
+        })
     }
 
     /// The first live stage of the Discord server `server` this account sees
@@ -424,8 +569,13 @@ impl Application {
                 return vec![];
             }
             StageInput::EditTopic(open) => {
+                let starting = stage.topic.is_none();
+                let due = (open && starting)
+                    .then(|| self.event_due(&stage.room))
+                    .flatten();
                 self.state.stage.editor = (open && stage.moderator).then(|| TopicEditor {
-                    starting: stage.topic.is_none(),
+                    starting,
+                    due,
                     topic: stage.topic.clone().unwrap_or_default(),
                     ..TopicEditor::default()
                 });
@@ -437,6 +587,19 @@ impl Application {
                 }
                 return vec![];
             }
+            // Its name is the topic, unless one is written already.
+            StageInput::ForEvent(on) => {
+                if let Some(editor) = self.state.stage.editor.as_mut().filter(|e| !e.busy)
+                    && let Some(due) = &editor.due
+                {
+                    if on && editor.topic.trim().is_empty() {
+                        editor.topic = due.name.chars().take(STAGE_TOPIC_LIMIT).collect();
+                    }
+                    editor.for_event = on;
+                    editor.error = None;
+                }
+                return vec![];
+            }
             StageInput::WriteTopic(topic) => {
                 if let Some(editor) = self.state.stage.editor.as_mut().filter(|e| !e.busy) {
                     editor.topic = topic.chars().take(STAGE_TOPIC_LIMIT).collect();
@@ -445,6 +608,9 @@ impl Application {
                 return vec![];
             }
             StageInput::SaveTopic => {
+                // As it is now: deleted, moved or started since the dialog
+                // opened, the stage starts without it.
+                let due = self.event_due(&stage.room);
                 let Some(editor) = self.state.stage.editor.as_mut().filter(|e| e.ready()) else {
                     return vec![];
                 };
@@ -453,10 +619,20 @@ impl Application {
                 // Someone else, or a first try refused halfway, may have
                 // started it meanwhile: a channel takes one stage.
                 editor.starting = stage.topic.is_none();
+                if editor.due.as_ref().map(|event| &event.id) != due.as_ref().map(|event| &event.id)
+                {
+                    editor.due = None;
+                    editor.for_event = false;
+                }
                 if editor.starting {
                     StageChange::Start {
                         topic,
                         notify: editor.notify,
+                        event: editor
+                            .due
+                            .as_ref()
+                            .filter(|_| editor.for_event)
+                            .map(|due| due.id.clone()),
                     }
                 } else {
                     StageChange::Topic(topic)
@@ -468,6 +644,7 @@ impl Application {
                 if self.state.stage.ending && stage.moderator && stage.topic.is_some() =>
             {
                 self.state.stage.ending = false;
+                self.ended_event = stage.event.as_ref().map(|event| event.id.clone());
                 StageChange::End
             }
             StageInput::Hand(raise)
@@ -521,6 +698,10 @@ impl Application {
         change: StageChange,
         result: Result<(), String>,
     ) {
+        // The stage goes on, and its event.
+        if change == StageChange::End && result.is_err() {
+            self.ended_event = None;
+        }
         let kept = &mut self.state.stage;
         if kept.room.as_deref() != Some(room) || !kept.waiting.contains(&change) {
             return;

@@ -57,6 +57,7 @@ impl<'a> Page<'a> {
             Section::Appearance => self.appearance_page(),
             Section::Performance => self.performance_page(),
             Section::Services => self.services_page(),
+            Section::DiscordChanges => self.discord_changes_page(),
             Section::Games => self.games_page(),
             Section::Privacy => self.privacy_page(),
             Section::ActivityPrivacy => self.activity_privacy_page(),

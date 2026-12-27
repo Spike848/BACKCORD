@@ -260,6 +260,11 @@ pub trait PointerAt: Send + Sync {
 /// shows About.
 pub const ABOUT: &str = "backcord:about";
 
+/// The "conversation" of an invitation to speak on a stage, before the
+/// stage's room id: apart from the stage's chat, whose notifications go as
+/// it's read. Opening it shows the stage.
+pub const INVITED: &str = "backcord:stage-invited/";
+
 /// The tray's icon while it's there.
 pub trait Tray {
     /// A tray shows the icon now, so the window can close into it.

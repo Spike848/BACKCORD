@@ -75,14 +75,8 @@ impl Api {
         if response.status() == StatusCode::NO_CONTENT {
             bail!("This server has paused invites.");
         }
-        let invite: Value = serde_json::from_slice(
-            &noted_bytes(response, self.stall)
-                .await
-                .context("could not read Discord's answer")?,
-        )
-        .context("could not understand Discord's answer")?;
-        invite["code"]
-            .as_str()
+        let invite = understood(response, self.stall).await?;
+        crate::changes::text("/channels/:x/invites", &invite, "code")
             .map(str::to_owned)
             .ok_or_else(|| anyhow!("Discord made no invite."))
     }

@@ -25,6 +25,7 @@ mod call_connection;
 pub mod call_stats;
 pub mod call_video;
 pub mod captcha;
+pub mod changes;
 pub mod channel_extras_paths;
 pub mod chat_marks;
 pub mod client;

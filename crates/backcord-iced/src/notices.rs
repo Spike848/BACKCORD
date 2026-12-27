@@ -204,6 +204,17 @@ impl Notices {
         self.take(id).map_or_else(Task::none, |(_, out)| out)
     }
 
+    /// What `room`'s card tells of is over: it slides out, whatever it is.
+    pub fn gone(&mut self, room: &str) -> Task<Message> {
+        let card = self
+            .cards
+            .iter()
+            .find(|card| card.left.is_none() && card.room == room)
+            .map(|card| card.id);
+        card.and_then(|id| self.take(id))
+            .map_or_else(Task::none, |(_, out)| out)
+    }
+
     /// All of them go at once, as App Lock shuts.
     pub fn clear(&mut self) {
         self.cards.clear();

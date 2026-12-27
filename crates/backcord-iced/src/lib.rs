@@ -329,10 +329,10 @@ pub use browser::open as open_in_browser;
 pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
-    ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, JUMP_LINK, JumpList, JumpRow,
-    Leaving, Notifier, Offered, PasteReader, PointerAt, ScreenPlace, Tell, Thumbar, ThumbarButton,
-    Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates,
-    UpdatesShown, WebPage, WebPlace, jump_choice,
+    ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, INVITED, JUMP_LINK, JumpList,
+    JumpRow, Leaving, Notifier, Offered, PasteReader, PointerAt, ScreenPlace, Tell, Thumbar,
+    ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus,
+    Updates, UpdatesShown, WebPage, WebPlace, jump_choice,
 };
 pub use iced::window::Window;
 /// Whether what the windows draw with on the GPU is lost
@@ -593,6 +593,7 @@ pub fn save_last() {
     chatwin::flush();
     predict::flush();
     backcord_core::backcord_discord::name_history::flush();
+    backcord_core::backcord_discord::changes::finish();
     backcord_core::presence_lab::flush();
     // The backend does these as it ends, which it may not get to as Windows
     // signs out.

@@ -46,7 +46,7 @@ struct backcord_card_planes {
 };
 struct backcord_card_functions {
   int least_side;
-  void *(*open)(int hevc, const unsigned char *extradata, int size);
+  void *(*open)(int codec, const unsigned char *extradata, int size);
   int (*send)(void *card, const unsigned char *data, size_t size, int64_t pts, int64_t time,
               int keyframe, int hidden);
   int (*receive)(void *card, struct backcord_card_planes *planes);
@@ -399,11 +399,14 @@ static int open_decoder(struct backcord_video *video, const AVCodecParameters *p
                         unsigned threads) {
   /* Four keep up with 1080p; more would only hold more pictures in memory. */
   if (threads > 4 && (int64_t)parameters->width * parameters->height <= 1920 * 1088) threads = 4;
-  if (video->cards &&
-      (parameters->codec_id == AV_CODEC_ID_H264 || parameters->codec_id == AV_CODEC_ID_HEVC) &&
+  /* As CardFunctions' `open` numbers them. */
+  int on_card = parameters->codec_id == AV_CODEC_ID_H264   ? 0
+                : parameters->codec_id == AV_CODEC_ID_HEVC ? 1
+                : parameters->codec_id == AV_CODEC_ID_AV1  ? 2
+                                                           : -1;
+  if (video->cards && on_card >= 0 &&
       FFMAX(parameters->width, parameters->height) >= video->cards->least_side) {
-    video->card = video->cards->open(parameters->codec_id == AV_CODEC_ID_HEVC,
-                                     parameters->extradata, parameters->extradata_size);
+    video->card = video->cards->open(on_card, parameters->extradata, parameters->extradata_size);
     if (video->card) {
       video->decoder = DECODER_CARD;
       return 0;

@@ -243,15 +243,37 @@ shows up to three of their faces and how many more go along ("+2"), in a
 neutral pill, never the accent's or an unread count's red. With
 Ctrl still held, a press on someone picked drags them too; anywhere else it
 starts the selection box, and a click without a move still lets them go.
-They move together: up to four requests at once, as fast as Discord's own
-limits allow (`discord_text/paced.rs`, `backcord_discord::limits`), a 429
-waited out with none lost. A banner says how far it is, with Stop, only
-once it has gone on for a second, and all moved sooner is told by no notice.
+They move together, however many they are, as fast as Discord's own limits
+allow (`discord_text/paced.rs`, `backcord_discord::limits`): four requests at
+once until its first answers tell the limit, then as many as it says are
+left, up to 16 on the one connection. When it refills, one goes, and nobody
+else until its answer says how many may, however slow the answers are: the
+limit is never passed. Waits don't count as failures: a 429 holds everyone
+for as long as it asks, and a lost connection until it's back; a move not
+answered in 15 s goes again. Just before each goes, who left voice is passed
+over and who is there already is done, with no request; one Discord refuses
+keeps its reason, and the rest still go. One person moved alone is such a job
+too. People dropped while others are still moving join the same job, and
+someone still waiting goes once, to where they were sent last. The menu of
+several offers Move to and Disconnect for those of them in voice, wherever
+each is now. A banner
+says how far it is and, from the pace so far, about how long is left, with
+Stop, only once it has gone on for a second, and all moved sooner is told by
+no notice.
 Moves have a turn, a banner and a Stop of their own, so they neither wait
 for a long deletion nor stop it. Stop lets nothing more go, not even what
 waits for Discord's limits or to be confirmed (`backcord_discord::unsent`);
 what is on its way keeps its outcome. One notice names those who may not go
 and why any other failed, and the next group's move puts it away.
+Many people are picked quickly (`picks.rs`): the Ctrl box scrolls the list at
+its ends and keeps what went out of view, a click with Shift held picks
+everyone listed in voice between the last picked and that one, across
+channels, and a voice channel's menu has Pick everyone here, for who may
+mute, deafen or move members there, which adds everyone in it but this
+account to those picked. Nothing limits how many: whether someone is picked,
+and where a crowd may go, take one pass over them (`Picks` and `Ways` in the
+core's `picks.rs`), and only the rows in view, and the one dragged, are
+built.
 Nothing floats over the list for channels with something new out of view:
 Alt+Shift+Up and Down open the next unread one, with Ctrl the next mention.
 The list stays where it's scrolled as any drag starts and ends: what's

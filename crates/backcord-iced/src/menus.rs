@@ -290,6 +290,9 @@ pub enum MenuAct {
     /// Voice Chat Utilities: everyone in the voice channel in the row's
     /// `key` (`mod_tools.rs`).
     VoiceAll(crate::mod_tools::VoiceAll),
+    /// Pick everyone here: those in the voice channel in the row's `key`
+    /// (`picks.rs`).
+    PickHere,
     /// Punishment Commands: the command in the row's `key`, written in the
     /// composer.
     BotCommand,
@@ -1553,6 +1556,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::VoiceAll(which) => {
             Task::batch([focus, crate::mod_tools::voice_all(app, which, &row.key)])
         }
+        MenuAct::PickHere => Task::batch([focus, crate::picks::pick_here(app, &row.key)]),
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
         MenuAct::TextExtras => {
@@ -2141,6 +2145,7 @@ pub fn act(
         | MenuAct::DownloadVideo
         | MenuAct::CopyWords
         | MenuAct::VoiceAll(_)
+        | MenuAct::PickHere
         | MenuAct::BotCommand
         | MenuAct::ServerPlugin
         | MenuAct::TextExtras

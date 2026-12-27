@@ -33,16 +33,18 @@ impl Discord {
 
     /// Starts a stage on `channel` of `guild` with `topic`, as its
     /// moderator, and makes this account one of its speakers, as Discord's
-    /// client does; `notify` tells @everyone it started.
+    /// client does; `notify` tells @everyone it started, and `event` is the
+    /// scheduled event it starts, by its id.
     pub async fn start_stage(
         &self,
         guild: &str,
         channel: &str,
         topic: &str,
         notify: bool,
+        event: Option<&str>,
     ) -> Result<()> {
         self.api
-            .create_stage_instance(channel, topic, notify)
+            .create_stage_instance(channel, topic, notify, event)
             .await?;
         self.become_speaker(guild, channel).await
     }

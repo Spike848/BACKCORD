@@ -1,23 +1,94 @@
 //! Several people picked with Ctrl and a click, in a voice channel's list
-//! or the member list: their rows lit, and one menu, a right click on any
-//! of them, acting on them all, as the core's `picks.rs` offers.
+//! or the member list, or many at once: Shift and a click picks everyone in
+//! voice listed between the last picked and that one, and a voice channel's
+//! menu, for its moderators, everyone in it. Their rows lit, and one menu,
+//! a right click on any of them, acting on them all, as the core's
+//! `picks.rs` offers.
 
-use backcord_core::application::{Action, MenuChoice, PersonAsk, Picked};
+use std::collections::HashMap;
+
+use backcord_core::{
+    application::{Action, MenuChoice, PersonAsk, Picked},
+    chat::VoicePerson,
+};
 use iced::{Point, Task, widget::operation};
 
 use crate::{
     app::{App, Message, NOBODY},
     controls::Check,
     menus::{Menu, MenuAct, MenuRow},
+    pictures::Icon,
+    sidebar::{Room, SideRow},
 };
 
 /// Whether `user` is picked.
 pub fn picked(state: &backcord_core::application::AppState, user: &str) -> bool {
-    state.picked.iter().any(|pick| pick.user == user)
+    state.picked.has(user)
+}
+
+/// The people under a voice channel's row, as it lists them: in the call
+/// this account is in, in the call's order (`sidebar/channels.rs`).
+pub fn listed<'a>(
+    voice: &backcord_core::voice::State,
+    room: &'a Room,
+) -> Vec<&'a backcord_core::chat::VoicePerson> {
+    let mut people: Vec<_> = room.people.iter().collect();
+    if voice.active() && voice.room.as_deref() == Some(room.id.as_str()) {
+        let mut places: HashMap<&str, usize> = HashMap::new();
+        for (place, live) in voice.participants.iter().enumerate() {
+            places.entry(live.person.as_str()).or_insert(place);
+            places.entry(live.id.as_str()).or_insert(place);
+        }
+        people.sort_by_key(|person| {
+            places
+                .get(person.id.as_str())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    }
+    people
+}
+
+/// Those picked, with everyone the sidebar lists in voice from the last of
+/// them to `user` in `place`, whichever channels they're in; with nobody
+/// picked, `user` alone. None where the sidebar doesn't list them.
+fn range(app: &App, place: &str, user: &str) -> Option<Vec<Picked>> {
+    let state = app.client.state();
+    let people: Vec<(&str, &str)> = app
+        .sidebar
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            SideRow::Room(room) if !room.direct => Some(room),
+            _ => None,
+        })
+        .flat_map(|room| {
+            listed(&state.voice, room)
+                .into_iter()
+                .map(move |person| (room.id.as_str(), person.id.as_str()))
+        })
+        .collect();
+    let to = people.iter().position(|one| *one == (place, user))?;
+    let from = state
+        .picked
+        .last()
+        .and_then(|last| people.iter().position(|(_, user)| *user == last.user))
+        .unwrap_or(to);
+    let picked = |(place, user): &(&str, &str)| Picked {
+        place: (*place).to_owned(),
+        user: (*user).to_owned(),
+    };
+    let mut all = state.picked.to_vec();
+    all.extend(people[from.min(to)..=from.max(to)].iter().map(picked));
+    // This one last, whichever way the range went: the next starts from it.
+    all.retain(|pick| pick.user != user);
+    all.push(picked(&people[to]));
+    Some(all)
 }
 
 /// A click on someone's row in `place`: with Ctrl, picks them or lets them
-/// go; without, ends any picking, and the click does what it does.
+/// go; with Shift, in voice, picks everyone up to them; without, ends any
+/// picking, and the click does what it does.
 pub fn click(app: &mut App, place: Option<String>, user: &str) -> Option<Task<Message>> {
     if app.modifiers.control()
         && let Some(place) = place
@@ -28,10 +99,57 @@ pub fn click(app: &mut App, place: Option<String>, user: &str) -> Option<Task<Me
         });
         return Some(app.sync());
     }
+    if app.modifiers.shift()
+        && let Some(picks) = place.and_then(|place| range(app, &place, user))
+    {
+        app.client.dispatch(Action::PickThese(picks));
+        return Some(app.sync());
+    }
     if !app.client.state().picked.is_empty() {
         app.client.dispatch(Action::ClearPicks);
     }
     None
+}
+
+/// Pick everyone here, in the menu of the voice channel `room`, for who
+/// may mute, deafen or move people there: none while nobody else is in it.
+pub fn here_row(core: &backcord_core::application::Application, room: &str) -> Option<MenuRow> {
+    use backcord_core::chat::Permission;
+    let moderates = [
+        Permission::MoveMembers,
+        Permission::MuteMembers,
+        Permission::DeafenMembers,
+    ]
+    .into_iter()
+    .any(|permission| core.may(room, permission));
+    let someone = !crate::mod_tools::people_in(core, room, 1, |_| true).is_empty();
+    (moderates && someone).then(|| MenuRow {
+        separated: true,
+        ..MenuRow::new(
+            MenuAct::PickHere,
+            backcord_iced_kit::i18n::tr("Pick everyone here"),
+            Icon::Users,
+        )
+        .key(room)
+    })
+}
+
+/// Everyone else in the voice channel `room` picked, along with those
+/// picked already. This account isn't: a menu of several offers only what
+/// suits them all, and it can't be muted or moved as they are.
+pub fn pick_here(app: &mut App, room: &str) -> Task<Message> {
+    let core = &app.client.app;
+    let mut picks = core.state.picked.to_vec();
+    picks.extend(
+        crate::mod_tools::people_in(core, room, usize::MAX, |_| true)
+            .into_iter()
+            .map(|user| Picked {
+                place: room.to_owned(),
+                user,
+            }),
+    );
+    app.client.dispatch(Action::PickThese(picks));
+    app.sync()
 }
 
 /// A right click on someone: on one of several picked, the menu of them
@@ -53,8 +171,11 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
     let core = &app.client.app;
     let state = app.client.state();
     let count = state.picked.len();
-    let all = |on: &dyn Fn(&str, &str) -> bool| {
-        state.picked.iter().all(|pick| on(&pick.place, &pick.user))
+    let all = |on: &dyn Fn(&str) -> bool| state.picked.iter().all(|pick| on(&pick.user));
+    // Those in voice, wherever each is now.
+    let there = core.in_voice(&state.picked);
+    let all_there = |on: &dyn Fn(&VoicePerson) -> bool| {
+        !there.is_empty() && there.iter().all(|(_, person)| on(person))
     };
     let mut rows = vec![MenuRow {
         disabled: true,
@@ -66,21 +187,11 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
     let mut group = None;
     for choice in core.picked_choices() {
         let ticked = match choice {
-            MenuChoice::LocalMute => Some(all(&|_, user| backcord_core::volume::muted(user))),
-            MenuChoice::SoundboardMute => Some(all(&|_, user| {
-                backcord_core::volume::soundboard_muted(user)
-            })),
-            MenuChoice::BypassEffects => Some(all(&|_, user| {
-                backcord_core::volume::effects_bypassed(user)
-            })),
-            MenuChoice::ServerMute => Some(all(&|place, user| {
-                core.voice_person(place, user)
-                    .is_some_and(|person| person.server_muted)
-            })),
-            MenuChoice::ServerDeafen => Some(all(&|place, user| {
-                core.voice_person(place, user)
-                    .is_some_and(|person| person.server_deafened)
-            })),
+            MenuChoice::LocalMute => Some(all(&backcord_core::volume::muted)),
+            MenuChoice::SoundboardMute => Some(all(&backcord_core::volume::soundboard_muted)),
+            MenuChoice::BypassEffects => Some(all(&backcord_core::volume::effects_bypassed)),
+            MenuChoice::ServerMute => Some(all_there(&|person| person.server_muted)),
+            MenuChoice::ServerDeafen => Some(all_there(&|person| person.server_deafened)),
             _ => None,
         };
         let starts = crate::place_menus::group_of(choice);
@@ -122,7 +233,7 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
 /// all, and the rest act on each as their own menus would. Anything but a
 /// checkbox ends the picking.
 pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<Message> {
-    let picked = app.client.state().picked.clone();
+    let picked = app.client.state().picked.to_vec();
     let ask = match choice {
         MenuChoice::Timeout => Some(PersonAsk::Timeout),
         MenuChoice::Kick => Some(PersonAsk::Kick),
@@ -146,11 +257,24 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
     );
     // A friend request goes only to those who aren't friends yet, nor
     // asked already.
-    let picked = if choice == MenuChoice::AddFriend {
+    let mut picked = if choice == MenuChoice::AddFriend {
         app.client.app.picked_with(MenuChoice::AddFriend)
     } else {
         picked
     };
+    // Who went to another voice channel since they were picked is there now.
+    let now: HashMap<String, String> = app
+        .client
+        .app
+        .in_voice(&picked)
+        .into_iter()
+        .map(|(now, _)| (now.user, now.place))
+        .collect();
+    for pick in &mut picked {
+        if let Some(place) = now.get(&pick.user) {
+            pick.place.clone_from(place);
+        }
+    }
     let mut tasks = Vec::new();
     // Discord gets their changes one at a time, paced, so none is lost.
     app.client.begin_paced();
@@ -191,21 +315,33 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
 
 /// Everyone picked moved to the voice channel `to`, then the picking ends.
 pub fn move_picked(app: &mut App, to: &str) -> Task<Message> {
-    let picked = app.client.state().picked.clone();
+    let picked = app.client.state().picked.to_vec();
     move_people(app, &picked, to)
 }
 
 /// `people` moved to the voice channel `to`, wherever each is now; a notice
 /// names those who may not go. Then the picking ends.
 pub fn move_people(app: &mut App, people: &[Picked], to: &str) -> Task<Message> {
-    let going = app.client.app.move_group(people, to);
-    app.client.dispatch(Action::GroupMove(going.refused));
-    // As one job, so Discord moves every one.
-    app.client.begin_paced();
-    for action in going.moves {
-        app.client.dispatch(action);
-    }
-    app.client.end_paced();
+    send(app, people, to);
     app.client.dispatch(Action::ClearPicks);
     app.sync()
+}
+
+/// Has `people` moved to the voice channel `to`, whoever is picked.
+pub fn send(app: &mut App, people: &[Picked], to: &str) {
+    let going = app.client.app.move_group(people, to);
+    app.client.dispatch(Action::GroupMove(going.refused));
+    // As one job, so Discord moves every one, asked for at once however
+    // many they are; this account joins by itself, and henchmen too.
+    app.client.begin_paced();
+    for action in going.moves {
+        if !matches!(action, Action::ChangeMember { .. }) {
+            app.client.dispatch(action);
+        }
+    }
+    app.client.dispatch(Action::MovePeople {
+        people: people.to_vec(),
+        to: to.to_owned(),
+    });
+    app.client.end_paced();
 }

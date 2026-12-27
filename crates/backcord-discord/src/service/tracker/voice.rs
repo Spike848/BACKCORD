@@ -397,13 +397,19 @@ mod tests {
                 .map(|stage| stage.topic.as_str()),
             Some("Hello")
         );
-        let stage = json!({"id": "90", "guild_id": "10", "channel_id": "13", "topic": "Q&A"});
+        assert!(tracker.servers[0].stage("13").unwrap().event.is_none());
+        let stage = json!({"id": "90", "guild_id": "10", "channel_id": "13", "topic": "Q&A",
+            "guild_scheduled_event_id": "60"});
         assert!(tracker.apply(&Event::StageInstanceUpdate, &stage));
         assert!(
             !tracker.apply(&Event::StageInstanceUpdate, &stage),
             "the same"
         );
         assert_eq!(tracker.servers[0].stage("13").unwrap().topic, "Q&A");
+        assert_eq!(
+            tracker.servers[0].stage("13").unwrap().event.as_deref(),
+            Some("60")
+        );
         assert!(tracker.apply(&Event::StageInstanceDelete, &stage));
         assert!(tracker.servers[0].stage("13").is_none());
         assert!(tracker.apply(&Event::StageInstanceCreate, &stage));

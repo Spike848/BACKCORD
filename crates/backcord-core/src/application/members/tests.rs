@@ -811,13 +811,17 @@ fn move_to_moves_someone_else_and_joins_for_this_account() {
     // Moving Dave sends what Move to sends.
     let action = app.move_to(LOUNGE, "4", DEN).unwrap();
     let sent = app.dispatch(action);
+    let [Effect::Backend(Command::Discord(DiscordCommand::Paced { steps, .. }))] = sent.as_slice()
+    else {
+        panic!("a job, though of one");
+    };
     assert!(matches!(
-        sent.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::Member {
+        steps.as_slice(),
+        [crate::chat::PacedStep::Member {
             server,
             user,
             change: MemberChange::Move(Some(to)),
-        }))] if server == SERVER && user == "4" && to == DEN
+        }] if server == SERVER && user == "4" && to == DEN
     ));
 }
 
@@ -830,11 +834,37 @@ fn server_mute_deafen_move_and_disconnect_change_straight_from_the_menu() {
             user: user.into(),
             change: change.clone(),
         });
-        matches!(
-            sent.as_slice(),
-            [Effect::Backend(Command::Discord(DiscordCommand::Member { server, user: to, change: sent }))]
-                if server == SERVER && to == user && *sent == change
-        )
+        let [Effect::Backend(Command::Discord(sent))] = sent.as_slice() else {
+            return false;
+        };
+        // A move is a job even alone, which who is moved meanwhile joins;
+        // the rest go as they are.
+        let (server, to, sent) = match (sent, &change) {
+            (DiscordCommand::Paced { steps, .. }, MemberChange::Move(Some(_))) => {
+                let [
+                    crate::chat::PacedStep::Member {
+                        server,
+                        user,
+                        change,
+                    },
+                ] = steps.as_slice()
+                else {
+                    return false;
+                };
+                (server, user, change)
+            }
+            (_, MemberChange::Move(Some(_))) => return false,
+            (
+                DiscordCommand::Member {
+                    server,
+                    user,
+                    change,
+                },
+                _,
+            ) => (server, user, change),
+            _ => return false,
+        };
+        server == SERVER && to == user && *sent == change
     };
     assert!(change("4", MemberChange::ServerMute(false)));
     assert!(change("4", MemberChange::ServerDeafen(true)));

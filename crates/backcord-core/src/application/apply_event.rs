@@ -131,6 +131,7 @@ impl Application {
                 self.blank_still_live();
                 let mut effects = sounds;
                 effects.extend(speakers);
+                effects.extend(self.tell_invitation());
                 effects.extend(self.watch_when_connected());
                 effects.extend(self.film_when_connected());
                 // Back in a call, or one left by hand: Anti-Disconnect is done.
@@ -693,14 +694,19 @@ impl Application {
                 done,
                 failed,
                 total,
-            } => self.paced_progress(kind, done, failed, total),
+                left,
+            } => self.paced_progress(kind, done, failed, total, left),
             Event::PacedDone {
                 kind,
                 done,
                 total,
                 failures,
                 stopped,
-            } => self.paced_done(kind, done, total, &failures, stopped),
+                jobs,
+            } => {
+                self.moves_joined(kind, jobs);
+                self.paced_done(kind, done, total, &failures, stopped);
+            }
             Event::ClosedFound {
                 hits,
                 missed,
@@ -1348,14 +1354,14 @@ impl Application {
                     && !self.state.compose.contains_key(&room)
                     && !self.sendguard_holds(&room)
                 {
-                    let here = self.state.selected.as_ref() == Some(&room);
-                    self.state.drafts.insert(room, body);
+                    let here = self.state.shows_room(&room);
+                    self.state.drafts.insert(room.clone(), body);
                     // The quick switcher lists it under Drafts.
                     if self.state.switcher.is_some() {
                         self.state.switcher_found += 1;
                     }
                     if here {
-                        return self.slash_again();
+                        return self.slash_again(&room);
                     }
                 }
             }

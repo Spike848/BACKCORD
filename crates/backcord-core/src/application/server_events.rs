@@ -205,6 +205,8 @@ pub enum EventsAction {
         event: String,
     },
     DismissPrompt(String),
+    /// An event under way on a stage: its stage shows, joined.
+    GoToStage(String),
     /// "Do you want to also end the event?" when its host leaves its
     /// channel: "Yes, end the event" (true), "No, just disconnect"
     /// (false), or staying (none).
@@ -315,6 +317,7 @@ impl Application {
             EventsAction::StartFromPrompt { server, event } => {
                 return self.start_from_prompt(&server, event);
             }
+            EventsAction::GoToStage(event) => return self.go_to_event_stage(&event),
             // Put away for this start: a recurring event's next one asks
             // again.
             EventsAction::DismissPrompt(event) => {
@@ -353,7 +356,8 @@ impl Application {
             | EventsAction::Close
             | EventsAction::StartFromPrompt { .. }
             | EventsAction::DismissPrompt(_)
-            | EventsAction::EndOnLeave(_) => return vec![],
+            | EventsAction::EndOnLeave(_)
+            | EventsAction::GoToStage(_) => return vec![],
             EventsAction::Back => {
                 self.edit_events(|dialog| {
                     // From the form's first step it goes with what was
@@ -855,6 +859,8 @@ impl Application {
                 .find(|event| {
                     event.active
                         && event.room.as_deref() == Some(room)
+                        // End Stage ends it, though its update isn't here.
+                        && self.ended_event.as_ref() != Some(&event.id)
                         && self.may_manage_event(&server.id, event)
                 })
                 .map(|event| EndEventAsk {
@@ -865,6 +871,25 @@ impl Application {
         let asked = ask.is_some();
         self.state.end_event = ask;
         asked
+    }
+
+    /// The stage of an event under way shows, joined unless the call is
+    /// already on it, and the dialog closes.
+    fn go_to_event_stage(&mut self, event: &str) -> Vec<Effect> {
+        let room = self
+            .state
+            .servers
+            .iter()
+            .flat_map(|server| server.events.iter())
+            .find(|known| known.id == event && known.active && known.kind == EVENT_STAGE)
+            .and_then(|known| known.room.clone());
+        let Some(room) = room else {
+            return vec![];
+        };
+        let mut effects = self.events_action(EventsAction::Close);
+        effects.extend(self.open(room.clone(), false));
+        effects.extend(self.request_join_voice(room));
+        effects
     }
 
     fn end_on_leave(&mut self, choice: Option<bool>) -> Vec<Effect> {

@@ -245,13 +245,7 @@ fn someone_dragged_onto_another_voice_channel_moves_as_move_to_does() {
     assert!(!app.sidebar.move_aimed(DEN), "not over it yet");
     drop_on(&mut app, DEN);
     assert!(app.sidebar.moving_person.is_none());
-    assert!(app.client.sent.iter().any(|command| matches!(
-        command,
-        backcord_core::chat::Command::Discord(backcord_core::chat::DiscordCommand::Member {
-            change: backcord_core::chat::MemberChange::Move(Some(to)),
-            ..
-        }) if to == DEN
-    )));
+    assert_eq!(moved_to(&app, DEN), ["4"]);
     // Another list showing, with nowhere to drop him, stops it.
     take(&mut app, "4");
     app.client
@@ -317,6 +311,7 @@ fn a_pinned_voice_channel_takes_drops_and_clicks_as_any_other() {
         name: "Dave".into(),
         avatar: None,
         others: Vec::new(),
+        along: Default::default(),
     });
     interact(&mut app, |ui| {
         let lounge = ui
@@ -396,23 +391,11 @@ fn one_of_several_picked_dragged_takes_them_all() {
     assert!(app.sidebar.moving_person.is_none());
     assert!(app.client.state().picked.is_empty(), "the picking ends");
     // Held while the moves were made, Dave's went once they were: Alice
-    // joins Den herself, so his alone goes, as it was, not as a paced job.
-    use backcord_core::chat::{Command, DiscordCommand, MemberChange};
-    let moved: Vec<&str> = app
-        .client
-        .sent
-        .iter()
-        .filter_map(|command| match command {
-            Command::Discord(DiscordCommand::Member {
-                user,
-                change: MemberChange::Move(Some(to)),
-                ..
-            }) if to == DEN => Some(user.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(moved, ["4"], "{:?}", app.client.sent.len());
-    assert!(app.client.state().paced.is_none(), "no job for one");
+    // joins Den herself, so Discord is asked to move Dave alone, with no
+    // banner for it.
+    assert_eq!(moved_to(&app, DEN), ["4"]);
+    let state = app.client.state();
+    assert!(state.paced.is_none() && state.paced_moves.is_none());
 }
 
 /// Pressed on someone in voice and moved sideways first, as a drag toward
@@ -511,15 +494,16 @@ fn three_picked() -> (App, tempfile::TempDir) {
     (app, folder)
 }
 
-/// Whom Discord was asked to move to `to`, in a job or alone.
+/// Whom Discord was asked to move to `to`, each in a job, which whoever is
+/// moved meanwhile joins.
 fn moved_to(app: &App, to: &str) -> Vec<String> {
     use backcord_core::chat::{Command, DiscordCommand, MemberChange, PacedStep};
     let goes = |change: &MemberChange| *change == MemberChange::Move(Some(to.to_owned()));
     let mut moved = Vec::new();
     for command in &app.client.sent {
         match command {
-            Command::Discord(DiscordCommand::Member { user, change, .. }) if goes(change) => {
-                moved.push(user.clone());
+            Command::Discord(DiscordCommand::Member { change, .. }) if goes(change) => {
+                panic!("moved beside the job");
             }
             Command::Discord(DiscordCommand::Paced { steps, .. }) => {
                 moved.extend(steps.iter().filter_map(|step| match step {
@@ -691,4 +675,260 @@ fn a_channel_closed_to_some_takes_the_others_and_says_who_stays() {
         app.client.state().notice.as_deref(),
         Some("Not moved: Dave, Hal. That channel is closed to them.")
     );
+}
+
+/// Everyone the sidebar lists in voice, top to bottom, with their channel.
+fn listed(app: &App) -> Vec<(String, String)> {
+    let voice = &app.client.state().voice;
+    app.sidebar
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            crate::sidebar::SideRow::Room(room) => Some(room),
+            _ => None,
+        })
+        .flat_map(|room| {
+            crate::picks::listed(voice, room)
+                .into_iter()
+                .map(move |person| (room.id.clone(), person.id.clone()))
+        })
+        .collect()
+}
+
+/// Who is picked, in no order.
+fn picked_ids(app: &App) -> std::collections::BTreeSet<String> {
+    let picked = &app.client.state().picked;
+    picked.iter().map(|pick| pick.user.clone()).collect()
+}
+
+/// `each` more people in every voice channel of the server.
+fn crowded(each: usize) -> (App, tempfile::TempDir) {
+    let (mut app, folder) = voice_server(&["30"]);
+    super::change(&mut app, |state| {
+        state.discord_online = true;
+        for (at, room) in state.rooms.iter_mut().enumerate() {
+            if !room.voice {
+                continue;
+            }
+            let room = Arc::make_mut(room);
+            room.people
+                .extend((0..each).map(|one| backcord_core::chat::VoicePerson {
+                    id: format!("{}", 100_000 + at * 10_000 + one),
+                    name: format!("Person {at}-{one}"),
+                    ..Default::default()
+                }));
+        }
+    });
+    app.client.sent.clear();
+    (app, folder)
+}
+
+/// Shift and a click picks everyone listed from the last picked to that
+/// one, across channels, and the next goes on from there; a click with
+/// neither lets them all go.
+#[test]
+fn shift_and_a_click_picks_the_people_between() {
+    let (mut app, _folder) = crowded(3);
+    let all = listed(&app);
+    assert!(all.len() >= 9, "{all:?}");
+    let click = |app: &mut App, at: usize, with: iced::keyboard::Modifiers| {
+        app.modifiers = with;
+        let (place, user) = all[at].clone();
+        crate::picks::click(app, Some(place), &user).is_some()
+    };
+    let users = |from: usize, to: usize| -> std::collections::BTreeSet<String> {
+        all[from..=to]
+            .iter()
+            .map(|(_, user)| user.clone())
+            .collect()
+    };
+    let shift = iced::keyboard::Modifiers::SHIFT;
+    // With nobody picked, that one alone.
+    assert!(click(&mut app, 4, shift));
+    assert_eq!(picked_ids(&app), users(4, 4));
+    assert!(click(&mut app, 1, shift), "up the list");
+    assert_eq!(picked_ids(&app), users(1, 4));
+    assert!(click(&mut app, 8, shift), "from the last clicked, down");
+    assert_eq!(picked_ids(&app), users(1, 8));
+    assert_ne!(all[1].0, all[8].0, "of several channels");
+    // The click elsewhere the window hears with it ends nothing.
+    let _ = app.update(Message::Rail(crate::rail::Event::Elsewhere));
+    assert_eq!(picked_ids(&app), users(1, 8));
+    assert!(!click(&mut app, 2, iced::keyboard::Modifiers::default()));
+    assert!(app.client.state().picked.is_empty());
+}
+
+/// A voice channel's menu picks everyone else in it, along with those
+/// picked, for who may moderate there; nobody else sees the row.
+#[test]
+fn a_voice_channels_menu_picks_everyone_in_it() {
+    let offers = |app: &mut App| {
+        let at = Point::new(100.0, 100.0);
+        let _ = crate::place_menus::open_place_menu(app, LOUNGE, at, false);
+        let menu = app.win.menu.take().expect("the Lounge's menu");
+        menu.rows
+            .iter()
+            .any(|row| matches!(row.act, crate::menus::MenuAct::PickHere))
+    };
+    let (mut app, _folder) = crowded(150);
+    assert!(offers(&mut app));
+    let (place, user) = listed(&app)
+        .into_iter()
+        .find(|(place, _)| place == DEN)
+        .expect("someone in Den");
+    app.client.dispatch(Action::Pick { place, user });
+    let _ = crate::picks::pick_here(&mut app, LOUNGE);
+    let wanted = listed(&app)
+        .iter()
+        .filter(|(place, user)| place == LOUNGE && user != "1")
+        .count();
+    assert!(wanted >= 151);
+    assert_eq!(app.client.state().picked.len(), wanted + 1);
+    assert!(!picked_ids(&app).contains("1"), "not this account");
+
+    let (mut app, _folder) = voice_server(&["20"]);
+    assert!(!offers(&mut app), "for moderators");
+}
+
+/// Five hundred picked and dragged: "+499" beside the pointer, and one job
+/// for them all.
+#[test]
+fn five_hundred_dragged_say_how_many_and_all_go() {
+    use backcord_core::application::Picked;
+    let (mut app, _folder) = crowded(499);
+    let mut picks = vec![Picked {
+        place: LOUNGE.into(),
+        user: "4".into(),
+    }];
+    picks.extend(
+        listed(&app)
+            .into_iter()
+            .filter(|(place, user)| place == LOUNGE && user.len() == 6)
+            .map(|(place, user)| Picked { place, user }),
+    );
+    assert_eq!(picks.len(), 500);
+    app.client.dispatch(Action::PickThese(picks));
+    let _ = app.sync();
+    press_and_move(&mut app, "Dave", 5.0, false);
+    assert!(app.sidebar.moving_person.is_some(), "Dave is dragged");
+    assert!(shows(&app, "+499"));
+    drop_on(&mut app, DEN);
+    assert_eq!(moved_to(&app, DEN).len(), 500);
+    let jobs = app.client.sent.iter().filter(|command| {
+        matches!(
+            command,
+            backcord_core::chat::Command::Discord(
+                backcord_core::chat::DiscordCommand::Paced { .. }
+            )
+        )
+    });
+    assert_eq!(jobs.count(), 1);
+    assert!(app.client.state().picked.is_empty());
+}
+
+/// Disconnect in the menu of several reaches who went to another channel
+/// since, and one who left takes it from nobody.
+#[test]
+fn a_menu_of_several_disconnects_each_where_they_are_now() {
+    use backcord_core::chat::{Command, DiscordCommand, MemberChange, PacedStep};
+    let (mut app, _folder) = three_picked();
+    super::change(&mut app, |state| {
+        let mut cara = None;
+        for room in state.rooms.iter_mut().filter(|room| room.id == LOUNGE) {
+            let room = Arc::make_mut(room);
+            cara = room.people.iter().find(|person| person.id == "3").cloned();
+            room.people
+                .retain(|person| person.id != "3" && person.id != "7");
+        }
+        for room in state.rooms.iter_mut().filter(|room| room.id == DEN) {
+            Arc::make_mut(room).people.extend(cara.clone());
+        }
+    });
+    // Members' menus aren't the preview's.
+    app.client.app.state.preview = false;
+    let menu = crate::picks::open_if_picked(&mut app, "4", Point::new(300.0, 200.0));
+    assert!(menu.is_some());
+    let rows = &app.win.menu.as_ref().expect("a menu").rows;
+    for label in ["Move to", "Disconnect"] {
+        assert!(rows.iter().any(|row| row.label == label), "{label}");
+    }
+    let _ = crate::picks::choose(
+        &mut app,
+        backcord_core::application::MenuChoice::Disconnect,
+        None,
+    );
+    let gone: Vec<&str> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::Paced { steps, .. }) => Some(steps),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|step| match step {
+            PacedStep::Member {
+                user,
+                change: MemberChange::Move(None),
+                ..
+            } => Some(user.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gone, ["4", "3"], "Hal left voice by themselves");
+}
+
+/// A thousand people picked by one box, far past the list's view, dragged
+/// and dropped: each step is one pass over them, not one for each.
+#[test]
+fn a_thousand_are_picked_dragged_and_dropped_at_once() {
+    use std::time::{Duration, Instant};
+    let (mut app, _folder) = crowded(340);
+    let all = listed(&app);
+    assert!(all.len() >= 1000, "{}", all.len());
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    let area = iced::Rectangle::new(Point::ORIGIN, iced::Size::new(300.0, 100_000.0));
+    let began = Instant::now();
+    let _ = app.update(Message::Side(crate::sidebar::Event::Boxed(area, true)));
+    let picked = began.elapsed();
+    app.modifiers = iced::keyboard::Modifiers::default();
+    assert_eq!(app.client.state().picked.len(), all.len());
+    let began = Instant::now();
+    let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "4".into())));
+    let taken = began.elapsed();
+    let began = Instant::now();
+    let _ = app.sync();
+    let synced = began.elapsed();
+    let _ = app.update(Message::Arrange(Event::Cancel));
+    // Members' menus aren't the preview's.
+    app.client.app.state.preview = false;
+    let began = Instant::now();
+    let menu = crate::picks::open_if_picked(&mut app, "4", Point::new(300.0, 200.0));
+    let opened = began.elapsed();
+    assert!(menu.is_some(), "the menu of them all");
+    let rows = &app.win.menu.as_ref().expect("a menu").rows;
+    let targets = rows.iter().find(|row| row.label == "Move to");
+    assert!(
+        targets.is_some_and(|row| row.submenu.iter().any(|to| to.key == DEN)),
+        "Den, among where they may go"
+    );
+    app.win.menu = None;
+    app.client.app.state.preview = true;
+    let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "4".into())));
+    let began = Instant::now();
+    drop_on(&mut app, DEN);
+    let dropped = began.elapsed();
+    println!(
+        "{} people: picked in {picked:?}, dragged in {taken:?}, a sync {synced:?}, their menu in {opened:?}, dropped in {dropped:?}",
+        all.len()
+    );
+    // Wide, for a build without optimisation beside other tests.
+    let longest = picked.max(taken).max(synced).max(opened).max(dropped);
+    assert!(longest < Duration::from_secs(2), "{longest:?}");
+    // Alice joins Den by herself.
+    let wanted = all
+        .iter()
+        .filter(|(place, user)| place != DEN && user != "1")
+        .count();
+    assert_eq!(moved_to(&app, DEN).len(), wanted);
 }

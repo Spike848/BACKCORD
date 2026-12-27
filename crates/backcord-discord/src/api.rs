@@ -31,8 +31,9 @@ mod shopping;
 mod sign_in;
 
 pub use failures::{
-    DiscordError, INVALID_REMOTE_AUTH_TICKET, InvalidLogin, Lost, Refused, SlowDown, Stalled,
-    TooLarge, code, forbidden, lasting_refusal, lost, may_work_later, slow_down, unanswered,
+    DiscordError, INVALID_REMOTE_AUTH_TICKET, InvalidLogin, Lost, Refused, Resting, SlowDown,
+    Stalled, TooLarge, code, forbidden, lasting_refusal, lost, may_work_later, resting, slow_down,
+    unanswered,
 };
 pub use files::{FilePart, NewFile, Upload, upload_limit};
 pub use messages::{NewAnswer, NewPoll, Searched, Sending, Span, VoiceClip};
@@ -389,18 +390,12 @@ impl Api {
     /// person hears how long to wait instead.
     async fn json_once(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.send_request(request, false).await?;
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        serde_json::from_slice(&body).context("could not understand Discord's answer")
+        understood(response, self.stall).await
     }
 
     pub(crate) async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        serde_json::from_slice(&body).context("could not understand Discord's answer")
+        understood(response, self.stall).await
     }
 
     /// Sends a request beside the account's own ([`Self::execute`]), such as
@@ -421,26 +416,14 @@ impl Api {
     /// `null`.
     async fn json_or_null(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        if body.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&body).context("could not understand Discord's answer")
+        understood_or_null(response, self.stall).await
     }
 
     /// [`Self::json_or_null`], sent again after a 429 only when no captcha's
     /// solution goes with it (`solved`): Discord takes a solution once.
     async fn json_unless_solved(&self, request: RequestBuilder, solved: bool) -> Result<Value> {
         let response = self.send_request(request, !solved).await?;
-        let body = noted_bytes(response, self.stall)
-            .await
-            .context("could not read Discord's answer")?;
-        if body.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&body).context("could not understand Discord's answer")
+        understood_or_null(response, self.stall).await
     }
 
     /// Sends a request within Discord's rate limits; see [`crate::limits`].
@@ -532,10 +515,7 @@ impl Api {
             match self.refusals.check() {
                 Ok(()) => {}
                 Err(Stopped::Unauthorized) => bail!(UNAUTHORIZED),
-                Err(Stopped::Refused(wait)) => bail!(
-                    "Discord refused too many of BACKCORD's requests lately, so BACKCORD stopped asking. Try again in {} min.",
-                    wait.as_secs().div_ceil(60)
-                ),
+                Err(Stopped::Refused(wait)) => return Err(Resting(wait).into()),
             }
             if let Err(wait) = self.limits.acquire(&route).await {
                 return Err(anyhow::Error::new(SlowDown(wait)));
@@ -678,7 +658,7 @@ impl Api {
                 if !check {
                     return Ok(response);
                 }
-                return checked(response, self.stall).await;
+                return checked(response, self.stall, &method, &path).await;
             }
             crate::unsent::refused();
             let headers = response.headers().clone();
@@ -710,13 +690,59 @@ impl Api {
     }
 }
 
-/// Turns Discord's refusals into errors a person can act on.
-async fn checked(response: Response, stall: std::time::Duration) -> Result<Response> {
+/// Turns Discord's refusals into errors a person can act on. One new for its
+/// route, `method` on `path`, goes among what Discord changed.
+async fn checked(
+    response: Response,
+    stall: std::time::Duration,
+    method: &Method,
+    path: &str,
+) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
-    Err(refusal(status, &body(response, stall).await))
+    let body = body(response, stall).await;
+    crate::changes::refused(method.as_str(), path, status.as_u16(), &body);
+    Err(refusal(status, &body))
+}
+
+/// The JSON of an answer. One that isn't goes among what Discord changed, by
+/// its route.
+async fn understood(mut response: Response, stall: std::time::Duration) -> Result<Value> {
+    let body = read_bytes(&mut response, stall)
+        .await
+        .context("could not read Discord's answer")?;
+    understand(response.url().path(), &body)
+}
+
+/// [`understood`], with an answer of nothing read as `null`.
+async fn understood_or_null(mut response: Response, stall: std::time::Duration) -> Result<Value> {
+    let body = read_bytes(&mut response, stall)
+        .await
+        .context("could not read Discord's answer")?;
+    if body.is_empty() {
+        return Ok(Value::Null);
+    }
+    understand(response.url().path(), &body)
+}
+
+/// The JSON in `body`, which `path` answered.
+fn understand(path: &str, body: &[u8]) -> Result<Value> {
+    serde_json::from_slice(body)
+        .inspect_err(|_| crate::changes::unreadable_answer(path))
+        .context("could not understand Discord's answer")
+}
+
+/// The error of an answer from `route`, as `changes` writes routes, that isn't
+/// a list, or whose `field` isn't: `found` is what's there, if anything is.
+fn not_a_list(
+    route: &'static str,
+    field: Option<&'static str>,
+    found: Option<&Value>,
+) -> anyhow::Error {
+    crate::changes::not_a_list(route, field, found);
+    anyhow!("could not understand Discord's answer")
 }
 
 /// An answer's bytes, noted for Devtools with the request they answer:
@@ -725,6 +751,11 @@ async fn checked(response: Response, stall: std::time::Duration) -> Result<Respo
 /// that its connection died, and a channel then loaded until BACKCORD closed.
 /// One over [`LARGEST`], or [`LARGEST_REFUSAL`], is left there.
 async fn noted_bytes(mut response: Response, stall: std::time::Duration) -> Result<bytes::Bytes> {
+    read_bytes(&mut response, stall).await
+}
+
+/// [`noted_bytes`], leaving the answer to its caller for its address.
+async fn read_bytes(response: &mut Response, stall: std::time::Duration) -> Result<bytes::Bytes> {
     let noted = response
         .extensions()
         .get::<crate::devtools::RequestId>()
@@ -737,7 +768,7 @@ async fn noted_bytes(mut response: Response, stall: std::time::Duration) -> Resu
     let mut parts = Vec::new();
     let mut size = 0;
     loop {
-        let next = crate::file_fetch::part(&mut response, size, limit);
+        let next = crate::file_fetch::part(response, size, limit);
         let part = match tokio::time::timeout(stall, next)
             .await
             .map_err(|_| Silent)?
@@ -1355,6 +1386,91 @@ mod tests {
         let mut api = super::Api::anonymous().unwrap();
         api.base = base;
         (api, asked)
+    }
+
+    /// A field of another type, one gone, an answer that isn't JSON and a
+    /// route that's no more are noted by their route, without the ids.
+    #[tokio::test]
+    async fn answers_discord_changed_are_noted_by_route_and_type() {
+        crate::changes::on_this_thread_alone();
+        let (api, _asked) = answers(&[
+            ("200 OK", "", r#"{"id": 987654321987654321, "name": "zoe"}"#),
+            ("200 OK", "", r#"{"recipients": ["zoe"]}"#),
+            ("200 OK", "", r#"{"messages": ["hello there"]}"#),
+            ("200 OK", "", "<p>hello there</p>"),
+            (
+                "404 Not Found",
+                "",
+                r#"{"message": "404: Not Found", "code": 0}"#,
+            ),
+            (
+                "404 Not Found",
+                "",
+                r#"{"message": "Unknown Channel", "code": 10003}"#,
+            ),
+        ])
+        .await;
+        let user = "123456789012345678";
+        api.open_dm(user).await.unwrap_err();
+        api.open_dm(user).await.unwrap_err();
+        for _ in 0..4 {
+            api.messages(user, super::Span::Latest).await.unwrap_err();
+        }
+        let changes = crate::changes::list();
+        let mut noted: Vec<String> = changes.iter().map(|change| change.what.detail()).collect();
+        noted.sort();
+        assert_eq!(
+            noted,
+            [
+                "/channels/:x/messages",
+                "/channels/:x/messages: whole answer, list -> object",
+                "/users/@me/channels: id, text -> missing",
+                "/users/@me/channels: id, text -> number",
+                "GET /channels/:x/messages: 404, code 0",
+            ]
+        );
+        let kept = serde_json::to_string(&changes).unwrap();
+        for value in [user, "987654321", "zoe", "hello", "Not Found"] {
+            assert!(!kept.contains(value), "{value} in {kept}");
+        }
+    }
+
+    /// A list that's gone, one that's null and one of another type are told
+    /// apart, on each route that has its list in a field.
+    #[tokio::test]
+    async fn a_list_gone_isnt_a_null_one() {
+        crate::changes::on_this_thread_alone();
+        let (api, _asked) = answers(&[
+            ("200 OK", "", "{}"),
+            ("200 OK", "", r#"{"items": null}"#),
+            ("200 OK", "", r#"{"items": "zoe"}"#),
+            ("200 OK", "", "{}"),
+            ("200 OK", "", "{}"),
+            ("200 OK", "", "{}"),
+        ])
+        .await;
+        for _ in 0..3 {
+            api.notification_items().await.unwrap_err();
+        }
+        api.voters("5", "6", 1, None, 10).await.unwrap_err();
+        api.pins("5", None).await.unwrap_err();
+        api.saved_messages().await.unwrap_err();
+        let mut noted: Vec<String> = crate::changes::list()
+            .iter()
+            .map(|change| change.what.detail())
+            .collect();
+        noted.sort();
+        assert_eq!(
+            noted,
+            [
+                "/channels/:x/messages/pins: items, list -> missing",
+                "/channels/:x/polls/:x/answers/:x: users, list -> missing",
+                "/users/@me/notification-center/items: items, list -> missing",
+                "/users/@me/notification-center/items: items, list -> null",
+                "/users/@me/notification-center/items: items, list -> text",
+                "/users/@me/saved-messages: results, list -> missing",
+            ]
+        );
     }
 
     /// A 429 from in front of Discord has no JSON: its wait, in the header

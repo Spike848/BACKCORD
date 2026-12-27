@@ -6,19 +6,24 @@ impl Api {
     /// Starts a stage on a stage channel with a topic, as its moderator,
     /// seen by the server's members alone (privacy level 2), and with
     /// `notify` telling @everyone it started (`send_start_notification`,
-    /// which Mention @everyone allows).
+    /// which Mention @everyone allows). With an `event`, the server's
+    /// scheduled event of that channel, Discord starts the event too.
     pub async fn create_stage_instance(
         &self,
         channel: &str,
         topic: &str,
         notify: bool,
+        event: Option<&str>,
     ) -> Result<Value> {
-        let body = json!({
+        let mut body = json!({
             "channel_id": channel,
             "topic": topic,
             "privacy_level": 2,
             "send_start_notification": notify,
         });
+        if let Some(event) = event {
+            body["guild_scheduled_event_id"] = json!(event);
+        }
         self.json(with_json(
             self.request(Method::POST, "/stage-instances"),
             &body,
@@ -36,7 +41,7 @@ impl Api {
         .await
     }
 
-    /// Ends a live stage.
+    /// Ends a live stage, and with it the event it's of: Discord does both.
     pub async fn delete_stage_instance(&self, channel: &str) -> Result<()> {
         let path = format!("/stage-instances/{}", encode(channel));
         self.empty(self.request(Method::DELETE, &path)).await

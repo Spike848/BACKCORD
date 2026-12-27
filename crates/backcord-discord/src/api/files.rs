@@ -141,6 +141,15 @@ impl Api {
             target["upload_url"].as_str(),
             target["upload_filename"].as_str(),
         ) else {
+            use crate::changes::Shape;
+            crate::changes::broken(
+                "/channels/:x/attachments",
+                target,
+                &[
+                    ("upload_url", Shape::Text),
+                    ("upload_filename", Shape::Text),
+                ],
+            );
             bail!("could not understand Discord's answer");
         };
         if let Some(progress) = progress {

@@ -554,18 +554,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
-/// The file option the composer of `room` writes, by its place among the
-/// command's: none without a command there, or on another option.
-fn file_option(app: &App, room: &str) -> Option<usize> {
+/// The composers an app's command may be written in.
+const COMMANDED: [composer::Writing; 2] = [composer::Writing::Draft, composer::Writing::Aside];
+
+/// The file option the composer of `room` writes, and which composer that is,
+/// by its place among the command's: none without a command there, or on
+/// another option.
+fn file_option(app: &App, room: &str) -> Option<(composer::Writing, usize)> {
     let state = app.client.state();
-    let command = state
-        .command_draft()
-        .filter(|_| state.selected.as_deref() == Some(room))?;
+    let mut composers = COMMANDED.into_iter();
+    let which = composers.find(|which| crate::commands::room(state, *which) == Some(room))?;
+    let command = crate::commands::command(state, which)?;
     command
         .options
         .get(command.focused)
         .filter(|option| option.is_attachment())
-        .map(|_| command.focused)
+        .map(|_| (which, command.focused))
 }
 
 /// Files pasted, dropped or chosen while a command's file option is written
@@ -573,43 +577,61 @@ fn file_option(app: &App, room: &str) -> Option<usize> {
 /// too large is made smaller first with Compress Large Files on, never split.
 /// None where no such option is, for them to wait as usual.
 fn to_option(app: &mut App, room: &str, files: &[PathBuf]) -> Option<Task<Message>> {
-    let index = file_option(app, room)?;
-    into_option(app, index, files)
+    let (which, index) = file_option(app, room)?;
+    let serial = crate::commands::command(app.client.state(), which)?.serial;
+    into_option(app, Some(which), (serial, index), files)
 }
 
 /// The file chosen for option `index` of `command` (`CommandDraft::id`) in
 /// the option's own dialog, which goes to it as any other does; none takes
 /// off the one it has. Another command may be written by now: its option at
-/// that place doesn't take the file.
+/// that place doesn't take the file. The command's composer may show no more:
+/// it waits with its room, and has the file when that opens.
 pub fn option_file(app: &mut App, command: &str, index: usize, file: String) -> Task<Message> {
     let state = app.client.state();
-    let takes = state
-        .command_draft()
-        .filter(|draft| draft.id() == command)
-        .and_then(|draft| Some((draft.serial, draft.options.get(index)?.is_attachment())));
-    let Some((serial, true)) = takes else {
+    let Some(draft) = state.command_with_id(command) else {
         return Task::none();
     };
+    let option = draft.options.get(index);
+    if !option.is_some_and(|option| option.is_attachment()) {
+        return Task::none();
+    }
+    let serial = draft.serial;
+    let which = COMMANDED
+        .into_iter()
+        .find(|which| crate::commands::room(state, *which) == Some(draft.room()));
     if file.is_empty() {
+        // Its X, which only a composer on screen has.
+        let Some(which) = which else {
+            return Task::none();
+        };
         supersede(app, serial, index);
-        app.client
-            .dispatch(Action::SetCommandOption { index, value: file });
+        let action = Action::SetCommandOption { index, value: file };
+        crate::commands::act(app, which, action);
         return app.sync();
     }
-    into_option(app, index, &[PathBuf::from(file)]).unwrap_or_else(Task::none)
+    into_option(app, which, (serial, index), &[PathBuf::from(file)]).unwrap_or_else(Task::none)
 }
 
-/// Gives option `index` of the command being written the first of `files`.
-fn into_option(app: &mut App, index: usize, files: &[PathBuf]) -> Option<Task<Message>> {
-    let limit = app
-        .client
-        .state()
-        .selected_room()
-        .map_or(0, |room| room.upload_limit);
+/// Gives an option, by its command's number and its place, the first of
+/// `files`, and the composer `which` the keys: none when the command's shows
+/// no more.
+fn into_option(
+    app: &mut App,
+    which: Option<composer::Writing>,
+    (serial, index): (u64, usize),
+    files: &[PathBuf],
+) -> Option<Task<Message>> {
+    let state = app.client.state();
     let first = files.first()?;
-    let command = app.client.state().command_draft()?;
-    let (serial, had) = (command.serial, command.options.get(index)?.file.clone());
+    let command = state.command_started(serial)?;
+    let room = state.room(command.room());
+    let limit = room.map_or(0, |room| room.upload_limit);
+    let had = command.options.get(index)?.file.clone();
     let several = files.len() > 1;
+    if let Some(which) = which {
+        app.composer.writing_last = which;
+    }
     if let Some(refusal) = chat::Refusal::of(std::slice::from_ref(first), 0, limit) {
         if matches!(refusal, chat::Refusal::TooLarge(_)) && shrinks(app, first) {
             supersede(app, serial, index);
@@ -739,7 +761,13 @@ fn goes_at_once(state: &backcord_core::application::AppState, aside: bool) -> bo
     } else {
         (state.draft(), state.staged())
     };
-    (aside || state.command_draft().is_none()) && draft.trim().is_empty() && staged.is_empty()
+    let which = if aside {
+        composer::Writing::Aside
+    } else {
+        composer::Writing::Draft
+    };
+    let commanding = crate::commands::command(state, which).is_some();
+    !commanding && draft.trim().is_empty() && staged.is_empty()
 }
 
 /// The files of a drop go with the next message, all of them, or none
@@ -763,8 +791,7 @@ fn dropped(app: &mut App) -> Task<Message> {
         Action::Stage
     };
     // Over a command's file option, they're its own.
-    if !aside
-        && let Some(room) = room_of(app, false)
+    if let Some(room) = room_of(app, aside)
         && let Some(task) = to_option(app, &room, &paths)
     {
         return task;

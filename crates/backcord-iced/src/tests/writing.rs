@@ -554,15 +554,29 @@ fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
 fn with_these_commands(commands: &[serde_json::Value]) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
-        backcord_discord::commands::USE_APPLICATION_COMMANDS,
+        backcord_discord::{
+            commands::USE_APPLICATION_COMMANDS,
+            ready::{Channel, permission},
+        },
         chat::{CommandIndex, Event},
     };
     use std::sync::Arc;
     // Files may go, as the tests of a command's file option and of waiting
     // files need.
+    // Writing in the thread takes a permission of its own, its commands too.
     let (mut app, folder) = super::server::discord_server(
-        USE_APPLICATION_COMMANDS | backcord_core::backcord_discord::ready::permission::ATTACH_FILES,
-        |_, _| {},
+        USE_APPLICATION_COMMANDS | permission::ATTACH_FILES | permission::SEND_MESSAGES_IN_THREADS,
+        // The thread that shows beside in some: a command's place is
+        // Discord's own, not the window's list of rooms.
+        |server, _| {
+            server.threads.push(Channel {
+                id: "30".into(),
+                name: "Plans".into(),
+                parent: Some("11".into()),
+                thread: Some(Box::default()),
+                ..Default::default()
+            });
+        },
     );
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
@@ -773,7 +787,9 @@ fn a_list_on_its_way_to_a_section_is_taken_as_there() {
 #[test]
 fn two_thousand_commands_are_gone_through_once_and_few_are_built() {
     let (mut app, _folder) = with_commands(2_000);
-    let list = |app: &crate::app::App| crate::commands::command_list(app.ctx()).expect("open");
+    let list = |app: &crate::app::App| {
+        crate::commands::command_list(app.ctx(), crate::composer::Writing::Draft).expect("open")
+    };
     let first = list(&app);
     assert!(first.rows.len() > 2_000);
     assert!(std::rc::Rc::ptr_eq(&first, &list(&app)), "worked out once");
@@ -828,7 +844,8 @@ fn enter_runs_a_command_past_its_optional_options() {
     });
     assert!(shows(&app, "+1 more"));
     assert!(shows(&app, "How many"), "the option is offered");
-    assert_eq!(app.composer.suggest.pills.shown(), [1], "+1 more comes in");
+    let pills = |app: &crate::app::App| app.composer.suggest.kept(Writing::Draft).pills.shown();
+    assert_eq!(pills(&app), [1], "+1 more comes in");
     let field = |event| Message::Write(Event::Field(Writing::Draft, event));
     let _ = app.update(field(crate::field::Event::Step(1)));
     let _ = app.update(field(crate::field::Event::Choose));
@@ -838,7 +855,7 @@ fn enter_runs_a_command_past_its_optional_options() {
     };
     assert_eq!(focused(&app), 0);
     assert!(!shows(&app, "+1 more"));
-    assert_eq!(app.composer.suggest.pills.shown(), [0], "then the option");
+    assert_eq!(pills(&app), [0], "then the option");
     assert!(shows(&app, "How many"), "what it's for, over the composer");
     let _ = app.update(field(crate::field::Event::BackFromEmpty));
     assert_eq!(focused(&app), 1, "it's taken off");
@@ -2047,39 +2064,279 @@ fn a_bot_command_asks_before_leaving_the_command_being_written() {
     assert_eq!(app.composer.draft.text(), "!warn <@1> ");
 }
 
-/// Enter in a thread beside on what may be a command says why it stays,
-/// with the way to open the thread in full.
-#[test]
-fn a_command_in_a_thread_beside_offers_to_open_it_in_full() {
-    let (mut app, _folder) = in_general(0);
-    let thread = "discord:10:30";
+/// The thread beside in the tests of its commands, and its channel.
+const BESIDE: &str = "discord:10:30";
+const ITS_CHANNEL: &str = "discord:10:11";
+
+/// The window of [`with_these_commands`], wide enough for both, with nothing
+/// written in its composer and a thread beside, `/` typed in the thread's.
+fn beside_with_commands(commands: &[serde_json::Value]) -> (crate::app::App, tempfile::TempDir) {
+    use crate::composer::Writing;
+    let (mut app, folder) = with_these_commands(commands);
+    let wide = iced::Size::new(1500.0, 760.0);
+    app.shell.frame = wide;
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(wide)));
+    write(&mut app, Writing::Draft, "");
     super::change(&mut app, |state| {
-        let mut room = (*state.rooms[0]).clone();
-        room.id = thread.into();
+        let mut rooms = state.rooms.iter();
+        let channel = rooms.find(|room| room.id == ITS_CHANNEL).expect("open");
+        let mut room = (**channel).clone();
+        room.id = BESIDE.into();
         room.name = "Plans".into();
         room.parent = state.selected.clone();
+        state.rooms.retain(|room| room.id != BESIDE);
         state.rooms.push(std::sync::Arc::new(room));
         state.aside = Some(Default::default());
         let aside = state.aside.as_mut().expect("the thread beside");
-        aside.room = thread.into();
+        aside.room = BESIDE.into();
         aside.ready = true;
     });
-    let button = "Open in full";
-    assert!(!shows(&app, button));
-    crate::composer::replace_text(
-        &mut app,
-        crate::composer::Writing::Aside,
-        "/ping me".into(),
-        8,
-    );
-    let _ = app.update(Message::Thread(crate::thread::Event::Send));
-    assert!(shows(&app, button));
-    assert_eq!(app.drafts.aside.text(), "/ping me", "it stays");
-    interact(&mut app, |ui| {
-        ui.click(button).expect("the notice's button");
+    write(&mut app, Writing::Aside, "/");
+    let kept = &app.client.state().app_commands;
+    let index = kept.index(ITS_CHANNEL).cloned().expect("the channel's");
+    app.client.apply(backcord_core::chat::Event::CommandIndex {
+        room: BESIDE.into(),
+        index: Ok(index),
     });
-    assert!(app.client.state().aside.is_none());
-    assert!(!shows(&app, button));
+    let _ = app.sync();
+    (app, folder)
+}
+
+/// `text` typed in place of what a composer holds.
+fn write(app: &mut crate::app::App, which: crate::composer::Writing, text: &str) {
+    crate::composer::writing(app.ctx(), which).replace(text, text.len());
+    let typed = crate::field::Event::Edited(text.to_owned(), text.len());
+    let _ = app.update(Message::Write(crate::composer::Event::Field(which, typed)));
+    let _ = app.sync();
+}
+
+/// A click in the composer `field`, then these keys.
+fn press_in(app: &mut crate::app::App, field: &'static str, keys: &[key::Named]) {
+    interact(app, |ui| {
+        ui.click(Id::new(field)).expect("the composer");
+        for named in keys {
+            ui.tap_key(keyboard::Key::Named(*named));
+        }
+    });
+}
+
+/// The rooms commands ran in since this was last asked.
+fn ran_in(app: &mut crate::app::App) -> Vec<String> {
+    use backcord_core::chat::{Command, DiscordCommand};
+    std::mem::take(&mut app.client.sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::RunCommand(run)) => Some(run.room),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Status Bot's `ping`, and `echo` with its text.
+fn ping_and_echo() -> [serde_json::Value; 2] {
+    [
+        serde_json::json!({"id": "501", "application_id": "500", "version": "1", "type": 1,
+                           "name": "ping", "description": "Pong",
+                           "default_member_permissions": null}),
+        serde_json::json!({"id": "502", "application_id": "500", "version": "1", "type": 1,
+                           "name": "echo", "description": "Says it back",
+                           "default_member_permissions": null,
+                           "options": [{"type": 3, "name": "text",
+                                        "description": "What to say", "required": true}]}),
+    ]
+}
+
+/// A command written beside runs in the thread, while the channel's composer
+/// keeps the one half written in it, which runs in the channel.
+#[test]
+fn a_command_beside_runs_in_its_thread_and_the_composer_keeps_its_own() {
+    use crate::composer::Writing;
+    let (mut app, _folder) = beside_with_commands(&ping_and_echo());
+    write(&mut app, Writing::Draft, "/echo here");
+    assert_eq!(app.composer.draft.text(), "here");
+    write(&mut app, Writing::Aside, "/ec");
+    assert!(!shows(&app, "/ping"), "typing narrows the thread's list");
+    interact(&mut app, |ui| {
+        ui.click("Says it back").expect("echo in the thread's list");
+    });
+    let written = |app: &crate::app::App, room: &str| {
+        let command = app.client.state().command_draft_in(room);
+        command.map(|command| command.name.clone())
+    };
+    assert_eq!(written(&app, BESIDE).as_deref(), Some("echo"));
+    assert_eq!(app.drafts.aside.text(), "", "its option takes the field");
+    assert!(shows(&app, "What to say"), "what the option is for");
+    write(&mut app, Writing::Aside, "there");
+    assert_eq!(app.composer.draft.text(), "here");
+    let _ = ran_in(&mut app);
+    press_in(&mut app, crate::thread::COMPOSER, &[key::Named::Enter]);
+    assert_eq!(ran_in(&mut app), [BESIDE]);
+    assert_eq!(written(&app, BESIDE), None);
+    assert!(app.drafts.aside.is_empty());
+    assert_eq!(written(&app, ITS_CHANNEL).as_deref(), Some("echo"));
+    assert_eq!(app.composer.draft.text(), "here");
+    press_in(&mut app, COMPOSER, &[key::Named::Enter]);
+    assert_eq!(ran_in(&mut app), [ITS_CHANNEL]);
+}
+
+/// Both composers with their list open: it shows over the one with the keys,
+/// and Escape closes that one's alone, then stops its command.
+#[test]
+fn the_commands_list_follows_the_keys_and_escape_is_the_fields_own() {
+    use crate::composer::Writing;
+    let (mut app, _folder) = beside_with_commands(&ping_and_echo());
+    let edge = |app: &crate::app::App| app.shell.frame.width - crate::thread::aside_width(app);
+    let list_at = |app: &crate::app::App| {
+        let size = app.shell.frame;
+        let mut ui = Simulator::with_size(iced::Settings::default(), size, app.view());
+        let row = ui.find("/ping").expect("the list");
+        row.visible_bounds().expect("in view").x
+    };
+    assert!(list_at(&app) > edge(&app), "over the thread's composer");
+    write(&mut app, Writing::Draft, "/");
+    assert!(list_at(&app) < edge(&app), "over the channel's");
+    press_in(&mut app, crate::thread::COMPOSER, &[]);
+    assert!(list_at(&app) > edge(&app), "the keys went to the thread");
+    press_in(&mut app, crate::thread::COMPOSER, &[key::Named::Escape]);
+    assert!(!shows(&app, "/ping"), "closed");
+    let open = |app: &crate::app::App, room: &str| {
+        let query = app.client.state().slash_query_in(room);
+        query.is_some()
+    };
+    assert!(!open(&app, BESIDE));
+    assert!(open(&app, ITS_CHANNEL), "the channel's waits");
+    assert!(app.client.state().aside.is_some(), "the thread stays");
+    press_in(&mut app, COMPOSER, &[]);
+    assert!(list_at(&app) < edge(&app), "and shows with the keys there");
+    // A command beside: Escape stops it, and leaves the channel's list.
+    write(&mut app, Writing::Aside, "");
+    write(&mut app, Writing::Aside, "/echo there");
+    assert_eq!(app.drafts.aside.text(), "there");
+    press_in(&mut app, crate::thread::COMPOSER, &[key::Named::Escape]);
+    let state = app.client.state();
+    assert!(state.command_draft_in(BESIDE).is_none(), "stopped");
+    assert!(state.aside.is_some());
+    assert!(app.drafts.aside.is_empty());
+    assert!(open(&app, ITS_CHANNEL));
+}
+
+/// At the panel's least width, the list's rows and the command's pills stay
+/// within it.
+#[test]
+fn a_command_beside_fits_the_narrowest_thread() {
+    use crate::composer::{Event, Writing};
+    let long = |word: &str| word.repeat(12);
+    let option = |name: String| {
+        serde_json::json!({"type": 3, "name": name, "description": long("words-"),
+                           "required": true})
+    };
+    let (mut app, _folder) = beside_with_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": long("words-"), "description": long("words-"),
+        "default_member_permissions": null,
+        "options": [option(long("words-")), option("words-too".into())]
+    })]);
+    app.layout.aside_width = Some(320.0);
+    let _ = app.sync();
+    assert_eq!(crate::thread::aside_width(&app), 320.0);
+    let within = |app: &crate::app::App| {
+        let size = app.shell.frame;
+        let edge = size.width - 320.0;
+        let mut ui = Simulator::with_size(iced::Settings::default(), size, app.view());
+        let mut found = 0;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Text {
+                content, bounds, ..
+            } = candidate
+                && (content.contains("words-") || content == "Status Bot")
+            {
+                found += 1;
+                assert!(bounds.x >= edge, "{content} at {bounds:?}");
+                assert!(
+                    bounds.x + bounds.width <= size.width,
+                    "{content} at {bounds:?}"
+                );
+            }
+            None::<()>
+        });
+        found
+    };
+    assert!(within(&app) >= 2, "the list");
+    let choose = Event::Field(Writing::Aside, crate::field::Event::Choose);
+    let _ = app.update(Message::Write(choose));
+    let state = app.client.state();
+    assert!(state.command_draft_in(BESIDE).is_some(), "picked");
+    assert!(
+        within(&app) >= 3,
+        "its name, its options and what one is for"
+    );
+}
+
+/// A file given to the thread is its command's file option's, though the
+/// same command is being written in the channel.
+#[test]
+fn a_file_given_beside_goes_to_the_threads_command() {
+    use crate::{
+        composer::{Event, Writing},
+        uploads::Event as Uploads,
+    };
+    let (mut app, folder) = beside_with_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "scan", "description": "Takes a file", "default_member_permissions": null,
+        "options": [{"type": 11, "name": "file", "description": "Which", "required": true}]
+    })]);
+    let choose = |which| Message::Write(Event::Field(which, crate::field::Event::Choose));
+    write(&mut app, Writing::Draft, "/scan");
+    let _ = app.update(choose(Writing::Draft));
+    write(&mut app, Writing::Aside, "/sca");
+    let _ = app.update(choose(Writing::Aside));
+    let path = folder.path().join("a.png");
+    std::fs::write(&path, "not really a picture").expect("a file");
+    let file = |app: &crate::app::App, room: &str| {
+        let command = app.client.state().command_draft_in(room).expect("written");
+        command.options[0].file.clone()
+    };
+    let given = Uploads::ClipboardAside(BESIDE.into(), Some(vec![path.clone()]));
+    let _ = app.update(Message::Write(Event::Uploads(given)));
+    assert_eq!(file(&app, BESIDE), Some(path.clone()));
+    assert_eq!(file(&app, ITS_CHANNEL), None);
+    assert!(app.client.state().aside_staged().is_empty());
+    // Its own dialog's answer, and its X, find the one they were opened for.
+    let state = app.client.state();
+    let id = |room: &str| state.command_draft_in(room).expect("written").id();
+    let (here, beside) = (id(ITS_CHANNEL), id(BESIDE));
+    let chosen = path.to_string_lossy().into_owned();
+    let _ = app.update(Message::Write(Event::CommandFileChosen(here, 0, chosen)));
+    let off = Event::CommandFileChosen(beside, 0, String::new());
+    let _ = app.update(Message::Write(off));
+    assert_eq!(file(&app, ITS_CHANNEL), Some(path));
+    assert_eq!(file(&app, BESIDE), None);
+}
+
+/// A file chosen for an option after its channel was left, the dialog still
+/// open, was lost: it waits there with the command.
+#[test]
+fn a_file_chosen_for_a_command_out_of_sight_reaches_it() {
+    use crate::composer::{Event, Writing};
+    let (mut app, folder) = beside_with_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "scan", "description": "Takes a file", "default_member_permissions": null,
+        "options": [{"type": 11, "name": "file", "description": "Which", "required": true}]
+    })]);
+    write(&mut app, Writing::Aside, "/sca");
+    let choose = Event::Field(Writing::Aside, crate::field::Event::Choose);
+    let _ = app.update(Message::Write(choose));
+    let command = app.client.state().command_draft_in(BESIDE);
+    let id = command.expect("written").id();
+    super::change(&mut app, |state| state.aside = None);
+    let path = folder.path().join("a.png");
+    std::fs::write(&path, "not really a picture").expect("a file");
+    let chosen = Event::CommandFileChosen(id, 0, path.to_string_lossy().into_owned());
+    let _ = app.update(Message::Write(chosen));
+    let state = app.client.state();
+    let command = state.command_draft_in(BESIDE).expect("still written");
+    assert_eq!(command.options[0].file.as_ref(), Some(&path));
+    assert!(state.staged().is_empty());
 }
 
 /// Escape closes the options to add, Enter still running the command; the

@@ -20,8 +20,9 @@ NVH_SHA256=bfb3306f22c169fedcfc5489b344f414089eec796ffd528412677b0c872bc6e2
 # The oldest FFmpeg takes: the driver's AMF runtime must be as new.
 AMF_VERSION=1.5.2
 AMF_SHA256=d3c12eb324edf05e214608b6a395a51dd95770ed9d45520185d6c3a206811c99
-# Hardware encoders, and the HEVC decoder for watching H265 streams, which
-# libwebrtc's FFmpeg lacks: the libraries hold nothing else.
+# Hardware encoders, the HEVC decoder for watching H265 streams, which
+# libwebrtc's FFmpeg lacks, and on Windows the AV1 decoder, which has the
+# graphics card decode through Direct3D 11: the libraries hold nothing else.
 LINUX_ENCODERS=h264_nvenc,hevc_nvenc,av1_nvenc,h264_vaapi,hevc_vaapi,av1_vaapi
 WINDOWS_ENCODERS=h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf
 COMMON=(--disable-everything --disable-programs --disable-doc --disable-network
@@ -138,7 +139,7 @@ chmod +x "$work/bin/lib"
   build windows-x86_64 llvm-nm --toolchain=msvc --cc="$windows" --cxx="$windows" --ld=lld-link \
     --ar=lib --nm=llvm-nm --target-os=win64 --arch=x86_64 --enable-cross-compile \
     --enable-ffnvcodec --enable-nvenc --enable-amf --enable-encoder="$WINDOWS_ENCODERS" \
-    --enable-decoder=hevc
+    --enable-decoder=hevc,av1 --enable-d3d11va --enable-hwaccel=av1_d3d11va,av1_d3d11va2
 )
 
 if grep -En '/(tmp|nix|home)/' "$work"/gen/*/config.{h,asm}; then
@@ -183,10 +184,13 @@ cp -r "$work/gen" "$here/gen"
 # FFmpeg's own symbols get a prefix, and so do the libva functions it calls,
 # which src/va.c forwards to libva once it's loaded.
 # Not FFmpeg's: clang-cl's constants for Windows (string literals, vector
-# and floating point constants), which the linker merges, and the UCRT's
-# stdio functions, which its headers define inline.
+# and floating point constants), which the linker merges, the UCRT's stdio
+# functions, which its headers define inline, and the GUIDs of Windows' own
+# headers, which hwcontext_d3d11va.c defines through initguid.h, each marked
+# for the linker to keep one of.
 sort -u "$work/defined.txt" | grep -vxE 'av_log2(_16bit)?' |
-  grep -vE '^(\?\?_C@|__(xmm|ymm|real)@|__local_stdio_)|^_?v?[sf]?n?w?(printf|scanf)(_s)?$' > "$work/defined.sorted"
+  grep -vE '^(\?\?_C@|__(xmm|ymm|real)@|__local_stdio_)|^_?v?[sf]?n?w?(printf|scanf)(_s)?$' |
+  grep -vE '^(IID_|GUID_|PPM_|D3D|DXGI_|DXVA|WKPDID_)|_GUID$' > "$work/defined.sorted"
 mv "$work/defined.sorted" "$work/defined.txt"
 # Renamed too, though named otherwise: the GUIDs the AMF headers define in
 # each file that includes them, and a table hwcontext_amf.c leaves global.

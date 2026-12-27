@@ -435,6 +435,7 @@ impl Application {
             dialog.error = Some(STOPPED.into());
         }
         state.stage.waiting.clear();
+        self.ended_event = None;
         if let Some(editor) = &mut state.stage.editor
             && std::mem::take(&mut editor.busy)
         {

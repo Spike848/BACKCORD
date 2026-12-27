@@ -20,7 +20,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 use tokio::sync::{Mutex, broadcast};
 
-use crate::{ready::permission, service::Live};
+use crate::{
+    changes::{self, Shape},
+    ready::permission,
+    service::Live,
+};
 
 /// `CHAT_INPUT`: a command typed after `/`.
 pub const CHAT_INPUT: u8 = 1;
@@ -316,9 +320,11 @@ impl CommandIndex {
         let applications: Vec<Arc<CommandApp>> = each("applications")
             .filter_map(|app| {
                 CommandApp::deserialize(app)
-                    .inspect_err(
-                        |error| tracing::debug!(%error, "unreadable app in a command index"),
-                    )
+                    .inspect_err(|error| {
+                        tracing::debug!(%error, "unreadable app in a command index");
+                        let wanted = [("id", Shape::Text), ("name", Shape::Text)];
+                        changes::broken("command index app", app, &wanted);
+                    })
                     .ok()
             })
             .map(Arc::new)
@@ -326,7 +332,15 @@ impl CommandIndex {
         let commands = each("application_commands")
             .filter_map(|raw| {
                 Command::deserialize(raw)
-                    .inspect_err(|error| tracing::debug!(%error, "unreadable command in an index"))
+                    .inspect_err(|error| {
+                        tracing::debug!(%error, "unreadable command in an index");
+                        let wanted = [
+                            ("id", Shape::Text),
+                            ("application_id", Shape::Text),
+                            ("name", Shape::Text),
+                        ];
+                        changes::broken("command index command", raw, &wanted);
+                    })
                     .ok()
                     .map(|command| (command, raw))
             })
@@ -1231,5 +1245,24 @@ mod tests {
         assert_eq!(slots.len(), KEPT);
         assert!(slots.iter().any(|slot| slot.owner == owner("g0")));
         assert!(!slots.iter().any(|slot| slot.owner == owner("g1")));
+    }
+
+    #[test]
+    fn a_command_without_what_it_needs_is_noted() {
+        changes::on_this_thread_alone();
+        let index = json!({
+            "applications": [{"id": "1", "name": "Helper"}],
+            "application_commands": [
+                {"id": "2", "application_id": "1", "name": "roll"},
+                {"id": "3", "application_id": 1, "name": "ann"},
+            ],
+        });
+        assert_eq!(CommandIndex::parse(&index, false).commands.len(), 1);
+        let noted = changes::list();
+        assert_eq!(noted.len(), 1);
+        assert_eq!(
+            noted[0].what.detail(),
+            "command index command: application_id, text -> number"
+        );
     }
 }

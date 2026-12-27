@@ -57,6 +57,30 @@ pub fn slow_down(error: &anyhow::Error) -> Option<std::time::Duration> {
     error.downcast_ref::<SlowDown>().map(|slow| slow.0)
 }
 
+/// BACKCORD asks nothing for this long, as Discord refused too many of its
+/// requests lately ([`crate::limits::Refusals`]). [`resting`] finds it in an
+/// error's chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resting(pub std::time::Duration);
+
+impl std::fmt::Display for Resting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Discord refused too many of BACKCORD's requests lately, so BACKCORD stopped asking. Try again in {} min.",
+            self.0.as_secs().div_ceil(60)
+        )
+    }
+}
+
+impl std::error::Error for Resting {}
+
+/// How long BACKCORD rests before a request it didn't send may go, if that's
+/// why it failed.
+pub fn resting(error: &anyhow::Error) -> Option<std::time::Duration> {
+    error.downcast_ref::<Resting>().map(|resting| resting.0)
+}
+
 impl Refused {
     /// Whether the host asked to be asked less.
     pub fn rate_limited(&self) -> bool {

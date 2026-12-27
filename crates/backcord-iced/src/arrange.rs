@@ -101,6 +101,8 @@ pub struct Moving {
     pub(crate) avatar: Option<String>,
     /// The others picked as the drag started, who go along.
     pub(crate) others: Vec<Along>,
+    /// Their ids: hundreds may go along, and each row asks.
+    pub(crate) along: HashSet<String>,
 }
 
 /// Someone picked who goes along with the one dragged.
@@ -114,7 +116,7 @@ pub struct Along {
 impl Moving {
     /// Whether `user` is dragged, or goes along.
     pub fn takes(&self, user: &str) -> bool {
-        self.user == user || self.others.iter().any(|along| along.pick.user == user)
+        self.user == user || self.along.contains(user)
     }
 
     /// Everyone who goes, the one dragged first.
@@ -401,24 +403,20 @@ fn start_moving(app: &mut App, place: String, user: String) {
     // drop comes.
     let (core, state) = (&app.client.app, app.client.state());
     let others = if crate::picks::picked(state, &user) {
-        state
-            .picked
-            .iter()
-            .filter(|pick| pick.user != user)
-            // Someone who isn't in voice has nowhere to be moved from.
-            .filter_map(|pick| {
-                let now = core.picked_now(pick);
-                let person = core.voice_person(&now.place, &now.user)?;
-                Some(Along {
-                    name: person.name.clone(),
-                    avatar: person.avatar.clone(),
-                    pick: now,
-                })
+        // Someone who isn't in voice has nowhere to be moved from.
+        core.in_voice(&state.picked)
+            .into_iter()
+            .filter(|(now, _)| now.user != user)
+            .map(|(now, person)| Along {
+                name: person.name.clone(),
+                avatar: person.avatar.clone(),
+                pick: now,
             })
             .collect()
     } else {
         Vec::new()
     };
+    let along = others.iter().map(|one| one.pick.user.clone()).collect();
     app.sidebar.moving_person = Some(Moving {
         place,
         user,
@@ -428,6 +426,7 @@ fn start_moving(app: &mut App, place: String, user: String) {
         name,
         avatar,
         others,
+        along,
     });
     moving_targets(app);
     // A busy voice channel's card would cover the list.
@@ -456,22 +455,26 @@ pub fn moving_targets(app: &mut App) {
     let core = &app.client.app;
     let group = moving.group();
     let offered = core.group_move_targets(&group);
+    let rooms: HashSet<&str> = app
+        .sidebar
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            SideRow::Room(room) => Some(room.id.as_str()),
+            _ => None,
+        })
+        .collect();
     let targets: HashSet<String> = offered
         .into_iter()
         .map(|(room, _)| room)
-        .filter(|room| {
-            app.sidebar
-                .rows
-                .iter()
-                .any(|row| matches!(row, SideRow::Room(listed) if listed.id == *room))
-        })
+        .filter(|room| rooms.contains(room.as_str()))
         .collect();
     let listed = if moving.others.is_empty() {
         voice_person_listed(app, &moving.place, &moving.user).is_some()
     } else {
-        group.iter().any(|pick| {
-            let now = core.picked_now(pick);
-            voice_person_listed(app, &now.place, &now.user).is_some()
+        app.sidebar.rows.iter().any(|row| {
+            matches!(row, SideRow::Room(room)
+                if room.people.iter().any(|person| moving.takes(&person.id)))
         })
     };
     match &mut app.sidebar.moving_person {
@@ -502,13 +505,9 @@ fn finish_moving(app: &mut App) -> Task<Message> {
     if !moving.others.is_empty() || crate::picks::picked(app.client.state(), &moving.user) {
         return crate::picks::move_people(app, &moving.group(), &room);
     }
-    match app.client.app.move_to(&moving.place, &moving.user, &room) {
-        Some(action) => {
-            app.client.dispatch(action);
-            app.sync()
-        }
-        None => Task::none(),
-    }
+    // Alone, they join those being moved now, if any.
+    crate::picks::send(app, &moving.group(), &room);
+    app.sync()
 }
 
 /// Starts dragging the DM `room`, and the others picked along with it.

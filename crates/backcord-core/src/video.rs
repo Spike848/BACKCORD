@@ -1059,7 +1059,7 @@ mod tests {
     #[test]
     #[ignore = "needs a graphics card that decodes video"]
     fn the_card_plays_files_as_the_processor_does() {
-        let files: [(&str, &[u8]); 4] = [
+        let files: [(&str, &[u8]); 5] = [
             (
                 "video-h264.mkv",
                 include_bytes!("../../../testing/fixtures/video-h264.mkv"),
@@ -1075,6 +1075,10 @@ mod tests {
             (
                 "video-hevc.mov",
                 include_bytes!("../../../testing/fixtures/video-hevc.mov"),
+            ),
+            (
+                "gif-av1.mp4",
+                include_bytes!("../../../testing/fixtures/gif-av1.mp4"),
             ),
         ];
         let mut on_card = 0;
@@ -1463,7 +1467,10 @@ mod tests {
                 measure("and drawn", &data, rate, true, false, None);
                 measure("at its own pace", &data, rate, true, true, None);
                 #[cfg(windows)]
-                for paced in [false, true].into_iter().filter(|_| name == "h264") {
+                for paced in [false, true]
+                    .into_iter()
+                    .filter(|_| matches!(name, "h264" | "av1"))
+                {
                     let what = if paced {
                         "at its own pace"
                     } else {

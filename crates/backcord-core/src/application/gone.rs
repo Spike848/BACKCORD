@@ -365,6 +365,11 @@ impl Application {
     /// dialog changing a live stage's topic and End Stage's question go as
     /// the stage ends.
     pub(super) fn end_stage_asks(&mut self) {
+        let servers = &self.state.servers;
+        self.ended_event.take_if(|ended| {
+            let mut events = servers.iter().flat_map(|server| server.events.iter());
+            !events.any(|event| event.active && event.id == *ended)
+        });
         let kept = &self.state.stage;
         if kept.editor.is_none() && kept.error.is_none() && !kept.ending && kept.waiting.is_empty()
         {

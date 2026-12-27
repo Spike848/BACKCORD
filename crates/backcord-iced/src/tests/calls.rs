@@ -3,7 +3,7 @@
 //! picture, the overlay and the call's time.
 
 use backcord_core::{
-    application::{Action, Navigation},
+    application::{Action, Navigation, StageInput},
     voice,
 };
 use iced::{Point, Rectangle, Size};
@@ -920,6 +920,7 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
             id: "90".into(),
             channel: "14".into(),
             topic: "Town news".into(),
+            event: None,
         }];
     });
     let room = "discord:10:14";
@@ -1030,6 +1031,7 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
             id: "90".into(),
             channel: "14".into(),
             topic: "Town news".into(),
+            event: None,
         }];
     });
     let room = "discord:10:14";
@@ -1135,6 +1137,7 @@ fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
             id: "90".into(),
             channel: "14".into(),
             topic: "Town news".into(),
+            event: None,
         }];
     });
     app.layout.stage_welcomed = true;
@@ -1253,7 +1256,7 @@ fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
 /// Lounge as a live stage of Alice's own server, open and joined with
 /// `people`: each one's id and name, whether they listen and whether their
 /// hand is raised. Alice is "1".
-fn on_stage(people: &[(&str, &str, bool, bool)]) -> (App, tempfile::TempDir) {
+pub(super) fn on_stage(people: &[(&str, &str, bool, bool)]) -> (App, tempfile::TempDir) {
     use backcord_core::backcord_discord::ready::StageInstance;
     let (mut app, folder) = super::server::discord_server(0, |server, _| {
         server.voice_channels[0].stage = true;
@@ -1262,6 +1265,7 @@ fn on_stage(people: &[(&str, &str, bool, bool)]) -> (App, tempfile::TempDir) {
             id: "90".into(),
             channel: "14".into(),
             topic: "Game night".into(),
+            event: None,
         }];
     });
     app.layout.stage_welcomed = true;
@@ -1296,6 +1300,83 @@ fn on_stage(people: &[(&str, &str, bool, bool)]) -> (App, tempfile::TempDir) {
         state.voice.participants = participants;
     });
     (app, folder)
+}
+
+/// A live stage names its scheduled event before it's joined and on its page,
+/// the event's card says how the stage goes and leads to it, and End
+/// Stage's question says the event ends too; Start Stage offers one due.
+#[test]
+fn a_stage_and_its_event_show_each_other() {
+    use crate::call::stage_channel::{StageEvent, update};
+    use backcord_core::{
+        application::EventsAction,
+        backcord_discord::ready::{ScheduledEvent, StageInstance},
+    };
+    let room = "discord:10:14";
+    let hall = |live: bool| {
+        let (mut app, folder) = super::server::discord_server(0, |server, _| {
+            server.voice_channels[0].stage = true;
+            server.owner_id = Some("1".into());
+            server.put_events(
+                ScheduledEvent::parse(&serde_json::json!({
+                    "id": "60", "name": "Town talk", "status": if live { 2 } else { 1 },
+                    "scheduled_start_time": "2020-01-01T10:00:00+00:00",
+                    "entity_type": 1, "channel_id": "14", "creator_id": "2",
+                }))
+                .into_iter()
+                .collect(),
+            );
+            server.stages = live
+                .then(|| StageInstance {
+                    id: "90".into(),
+                    channel: "14".into(),
+                    topic: "Town news".into(),
+                    event: Some("60".into()),
+                })
+                .into_iter()
+                .collect();
+        });
+        app.layout.stage_welcomed = true;
+        app.client.dispatch(Action::Open(room.into()));
+        let _ = app.sync();
+        (app, folder)
+    };
+    let join = |app: &mut App| {
+        super::change(app, |state| {
+            state.voice.room = Some(room.into());
+            state.voice.phase = voice::Phase::Connected;
+        });
+    };
+    let (mut app, _folder) = hall(true);
+    assert!(shows(&app, "Event: Town talk"), "before joining");
+    let open = Action::Events(EventsAction::Open("discord:10".into()));
+    app.client.dispatch(open);
+    let _ = app.sync();
+    assert!(shows(&app, "Happening now"));
+    assert!(shows(&app, "Live stage · 0 speaking · 0 in audience"));
+    app.client
+        .dispatch(Action::Events(EventsAction::GoToStage("60".into())));
+    let _ = app.sync();
+    assert!(app.client.state().events_dialog.is_none());
+
+    join(&mut app);
+    assert!(!super::placed(&app, "Event: Town talk").is_empty());
+    let _ = update(&mut app, StageEvent::ViewEvent);
+    let _ = app.sync();
+    assert!(shows(&app, "Open Stage"), "she's on it");
+    app.client.dispatch(Action::Events(EventsAction::Close));
+    let _ = update(&mut app, StageEvent::AskEnd(true));
+    assert!(shows(&app, "Its event \"Town talk\" ends too."));
+
+    let (mut app, _folder) = hall(false);
+    assert!(!shows(&app, "Event: Town talk"));
+    join(&mut app);
+    let _ = update(&mut app, StageEvent::EditTopic(true));
+    assert!(shows(&app, "Start the event \"Town talk\""));
+    app.client
+        .dispatch(Action::StageChannel(StageInput::ForEvent(true)));
+    let editor = app.client.state().stage.editor.as_ref().expect("open");
+    assert!(editor.for_event && editor.topic == "Town talk");
 }
 
 /// With nobody speaking the audience starts at the page's top; with someone

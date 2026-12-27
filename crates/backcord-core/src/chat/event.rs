@@ -1054,21 +1054,25 @@ pub enum Event {
         error: Option<String>,
     },
     /// How a paced bulk action ([`DiscordCommand::Paced`]) goes: of its
-    /// `total` steps, how many went and how many failed so far.
+    /// `total` steps, how many went and how many failed so far, and about
+    /// how many seconds the rest take, once that can be told.
     PacedProgress {
         kind: PacedKind,
         done: usize,
         failed: usize,
         total: usize,
+        left: Option<u64>,
     },
     /// A paced bulk action ended: how many of its `total` steps went, why
-    /// each that failed did, and whether Stop ended it early.
+    /// each that failed did, and whether Stop ended it early. People moved
+    /// while others were join them: it ends `jobs` asked for.
     PacedDone {
         kind: PacedKind,
         done: usize,
         total: usize,
         failures: Vec<String>,
         stopped: bool,
+        jobs: usize,
     },
     /// How Export Chat goes in a room: how many messages came so far, and
     /// once it ended, how.

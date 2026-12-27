@@ -32,6 +32,9 @@ pub const ANNOUNCEMENT_THREAD: u64 = 10;
 pub const PUBLIC_THREAD: u64 = 11;
 pub const PRIVATE_THREAD: u64 = 12;
 const GUILD_STAGE_VOICE: u64 = 13;
+/// The last channel type BACKCORD knows of, shown or not: a DM that goes by
+/// itself.
+const LAST_CHANNEL_TYPE: u64 = 18;
 
 /// Discord's permission bits, as roles and channel overwrites carry them;
 /// see <https://docs.discord.food/topics/permissions>.
@@ -347,6 +350,9 @@ pub struct StageInstance {
     /// Its stage channel.
     pub channel: String,
     pub topic: String,
+    /// The scheduled event it's of (`guild_scheduled_event_id`), for one
+    /// started as an event.
+    pub event: Option<String>,
 }
 
 impl StageInstance {
@@ -356,6 +362,9 @@ impl StageInstance {
             id: stage["id"].as_str()?.to_owned(),
             channel: stage["channel_id"].as_str()?.to_owned(),
             topic: stage["topic"].as_str().unwrap_or_default().to_owned(),
+            event: stage["guild_scheduled_event_id"]
+                .as_str()
+                .map(str::to_owned),
         })
     }
 }
@@ -846,6 +855,10 @@ pub fn private_channel(channel: &Value) -> Option<Private> {
     let group = match channel["type"].as_u64() {
         Some(DM) => false,
         Some(GROUP_DM) => true,
+        Some(kind) if kind > LAST_CHANNEL_TYPE => {
+            crate::changes::kind("channel type", kind);
+            return None;
+        }
         _ => return None,
     };
     let spam = channel["is_spam"] == true;
@@ -1298,6 +1311,7 @@ impl Server {
     /// end: one not known yet, for [`Self::sort_channels`] to place.
     fn add_channel(&mut self, channel: &Value) {
         let Some(id) = channel["id"].as_str() else {
+            crate::changes::fields("channel", channel, &[("id", crate::changes::Shape::Text)]);
             return;
         };
         match channel["type"].as_u64() {
@@ -1323,7 +1337,12 @@ impl Server {
                     },
                 );
             }
-            _ => {}
+            Some(kind) if kind > LAST_CHANNEL_TYPE => crate::changes::kind("channel type", kind),
+            Some(_) => {}
+            None => {
+                let wanted = [("type", crate::changes::Shape::Number)];
+                crate::changes::fields("channel", channel, &wanted);
+            }
         }
     }
 

@@ -21,6 +21,7 @@ fn on_stage(topic: Option<&str>, owner: bool, audience: bool, requested: bool) -
                 id: "90".into(),
                 channel: "14".into(),
                 topic: topic.into(),
+                event: None,
             })
             .into_iter()
             .collect();
@@ -195,7 +196,8 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
         stage(&mut app, StageInput::SaveTopic),
         Some(StageChange::Start {
             topic: "Town news".into(),
-            notify: false
+            notify: false,
+            event: None,
         })
     );
     app.apply(Event::StageChanged {
@@ -203,6 +205,7 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
         change: StageChange::Start {
             topic: "Town news".into(),
             notify: false,
+            event: None,
         },
         result: Err("Missing Permissions".into()),
     });
@@ -215,6 +218,7 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
         change: StageChange::Start {
             topic: "Town news".into(),
             notify: false,
+            event: None,
         },
         result: Ok(()),
     });
@@ -266,6 +270,7 @@ fn a_topic_written_as_the_stage_goes_live_changes_it() {
             id: "90".into(),
             channel: server.voice_channels[0].id.clone(),
             topic: "Theirs".into(),
+            event: None,
         }];
     });
     assert_eq!(
@@ -338,6 +343,7 @@ fn moved_to_another_stage_nothing_of_the_first_stays() {
             id: "91".into(),
             channel: "77".into(),
             topic: "Music".into(),
+            event: None,
         });
     });
     let go = |app: &mut Application, room: &str| {
@@ -478,7 +484,8 @@ fn a_moderator_tells_everyone_and_lets_them_ask_to_speak() {
         stage(&mut app, StageInput::SaveTopic),
         Some(StageChange::Start {
             topic: "News".into(),
-            notify: true
+            notify: true,
+            event: None,
         })
     );
     assert!(
@@ -565,4 +572,211 @@ fn a_guest_on_the_stage_is_a_visitor() {
         app.stage_person(HALL, "2").unwrap().standing,
         crate::application::Standing::Visitor
     );
+}
+
+/// The call's new state with Alice in the audience, or invited to speak by
+/// a request made `at`: the notifications it raises.
+fn told(app: &mut Application, at: Option<u64>) -> Vec<chat::Alert> {
+    let mut state = app.state.voice.clone();
+    for me in &mut state.participants {
+        (me.audience, me.requested_to_speak) = (at.is_none(), at);
+    }
+    alerts(app.apply(Event::Voice(state)))
+}
+
+fn alerts(effects: Vec<Effect>) -> Vec<chat::Alert> {
+    effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Notify(alert) => Some(alert),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An invitation to speak notifies once, with its stage's name; one made
+/// again, after an answer, notifies again. Nothing in Do Not Disturb.
+#[test]
+fn an_invitation_to_speak_is_told_once() {
+    let mut app = on_stage(Some("News"), false, true, false);
+    assert!(told(&mut app, None).is_empty());
+    let alerted = told(&mut app, Some(5));
+    let [alert] = alerted.as_slice() else {
+        panic!("one notification: {alerted:?}");
+    };
+    assert_eq!(alert.notice, Some(chat::OwnNotice::Invited));
+    assert_eq!(alert.room, HALL);
+    assert!(alert.body.starts_with("Lounge ("), "{}", alert.body);
+    assert_eq!(app.speak_invitation(), Some(HALL));
+    assert!(told(&mut app, Some(5)).is_empty(), "the same one");
+    // For App Lock's opening, while it stands.
+    assert!(app.standing_invitation().is_some());
+
+    // The call reconnects, its people unknown a while: the same still.
+    let whole = app.state.voice.clone();
+    let mut state = whole.clone();
+    state.phase = voice::Phase::Reconnecting;
+    state.participants.clear();
+    assert!(alerts(app.apply(Event::Voice(state))).is_empty());
+    assert_eq!(app.speak_invitation(), Some(HALL));
+    assert!(alerts(app.apply(Event::Voice(whole))).is_empty());
+
+    assert!(told(&mut app, None).is_empty());
+    assert!(app.speak_invitation().is_none(), "declined or taken back");
+    assert!(app.standing_invitation().is_none());
+    assert_eq!(told(&mut app, Some(9)).len(), 1, "another");
+    app.apply(Event::Voice(voice::State::default()));
+    assert!(app.speak_invitation().is_none(), "the call was left");
+
+    let mut app = on_stage(Some("News"), false, true, false);
+    app.state.discord_presence = Some("dnd".into());
+    assert!(told(&mut app, Some(5)).is_empty());
+    assert_eq!(app.speak_invitation(), Some(HALL), "it stands all the same");
+    assert!(app.standing_invitation().is_none());
+
+    // A plain voice channel has no invitations.
+    let mut app = on_stage(None, false, true, false);
+    change_server(&mut app, |server| server.voice_channels[0].stage = false);
+    assert!(told(&mut app, Some(5)).is_empty());
+}
+
+/// Gives the server the event "Town talk" of the Lounge, due long ago:
+/// `status` 1 scheduled, 2 under way.
+fn with_event(app: &mut Application, status: u8) {
+    change_server(app, |server| {
+        server.put_events(
+            backcord_discord::ready::ScheduledEvent::parse(&serde_json::json!({
+                "id": "60", "name": "Town talk", "status": status,
+                "scheduled_start_time": "2020-01-01T10:00:00+00:00", "entity_type": 1,
+                "channel_id": "14", "creator_id": "2",
+            }))
+            .into_iter()
+            .collect(),
+        );
+        for stage in &mut server.stages {
+            stage.event = Some("60".into());
+        }
+    });
+}
+
+/// Start Stage offers the channel's event that's due, which then starts
+/// with the stage in one request.
+#[test]
+fn a_stage_starts_as_the_event_thats_due() {
+    let mut app = on_stage(None, true, false, false);
+    stage(&mut app, StageInput::EditTopic(true));
+    assert!(app.state.stage.editor.as_ref().unwrap().due.is_none());
+    stage(&mut app, StageInput::ForEvent(true));
+    assert!(!app.state.stage.editor.as_ref().unwrap().for_event, "none");
+
+    with_event(&mut app, 1);
+    stage(&mut app, StageInput::EditTopic(true));
+    let editor = app.state.stage.editor.as_ref().unwrap();
+    assert_eq!(editor.due.as_ref().unwrap().name, "Town talk");
+    assert!(!editor.for_event && editor.topic.is_empty(), "only offered");
+    stage(&mut app, StageInput::ForEvent(true));
+    assert_eq!(
+        stage(&mut app, StageInput::SaveTopic),
+        Some(StageChange::Start {
+            topic: "Town talk".into(),
+            notify: false,
+            event: Some("60".into()),
+        })
+    );
+
+    // A topic written stays, and unticked the stage is only a stage.
+    let mut app = on_stage(None, true, false, false);
+    with_event(&mut app, 1);
+    stage(&mut app, StageInput::EditTopic(true));
+    stage(&mut app, StageInput::WriteTopic("Mine".into()));
+    stage(&mut app, StageInput::ForEvent(true));
+    stage(&mut app, StageInput::ForEvent(false));
+    assert_eq!(
+        stage(&mut app, StageInput::SaveTopic),
+        Some(StageChange::Start {
+            topic: "Mine".into(),
+            notify: false,
+            event: None,
+        })
+    );
+}
+
+/// The event offered is looked up again as the stage starts: deleted or
+/// started since, the stage starts without it.
+#[test]
+fn a_stage_starts_without_an_event_thats_gone() {
+    let mut app = on_stage(None, true, false, false);
+    with_event(&mut app, 1);
+    stage(&mut app, StageInput::EditTopic(true));
+    stage(&mut app, StageInput::ForEvent(true));
+    change_server(&mut app, |server| server.put_events(vec![]));
+    assert_eq!(
+        stage(&mut app, StageInput::SaveTopic),
+        Some(StageChange::Start {
+            topic: "Town talk".into(),
+            notify: false,
+            event: None,
+        })
+    );
+}
+
+/// Left between Discord's answer to End Stage and its event's update, the
+/// call doesn't ask to end the event. The event under way again later, as a
+/// recurring one is, asks.
+#[test]
+fn an_ended_stages_event_isnt_asked_about_until_its_update() {
+    let mut app = on_stage(Some("News"), true, false, false);
+    with_event(&mut app, 2);
+    stage(&mut app, StageInput::AskEnd(true));
+    assert_eq!(stage(&mut app, StageInput::End), Some(StageChange::End));
+    app.apply(Event::StageChanged {
+        room: HALL.into(),
+        change: StageChange::End,
+        result: Ok(()),
+    });
+    assert!(!app.ask_end_event(), "answered, no update yet");
+    change_server(&mut app, |server| server.stages.clear());
+    assert!(!app.ask_end_event(), "the stage's alone came");
+    with_event(&mut app, 1);
+    assert!(!app.ask_end_event(), "its next time isn't under way");
+    with_event(&mut app, 2);
+    assert!(app.ask_end_event());
+}
+
+/// A live stage names its event, whose card goes to it; ending the stage
+/// sends nothing about the event, which Discord ends itself.
+#[test]
+fn a_live_stage_and_its_event_lead_to_each_other() {
+    let mut app = on_stage(Some("News"), true, false, false);
+    with_event(&mut app, 2);
+    let name = |event: Option<crate::application::NamedEvent>| event.map(|event| event.name);
+    let shown = app.call_stage().unwrap();
+    assert_eq!(name(shown.event).as_deref(), Some("Town talk"));
+    let live = app.live_stage(HALL).unwrap();
+    assert_eq!(name(live.event).as_deref(), Some("Town talk"));
+
+    stage(&mut app, StageInput::AskEnd(true));
+    assert_eq!(stage(&mut app, StageInput::End), Some(StageChange::End));
+    assert!(!app.ask_end_event(), "it ends with the stage");
+    app.apply(Event::StageChanged {
+        room: HALL.into(),
+        change: StageChange::End,
+        result: Err("no".into()),
+    });
+    assert!(app.ask_end_event(), "it goes on");
+
+    // From its card, on the call or not.
+    app.state.voice = voice::State::default();
+    app.state.end_event = None;
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    assert!(app.state.events_dialog.is_some());
+    let effects = app.dispatch(Action::Events(EventsAction::GoToStage("60".into())));
+    assert!(joins_hall(&effects));
+    assert!(app.state.events_dialog.is_none());
+    assert_eq!(app.state.selected.as_deref(), Some(HALL));
+
+    // One not started leads nowhere.
+    with_event(&mut app, 1);
+    let effects = app.dispatch(Action::Events(EventsAction::GoToStage("60".into())));
+    assert!(effects.is_empty());
 }

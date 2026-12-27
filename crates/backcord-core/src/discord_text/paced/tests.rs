@@ -9,6 +9,9 @@ use std::{
     },
 };
 
+use backcord_discord::limits::Limits;
+use reqwest::header::HeaderMap;
+
 use super::*;
 
 /// How the stand-in answers a request before it takes it.
@@ -29,7 +32,7 @@ impl Trouble {
         match self {
             Self::TooMany(ms) => Failure::Wait(Duration::from_millis(ms)),
             Self::Broken => Failure::Transient("Discord answered 500".into()),
-            Self::Unreachable => Failure::Transient("Can't reach Discord.".into()),
+            Self::Unreachable => Failure::Lost("Can't reach Discord.".into()),
             Self::Forbidden => Failure::Refused("Missing Permissions".into()),
         }
     }
@@ -57,7 +60,93 @@ struct Fake {
     asked: Mutex<Vec<tokio::time::Instant>>,
     /// When it last answered a member's change with a 429.
     limited: Mutex<Option<tokio::time::Instant>>,
+    /// The limit on its members' changes, if it tells of one.
+    bucket: Option<Mutex<Bucket>>,
+    /// Who is in which voice channel, if it said.
+    voice: Option<HashMap<String, String>>,
+    /// How many more people the channel they go to takes.
+    takes: Option<usize>,
+    /// BACKCORD's own limits on the way to it, as the app keeps them; they
+    /// learn `bucket` from its answers' headers.
+    limits: Option<Limits>,
 }
+
+/// So many changes in each stretch of time, as Discord's bucket headers
+/// say; one beyond is refused.
+struct Bucket {
+    limit: usize,
+    window: Duration,
+    taken: usize,
+    /// When it refills, from the first change it took.
+    reset: Option<tokio::time::Instant>,
+    refused: usize,
+}
+
+impl Bucket {
+    fn of(limit: usize, window: Duration) -> Mutex<Self> {
+        Mutex::new(Self {
+            limit,
+            window,
+            taken: 0,
+            reset: None,
+            refused: 0,
+        })
+    }
+
+    /// Takes a change, or says how long to wait.
+    fn take(&mut self) -> Result<(), Failure> {
+        let now = tokio::time::Instant::now();
+        let reset = match self.reset {
+            Some(reset) if reset > now => reset,
+            _ => {
+                self.taken = 0;
+                now + self.window
+            }
+        };
+        self.reset = Some(reset);
+        if self.taken >= self.limit {
+            self.refused += 1;
+            return Err(Failure::Wait(reset - now));
+        }
+        self.taken += 1;
+        Ok(())
+    }
+
+    fn room(&self) -> Room {
+        let now = tokio::time::Instant::now();
+        match self.reset {
+            None => Room::Unknown,
+            Some(reset) if reset <= now => Room::Refilled,
+            Some(reset) if self.taken >= self.limit => Room::Wait(reset - now),
+            Some(_) => Room::Free(self.limit - self.taken),
+        }
+    }
+
+    /// The headers of an answer to a change it took now.
+    fn headers(&self) -> HeaderMap {
+        let left = self.reset.map_or(Duration::ZERO, |reset| {
+            reset.saturating_duration_since(tokio::time::Instant::now())
+        });
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("x-ratelimit-bucket", "members".to_owned()),
+            (
+                "x-ratelimit-remaining",
+                (self.limit - self.taken).to_string(),
+            ),
+            (
+                "x-ratelimit-reset-after",
+                format!("{:.3}", left.as_secs_f64()),
+            ),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        headers
+    }
+}
+
+/// The route of a change to a member, as BACKCORD's limits know it.
+const ROUTE: &str = "PATCH /guilds/10/members/:id";
 
 impl Fake {
     fn trouble(&self, key: &str, troubles: &[Trouble]) {
@@ -110,21 +199,43 @@ impl Doer for Fake {
 
     async fn member(&self, guild: &str, user: &str, change: MemberChange) -> Result<(), Failure> {
         assert_eq!(guild, "10");
+        if let Some(limits) = &self.limits {
+            limits
+                .acquire(ROUTE)
+                .await
+                .expect("no wait of over a minute");
+        }
         self.asked.lock().unwrap().push(tokio::time::Instant::now());
         let flying = self.flying.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(flying, Ordering::SeqCst);
         if self.sends {
             backcord_discord::unsent::going();
         }
+        let (allowed, headers) = match &self.bucket {
+            Some(bucket) => {
+                let mut bucket = bucket.lock().unwrap();
+                (bucket.take(), bucket.headers())
+            }
+            None => (Ok(()), HeaderMap::new()),
+        };
         if !self.latency.is_zero() {
             tokio::time::sleep(self.latency).await;
         }
         self.flying.fetch_sub(1, Ordering::SeqCst);
-        let answer = self.next(user);
+        if let Some(limits) = &self.limits {
+            limits.update(ROUTE, &headers);
+        }
+        let answer = allowed.and(self.next(user));
         if matches!(answer, Err(Failure::Wait(_))) {
             *self.limited.lock().unwrap() = Some(tokio::time::Instant::now());
         }
         answer?;
+        if self
+            .takes
+            .is_some_and(|takes| self.moved.lock().unwrap().len() >= takes)
+        {
+            return Err(Failure::Refused("Unknown error".into()));
+        }
         self.moved.lock().unwrap().push((user.to_owned(), change));
         Ok(())
     }
@@ -133,6 +244,23 @@ impl Doer for Fake {
         self.next(guild)?;
         self.muted.lock().unwrap().push(guild.to_owned());
         Ok(())
+    }
+
+    fn room(&self, _guild: &str) -> Room {
+        if let Some(limits) = &self.limits {
+            return limits.room(ROUTE);
+        }
+        match &self.bucket {
+            Some(bucket) => bucket.lock().unwrap().room(),
+            None => Room::Unknown,
+        }
+    }
+
+    fn place(&self, _guild: &str, user: &str) -> Place {
+        match &self.voice {
+            Some(voice) => voice.get(user).cloned().map_or(Place::Nowhere, Place::In),
+            None => Place::Unknown,
+        }
     }
 }
 
@@ -144,6 +272,8 @@ const QUICK: Pace = Pace {
     backoff: Duration::from_millis(1),
     together: 1,
     quiet: Duration::ZERO,
+    waits: None,
+    patience: PATIENCE,
 };
 
 /// As [`QUICK`], four at once, as people are moved.
@@ -356,6 +486,181 @@ async fn a_429_holds_the_moves_after_it_and_loses_none() {
     );
 }
 
+/// Once Discord tells of its limit, as many go at once as it lets, and the
+/// next as soon as it refills: 60 people take the time of 60 people's
+/// limit, and none is ever asked for beyond it.
+#[tokio::test]
+async fn a_crowd_moves_as_fast_as_the_limit_lets() {
+    let window = Duration::from_millis(200);
+    let fake = Fake {
+        latency: Duration::from_millis(5),
+        bucket: Some(Bucket::of(10, window)),
+        ..Fake::default()
+    };
+    let began = std::time::Instant::now();
+    let (report, heard) = run_at(&fake, moves(60), TOGETHER).await;
+    let took = began.elapsed();
+    assert_eq!((report.done, report.total, heard), (60, 60, 60));
+    assert!(report.failures.is_empty());
+    assert_eq!(fake.bucket.unwrap().into_inner().unwrap().refused, 0);
+    // One goes to learn each refill, and then all the rest it lets.
+    assert_eq!(fake.most.load(Ordering::SeqCst), 9, "all it lets, at once");
+    // Six windows' worth: five waits between them.
+    assert!(took >= window * 5, "{took:?}");
+    assert!(took < window * 9, "no idling between: {took:?}");
+}
+
+/// Through the limits the app keeps, with answers slower than they wait for
+/// the first after a refill: one goes then, and nobody else until it's
+/// answered, so Discord never gets one more than it lets.
+#[tokio::test]
+async fn slow_answers_never_let_one_too_many_go() {
+    let fake = Fake {
+        latency: Duration::from_millis(400),
+        bucket: Some(Bucket::of(10, Duration::from_secs(1))),
+        limits: Some(Limits::default()),
+        ..Fake::default()
+    };
+    let (report, heard) = run_at(&fake, moves(30), TOGETHER).await;
+    assert_eq!((report.done, report.total, heard), (30, 30, 30));
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(fake.bucket.unwrap().into_inner().unwrap().refused, 0);
+    assert_eq!(fake.most.load(Ordering::SeqCst), 9);
+}
+
+/// However roomy the limit is, no more than [`MOST_TOGETHER`] at once.
+#[tokio::test]
+async fn a_roomy_limit_still_keeps_to_the_most_at_once() {
+    let fake = Fake {
+        latency: Duration::from_millis(5),
+        bucket: Some(Bucket::of(1000, Duration::from_secs(5))),
+        ..Fake::default()
+    };
+    let (report, _) = run_at(&fake, moves(100), TOGETHER).await;
+    assert_eq!(report.done, 100);
+    assert_eq!(fake.most.load(Ordering::SeqCst), MOST_TOGETHER);
+}
+
+/// Nobody runs out of tries by waiting, however often Discord asks to.
+#[tokio::test]
+async fn five_hundred_go_through_429_after_429() {
+    let fake = Fake::default();
+    fake.trouble("0", &[Trouble::TooMany(0); 20]);
+    for user in (50..500).step_by(50) {
+        fake.trouble(&user.to_string(), &[Trouble::TooMany(2)]);
+    }
+    let (report, heard) = run_at(&fake, moves(500), TOGETHER).await;
+    assert_eq!((report.done, report.total, heard), (500, 500, 500));
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    let moved = fake.moved.into_inner().unwrap();
+    let users: HashSet<&str> = moved.iter().map(|(user, _)| user.as_str()).collect();
+    assert_eq!((moved.len(), users.len()), (500, 500), "each once");
+}
+
+/// Who left voice meanwhile is passed over and who is there already is
+/// done, with no request for either.
+#[tokio::test]
+async fn who_left_or_is_there_already_takes_no_request() {
+    let at = |user: &str, channel: &str| (user.to_owned(), channel.to_owned());
+    let fake = Fake {
+        voice: Some([at("0", "12"), at("1", "13"), at("3", "12")].into()),
+        ..Fake::default()
+    };
+    let (report, _) = run_at(&fake, moves(4), TOGETHER).await;
+    assert_eq!((report.done, report.total), (3, 3), "one left voice");
+    assert!(report.failures.is_empty());
+    assert_eq!(fake.requests.load(Ordering::SeqCst), 2);
+}
+
+/// A channel that takes no more people says so with a code nobody knows for
+/// sure, and a full one takes who is moved by someone with Move Members
+/// there: each refusal keeps Discord's reason, and all are asked for.
+#[tokio::test]
+async fn a_refusal_keeps_its_reason_and_the_rest_are_asked_for() {
+    let fake = Fake {
+        takes: Some(3),
+        ..Fake::default()
+    };
+    let (report, heard) = run_at(&fake, moves(40), TOGETHER).await;
+    assert_eq!((report.done, report.total, heard), (3, 40, 40));
+    assert_eq!(report.failures.len(), 37);
+    assert!(report.failures.iter().all(|why| why == "Unknown error"));
+    assert_eq!(fake.requests.load(Ordering::SeqCst), 40, "each asked once");
+}
+
+/// A connection lost for longer than any failure's tries only makes them
+/// wait.
+#[tokio::test]
+async fn moves_go_on_once_the_connection_is_back() {
+    let fake = Fake::default();
+    for user in 0..4 {
+        fake.trouble(&user.to_string(), &[Trouble::Unreachable; 9]);
+    }
+    let (report, _) = run_at(&fake, moves(12), TOGETHER).await;
+    assert_eq!((report.done, report.total), (12, 12));
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+}
+
+/// A group moved while another is joins its job: someone still waiting goes
+/// once, to where they were sent last.
+#[tokio::test]
+async fn a_group_moved_meanwhile_joins_the_job() {
+    const VAULT: &str = "discord:10:14";
+    let fake = Fake {
+        latency: Duration::from_millis(30),
+        ..Fake::default()
+    };
+    let to_vault = |user: &str| PacedStep::Member {
+        server: "discord:10".into(),
+        user: user.into(),
+        change: MemberChange::Move(Some(VAULT.into())),
+    };
+    let queue = Moves::new(moves(10));
+    let (report, ()) = tokio::join!(
+        run_moves(&fake, &queue, TOGETHER, &|| false, &|_, _, _| {}),
+        async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            // One on their way, one waiting, one new.
+            assert!(queue.join(["0", "9", "20"].map(to_vault).into()).is_ok());
+        }
+    );
+    assert_eq!((report.done, report.total), (12, 12));
+    assert_eq!(queue.groups(), 2);
+    let moved = fake.moved.into_inner().unwrap();
+    let went = |user: &str| -> Vec<&str> {
+        moved
+            .iter()
+            .filter(|(who, _)| who == user)
+            .filter_map(|(_, change)| match change {
+                MemberChange::Move(to) => to.as_deref(),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(went("9"), [VAULT], "once, to the last");
+    assert_eq!(went("20"), [VAULT]);
+    assert_eq!(went("0").last(), Some(&VAULT));
+    // Ended, it takes nobody: they start another.
+    assert!(queue.join(moves(1)).is_err());
+}
+
+/// How long is left comes from the pace the limit's waits set, not from how
+/// fast the first few went.
+#[test]
+fn the_time_left_follows_the_limits_pace() {
+    let ms = Duration::from_millis;
+    let mut speed = Speed::default();
+    for gone in 0..10 {
+        speed.step(ms(100 + gone * 10), gone as usize);
+    }
+    assert_eq!(speed.left(ms(200), 10, 200), None, "too soon to tell");
+    speed.step(ms(10_000), 10);
+    assert_eq!(speed.left(ms(10_050), 12, 200), Some(200));
+    assert_eq!(speed.left(ms(10_050), 12, 0), None);
+    // With no waits, as fast as it went so far.
+    assert_eq!(Speed::default().left(ms(6000), 3, 30), Some(60));
+}
+
 /// Stop ends the moves too: those on their way end, and no more go.
 #[tokio::test]
 async fn stop_ends_the_moves() {
@@ -417,6 +722,69 @@ async fn stop_ends_moves_held_by_the_limits_and_keeps_those_sent() {
     assert_eq!((report.done, sent.moved.lock().unwrap().len()), (4, 4));
 }
 
+/// One request never answered doesn't keep Stop from ending the moves.
+#[tokio::test]
+async fn stop_ends_moves_never_answered() {
+    let fake = Fake {
+        latency: Duration::from_secs(3600),
+        sends: true,
+        ..Fake::default()
+    };
+    let pace = Pace {
+        patience: Duration::from_millis(300),
+        ..TOGETHER
+    };
+    let report = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            &fake,
+            moves(8),
+            pace,
+            now(),
+            &|| fake.asked.lock().unwrap().len() >= 4,
+            &|_, _, _| {},
+        ),
+    )
+    .await
+    .expect("it ends without the answers");
+    assert!(report.stopped);
+    assert_eq!(report.done, 0);
+    // Far sooner than any other request gives up, though later than a slow
+    // answer.
+    let patience = Pace::of(PacedKind::Move).patience;
+    assert!((Duration::from_secs(5)..=Duration::from_secs(30)).contains(&patience));
+}
+
+/// While BACKCORD itself asks nothing, a job with a Stop waits, and a forward,
+/// which has none, says so at once.
+#[tokio::test]
+async fn a_forward_tells_of_the_rest_at_once_and_a_job_waits_it_out() {
+    use backcord_discord::api::Resting;
+    let resting = |wait| classify(&anyhow::Error::new(Resting(wait)));
+    let long = Duration::from_secs(600);
+    let asked = AtomicUsize::new(0);
+    let told = tokio::time::timeout(
+        Duration::from_secs(20),
+        attempt(&Pace::FORWARD, &|| false, || async {
+            asked.fetch_add(1, Ordering::SeqCst);
+            Err(resting(long))
+        }),
+    )
+    .await
+    .expect("told without the wait");
+    assert_eq!(told, Err(Some(Resting(long).to_string())));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    let waited = attempt(&QUICK, &|| false, || async {
+        match asked.fetch_add(1, Ordering::SeqCst) {
+            1..=3 => Err(resting(Duration::from_millis(1))),
+            _ => Ok(()),
+        }
+    })
+    .await;
+    assert_eq!(waited, Ok(()));
+    assert_eq!(asked.load(Ordering::SeqCst), 5);
+}
+
 /// People moved don't wait for the deletions going on, and Stop on one
 /// leaves the other going.
 #[test]
@@ -449,7 +817,7 @@ async fn told(latency: Duration) -> Vec<Event> {
     job(
         &fake,
         PacedKind::Move,
-        steps,
+        Load::Steps(steps),
         pace,
         &|| false,
         &done,
@@ -572,4 +940,7 @@ fn each_kind_keeps_its_pace() {
         (moves.gap, moves.together, moves.quiet),
         (Duration::ZERO, 4, Duration::from_secs(1))
     );
+    // Only what no Stop can end gives up waiting.
+    assert_eq!((moves.waits, delete.waits), (None, None));
+    assert!(Pace::FORWARD.waits.is_some());
 }

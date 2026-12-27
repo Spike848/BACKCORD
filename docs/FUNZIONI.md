@@ -1,4 +1,4 @@
-# Tutte le funzioni (692)
+# Tutte le funzioni (693)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -221,6 +221,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Link sicuri** | I link non sicuri vengono rifiutati, e quelli che apri vanno nel browser che scegli. |
 | **Servizi e privacy** | Una pagina delle Impostazioni con ogni servizio esterno che BACKCORD può contattare: cosa riceve, quando, e il pulsante che porta all'interruttore per fermarlo. |
 | **Report dei problemi** | In Servizi e privacy: versione, Windows, scheda video, impostazioni che contano e ultimi errori, senza nomi, id, messaggi, indirizzi, cartelle e password. Lo leggi prima di copiarlo; non viene inviato niente. |
+| **Cosa è cambiato su Discord** | Una pagina delle Impostazioni con quello che BACKCORD nota da solo quando Discord cambia: eventi nuovi, campi spariti o di un altro tipo, richieste rifiutate in un modo nuovo. Solo nomi tecnici e tipi, mai messaggi, nomi o id; si copia come report e non viene inviato niente. |
 | **Proxy https per tutto** | Con un proxy https:// anche il gateway, la voce, Spotify e l'accesso con il codice QR raggiungono Discord attraverso il proxy, non solo messaggi e immagini. |
 | **Registra una passkey** | In Password e sicurezza aggiungi una passkey o una chiave di sicurezza con la finestra di Windows, dandole un nome; la prima accende l'autenticazione a due fattori e mostra i codici di backup. |
 | **Registrazione** | Crea un account Discord dalla scheda di accesso: email, nome, username controllato mentre scrivi, password e data di nascita; il captcha di Discord si apre da solo e il nuovo account entra subito. |

@@ -354,11 +354,8 @@ impl Application {
             return vec![];
         };
         // A command isn't a message: it runs as ever.
-        if !aside && (self.state.command_draft().is_some() || self.state.slash_query().is_some()) {
-            return self.send();
-        }
-        if aside && let Some(effects) = self.holds_beside(&room) {
-            return effects;
+        if self.writes_command_in(&room) || self.state.slash_query_in(&room).is_some() {
+            return self.send_from(room);
         }
         if !self.state.can_send_in(&room) {
             return vec![];

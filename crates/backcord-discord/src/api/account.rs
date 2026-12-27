@@ -546,8 +546,7 @@ impl Api {
     pub(crate) async fn authorize_connection(&self, kind: &str) -> Result<String> {
         let path = format!("/connections/{}/authorize", encode(kind));
         let answer = self.json(self.request(Method::GET, &path)).await?;
-        answer["url"]
-            .as_str()
+        crate::changes::text("/connections/:x/authorize", &answer, "url")
             .map(str::to_owned)
             .context("Discord's answer had no page")
     }
@@ -576,8 +575,7 @@ impl Api {
         let answer = self
             .json(with_json(self.request(Method::POST, "/mfa/finish"), &body))
             .await?;
-        answer["token"]
-            .as_str()
+        crate::changes::text("/mfa/finish", &answer, "token")
             .map(str::to_owned)
             .context("Discord gave no token for the confirmation")
     }

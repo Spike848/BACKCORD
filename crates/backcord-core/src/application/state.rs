@@ -193,13 +193,17 @@ impl AppState {
     /// What the open room's composer holds: its draft, or, with a command
     /// being written there, the text of the option it writes.
     pub fn draft(&self) -> &str {
-        if let Some(command) = self.command_draft() {
-            return command.typed();
+        let room = self.selected.as_deref();
+        room.map_or("", |room| self.composer_text(room))
+    }
+
+    /// [`Self::draft`] for the composer of `room`, the open one or the one
+    /// beside.
+    pub fn composer_text(&self, room: &str) -> &str {
+        match self.command_draft_in(room) {
+            Some(command) => command.typed(),
+            None => self.draft_in(room),
         }
-        self.selected
-            .as_ref()
-            .and_then(|id| self.drafts.get(id))
-            .map_or("", String::as_str)
     }
 
     /// The draft of the room with this id, such as the thread beside's:
@@ -625,6 +629,16 @@ impl AppState {
     /// found by name and those who wrote lately, then its roles and groups. This
     /// account isn't one of them.
     pub fn mention_candidates(&self) -> Vec<Candidate> {
+        self.mention_candidates_from(self.mention_beside)
+    }
+
+    /// [`Self::mention_candidates`] for what's written in `room`, the open
+    /// one or the one beside, whichever is typed in.
+    pub(super) fn mention_candidates_in(&self, room: &str) -> Vec<Candidate> {
+        self.mention_candidates_from(self.selected.as_deref() != Some(room))
+    }
+
+    fn mention_candidates_from(&self, beside: bool) -> Vec<Candidate> {
         let Some(room) = self.selected.as_deref() else {
             return vec![];
         };
@@ -639,7 +653,7 @@ impl AppState {
         // one's; a channel beside another shares its server's.
         let beside = self
             .aside_room()
-            .filter(|room| self.mention_beside && room.direct)
+            .filter(|room| beside && room.direct)
             .zip(self.aside.as_ref());
         let listed = self
             .members

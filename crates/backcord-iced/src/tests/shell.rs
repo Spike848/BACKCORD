@@ -1756,6 +1756,87 @@ fn a_calls_notification_goes_once_it_stops_ringing() {
     assert!(app.shell.rung.is_empty());
 }
 
+/// An invitation to speak on a stage: a desktop notification behind, a card
+/// in front of another channel, nothing in front of the stage; a click shows
+/// the stage; and it goes once answered, or once the stage is in front.
+/// Focus Mode holds it back, and App Lock tells nothing of it.
+#[test]
+fn an_invitation_to_speak_notifies_until_its_answered() {
+    let (mut app, _folder) =
+        super::calls::on_stage(&[("1", "Alice", true, false), ("2", "Bob", false, false)]);
+    let (shown, read) = noted(&mut app);
+    let room = "discord:10:14";
+    let invitation = format!("{}{room}", crate::desktop::INVITED);
+    let invited = |app: &mut App, at: Option<u64>| {
+        let mut voice = app.client.state().voice.clone();
+        let me = &mut voice.participants[0];
+        (me.audience, me.requested_to_speak) = (at.is_none(), at);
+        app.client.apply(backcord_core::chat::Event::Voice(voice));
+        let _ = app.shell_sync();
+    };
+    let count = |notes: &Notes| notes.lock().expect("notes").len();
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = false;
+    invited(&mut app, Some(5));
+    assert_eq!(*shown.lock().expect("shown"), ["You're invited to speak."]);
+    invited(&mut app, Some(5));
+    assert_eq!((count(&shown), count(&read)), (1, 0), "once, and it stays");
+    invited(&mut app, None);
+    assert_eq!(*read.lock().expect("read"), [invitation.as_str()]);
+
+    // Clicked with another channel open.
+    let elsewhere = || backcord_core::application::Action::Open("discord:10:11".into());
+    app.client.dispatch(elsewhere());
+    invited(&mut app, Some(7));
+    assert_eq!((count(&shown), count(&read)), (2, 1));
+    heard(&mut app, Heard::Opened(invitation.clone()));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room));
+    assert!(!app.client.state().voice_chat, "the stage, not its chat");
+    app.shell.focused = true;
+    let _ = app.shell_sync();
+    assert_eq!(count(&read), 2, "the stage is in front");
+
+    // In front: nothing over the stage, a card over another channel.
+    invited(&mut app, None);
+    invited(&mut app, Some(9));
+    assert!(app.shell.notices.rooms().is_empty());
+    invited(&mut app, None);
+    app.client.dispatch(elsewhere());
+    invited(&mut app, Some(11));
+    assert_eq!(app.shell.notices.rooms(), [invitation.as_str()]);
+    invited(&mut app, None);
+    assert!(app.shell.notices.rooms().is_empty(), "taken back");
+    assert_eq!(count(&shown), 2, "no desktop notification in front");
+
+    app.shell.focused = false;
+    app.layout.prefs.focus_mode = true;
+    invited(&mut app, Some(13));
+    assert_eq!(count(&shown), 2, "Focus Mode");
+    app.layout.prefs.focus_mode = false;
+    invited(&mut app, None);
+    app.lock.locked = true;
+    invited(&mut app, Some(15));
+    assert_eq!(
+        shown.lock().expect("shown").last().map(String::as_str),
+        Some("BACKCORD"),
+        "App Lock"
+    );
+    assert!(app.shell.invited.is_none());
+    // Unlocked, one that still stands is told, and goes once answered.
+    let _ = crate::app_lock::open(&mut app);
+    assert_eq!(
+        shown.lock().expect("shown").last().map(String::as_str),
+        Some("You're invited to speak.")
+    );
+    assert_eq!(app.shell.invited.as_deref(), Some(room));
+    invited(&mut app, None);
+    assert!(app.shell.invited.is_none());
+    let told = count(&shown);
+    app.lock.locked = true;
+    let _ = crate::app_lock::open(&mut app);
+    assert_eq!(count(&shown), told, "none stands");
+}
+
 #[test]
 fn a_window_closed_while_minimized_comes_back_as_it_was() {
     use iced::Size;

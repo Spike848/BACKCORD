@@ -1829,7 +1829,7 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
 }
 
 /// General's new-thread form, sent with `body` and waiting for Discord.
-fn starting_thread(body: &str) -> NewThread {
+pub(super) fn starting_thread(body: &str) -> NewThread {
     let mut form = NewThread::default();
     form.room = "general".into();
     form.body = body.into();

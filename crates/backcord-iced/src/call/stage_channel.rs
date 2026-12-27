@@ -21,7 +21,7 @@
 //! keeps the stage (`Application::call_stage`, `AppState::stage`); this is
 //! its view, with the dock's line of it.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use backcord_core::application::{Action, CallStage, StageInput, StageRole, Standing};
 use backcord_core::chat::StageChange;
@@ -116,6 +116,8 @@ pub enum StageEvent {
     AudienceScrolled(f32),
     /// Invite friends to the stage, from the invite dialog.
     InviteFriends,
+    /// The server's events, among them the one the stage is of.
+    ViewEvent,
     /// Welcome to Stages! was read: Got it!.
     Welcomed,
 }
@@ -155,6 +157,22 @@ pub fn update(app: &mut App, event: StageEvent) -> Task<Message> {
                 return Task::none();
             };
             return crate::sidebar::update(app, crate::sidebar::Event::InviteTo(shown.room));
+        }
+        StageEvent::ViewEvent => {
+            let Some(shown) = shown(app) else {
+                return Task::none();
+            };
+            let servers = &app.client.state().servers;
+            let server = servers
+                .iter()
+                .find(|server| server.channels.contains(&shown.room))
+                .map(|server| server.id.clone());
+            if let Some(server) = server {
+                app.client.dispatch(Action::Events(
+                    backcord_core::application::EventsAction::Open(server),
+                ));
+            }
+            return Task::none();
         }
         StageEvent::EveryoneRequests(allow) => StageInput::EveryoneRequests(allow),
         StageEvent::EditTopic(open) => StageInput::EditTopic(open),
@@ -542,7 +560,7 @@ fn measured(words: &str, size: f32, font: iced::Font) -> f32 {
 /// them under the pointer.
 struct Choice {
     icon: Icon,
-    label: &'static str,
+    label: Cow<'static, str>,
     kind: Kind,
     press: Option<Message>,
     /// Always the icon alone.
@@ -553,7 +571,7 @@ impl Choice {
     fn new(icon: Icon, label: &'static str, kind: Kind, press: Option<Message>) -> Self {
         Self {
             icon,
-            label,
+            label: Cow::Borrowed(label),
             kind,
             press,
             bare: false,
@@ -565,7 +583,7 @@ impl Choice {
         if icons || self.bare {
             ICON
         } else {
-            measured(self.label, 15.0, BOLD) + ROUND_WORDS
+            measured(&self.label, 15.0, BOLD) + ROUND_WORDS
         }
     }
 
@@ -599,6 +617,19 @@ fn choices(app: &App, shown: &CallStage) -> Vec<Choice> {
                 tr("Invite friends to Stage"),
                 Kind::Ghost,
                 Some(stage(StageEvent::InviteFriends)),
+            )
+        });
+    }
+    // The scheduled event it's of, named under the pointer.
+    if let Some(event) = &shown.event {
+        choices.push(Choice {
+            bare: true,
+            label: event_words(&event.name).into(),
+            ..Choice::new(
+                Icon::Calendar,
+                "",
+                Kind::Ghost,
+                Some(stage(StageEvent::ViewEvent)),
             )
         });
     }
@@ -662,6 +693,11 @@ fn live_line(app: &App) -> String {
         backcord_iced_kit::i18n::tr("Live stage"),
         speaking(speakers(app))
     )
+}
+
+/// The scheduled event a live stage is of, as its page and its card say it.
+pub fn event_words(name: &str) -> String {
+    backcord_iced_kit::i18n::t(format!("Event: {name}"))
 }
 
 /// How the bar fits the call's width.

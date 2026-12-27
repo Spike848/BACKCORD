@@ -52,7 +52,8 @@ impl Application {
             | Action::RunAppCommand { .. }
             | Action::AskAppCommands
             | Action::FocusCommandOption(_)
-            | Action::CloseCommand(_) => self.command_action(action),
+            | Action::CloseCommand(_)
+            | Action::CommandBeside(_) => self.command_action(action),
             Action::DismissEphemeral(item) => self.dismiss_ephemeral(item),
             Action::DismissDeleted(room) => self.dismiss_deleted(room),
             Action::SecretChat {
@@ -179,8 +180,8 @@ impl Application {
             Action::CloseAside => self.leave_aside(),
             Action::ExpandAside => self.expand_aside(),
             Action::AsideEarlier => self.aside_earlier(),
-            Action::SetAsideDraft(body) => match self.state.aside.as_ref() {
-                Some(aside) => self.set_draft_in(aside.room.clone(), body),
+            Action::SetAsideDraft(body) => match self.state.composer_room(true) {
+                Some(room) => self.write_in(&room, body),
                 None => vec![],
             },
             Action::SendAside => self.send_aside(),
@@ -1080,6 +1081,8 @@ impl Application {
                 self.state.picked.clear();
                 vec![]
             }
+            Action::PickThese(picks) => self.pick_these(picks),
+            Action::MovePeople { people, to } => self.move_people(&people, &to),
             Action::AskPicked(ask) => self.ask_picked(ask),
             Action::PersonLength(length) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
@@ -1092,7 +1095,13 @@ impl Application {
                 place,
                 user,
                 change,
-            } => self.change_member(place, user, change),
+            } => {
+                let moves = matches!(change, crate::chat::MemberChange::Move(Some(_)));
+                let effects = self.change_member(place, user, change);
+                // As a job even alone, which any moved meanwhile joins:
+                // where they were sent last is where they end.
+                if moves { self.pace(effects) } else { effects }
+            }
             Action::LinkDiscord => {
                 if !self.state.may_link_discord()
                     || self.state.discord_qr.as_ref().is_some_and(QrLink::running)

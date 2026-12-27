@@ -85,12 +85,11 @@ impl AppState {
             .find(|room| room.id == aside.room)
     }
 
-    /// What the composer of the thread beside holds.
+    /// What the composer of the thread beside holds: its draft, or the text
+    /// of the option written with a command there.
     pub fn aside_draft(&self) -> &str {
-        self.aside
-            .as_ref()
-            .and_then(|aside| self.drafts.get(&aside.room))
-            .map_or("", String::as_str)
+        let aside = self.aside.as_ref();
+        aside.map_or("", |aside| self.composer_text(&aside.room))
     }
 
     /// The message the thread beside's composer replies to.
@@ -361,7 +360,12 @@ impl Application {
         });
         self.aside_visible.clear();
         effects.extend(kept);
-        effects.push(Effect::Backend(Command::Aside(Some(room))));
+        effects.push(Effect::Backend(Command::Aside(Some(room.clone()))));
+        // A new thread's first message is read as its timeline comes, just
+        // before it goes: read now, it could end up half a command.
+        if self.first_message.as_ref() != Some(&room) {
+            effects.extend(self.slash_again(&room));
+        }
         effects
     }
 
@@ -449,10 +453,19 @@ impl Application {
         let room = aside.room.clone();
         self.end_deleted(&room, &before, &messages);
         drop((before, messages));
+        self.show_sent_commands();
         let mut effects = self.mark_aside_read();
         // A thread just started gets the first message its form held.
-        if self.first_message.take_if(|first| *first == room).is_some() {
-            effects.extend(self.send_in(room));
+        // One that may be an app's command waits in the composer for the
+        // thread's list, as any does, and is run by the person's Enter.
+        if self.first_message.take_if(|first| *first == room).is_some()
+            && !self.writes_command_in(&room)
+        {
+            let draft = self.state.draft_in(&room).to_owned();
+            effects.extend(self.slash_draft(&room, &draft).unwrap_or_default());
+            if !self.writes_command_in(&room) {
+                effects.extend(self.send_from(room));
+            }
         }
         effects
     }
@@ -495,13 +508,11 @@ impl Application {
         }
     }
 
-    /// Sends what the thread beside's composer holds.
+    /// Sends what the thread beside's composer holds, or runs the command
+    /// written there.
     pub(super) fn send_aside(&mut self) -> Vec<Effect> {
-        match self.state.aside.as_ref().map(|aside| aside.room.clone()) {
-            Some(room) => match self.holds_beside(&room) {
-                Some(effects) => effects,
-                None => self.send_in(room),
-            },
+        match self.state.composer_room(true) {
+            Some(room) => self.send_from(room),
             None => vec![],
         }
     }
