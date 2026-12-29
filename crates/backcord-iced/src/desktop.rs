@@ -624,8 +624,21 @@ pub trait Desktop: Send + Sync {
     fn leave_screen(&self, _window: &dyn iced::window::Window, _softly: bool) {}
     /// Once it has: one maximized before is again, in one jump.
     fn uncover_screen(&self, _window: &dyn iced::window::Window) {}
-    /// A frame at the window's new size was shown.
-    fn lift_curtain(&self) {}
+    /// A frame at the window's new size was drawn: the still picture fades
+    /// out, where there is one, which it says.
+    fn lift_curtain(&self) -> bool {
+        false
+    }
+    /// Minimizes `window` or brings it back with the desktop's own animation,
+    /// where it can see to that; whether it did.
+    fn minimize_window(&self, _window: &dyn iced::window::Window, _minimized: bool) -> bool {
+        false
+    }
+    /// Maximizes `window`, or restores it where it is already, the same way;
+    /// whether it did.
+    fn toggle_maximize_window(&self, _window: &dyn iced::window::Window) -> bool {
+        false
+    }
     /// Moves and shrinks a window not yet shown where it must to fit its
     /// monitor's work area.
     fn fit_window(&self, _window: &dyn iced::window::Window) {}

@@ -77,6 +77,7 @@ where
                 exit_on_close_request,
                 surface,
                 surface_version,
+                configured: surface_size,
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
                 redraw_at: None,
@@ -182,6 +183,11 @@ where
     pub mouse_interaction: mouse::Interaction,
     pub surface: C::Surface,
     pub surface_version: u64,
+    /// BACKCORD: the size, in pixels, its surface was last made at. Told the
+    /// same one again, as when it comes back from minimized, the surface
+    /// stays, and with it the last frame, which shows until the next: one
+    /// made again shows nothing until then.
+    pub configured: Size<u32>,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
     /// BACKCORD: when its moving pictures alone ask to be drawn again.

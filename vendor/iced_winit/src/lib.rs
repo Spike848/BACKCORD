@@ -868,11 +868,16 @@ async fn run_instance<P>(
                             );
                             layout_span.finish();
 
-                            current_compositor.configure_surface(
-                                &mut window.surface,
-                                physical_size.width,
-                                physical_size.height,
-                            );
+                            // BACKCORD: back from minimized, or at another
+                            // scale alone, it keeps the frame it shows.
+                            if window.configured != physical_size {
+                                current_compositor.configure_surface(
+                                    &mut window.surface,
+                                    physical_size.width,
+                                    physical_size.height,
+                                );
+                                window.configured = physical_size;
+                            }
 
                             window.surface_version =
                                 window.state.surface_version();
@@ -1112,6 +1117,7 @@ async fn run_instance<P>(
                                             physical_size.height,
                                         );
                                     }
+                                    window.configured = physical_size;
 
                                     window.redraw();
                                 }

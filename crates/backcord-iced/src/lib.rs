@@ -343,6 +343,9 @@ pub use app_lock::ROOM as LOCKED_ROOM;
 /// Labels in the language BACKCORD shows, for the desktop's own menus and
 /// notifications.
 pub use backcord_iced_kit::i18n::{t, tr};
+/// Whether the client's own animations play: with Phoenix animations on and
+/// Reduce motion off. On the window's thread.
+pub use backcord_iced_kit::widgets::come::arrivals as windows_move;
 /// The window the desktop's parts act on, by its handles.
 pub use browser::open as open_in_browser;
 /// The environment variable a chat window (Pop Out Chat) is started with.

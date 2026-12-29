@@ -271,11 +271,11 @@ fn uncover(app: &mut App, softly: bool) -> Task<Message> {
         return Task::none();
     };
     let maximized = std::mem::take(&mut app.call.screen_maximized);
-    let level = window::set_level(id, window::Level::Normal);
+    let level = window::Level::Normal;
     if already {
-        return level;
+        return window::set_level(id, level);
     }
-    let windowed = level.chain(leave_screen(id, softly));
+    let windowed = leave_screen(id, level, softly);
     if maximized && !desktop().covers_screens() {
         windowed.chain(window::maximize(id, true))
     } else {
@@ -291,9 +291,12 @@ fn take_screen(id: window::Id, level: window::Level, softly: bool) -> Task<Messa
         .chain(window::set_mode(id, window::Mode::Fullscreen))
 }
 
-fn leave_screen(id: window::Id, softly: bool) -> Task<Message> {
+/// Off the top only once the still picture is there: before it, the taskbar
+/// would come over what the window shows.
+fn leave_screen(id: window::Id, level: window::Level, softly: bool) -> Task<Message> {
     window::run(id, move |window| desktop().leave_screen(window, softly))
         .discard()
+        .chain(window::set_level(id, level))
         .chain(window::set_mode(id, window::Mode::Windowed))
         .chain(window::run(id, |window| desktop().uncover_screen(window)).discard())
 }
@@ -570,7 +573,9 @@ pub fn done(app: &mut App, step: u32) -> Task<Message> {
         Phase::Shrinking => flying.go(Phase::Lifting),
         Phase::Back => {
             let late = flying.go(Phase::Lifting);
-            desktop().lift_curtain();
+            if desktop().lift_curtain() {
+                flying.flight.uncovered();
+            }
             late
         }
         phase @ (Phase::Growing | Phase::Lifting) => settle(app, what, id, phase == Phase::Growing),
@@ -679,7 +684,7 @@ fn give_back(app: &mut App, id: window::Id, softly: bool) -> Task<Message> {
         return Task::none();
     };
     popout.taken = false;
-    window::set_level(id, popout.level()).chain(leave_screen(id, softly))
+    leave_screen(id, popout.level(), softly)
 }
 
 /// The videos popped out go over their screens, and back.
@@ -844,6 +849,31 @@ mod tests {
             }
         });
         assert_eq!(asked, ["level", "picture", "screen"]);
+    }
+
+    /// Going back, the picture is there before the window is off the top:
+    /// the taskbar would show over it for a moment.
+    #[test]
+    fn the_still_picture_covers_the_window_before_it_leaves_the_top() {
+        use iced::futures::StreamExt;
+        use iced_runtime::{Action, window::Action as Asked};
+        let task = leave_screen(window::Id::unique(), window::Level::Normal, true);
+        let mut actions = iced_runtime::task::into_stream(task).expect("a task");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let mut asked = Vec::new();
+        runtime.block_on(async {
+            while let Some(action) = actions.next().await {
+                match action {
+                    Action::Window(Asked::SetLevel(..)) => asked.push("level"),
+                    Action::Window(Asked::Run(..)) => asked.push("desktop"),
+                    Action::Window(Asked::SetMode(..)) => asked.push("screen"),
+                    _ => {}
+                }
+            }
+        });
+        assert_eq!(asked, ["desktop", "level", "screen", "desktop"]);
     }
 
     /// A window as large as its monitor has it already, one that isn't is in

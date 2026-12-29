@@ -1274,7 +1274,7 @@ impl App {
             };
             return Task::batch([
                 shown,
-                window::minimize(id, false),
+                crate::window_bar::minimize(id, false),
                 window::gain_focus(id),
                 self.activate(id, token),
             ]);

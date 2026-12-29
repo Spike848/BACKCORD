@@ -267,7 +267,13 @@ so only the main window's sets the layout's. A size of nothing, as Windows
 gives a minimized window, marks it minimized (`Shell::minimized`): what
 only redraws it (the title bar's clock and readout, the Dynamic Island's
 tick, World Clock) waits while it is, as in
-the tray (`App::window_shows`). Open but not to be seen, on a virtual
+the tray (`App::window_shows`). Back from it, or told the size it has
+already, the window keeps its surface and so its last frame until the next is
+drawn (`Window::configured` in the vendored `iced_winit`): made again, it
+showed nothing for a moment. On a PC whose "Animate windows when minimizing
+and maximizing" is off, Windows' animation is on for the one call that
+minimizes, maximizes or restores BACKCORD's window and off again after it, unless
+BACKCORD's own animations are off (`src/window_minimize.rs`). Open but not to be seen, on a virtual
 desktop that isn't shown, behind the lock screen or with the display off
 (`Heard::Unseen`, `src/window_unseen.rs`, on Windows), the window is
 redrawn at most once a second (`widgets::unseen` in the kit), and a

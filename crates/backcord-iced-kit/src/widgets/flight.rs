@@ -214,6 +214,8 @@ pub struct Flight {
     waits: Cell<Option<Instant>>,
     /// The end of this part was told.
     told: Cell<bool>,
+    /// The desktop fades the black out itself ([`Flight::uncovered`]).
+    uncovered: bool,
     /// The window as it was last drawn before it all.
     past: RefCell<Option<Recording>>,
 }
@@ -230,6 +232,7 @@ impl Flight {
             waited: Cell::default(),
             waits: Cell::default(),
             told: Cell::default(),
+            uncovered: false,
             past: RefCell::default(),
         }
     }
@@ -261,6 +264,13 @@ impl Flight {
         self.waited.set((0, None));
         self.waits.set(None);
         self.told.set(false);
+        self.uncovered = false;
+    }
+
+    /// The desktop fades what the window showed out over it, the black and
+    /// what was around the window alike: none of it is left to do here.
+    pub fn uncovered(&mut self) {
+        self.uncovered = true;
     }
 
     /// Turns to grow, or to shrink, from where it is at `now`.
@@ -316,6 +326,9 @@ impl Flight {
 
     /// How much is left at `now` of the black over the rest of the window.
     pub fn veil(&self, now: Instant) -> f32 {
+        if self.uncovered {
+            return 0.0;
+        }
         1.0 - self
             .since
             .get()
@@ -872,6 +885,19 @@ mod tests {
         assert!((half - 0.25).abs() < 0.01, "eased out: {half}");
         assert_eq!(flight.along(now + LENGTH), 0.0);
         assert_eq!(flight.black(0.5), 1.0, "over black");
+    }
+
+    /// Black to be faded by the window, unless the desktop does it.
+    #[test]
+    fn the_desktop_fading_the_black_out_leaves_no_veil() {
+        let now = Instant::now();
+        let mut flight = Flight::leaving(path(), now);
+        flight.go(Phase::Lifting);
+        assert_eq!(flight.veil(now), 1.0);
+        flight.uncovered();
+        assert_eq!(flight.veil(now), 0.0);
+        flight.go(Phase::Lifting);
+        assert_eq!(flight.veil(now), 1.0, "the next one's its own");
     }
 
     #[test]

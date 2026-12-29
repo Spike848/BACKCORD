@@ -74,6 +74,8 @@ mod window_corners;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_material;
 #[cfg(all(windows, feature = "desktop"))]
+mod window_minimize;
+#[cfg(all(windows, feature = "desktop"))]
 mod window_place;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_unseen;

@@ -1102,10 +1102,11 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
             ctx,
             crate::panel_windows::Panel::Profile,
         ))
-        .spacing(8)
+        .spacing(4)
         .align_y(Alignment::Center),
     )
-    .padding([0.0, 16.0])
+    // Room for the whole words beside the icon, in Italian too.
+    .padding([0.0, 8.0])
     .height(PANEL_FOOT);
     // Another DM's profile comes in on the ground of the one before.
     let ground = if inks.themed {

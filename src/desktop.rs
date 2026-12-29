@@ -318,6 +318,7 @@ impl backcord_iced::Desktop for Shell {
                 Arc::new(move || heard(Heard::System)),
             );
             crate::window_unseen::attach(handle.hwnd.get() as _, tell.clone());
+            crate::window_minimize::attach(handle.hwnd.get() as _);
             // What changed while no window was there to hear it.
             tell(Heard::System);
         }
@@ -468,9 +469,33 @@ impl backcord_iced::Desktop for Shell {
         let _ = window;
     }
 
-    fn lift_curtain(&self) {
+    fn lift_curtain(&self) -> bool {
         #[cfg(windows)]
-        crate::full_screen::lift();
+        {
+            crate::full_screen::lift()
+        }
+        #[cfg(not(windows))]
+        false
+    }
+
+    fn minimize_window(&self, window: &dyn backcord_iced::Window, minimized: bool) -> bool {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::window_minimize::minimize(window, minimized);
+            return true;
+        }
+        let _ = (window, minimized);
+        false
+    }
+
+    fn toggle_maximize_window(&self, window: &dyn backcord_iced::Window) -> bool {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::window_minimize::toggle_maximize(window);
+            return true;
+        }
+        let _ = window;
+        false
     }
 
     fn fit_window(&self, window: &dyn backcord_iced::Window) {

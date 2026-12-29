@@ -441,6 +441,35 @@ pub fn frames(event: &Event) -> bool {
     )
 }
 
+/// Minimizes the window `id` or brings it back, animated where the desktop
+/// sees to it ([`crate::desktop::Desktop::minimize_window`]).
+pub(crate) fn minimize(id: window::Id, minimized: bool) -> Task<Message> {
+    window::run(id, move |window| {
+        crate::desktop::desktop().minimize_window(window, minimized)
+    })
+    .then(move |done| {
+        if done {
+            Task::none()
+        } else {
+            window::minimize(id, minimized)
+        }
+    })
+}
+
+/// Maximizes the window `id` or restores it, animated as [`minimize`].
+fn toggle_maximize(id: window::Id) -> Task<Message> {
+    window::run(id, |window| {
+        crate::desktop::desktop().toggle_maximize_window(window)
+    })
+    .then(move |done| {
+        if done {
+            Task::none()
+        } else {
+            window::toggle_maximize(id)
+        }
+    })
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let id = app.shell.window;
     match event {
@@ -664,9 +693,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Maximize => {
             app.bar_drag.armed = None;
-            id.map_or_else(Task::none, window::toggle_maximize)
+            id.map_or_else(Task::none, toggle_maximize)
         }
-        Event::Minimize => id.map_or_else(Task::none, |id| window::minimize(id, true)),
+        Event::Minimize => id.map_or_else(Task::none, |id| minimize(id, true)),
         // As the desktop's close button: to the tray, or quit.
         Event::Close => app.close_requested(),
         Event::Resize(direction) => {

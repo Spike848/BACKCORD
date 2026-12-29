@@ -516,6 +516,21 @@ fn a_click_on_an_emoji_in_a_message_opens_its_card() {
     assert!(shows(&app, ":sob:"));
 }
 
+/// A mention's card opens where the window was pressed. The place the link
+/// says is the list's own, thousands of pixels down once it's scrolled, and
+/// had the card at the window's foot whatever was pressed.
+#[test]
+fn a_mentions_card_opens_at_the_press_in_a_scrolled_list() {
+    let (mut app, _folder) = preview();
+    app.pressed.set(Point::new(114.0, 67.0));
+    let _ = app.update(Message::Link(
+        "https://matrix.to/#/@bob:example.org".into(),
+        Point::new(114.0, 9067.0),
+    ));
+    let card = app.profiles.card.as_ref().expect("their card");
+    assert_eq!(card.at, Point::new(122.0, 67.0));
+}
+
 /// A Discord author's card, from their name or picture in the timeline,
 /// is theirs by their id, not the timeline's `discord:` sender, so Discord
 /// is asked for their profile as from the member list.

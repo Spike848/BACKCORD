@@ -1064,7 +1064,12 @@ impl App {
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
             Message::Tunnel(event) => crate::tunnel::update(self, event),
             Message::ChatWin(event) => crate::chatwin::update(self, event),
-            Message::Link(link, at) => crate::links::follow_link(self, &link, at),
+            // Where the window was pressed: a link in a list knows its place
+            // in the list alone, far below the window once it's scrolled.
+            Message::Link(link, _) => {
+                let at = self.pressed.get();
+                crate::links::follow_link(self, &link, at)
+            }
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),
             Message::Questify(event) => crate::questify::update(self, event),
