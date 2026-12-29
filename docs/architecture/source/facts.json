@@ -1,0 +1,617 @@
+[
+ {
+  "name": "Snapshots 16 ms",
+  "file": "crates/backcord-discord/src/service/publisher.rs",
+  "regex": "PUBLISH_GAP: Duration = Duration::from_millis\\(16\\)"
+ },
+ {
+  "name": "Snapshots 250 ms hidden",
+  "file": "crates/backcord-discord/src/service/publisher.rs",
+  "regex": "HIDDEN_GAP: Duration = Duration::from_millis\\(250\\)"
+ },
+ {
+  "name": "Event batches 32 ms",
+  "file": "crates/backcord-iced/src/app/message.rs",
+  "regex": "BATCH_PAUSE: Duration = Duration::from_millis\\(32\\)"
+ },
+ {
+  "name": "Friends 150 ms",
+  "file": "crates/backcord-iced/src/app/unhurried.rs",
+  "regex": "PAUSE: Duration = Duration::from_millis\\(150\\)"
+ },
+ {
+  "name": "Behind windows 500 ms",
+  "file": "crates/backcord-iced/src/app/unhurried.rs",
+  "regex": "UNSEEN_PAUSE: Duration = Duration::from_millis\\(500\\)"
+ },
+ {
+  "name": "Previews 8 MiB",
+  "file": "crates/backcord-core/src/discord_text/channels.rs",
+  "regex": "PREVIEW_CACHE_BYTES: usize = 8 \\* 1024 \\* 1024"
+ },
+ {
+  "name": "Previews 48 MiB",
+  "file": "crates/backcord-core/src/discord_text/channels.rs",
+  "regex": "MOST_PREVIEW_CACHE_BYTES: usize = 48 \\* 1024 \\* 1024"
+ },
+ {
+  "name": "8 decoder threads",
+  "file": "crates/backcord-iced/src/pictures/decoding.rs",
+  "regex": "MOST_THREADS: usize = 8"
+ },
+ {
+  "name": "Long GIFs 384 MiB",
+  "file": "crates/backcord-iced/src/pictures/tape.rs",
+  "regex": "ROOM_FILED: usize = 384 \\* 1024 \\* 1024"
+ },
+ {
+  "name": "Resting 30 s",
+  "file": "crates/backcord-iced/src/animated.rs",
+  "regex": "RESTING: Duration = Duration::from_secs\\(30\\)"
+ },
+ {
+  "name": "Resting 32 MiB",
+  "file": "crates/backcord-iced/src/animated.rs",
+  "regex": "RESTING_BYTES: usize = 32 \\* 1024 \\* 1024"
+ },
+ {
+  "name": "Plugin call 250 ms",
+  "file": "crates/backcord-core/src/plugins.rs",
+  "regex": "CALL_LIMIT: Duration = Duration::from_millis\\(250\\)"
+ },
+ {
+  "name": "Plugin 64 MiB",
+  "file": "crates/backcord-core/src/plugins.rs",
+  "regex": "MEMORY_LIMIT: usize = 64 << 20"
+ },
+ {
+  "name": "Video worker 4 GB",
+  "file": "crates/backcord-core/src/confine.rs",
+  "regex": "VIDEO_MEMORY: usize = 4 << 30"
+ },
+ {
+  "name": "Share worker 12 GB",
+  "file": "crates/backcord-core/src/confine.rs",
+  "regex": "SHARE_MEMORY: usize = 12 << 30"
+ },
+ {
+  "name": "Preview worker 2 GB",
+  "file": "crates/backcord-core/src/confine.rs",
+  "regex": "PREVIEW_MEMORY: usize = 2 << 30"
+ },
+ {
+  "name": "Preview worker 30 s",
+  "file": "crates/backcord-core/src/preview_worker.rs",
+  "regex": "LONGEST: Duration = Duration::from_secs\\(30\\)"
+ },
+ {
+  "name": "Minimized 10 s",
+  "file": "crates/backcord-iced/src/shell.rs",
+  "regex": "LONG_MINIMIZED: std::time::Duration = std::time::Duration::from_secs\\(10\\)"
+ },
+ {
+  "name": "GPU back in a minute",
+  "file": "crates/backcord-iced/src/shell.rs",
+  "regex": "CARD_BACK: std::time::Duration = std::time::Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "GPU losses in 5 min",
+  "file": "crates/backcord-iced/src/shell.rs",
+  "regex": "LOSSES_WITHIN: std::time::Duration = std::time::Duration::from_secs\\(5 \\* 60\\)"
+ },
+ {
+  "name": "Cache cipher",
+  "file": "crates/backcord-discord/src/cache/sealed.rs",
+  "regex": "XChaCha20Poly1305"
+ },
+ {
+  "name": "Transport ciphers",
+  "file": "crates/backcord-discord/src/rtp.rs",
+  "regex": "\"aead_aes256_gcm_rtpsize\", \"aead_xchacha20_poly1305_rtpsize\""
+ },
+ {
+  "name": "Opus 128 kbit/s",
+  "file": "crates/backcord-discord/src/call_connection.rs",
+  "regex": "BITRATE: i32 = 128_000"
+ },
+ {
+  "name": "Voice starts at 60 ms",
+  "file": "crates/backcord-discord/src/call_connection.rs",
+  "regex": "START: usize = 3"
+ },
+ {
+  "name": "Gateway away ends a call at 60 s",
+  "file": "crates/backcord-core/src/discord_voice.rs",
+  "regex": "GATEWAY_GRACE: Duration = Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "Rows reported 50 ms",
+  "file": "crates/backcord-iced/src/client.rs",
+  "regex": "REPORT_EVERY: Duration = Duration::from_millis\\(50\\)"
+ },
+ {
+  "name": "App Lock rounds",
+  "file": "crates/backcord-discord/src/secret.rs",
+  "regex": "const ROUNDS: u32 = 600_000;"
+ },
+ {
+  "name": "Voice gateway 8",
+  "file": "crates/backcord-discord/src/voice_connection.rs",
+  "regex": "const VERSION: u8 = 8;"
+ },
+ {
+  "name": "Event batch 64",
+  "file": "crates/backcord-iced/src/app/message.rs",
+  "regex": "EVENT_BATCH: usize = 64"
+ },
+ {
+  "name": "Unwatched stream 1 s",
+  "file": "crates/backcord-core/src/frames.rs",
+  "regex": "UNSEEN_EVERY: Duration = Duration::from_secs\\(1\\)"
+ },
+ {
+  "name": "Triple buffer",
+  "file": "crates/backcord-core/src/frames.rs",
+  "regex": "const SLOTS: u32 = 3;"
+ },
+ {
+  "name": "10 ms blocks",
+  "file": "crates/backcord-core/src/discord_audio.rs",
+  "regex": "const BLOCK: usize = SAMPLE_RATE as usize / 100;"
+ },
+ {
+  "name": "20 ms packets",
+  "file": "crates/backcord-discord/src/voice.rs",
+  "regex": "pub const FRAME: usize = SAMPLE_RATE as usize / 50;"
+ },
+ {
+  "name": "48 kHz",
+  "file": "crates/backcord-discord/src/voice.rs",
+  "regex": "SAMPLE_RATE: u32 = 48_000"
+ },
+ {
+  "name": "100 ms pre-roll",
+  "file": "crates/backcord-core/src/discord_audio.rs",
+  "regex": "const BEFORE_OPENING: usize = 10;"
+ },
+ {
+  "name": "64 kbit/s on loss",
+  "file": "crates/backcord-discord/src/call_connection.rs",
+  "regex": "LOSSY_BITRATE: i32 = 64_000"
+ },
+ {
+  "name": "Studio 510",
+  "file": "crates/backcord-core/src/studio.rs",
+  "regex": "MOST_KBPS: u16 = 510"
+ },
+ {
+  "name": "Jitter 200 ms",
+  "file": "crates/backcord-discord/src/call_connection.rs",
+  "regex": "LATEST: usize = 10"
+ },
+ {
+  "name": "Camera 144p",
+  "file": "crates/backcord-core/src/voice.rs",
+  "regex": "Self::P144 => 144"
+ },
+ {
+  "name": "Camera 4K",
+  "file": "crates/backcord-core/src/voice.rs",
+  "regex": "Self::Source => 2160"
+ },
+ {
+  "name": "x264 to 720p30",
+  "file": "crates/backcord-core/src/encode.rs",
+  "regex": "const HD30: u64 = 1280 \\* 720 \\* 30;"
+ },
+ {
+  "name": "180p floor",
+  "file": "crates/backcord-core/src/discord_video.rs",
+  "regex": "const FEWEST_PIXELS: u32 = 320 \\* 180;"
+ },
+ {
+  "name": "Degrade steps",
+  "file": "crates/backcord-core/src/discord_video.rs",
+  "regex": "\\[\\(1, 1\\), \\(3, 4\\), \\(1, 2\\), \\(3, 8\\), \\(1, 4\\)\\]"
+ },
+ {
+  "name": "Cameras at 1080p or more",
+  "file": "crates/backcord-core/src/discord_video.rs",
+  "regex": "TOP_PIXELS: u32 = 1920 \\* 1080"
+ },
+ {
+  "name": "BT.709 above 360",
+  "file": "crates/backcord-core/src/picture.rs",
+  "regex": "if height > 360 \\{"
+ },
+ {
+  "name": "Clip lengths",
+  "file": "crates/backcord-core/src/clips.rs",
+  "regex": "LENGTHS: \\[u32; 5\\] = \\[30, 60, 120, 180, 300\\]"
+ },
+ {
+  "name": "Overlay each second",
+  "file": "src/overlay_window.rs",
+  "regex": "const EVERY: u32 = 1000;"
+ },
+ {
+  "name": "New server 5 s",
+  "file": "crates/backcord-discord/src/voice.rs",
+  "regex": "MOVE_GRACE: Duration = Duration::from_secs\\(5\\)"
+ },
+ {
+  "name": "3 GPU losses",
+  "file": "crates/backcord-iced/src/shell.rs",
+  "regex": "const LOSSES: usize = 3;"
+ },
+ {
+  "name": "Update check 6 hours",
+  "file": "crates/backcord-iced/src/updates.rs",
+  "regex": "EVERY: Duration = Duration::from_secs\\(6 \\* 60 \\* 60\\)"
+ },
+ {
+  "name": "Stream 9 Mbit/s",
+  "file": "crates/backcord-discord/src/stream_connection.rs",
+  "regex": "9_000_000"
+ },
+ {
+  "name": "Stream 3.5 Mbit/s",
+  "file": "crates/backcord-discord/src/stream_connection.rs",
+  "regex": "3_500_000"
+ },
+ {
+  "name": "Clip recorder 768 MB",
+  "file": "crates/backcord-core/src/clips.rs",
+  "regex": "MOST_BYTES: usize = 768 << 20"
+ },
+ {
+  "name": "Jitter 400 ms",
+  "file": "crates/backcord-discord/src/call_connection.rs",
+  "regex": "const MOST: usize = 20;"
+ },
+ {
+  "name": "Safe Mode after 3",
+  "file": "crates/backcord-core/src/sysplus_safe.rs",
+  "regex": "LIMIT: u32 = 3"
+ },
+ {
+  "name": "A group’s moves start 4 at once",
+  "file": "crates/backcord-core/src/discord_text/paced.rs",
+  "regex": "PacedKind::Move => \\(0, 0, 4, 1000\\)"
+ },
+ {
+  "name": "A group moves 16 at once at most",
+  "file": "crates/backcord-core/src/discord_text/paced.rs",
+  "regex": "MOST_TOGETHER: usize = 16"
+ },
+ {
+  "name": "A move goes again after 15 s",
+  "file": "crates/backcord-core/src/discord_text/paced.rs",
+  "regex": "PATIENCE: Duration = Duration::from_secs\\(15\\)"
+ },
+ {
+  "name": "Channels’ permissions 500 to 750 ms",
+  "file": "crates/backcord-core/src/discord_text/paced.rs",
+  "regex": "PacedKind::Channels => \\(500, 250, 1, 0\\)"
+ },
+ {
+  "name": "A hang is 2 s",
+  "file": "crates/backcord-core/src/hang_watch.rs",
+  "regex": "LIMIT: u64 = 2_000"
+ },
+ {
+  "name": "5 hang reports",
+  "file": "crates/backcord-core/src/hang_watch.rs",
+  "regex": "KEPT: usize = 5"
+ },
+ {
+  "name": "Strokes fade after 5 s",
+  "file": "crates/backcord-core/src/on_air.rs",
+  "regex": "INK_LASTS: std::time::Duration = std::time::Duration::from_secs\\(5\\)"
+ },
+ {
+  "name": "Zoom 4 times",
+  "file": "crates/backcord-core/src/on_air.rs",
+  "regex": "MOST_VIEW: f32 = 4\\.0"
+ },
+ {
+  "name": "Still picture 500 ms",
+  "file": "crates/backcord-core/src/stream_worker/showing.rs",
+  "regex": "STILL_EVERY: Duration = Duration::from_millis\\(500\\)"
+ },
+ {
+  "name": "Whiteboard 2560 by 1440",
+  "file": "crates/backcord-core/src/stream_worker/board.rs",
+  "regex": "BOARD: \\(u32, u32\\) = \\(2560, 1440\\)"
+ },
+ {
+  "name": "50 whiteboard pages",
+  "file": "crates/backcord-iced/src/call/board.rs",
+  "regex": "PAGES: usize = 50"
+ },
+ {
+  "name": "AV1 on the GPU from 720p",
+  "file": "crates/backcord-core/src/decode/av1.rs",
+  "regex": "LEAST_PIXELS: u32 = 1280 \\* 720"
+ },
+ {
+  "name": "Alert History 5,000",
+  "file": "crates/backcord-core/src/alert_history.rs",
+  "regex": "MOST: usize = 5_000"
+ },
+ {
+  "name": "Grouped alerts 15 min",
+  "file": "crates/backcord-iced/src/alert_extras.rs",
+  "regex": "BUNDLE_MINUTES: u64 = 15"
+ },
+ {
+  "name": "What Discord changed, 200",
+  "file": "crates/backcord-discord/src/changes.rs",
+  "regex": "MOST: usize = 200"
+ },
+ {
+  "name": "What Discord changed, each minute",
+  "file": "crates/backcord-discord/src/changes.rs",
+  "regex": "EVERY: Duration = Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "20 saved places",
+  "file": "crates/backcord-discord/src/cache/seats.rs",
+  "regex": "SEATS_KEPT: usize = 20"
+ },
+ {
+  "name": "50 saved searches",
+  "file": "crates/backcord-core/src/application/to_do.rs",
+  "regex": "SEARCHES: usize = 50"
+ },
+ {
+  "name": "100 chats to read later",
+  "file": "crates/backcord-core/src/application/to_do.rs",
+  "regex": "LATER: usize = 100"
+ },
+ {
+  "name": "500 tasks",
+  "file": "crates/backcord-core/src/application/to_do.rs",
+  "regex": "TASKS: usize = 500"
+ },
+ {
+  "name": "20 undos kept",
+  "file": "crates/backcord-core/src/application/mod_undo.rs",
+  "regex": "KEPT: usize = 20"
+ },
+ {
+  "name": "Undo bar 10 s",
+  "file": "crates/backcord-iced/src/mod_undo.rs",
+  "regex": "STAYS: Duration = Duration::from_secs\\(10\\)"
+ },
+ {
+  "name": "25 teams",
+  "file": "crates/backcord-iced/src/crowd.rs",
+  "regex": "MOST_TEAMS: usize = 25"
+ },
+ {
+  "name": "16 microphones",
+  "file": "crates/backcord-iced/src/layout/microphone_noise.rs",
+  "regex": "MOST: usize = 16"
+ },
+ {
+  "name": "Theme code 16 KB",
+  "file": "crates/backcord-core/src/theme/share.rs",
+  "regex": "MOST_LETTERS: usize = 16 \\* 1024"
+ },
+ {
+  "name": "Another BACKCORD 60 s",
+  "file": "src/other_program.rs",
+  "regex": "TRY_LIMIT: Duration = Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "Settings copies, 7 kept",
+  "file": "crates/backcord-iced/src/settings/backup/copies.rs",
+  "regex": "KEPT: usize = 7;"
+ },
+ {
+  "name": "Full screen grows in 260 ms",
+  "file": "crates/backcord-iced-kit/src/widgets/flight.rs",
+  "regex": "LENGTH: Duration = Duration::from_millis\\(260\\)"
+ },
+ {
+  "name": "The rest returns in 140 ms",
+  "file": "crates/backcord-iced-kit/src/widgets/flight.rs",
+  "regex": "LIFT: Duration = Duration::from_millis\\(140\\)"
+ },
+ {
+  "name": "Still picture 900 ms at most",
+  "file": "src/full_screen.rs",
+  "regex": "LONGEST: u32 = 900;"
+ },
+ {
+  "name": "5 frequent commands",
+  "file": "crates/backcord-core/src/application/slash.rs",
+  "regex": "FREQUENT_COMMANDS: usize = 5;"
+ },
+ {
+  "name": "Stream frames held 80 ms",
+  "file": "crates/backcord-core/src/stream_worker/playout.rs",
+  "regex": "PLAYOUT_DELAY: Duration = Duration::from_millis\\(80\\)"
+ },
+ {
+  "name": "App Lock waits 15 min at most",
+  "file": "crates/backcord-core/src/app_lock_file.rs",
+  "regex": "LONGEST_WAIT: u64 = 15 \\* 60;"
+ },
+ {
+  "name": "A window proves its hidden chats in 400 ms",
+  "file": "crates/backcord-iced/src/stream_proof.rs",
+  "regex": "HELD_AFTER: Duration = Duration::from_millis\\(400\\)"
+ },
+ {
+  "name": "No share without proof after 2 s",
+  "file": "crates/backcord-iced/src/stream_proof.rs",
+  "regex": "const LIMIT: Duration = Duration::from_secs\\(2\\)"
+ },
+ {
+  "name": "A share goes 100 ms after the proof",
+  "file": "crates/backcord-iced/src/stream_proof.rs",
+  "regex": "const SETTLES: Duration = Duration::from_millis\\(100\\)"
+ },
+ {
+  "name": "Unused parts go after 1 hour",
+  "file": "crates/backcord-iced/src/sleep_parts.rs",
+  "regex": "UNUSED: Duration = Duration::from_secs\\(60 \\* 60\\)"
+ },
+ {
+  "name": "A look every 30 minutes",
+  "file": "crates/backcord-iced/src/sleep_parts.rs",
+  "regex": "const LOOK: Duration = Duration::from_secs\\(30 \\* 60\\)"
+ },
+ {
+  "name": "The still picture fades in 160 ms",
+  "file": "src/full_screen.rs",
+  "regex": "FADE: Duration = Duration::from_millis\\(160\\)"
+ },
+ {
+  "name": "8 downloads",
+  "file": "crates/backcord-core/src/discord.rs",
+  "regex": "PARALLEL_DOWNLOADS: usize = 8;"
+ },
+ {
+  "name": "Moving and ahead take 4",
+  "file": "crates/backcord-core/src/discord.rs",
+  "regex": "HEAVY_DOWNLOADS: usize = 4;"
+ },
+ {
+  "name": "Ahead take 2",
+  "file": "crates/backcord-core/src/discord.rs",
+  "regex": "AHEAD_DOWNLOADS: usize = 2;"
+ },
+ {
+  "name": "48 stills ahead",
+  "file": "crates/backcord-core/src/application/shop.rs",
+  "regex": "PRECACHED_STILLS: usize = 48;"
+ },
+ {
+  "name": "Shop picture late after 4 s",
+  "file": "crates/backcord-iced/src/shop.rs",
+  "regex": "LATE: Duration = Duration::from_secs\\(4\\)"
+ },
+ {
+  "name": "Voice asks after 8 s",
+  "file": "crates/backcord-core/src/discord_voice.rs",
+  "regex": "ASK_AGAIN: Duration = Duration::from_secs\\(8\\)"
+ },
+ {
+  "name": "Voice asks each 60 s at most",
+  "file": "crates/backcord-core/src/discord_voice.rs",
+  "regex": "ASK_LONGEST: Duration = Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "8 hidden parts",
+  "file": "crates/backcord-core/src/on_air.rs",
+  "regex": "MOST_AREAS: usize = 8;"
+ },
+ {
+  "name": "Join rush, a minute",
+  "file": "crates/backcord-core/src/application/server_watch.rs",
+  "regex": "RUSH: u64 = 60_000;"
+ },
+ {
+  "name": "Join rush, 10 joins",
+  "file": "crates/backcord-core/src/application/server_watch.rs",
+  "regex": "RUSH_JOINS: usize = 10;"
+ },
+ {
+  "name": "Update trial 3 min",
+  "file": "src/update/trial.rs",
+  "regex": "PROVEN: Duration = Duration::from_secs\\(3 \\* 60\\)"
+ },
+ {
+  "name": "Settings sync 1.5 s",
+  "file": "crates/backcord-iced/src/settings/backup/shared.rs",
+  "regex": "START: Duration = Duration::from_millis\\(1500\\)"
+ },
+ {
+  "name": "Conversation held 120 ms",
+  "file": "crates/backcord-iced-kit/src/widgets/hold.rs",
+  "regex": "HELD: Duration = Duration::from_millis\\(120\\)"
+ },
+ {
+  "name": "30 call summaries",
+  "file": "crates/backcord-iced/src/call_summary.rs",
+  "regex": "KEPT: usize = 30;"
+ },
+ {
+  "name": "100 moments",
+  "file": "crates/backcord-iced/src/call/moments.rs",
+  "regex": "MOST: usize = 100;"
+ },
+ {
+  "name": "Plans of 50 steps",
+  "file": "crates/backcord-discord/src/cache/seats.rs",
+  "regex": "PLAN_STEPS: usize = 50;"
+ },
+ {
+  "name": "Channel Peek 15",
+  "file": "crates/backcord-core/src/discord_text/account.rs",
+  "regex": "PEEKED: usize = 15;"
+ },
+ {
+  "name": "Reply Chain 50",
+  "file": "crates/backcord-core/src/application/reply_chain.rs",
+  "regex": "LOOKUPS: usize = 50;"
+ },
+ {
+  "name": "Answer Tray 20",
+  "file": "crates/backcord-iced/src/answer_tray.rs",
+  "regex": "MOST: usize = 20;"
+ },
+ {
+  "name": "Other drive 300 ms",
+  "file": "crates/backcord-discord/src/cache/media/place.rs",
+  "regex": "WAIT: Duration = Duration::from_millis\\(300\\)"
+ },
+ {
+  "name": "Reading mode 1.3",
+  "file": "crates/backcord-iced/src/reading.rs",
+  "regex": "LARGER: f32 = 1\\.3;"
+ },
+ {
+  "name": "Unseen picture read back 2 s",
+  "file": "crates/backcord-core/src/decode/gpu.rs",
+  "regex": "MOST_UNREAD: Duration = Duration::from_secs\\(2\\)"
+ },
+ {
+  "name": "Slow frames 7 days",
+  "file": "crates/backcord-core/src/slow_frames.rs",
+  "regex": "const DAYS: i64 = 7;"
+ },
+ {
+  "name": "Slow frames 20 causes",
+  "file": "crates/backcord-core/src/slow_frames.rs",
+  "regex": "const MOST_CAUSES: usize = 20;"
+ },
+ {
+  "name": "Slow frames 10 min apart",
+  "file": "crates/backcord-core/src/slow_frames.rs",
+  "regex": "const APART: Duration = Duration::from_secs\\(600\\)"
+ },
+ {
+  "name": "Slow frames 33 ms",
+  "file": "crates/backcord-core/src/slow_frames.rs",
+  "regex": "const SEEN: Duration = Duration::from_millis\\(33\\)"
+ },
+ {
+  "name": "Slow frames 100 ms",
+  "file": "crates/backcord-core/src/slow_frames.rs",
+  "regex": "pub const STUCK: u64 = 100;"
+ },
+ {
+  "name": "Moments a minute at most",
+  "file": "crates/backcord-iced/src/moments.rs",
+  "regex": "const STEP: Duration = Duration::from_secs\\(60\\)"
+ },
+ {
+  "name": "Viewer memory 5 s",
+  "file": "crates/backcord-core/src/application.rs",
+  "regex": "VIEWER_SETTLES: std::time::Duration = std::time::Duration::from_secs\\(5\\)"
+ }
+]

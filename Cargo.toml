@@ -1,6 +1,6 @@
 [package]
 name = "backcord"
-version = "1.9.8"
+version = "1.9.9"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -230,6 +230,9 @@ opt-level = 3
 [profile.release]
 lto = "off"
 strip = true
+# About 8% less processor time in the interface's own cost tests than with 16,
+# and a smaller program, for a build that takes nearly twice as long.
+codegen-units = 1
 
 # Build scripts optimized too: backcord-iced's decodes and packs 4009 Twemoji
 # pictures, which unoptimized `png` and deflate do several times slower.
@@ -242,6 +245,8 @@ opt-level = 3
 inherits = "release"
 strip = false
 incremental = true
+# Cargo's own number for incremental builds, not `release`'s one.
+codegen-units = 256
 # Lines for a profiler's frames, which symbols alone don't give.
 debug = "line-tables-only"
 

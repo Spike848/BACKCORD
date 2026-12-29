@@ -64,9 +64,8 @@ più, comunque sia cambiato (una versione nuova, un file modificato a mano),
 il plugin si spegne al prossimo avvio, **Ricarica** o **Guarda di nuovo**: la
 scheda dice cosa chiede in più, e riaccendendolo glielo permetti. Chiedere di
 meno, o un sito sotto uno già permesso (`a.example.com` con
-`*.example.com`), non lo spegne. Ciò che è stato permesso sta in
-`plugins/allowed.json`; i plugin già accesi prima che esistesse restano accesi
-con i permessi che avevano. **Impostazioni → Servizi e privacy** ha la tabella
+`*.example.com`), non lo spegne. BACKCORD ricorda ciò che hai permesso; i plugin già
+accesi prima di questa versione restano accesi con i permessi che avevano. **Impostazioni → Servizi e privacy** ha la tabella
 di cosa può usare ogni plugin.
 
 ## API (versione 1)

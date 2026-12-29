@@ -42,14 +42,12 @@ starting programs. It now lowers itself (`confine::play`) after it has opened th
 file its pictures go to, and before FFmpeg reads a byte. The one file it may
 open to write later, the lanes that take its sound to a screen being shared, is
 marked for it by the main process (`confine::let_low_write`), so a video still
-sounds in a share started while it plays. Any other program at low integrity
-could open those lanes too, while a share lasts.
+sounds in a share started while it plays.
 
 - **Memory, copies, processes:** none added. The worker existed already.
 - **Delay:** one call as the worker takes its job: 0.4 ms in a separate probe.
-- **If it fails:** a worker that can't lower itself plays as before and logs it;
-  one that doesn't start leaves the job to the main process
-  (`Worker::inside`), as before. The main process never lowers itself.
+- **If it fails:** the video plays as before, and the log says why. The
+  main process never lowers itself.
 
 ## Stage 2: a tighter preview worker (small)
 
@@ -66,8 +64,8 @@ integrity.
 
 ## Stage 3: GIFs that are videos, in one lasting worker
 
-This is the largest gain left: they play by themselves as their message comes
-into view, and FFmpeg reads them beside the login.
+GIFs that are videos play by themselves as their message comes into view, and
+are decoded in the main process today.
 
 - One worker for all of them, not one each. It gives a GIF's first picture and
   its frames' times, then the frames of its first pass. Later passes come from

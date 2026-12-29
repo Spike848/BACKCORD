@@ -9,7 +9,8 @@ and writes how many features it lists in its title and in the README.
 
 Each picture's file and title are the ones its `<img>` in FUNZIONI.md names,
 and its rows those of the table under it. A feature is a row whose name is in
-bold, in any table, the news of the version at the top included.
+bold with asterisks, in any table. The news of the version at the top repeats
+rows of the list, so its names are in <b> and aren't counted.
 """
 
 import html

@@ -177,7 +177,7 @@ It takes about 16 minutes, with its windows behind the others.
 - A failure is measured once more, for those numbers alone, and only what fails
   twice in a row exits with 1. It exits with 2 when it can't tell, as when the
   base build alone varies by more than a margin, or when anything went wrong.
-- A window of another size takes other memory: of ten runs of builds 75 and 71,
+- A window of another size takes other memory: of ten runs of two builds,
   one had stayed at 1120×760 and one was 1418×978, which made one build differ
   from itself by 13.6 MB of the graphics card's. So the size is read back, a run
   at another one is thrown away and done again, three times at most, and
@@ -525,7 +525,7 @@ Drawing a scrolled frame only where it changed would be drawn on the canvas
 than `drawn`. The canvas isn't used above a third of the window for the same
 reason.
 
-Measured under WSL (a dash wasn't noted down). `filled` is also what the card
+Measured under WSL (a dash: no figure). `filled` is also what the card
 filled before Settings' card left out the window behind it:
 
 | Screen | Layers | Filled | Hidden | Drawn |

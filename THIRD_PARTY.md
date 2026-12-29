@@ -7,9 +7,12 @@ name these projects; this file is where they are credited.
 
 Licences of other parts kept apart: the icons in
 `crates/backcord-iced-kit/icons/` (`README.md` and `LICENSE` there), the
-fonts in `crates/backcord-iced-kit/fonts/`, the keyboard switch sounds in
-`crates/backcord-core/assets/keyboard-switches/CREDITS.md`, and
-`crates/backcord-core/src/facefinder.LICENSE`. Each patched crate in
+fonts in `crates/backcord-iced-kit/fonts/`, the architecture sheet's Cascadia Mono
+(version 2407.24, © Microsoft Corporation, https://github.com/microsoft/cascadia-code,
+SIL Open Font License 1.1, `docs/architecture/source/LICENSE-OFL-CascadiaMono.txt`;
+its HTML and PDF have DM Sans in them too), the keyboard switch sounds in
+`crates/backcord-core/assets/keyboard-switches/CREDITS.md`, `crates/backcord-core/src/facefinder.LICENSE`, and the emoji
+names' `src/LICENSE-emojibase.txt`. Each patched crate in
 `vendor/` keeps its own beside its source, and what BACKCORD changes in it in
 its `README.backcord.md`: nnnoiseless, Low latency's noise reduction
 (RNNoise in Rust, https://github.com/jneem/nnnoiseless), is under the
@@ -79,6 +82,86 @@ later.
 
 BACKCORD's code for these features is Rust written after what the
 plug-ins do.
+
+## Questify
+
+Source: Questify by Etorix, a plug-in of Equicord, a client mod built on
+Vencord (https://github.com/Equicord/Equicord,
+`src/equicordplugins/questify/`). Its files carry this header:
+
+```
+Vencord, a Discord client mod
+Copyright (c) 2026 Vendicated and contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+```
+
+The project is licensed under the GNU General Public License, version 3 or
+later.
+
+| BACKCORD | Ported from | Plug-in author |
+| --- | --- | --- |
+| What Questify adds to the Quests page (status groups, sorting, ignored quests, the count, notifications, auto-enroll): `crates/backcord-core/src/application/questify.rs` | Questify | Etorix |
+| Its auto-complete, off by default: `crates/backcord-core/src/application/questify_auto.rs` | Questify | Etorix |
+| The Quests button, tile colours, sounds and the settings' dialog: `crates/backcord-iced/src/questify.rs`, `crates/backcord-iced/src/settings/pages/questify.rs` | Questify | Etorix |
+
+BACKCORD's code for it is Rust written after what the plug-in does; the
+texts of its settings are Questify's, adapted, under the licence above.
+
+## BadgeFarmer
+
+Source: BadgeFarmer by aboveproof, a plug-in for Equicord and Vencord
+(https://github.com/aboveproof/BadgeFarmer), licensed under the GNU General
+Public License, version 3 (its `LICENSE`).
+
+| BACKCORD | Ported from | Plug-in author |
+| --- | --- | --- |
+| The Game Time, Game Variety and Streaming badges, their tiers and progress: `crates/backcord-core/src/badge_farm.rs` | BadgeFarmer | aboveproof |
+| What it tells Discord: `crates/backcord-discord/src/badge_farm.rs` | BadgeFarmer | aboveproof |
+| Its dialog: `crates/backcord-iced/src/settings/pages/badge_farm.rs` | BadgeFarmer | aboveproof |
+
+BACKCORD's code for it is Rust written after what the plug-in does.
+
+## Other features after client mods' plug-ins
+
+The first lines of these files name the plug-ins they follow. All three
+projects are licensed under the GNU General Public License, version 3 or
+later.
+
+| Project | BACKCORD |
+| --- | --- |
+| Testcord (address above) | Composer plug-ins (`compose_plus.rs`), small plug-ins (`tweaks.rs`, `ui_tweaks.rs`), message and server plug-ins (`message/tc.rs`, `message_tools.rs`, `server_plugins.rs`), people (`people_plus.rs`), looks (`look_plugins.rs`), presence (`presence_plugins.rs`), tools and windows (`tool_plugins.rs`), Badge Spoofer (`badge_spoofer.rs`), and the risky automations and tools (`voice_automations.rs`, `automate.rs`, `risky_tools.rs`, `risky_plugins.rs`) |
+| Vencord (https://github.com/Vendicated/Vencord) | AutoDNDWhilePlaying (`game_status.rs`), MessageLinkEmbeds (`link_cards.rs`, `message/linked.rs`), fakeNitro (`fake_nitro.rs`), Invisible Chat (`invisible_chat.rs`, in the format of StegCloak, https://github.com/KuroLabs/stegcloak), CustomRPC (`custom_activity.rs`), LastFMRichPresence and ListenBrainzRPC (`music_presence.rs`) |
+| Equicord (https://github.com/Equicord/Equicord) | Dearrow (`dearrow.rs`), Wellbeing (`wellbeing.rs`), IgnoreActivities (`own_activity.rs`), MediaStatus, NavidromeRPC, RichPresence and SoundCloudRichPresence (`media_presence.rs`), RPCEditor and RpcMirror (`presence_editor.rs`) |
+
+## DarkMatter
+
+The Black Glass theme (`crates/backcord-core/src/theme.rs`,
+`crates/backcord-iced/src/look_extras.rs`) has the colours of DarkMatter
+(https://github.com/DiscordStyles/DarkMatter), under the MIT licence:
+
+```
+MIT License
+
+Copyright (c) 2021 DiscordStyles
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## AMD FidelityFX Super Resolution 1.0
 

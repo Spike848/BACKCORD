@@ -905,8 +905,8 @@ out of its history (`copy_secret`).
     name a password, or when Windows won't give the file; where none was
     ever set nothing shows. The preview has no account and isn't locked by
     another folder's; left for the sign-in screen, it is
-    (`account_lock::left_preview`). With `BACKCORD_DISCORD_TEST_SERVER` set
-    no other folder is read.
+    (`account_lock::left_preview`). The fake Discord of the tests,
+    which never reads the saved login, isn't locked by one either.
     While App Lock is on in the folder, or over it, `backcord cli` runs only
     `help` and `status` and ends the others, `enable` among them, with code 6;
     `backcord --headless` doesn't start. Neither asks for the password.
@@ -919,11 +919,10 @@ out of its history (`copy_secret`).
     deafening, leaving a call and ending a stream work. Notifications say
     "New message" or "Incoming call" with no picture, name or button, and
     those shown before go. After four wrong passwords each one more waits,
-    15 seconds and then twice as long, up to 15 minutes. They're counted in
-    `app-lock-tries.json`, with when the next is taken, in the folder whose
-    App Lock it is: starting BACKCORD again takes none away, and the windows
-    under one lock count together. Each counts before it's looked at, and the
-    right one deletes the file. Changing the
+    15 seconds and then twice as long, up to 15 minutes. The count
+    and the wait are kept on disk: starting BACKCORD again takes none away, and
+    the windows under one lock count together. Each try counts before it's looked
+    at, and the right one clears the count. Changing the
     password and turning App Lock off ask for the current one; forgotten,
     `app_lock_password_hash` taken out of `layout.json` with BACKCORD closed
     takes the lock away. Settings Backup leaves the hash out, its daily copies

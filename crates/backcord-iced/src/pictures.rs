@@ -919,9 +919,15 @@ impl Player {
                 .is_some_and(|animation| animation.plays == 1);
             // A pass to keep, or the only one, is all it decodes.
             let loops = !matches!(self.reel, Reel::Recording(..)) && (self.forever || !once);
-            match Decoding::start(&self.picture, self.size, cover, loops, self.skip) {
+            match Decoding::start(
+                &self.picture,
+                self.size,
+                cover,
+                loops,
+                self.every,
+                self.skip,
+            ) {
                 Some(decoding) => {
-                    decoding.show_every(self.every);
                     self.frames = Frames::Ahead(decoding);
                 }
                 None => return false,

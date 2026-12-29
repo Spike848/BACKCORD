@@ -165,14 +165,16 @@ pub(super) struct Decoding {
 
 impl Decoding {
     /// Starts decoding `picture`'s frames from the one after the first
-    /// `skip`, each drawn at `to`, cut to cover it with `cover`; pass after
-    /// pass with `loops`, else one until [`Self::again`]. None when no
-    /// thread can start.
+    /// `skip`, one in `every` made as drawn from the first on
+    /// ([`Self::show_every`]), each drawn at `to`, cut to cover it with
+    /// `cover`; pass after pass with `loops`, else one until
+    /// [`Self::again`]. None when no thread can start.
     pub(super) fn start(
         picture: &Arc<Picture>,
         to: (u32, u32),
         cover: bool,
         loops: bool,
+        every: usize,
         skip: usize,
     ) -> Option<Self> {
         let pace = pace(picture);
@@ -188,7 +190,7 @@ impl Decoding {
             picture: picture.clone(),
             to,
             cover,
-            every: 1,
+            every: every.max(1),
             skip,
             tape: loops,
         };
@@ -798,7 +800,7 @@ mod tests {
             .map(|frame| super::super::drawn(frame, size, size, false))
             .collect();
         let all: Vec<Decoding> = (0..30)
-            .map(|_| Decoding::start(&picture, size, false, true, 0).expect("a thread"))
+            .map(|_| Decoding::start(&picture, size, false, true, 1, 0).expect("a thread"))
             .collect();
         for decoding in &all {
             for frame in expected.iter().map(Some).chain([None]) {
@@ -822,7 +824,7 @@ mod tests {
             .frames()
             .map(|frame| super::super::drawn(frame, size, size, false))
             .collect();
-        let decoding = Decoding::start(&picture, size, false, false, 0).expect("a thread");
+        let decoding = Decoding::start(&picture, size, false, false, 1, 0).expect("a thread");
         // Those made before it was told are as they were.
         decoding.show_every(3);
         let mut at = 0;
@@ -847,7 +849,7 @@ mod tests {
     fn the_next_pass_is_ready_before_this_one_ends() {
         let picture = picture(60, 45);
         let frames = picture.animation.as_ref().unwrap().delays.len();
-        let decoding = Decoding::start(&picture, (900, 675), false, true, 0).expect("a thread");
+        let decoding = Decoding::start(&picture, (900, 675), false, true, 1, 0).expect("a thread");
         for _ in 0..frames - 1 {
             settle(&decoding);
             assert!(matches!(decoding.take(), Ready::Frame(..)));
@@ -1309,8 +1311,9 @@ mod tests {
     #[test]
     fn a_taped_picture_holds_fewer_frames_ready() {
         let picture = picture(60, 45);
-        let decoding = Decoding::start(&picture, (picture.width, picture.height), false, true, 0)
-            .expect("a thread");
+        let decoding =
+            Decoding::start(&picture, (picture.width, picture.height), false, true, 1, 0)
+                .expect("a thread");
         let held = || {
             settle(&decoding);
             let state = decoding.worker.state();
@@ -1352,7 +1355,7 @@ mod tests {
     #[test]
     fn a_single_pass_rests_at_its_end() {
         let picture = picture(60, 45);
-        let decoding = Decoding::start(&picture, (30, 22), false, false, 0).expect("a thread");
+        let decoding = Decoding::start(&picture, (30, 22), false, false, 1, 0).expect("a thread");
         let frames = picture.animation.as_ref().unwrap().delays.len();
         for _ in 0..frames {
             settle(&decoding);

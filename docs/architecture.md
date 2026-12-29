@@ -1,5 +1,9 @@
 # Application core and client UI
 
+The whole of it on one sheet, with every module and function:
+[BACKCORD internal architecture](architecture/README.md), made from the code by
+[`architecture/source/refresh.py`](architecture/source/refresh.py).
+
 BACKCORD's Cargo workspace has six packages; five make up the one process. The root `backcord`
 package is the executable: the command-line entry point and what the desktop
 gives the window (the tray, notifications, links, keybinds, updates).

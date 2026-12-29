@@ -2,18 +2,19 @@
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
-## Novità della 1.9.8
+## Novità della 1.9.9
 
 | Funzione | Descrizione |
 |---|---|
-| **Cartelle tra i messaggi diretti** | Trascina una persona sopra un'altra: nasce una cartella, con il nome da scrivere subito. |
-| **Sfondi in movimento** | Un MP4 o una GIF come sfondo dell'app o icona dei messaggi diretti: va avanti e indietro senza stacchi. |
-| **Temi predefiniti di Discord** | Phoenix, Light, Ash e Onyx in una sezione tutta loro. |
-| **Temi colore** | Sfumature già pronte, o la tua: scegli i colori e l'intensità. |
-| **Lista dei desideri e Bacheca in ordine** | Trascina gli oggetti dove li vuoi. |
-| **Elimina tutti i DM** | Cancella i messaggi che hai mandato nelle chat private, un passo alla volta, con conteggio e Ferma. |
-| **Pagina dei potenziamenti** | Obiettivo, livelli e vantaggi del server in una pagina dentro l'app. |
-| **Centro famiglia, abbonamenti e fatturazione** | Le loro pagine, tra le impostazioni. |
+| <b>Schermo intero senza lampi</b> | Webcam e dirette crescono dal loro riquadro fino a tutto lo schermo e tornano indietro, anche con un doppio clic. |
+| <b>Trascina quante persone vuoi</b> | Le selezioni, le porti in un altro canale vocale e si spostano tutte, al ritmo che Discord permette, con Ferma. |
+| <b>Lavagna e Disegna sulla diretta</b> | Una lavagna per tutta la chiamata, e penna, frecce e riquadri sopra il tuo schermo: chi guarda li vede da qualsiasi client. |
+| <b>Comandi e Stage come su Discord</b> | I comandi / divisi per app, con le opzioni da riempire nella riga in cui scrivi; negli Stage pubblico, richieste di parola e inviti a parlare. |
+| <b>Finestre tutte loro</b> | Membri, ricerca, profilo e video si staccano e vanno su un altro schermo. |
+| <b>Il mio ordine dei canali</b> | Trascina canali e categorie come vuoi tu: lo vedi solo tu, il server non cambia. |
+| <b>Cancella i miei messaggi nei server</b> | Scegli i server e i filtri, conti e poi cancelli solo i messaggi scritti da te. Si può fermare, non annullare. |
+| <b>Tema da un'immagine</b> | Un tema intero dai colori di un'immagine, da provare prima di salvarlo. |
+| <b>Più leggero</b> | Ciò che non si vede non viene più disegnato, e la finestra ridotta a icona riposa. |
 
 ## L'elenco completo
 
@@ -33,8 +34,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sposta tutti insieme** | “Sposta in” manda in un colpo tutte le persone selezionate in un altro canale vocale. |
 | **Messaggi** | Ctrl + clic sui messaggi: inoltrali insieme, copia testi o link, elimina i tuoi o tutti quelli che puoi gestire. |
 | **Cancella tutto** | Dal menu di un server o di una DM cancella uno alla volta tutti i messaggi che hai mandato lì, con conteggio e pulsante per fermarti. |
+| **Elimina tutti i DM** | Cancella i messaggi che hai mandato nelle chat private, un passo alla volta, con conteggio e Ferma. |
 | **Cancella i miei messaggi nei server** | In Azioni di massa: spunti i server, filtri per giorni, parole, file o link, li conti e poi cancelli solo i messaggi scritti da te. Avanzamento, Ferma, e se chiudi BACKCORD riprende da dove era. |
-| **Trascina in vocale** | Trascina una persona da un canale vocale all'altro. |
+| **Trascina in vocale** | Trascina una persona, o tutte quelle selezionate, da un canale vocale all'altro. |
 | **Sposta per ruolo** | Sposta persone, nel menu di un canale vocale: chi ha i ruoli che scegli va in un canale, da quello o da tutti i canali vocali del server. Prima vedi chi va dove. |
 | **Dividi in squadre** | In Sposta persone: squadre a caso, tante quante vuoi o da quante persone vuoi, ognuna nel suo canale vocale; Rimescola le rifà, e un clic lascia fuori qualcuno. |
 | **Salva i posti** | In Sposta persone: salva chi è in quale canale vocale con un nome e rimetti tutti a posto quando vuoi. Restano cifrati solo su questo computer. |
@@ -409,6 +411,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Cambio casa HypeSquad** | Mette il tuo account nella casa HypeSquad che scegli (Bravery, Brilliance o Balance), o lo toglie da HypeSquad, dalle impostazioni di questa scheda. |
 | **Ruoli locali** | Ruoli che vedi solo tu, per server, con un nome, un colore, un secondo colore per la sfumatura e un'icona: sul tuo profilo e sul tuo nome in quel server. |
 | **Musica del profilo** | Una tua canzone, un file o un indirizzo, suona mentre il tuo profilo è aperto, con volume, inizio, ripetizione e dissolvenza. |
+| **Lista dei desideri e Bacheca in ordine** | Trascina gli oggetti dove li vuoi. |
+| **Centro famiglia, abbonamenti e fatturazione** | Le loro pagine, tra le impostazioni. |
 
 </details>
 
@@ -465,7 +469,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | Funzione | Descrizione |
 |---|---|
 | **Temi** | BACKDOOR, Discord Phoenix, Inferno Red, Cyberpunk Purple, Premium Gold e Frost Blue, con editor per i tuoi temi. |
+| **Temi predefiniti di Discord** | Phoenix, Light, Ash e Onyx in una sezione tutta loro. |
+| **Temi colore** | Sfumature già pronte, o la tua: scegli i colori e l'intensità. |
 | **Sfondo** | Un'immagine tua dietro la finestra, con trasparenza e sfocatura. |
+| **Sfondi in movimento** | Un MP4 o una GIF come sfondo dell'app o icona dei messaggi diretti: va avanti e indietro senza stacchi. |
 | **Animazioni Phoenix** | Popup e Impostazioni si muovono con i tempi del client Phoenix di Discord, e la lista dei server come la sua. |
 | **Riduci animazioni** | Popup, Impostazioni, pannelli e scorrimento compaiono subito, senza animazioni. |
 | **Velocità delle animazioni** | Calma, normale o rapida, per popup, menu, elenchi e pagine; lo scorrimento tiene la sua. |
@@ -712,6 +719,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Aree di lavoro** | Tre piccoli pulsanti in cima alla lista dei server, Giochi, Lavoro e Amici, o i nomi che dai tu: un clic mostra solo i server di quel gruppo, un altro clic li mostra tutti. Solo qui: su Discord non cambia niente. |
 | **Orari dei server** | Nasconde un server dalla lista dei server nelle ore e nei giorni che scegli, dal suo menu: per esempio quello del lavoro, la sera. Ricompare da solo. |
 | **Il mio ordine dei canali** | Trascina canali, canali vocali e categorie di un server in un ordine tuo, anche sotto un'altra categoria, dal menu del server. Lo vedi solo tu: su Discord non cambia niente, e un clic riporta l'ordine del server. |
+| **Cartelle tra i messaggi diretti** | Trascina una persona sopra un'altra: nasce una cartella, con il nome da scrivere subito. |
+| **Pagina dei potenziamenti** | Obiettivo, livelli e vantaggi del server in una pagina dentro l'app. |
 | **Cartella delle chat silenziose** | Mette i messaggi diretti silenziati, o senza messaggi da 30, 90 o 180 giorni, in una cartella in fondo alla lista. Un nuovo messaggio riporta fuori da solo quelli fermi. Niente viene chiuso o abbandonato. |
 | **Forum: prima i nuovi** | In un forum, i post nuovi e quelli con risposte che non hai letto vengono prima degli altri, e un pulsante Solo nuovi sopra i post mostra solo quelli. |
 | **Modifiche locali** | Aggiunge "Modifica in locale…" ai menu di server, canali e categorie: nome, icona, banner, colore ed emoji a tua scelta, mostrati al posto di quelli di Discord solo su questo PC. |

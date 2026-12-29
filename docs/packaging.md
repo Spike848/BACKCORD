@@ -255,7 +255,7 @@ installs only what a person asked for: there is no automatic install.
   distances from the row before. The frame starts with where those are and the
   program's SHA-256; the app puts the numbers back while it unpacks, and what
   comes out must have that SHA-256, so the program is the same byte for byte.
-  On a build of 1.9.8's branch (226,141,696 bytes) the file is 71,127,115 bytes,
+  On a build just after 1.9.8 (226,141,696 bytes) the file is 71,127,115 bytes,
   and with zstd alone it was 78,144,064.
 
   When the release has no such file, GitHub answers with an error for it, its sum is
@@ -341,7 +341,7 @@ question lists (`CHANGES`, by the release that first wrote it):
 | --- | --- |
 | 1.9.8 | Settings' secrets are sealed (`bck-sealed-1:`): 1.9.7 takes the sealed text for the key or token, and leaves out a proxy with a login, connecting without it. |
 | 1.9.9 | Stalking's logs are `.sealed`: 1.9.8 reads only the `.json` ones, and writes those, in the clear. They're sealed at the next update. |
-| 1.9.9 | App Lock's password is the same, but windows of other accounts don't lock with it, and the wrong tries in `app-lock-tries.json` aren't counted. |
+| 1.9.9 | App Lock's password is the same, but windows of other accounts don't lock with it, and wrong ones are forgotten when BACKCORD restarts. |
 | 1.9.9 | `delete-in-servers-ID.sealed` isn't read: a deletion under way stops. |
 
 The files with what's new since the last whole write (`…-latest.json`) aren't

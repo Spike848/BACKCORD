@@ -101,6 +101,15 @@
 
 <p align="center"><a href="docs/FUNZIONI.md"><b>📋 Guarda tutte le 785 funzioni →</b></a></p>
 
+<h2 align="center">🗺️ Com'è fatto dentro</h2>
+
+<p align="center">
+  Un clic, dieci passaggi, andata e ritorno. Lo schema di BACKCORD è pubblico, pezzo per pezzo.<br><br>
+  <a href="docs/architecture/README.md"><img src="docs/images/readme/schema.png" width="100%" alt="Lo schema di BACKCORD in breve: dal clic alla finestra, al cuore dell'app, ai servizi e a Discord, e ritorno"></a>
+</p>
+
+<p align="center"><a href="docs/architecture/README.md"><b>🗺️ Apri lo schema completo →</b></a></p>
+
 <h2 align="center">⬇️ Parti in un minuto</h2>
 
 | Windows 10 / 11 | Linux |
@@ -138,7 +147,8 @@ nix develop path:./nix#windows --command bash -c '
 # → target/x86_64-pc-windows-msvc/release/BACKCORD.exe
 ```
 
-Documentazione tecnica in [`docs/`](docs/). Per proporre modifiche leggi
+Com'è fatto dentro: lo [schema completo](docs/architecture/README.md), e la documentazione tecnica in [`docs/`](docs/).
+Per proporre modifiche leggi
 [`CONTRIBUTING.md`](CONTRIBUTING.md) o passa sul
 [server Discord di BACKCORD](https://discord.gg/backdoor666).
 
