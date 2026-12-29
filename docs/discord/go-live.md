@@ -710,10 +710,11 @@ logs which encoder each stream got ("encoding the stream", `engine` and
 ("no GPU encoder opened"). The call's Stream tab shows the encoder and the
 codec Discord chose ([Voice](voice.md)).
 
-NVENC's encoder reads a picture's planes where they are, into the driver's own
-buffer, before the call returns; AMF's and VA-API's get a copy with the chroma
-interleaved. Should FFmpeg still refer to the planes at the call's end, that
-encoder is done with, as when it fails.
+When a frame fails, "the GPU's encoder failed; encoding with x264" names the
+FFmpeg call that failed and gives FFmpeg's error. On Windows, with a card of
+NVIDIA's, `nvenc_encodes_every_codec_without_falling_back` fails with the same
+words where a stream would go over to x264 (`scripts\windows-tests.ps1 -Only
+nvenc`, [Windows](../windows-beta.md)).
 
 FFmpeg is built from `vendor/ffmpeg-src` into the one binary, with only its
 hardware encoders and every symbol prefixed so it can't meet the FFmpeg

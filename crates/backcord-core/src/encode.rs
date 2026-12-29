@@ -132,10 +132,9 @@ unsafe extern "C" {
         capacity: usize,
         is_key: *mut c_int,
     ) -> c_long;
+    fn backcord_hwenc_why(encoder: *const Raw) -> *const std::ffi::c_char;
     fn backcord_hwenc_set_bitrate(encoder: *mut Raw, kbps: c_uint) -> c_int;
     fn backcord_hwenc_free(encoder: *mut Raw);
-    #[cfg(test)]
-    fn backcord_hwenc_copies(encoder: *mut Raw) -> c_int;
 }
 
 /// RTP's video clock.
@@ -345,7 +344,7 @@ impl Encoder {
         let opened = match hardware
             .then(|| open_hardware(codec, (width, height, fps), kbps, bt709, camera))
         {
-            Some(Some(opened)) => opened,
+            Some(Ok(opened)) => opened,
             _ => open_software(codec, width, height, fps, kbps, effort, bt709)?,
         };
         let (raw, encode, set_bitrate, free, engine) = opened;
@@ -378,6 +377,20 @@ impl Encoder {
 
     fn hardware(&self) -> bool {
         !matches!(self.engine.as_str(), "libvpx" | "x264")
+    }
+
+    /// After a frame failed on the GPU's encoder, which of FFmpeg's calls
+    /// failed and its error; before, why the encoders tried before this one
+    /// didn't open. Empty for the others, and with nothing to say.
+    fn why(&self) -> String {
+        #[cfg(hwenc)]
+        if self.hardware() {
+            // SAFETY: a hardware engine's raw came from backcord_hwenc_new and
+            // is still live; its text ends with a zero and is copied here.
+            let why = unsafe { std::ffi::CStr::from_ptr(backcord_hwenc_why(self.raw)) };
+            return why.to_string_lossy().into_owned();
+        }
+        String::new()
     }
 
     /// Puts `opened` in place of the encoder running now.
@@ -547,9 +560,7 @@ impl Encoder {
         let mut is_key: c_int = 0;
         // SAFETY: the planes hold a picture of this encoder's size at these
         // strides, and the output buffer is sized for its frames; all stay
-        // put during the call. NVENC reads the planes where they are, and
-        // native/hwenc.c sees that FFmpeg refers to none of them after: an
-        // encoder that still did fails, and only lets go of them.
+        // put during the call.
         let written = unsafe {
             (self.encode)(
                 self.raw,
@@ -568,7 +579,11 @@ impl Encoder {
             )
         };
         match written {
-            ..0 => bail!("{:?} encoding failed ({written})", self.codec),
+            ..0 => bail!(
+                "{:?} encoding failed ({written}) {}",
+                self.codec,
+                self.why()
+            ),
             0 => Ok(None),
             _ => Ok(Some((written as usize, is_key != 0))),
         }
@@ -663,7 +678,7 @@ fn open_software(
     Ok(opened)
 }
 
-/// The GPU's encoder for `codec`, if it has one that opens.
+/// The GPU's encoder for `codec`, or why each one tried didn't open.
 /// A `camera`'s gets camera settings (see native/hwenc.c).
 #[cfg(hwenc)]
 fn open_hardware(
@@ -672,13 +687,13 @@ fn open_hardware(
     kbps: u32,
     bt709: c_uint,
     camera: bool,
-) -> Option<Opened> {
+) -> Result<Opened, String> {
     let keyint = keyframe_interval(fps, backcord_discord::call_video::server_keyframe_ms());
     let number = match codec {
         Codec::H264 => 0,
         Codec::H265 => 1,
         Codec::Av1 => 2,
-        Codec::Vp8 => return None,
+        Codec::Vp8 => return Err("no GPU encoder for VP8 is built in".into()),
     };
     let mut report = [0u8; 512];
     // SAFETY: plain values and a buffer of the size given, which the shim
@@ -703,7 +718,7 @@ fn open_hardware(
     );
     if raw.is_null() {
         tracing::info!(?codec, tried = report, "no GPU encoder opened");
-        return None;
+        return Err(report);
     }
     tracing::info!(
         engine = report,
@@ -717,7 +732,7 @@ fn open_hardware(
         bt709 = bt709 != 0,
         "encoding on the GPU: low-latency preset (a camera's slower, with spatial AQ), no B-frames, VBR capped at the target, Main profile for H264, limited range"
     );
-    Some((
+    Ok((
         raw,
         backcord_hwenc_encode,
         backcord_hwenc_set_bitrate,
@@ -727,8 +742,14 @@ fn open_hardware(
 }
 
 #[cfg(not(hwenc))]
-fn open_hardware(_: Codec, _: (u32, u32, u32), _: u32, _: c_uint, _: bool) -> Option<Opened> {
-    None
+fn open_hardware(
+    _: Codec,
+    _: (u32, u32, u32),
+    _: u32,
+    _: c_uint,
+    _: bool,
+) -> Result<Opened, String> {
+    Err("no GPU encoder is built in".into())
 }
 
 impl Drop for Encoder {
@@ -1072,81 +1093,81 @@ mod tests {
         eprintln!("encoded with {engine}");
     }
 
-    /// NVENC takes a picture's planes where they are, with no copy before its
-    /// own: the stream is the same to the last byte as when they were copied,
-    /// whatever their strides, through a new bitrate and a forced keyframe,
-    /// and the planes may change or go as soon as each call returns.
-    #[cfg(hwenc)]
+    /// NVIDIA's encoder takes a second of frames in each codec, as a stream's
+    /// and as a camera's, with a new bitrate and a keyframe asked for on the
+    /// way. In a call a card that fails goes over to x264 with a line in the
+    /// log; here it fails, with the call that failed and FFmpeg's error:
+    /// `backcord_core-<hash>.exe nvenc_encodes --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
-    fn planes_lent_to_the_gpu_give_the_same_stream_as_copied() {
-        const SIZE: (u32, u32) = (640, 360);
-        let sources: Vec<Vec<u8>> = (0..12).map(|frame| camera_scene(frame, SIZE)).collect();
-        for (codec, effort) in [
-            (Codec::H264, Effort::Light),
-            (Codec::H264, Effort::Camera),
-            (Codec::H265, Effort::Light),
-            (Codec::Av1, Effort::Light),
-        ] {
-            // The stream with rows `wider` bytes longer than the picture's.
-            let stream = |copied: bool, wider: usize| -> Option<Vec<(bool, Vec<u8>)>> {
-                let (width, height) = SIZE;
-                let colours = Colours::Bt709;
-                let mut encoder =
-                    Encoder::new(codec, width, height, 30, 1500, effort, true, colours).ok()?;
-                if !encoder.engine().contains("nvenc") {
-                    return None;
+    #[ignore = "needs a graphics card of NVIDIA's"]
+    fn nvenc_encodes_every_codec_without_falling_back() {
+        const SIZE: (u32, u32) = (1920, 1080);
+        const FRAMES: u32 = 60;
+        const NEW_BITRATE: u32 = 20;
+        const ASKED: u32 = 40;
+        let pictures: Vec<_> = (0..4).map(|n| camera_scene(n, SIZE)).collect();
+        let run = |codec: Codec, effort: Effort| -> Result<String, String> {
+            let camera = effort == Effort::Camera;
+            // Encoder::new would drop the reason with H264, and open x264.
+            let (raw, _, _, free, _) = open_hardware(codec, (SIZE.0, SIZE.1, 60), 6000, 0, camera)
+                .map_err(|tried| format!("no encoder opened: {tried}"))?;
+            // SAFETY: raw came from its constructor and is freed once.
+            unsafe { free(raw) };
+            let mut encoder = Encoder::new(
+                codec,
+                SIZE.0,
+                SIZE.1,
+                60,
+                6000,
+                effort,
+                true,
+                Colours::Bt601,
+            )
+            .map_err(|error| format!("opened once, not twice: {error}"))?;
+            if !encoder.engine().ends_with("_nvenc") {
+                return Err(format!("{} opened: {}", encoder.engine(), encoder.why()));
+            }
+            let mut keyframes = vec![];
+            for frame in 0..FRAMES {
+                if frame == NEW_BITRATE {
+                    encoder
+                        .set_bitrate(3000)
+                        .map_err(|error| error.to_string())?;
                 }
-                if copied {
-                    // SAFETY: the engine says raw came from backcord_hwenc_new,
-                    // and it hasn't encoded yet.
-                    assert_eq!(unsafe { backcord_hwenc_copies(encoder.raw) }, 0);
+                let picture = &pictures[frame as usize % pictures.len()];
+                let (y, chroma) = picture.split_at((SIZE.0 * SIZE.1) as usize);
+                let (u, v) = chroma.split_at(chroma.len() / 2);
+                let planes = [(y, SIZE.0), (u, SIZE.0 / 2), (v, SIZE.0 / 2)];
+                // Not encode_planes, which has x264 take over.
+                let (_, keyframe) = encoder
+                    .encode_once(
+                        planes,
+                        u64::from(frame) * 1500,
+                        frame == 0 || frame == ASKED,
+                    )
+                    .map_err(|error| format!("frame {frame}: {error}"))?
+                    .ok_or_else(|| format!("frame {frame}: nothing came out"))?;
+                if keyframe {
+                    keyframes.push(frame);
                 }
-                let mut planes = [(); 3].map(|()| Vec::new());
-                let frames = sources.iter().enumerate().map(|(at, source)| {
-                    let (w, h) = (width as usize, height as usize);
-                    let (y, chroma) = source.split_at(w * h);
-                    let (u, v) = chroma.split_at(w * h / 4);
-                    let widths = [w, w / 2, w / 2];
-                    for ((into, from), across) in planes.iter_mut().zip([y, u, v]).zip(widths) {
-                        into.clear();
-                        for row in from.chunks_exact(across) {
-                            into.extend_from_slice(row);
-                            into.resize(into.len() + wider, 0xee);
-                        }
-                    }
-                    if at == 4 {
-                        encoder.set_bitrate(700).unwrap();
-                    }
-                    let [y, u, v] = planes.each_ref().map(Vec::as_slice);
-                    let strides = widths.map(|across| (across + wider) as u32);
-                    let (size, keyframe) = encoder
-                        .encode_planes(
-                            [(y, strides[0]), (u, strides[1]), (v, strides[2])],
-                            at as u64 * 3000,
-                            at == 8,
-                        )
-                        .unwrap()
-                        .expect("a frame for each");
-                    // Nothing may read them any more.
-                    planes.iter_mut().for_each(|plane| plane.fill(0));
-                    (keyframe, encoder.out[..size].to_vec())
-                });
-                let frames = frames.collect();
-                assert!(encoder.engine().contains("nvenc"), "none failed");
-                Some(frames)
-            };
-            let Some(copied) = stream(true, 0) else {
-                eprintln!("no NVENC for {codec:?} here");
-                continue;
-            };
-            assert!(copied[0].0 && copied[8].0, "keyframes");
-            for wider in [0, 48] {
-                assert!(
-                    stream(false, wider).as_ref() == Some(&copied),
-                    "{codec:?} {effort:?}, rows {wider} longer"
-                );
+            }
+            if keyframes != [0, ASKED] {
+                return Err(format!("keyframes at {keyframes:?}, not at 0 and {ASKED}"));
+            }
+            Ok(encoder.engine().to_owned())
+        };
+        // Every one's outcome: which of them fail says where to look.
+        let mut failures = vec![];
+        for codec in [Codec::H264, Codec::H265, Codec::Av1] {
+            for (kind, effort) in [("stream", Effort::Light), ("camera", Effort::Camera)] {
+                match run(codec, effort) {
+                    Ok(engine) => eprintln!("{codec:?}, {kind}: {engine}"),
+                    Err(why) => failures.push(format!("{codec:?}, {kind}: {why}")),
+                }
             }
         }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// A camera-like 720p picture: a textured wall panning a pixel a frame,

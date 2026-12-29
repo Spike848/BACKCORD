@@ -424,7 +424,8 @@ since Wine has no `amfrt64.dll`, so streams encode with x264 there.
 
 Some tests are compiled for Windows alone, so `scripts/check` never sees them:
 the workers' limits, the registry's readers, decoding on the graphics card,
-Windows' reader of text, the keyboard hook, the battery and the uninstaller's.
+encoding on NVIDIA's, Windows' reader of text, the keyboard hook, the battery
+and the uninstaller's.
 One command, in PowerShell on Windows, builds them in WSL, in the checkout
 named there, and runs them:
 

@@ -34,23 +34,20 @@ struct backcord_hwenc {
   /* VA-API's device, and the frame its encoder reads, on the GPU. */
   AVBufferRef *device;
   AVFrame *surface;
-  /* The frame handed over, in memory: for NVENC the caller's own I420
-   * planes, lent for the length of a call; for VA-API and AMF a buffer of
-   * NV12 the planes are copied into. */
+  /* The frame handed over, in memory: I420 for NVENC, NV12 for VA-API. */
   AVFrame *frame;
-  int lends;
-  /* The caller's planes are still referred to somewhere in FFmpeg; and they
-   * were when a call ended, after which this encoder takes no other. */
-  int lent, failed;
   AVPacket *packet;
   int64_t index;
   /* AMF hands a frame back a little after taking it, and is polled for it. */
   int poll;
+  /* Why the encoders before this one didn't open, then, once a frame
+   * failed, which call failed and why. */
+  char why[512];
 };
 
 /* FFmpeg's first error on this thread since it was cleared, for saying why
- * an encoder didn't open: the cause, where later ones only say what failed
- * because of it. */
+ * an encoder didn't open or a frame failed: the cause, where later ones only
+ * say what failed because of it. */
 static _Thread_local char first_error[160];
 
 static void keep_error(void *context, int level, const char *format, va_list args) {
@@ -59,6 +56,16 @@ static void keep_error(void *context, int level, const char *format, va_list arg
   vsnprintf(first_error, sizeof first_error, format, args);
   size_t length = strlen(first_error);
   if (length && first_error[length - 1] == '\n') first_error[length - 1] = 0;
+}
+
+/* Notes that `call` failed with `error`, in FFmpeg's own words if it logged
+ * any. Returns -1. */
+static long failed(struct backcord_hwenc *h, const char *call, int error) {
+  char meaning[96];
+  av_strerror(error, meaning, sizeof meaning);
+  snprintf(h->why, sizeof h->why, "%s: %s%s%s", call, meaning, first_error[0] ? ": " : "",
+           first_error);
+  return -1;
 }
 
 /* VBR never above the target over a second's buffer: the target is what
@@ -185,8 +192,7 @@ static int open_encoder(struct backcord_hwenc *h, const AVCodec *found, struct v
   h->frame->format = vaapi || amf ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
   h->frame->width = (int)width;
   h->frame->height = (int)height;
-  h->lends = !vaapi && !amf;
-  return h->lends ? 0 : av_frame_get_buffer(h->frame, 0);
+  return av_frame_get_buffer(h->frame, 0);
 }
 
 /* The encoders to try for each codec, best first; each system builds in
@@ -249,6 +255,7 @@ static struct backcord_hwenc *try_open(struct opening *o, const AVCodec *found,
   int ret = open_encoder(h, found, device, o->codec_id, o->width, o->height, o->fps, o->kbps,
                          o->bt709, o->camera, o->keyint);
   if (ret >= 0) {
+    if (o->used) snprintf(h->why, sizeof h->why, "%s", o->report);
     snprintf(o->report, o->report_size, "%s", label);
     return h;
   }
@@ -299,41 +306,8 @@ struct backcord_hwenc *backcord_hwenc_new(unsigned codec_id, unsigned width, uns
   return NULL;
 }
 
-/* The last reference to the caller's planes went: they're the caller's to
- * free. */
-static void lent_back(void *opaque, uint8_t *data) {
-  (void)data;
-  ((struct backcord_hwenc *)opaque)->lent = 0;
-}
-
-/* Has the frame the encoder reads be the caller's own planes, with no copy:
- * NVENC's reads them into the driver's buffer as it takes the frame. */
-static int lend(struct backcord_hwenc *h, const uint8_t *y, int y_stride, const uint8_t *u,
-                int u_stride, const uint8_t *v, int v_stride) {
-  AVFrame *frame = h->frame;
-  int format = frame->format, width = frame->width, height = frame->height;
-  av_frame_unref(frame);
-  frame->format = format;
-  frame->width = width;
-  frame->height = height;
-  /* FFmpeg refers to a frame that has a buffer, and copies one that hasn't.
-   * Read-only, so nothing writes there. */
-  frame->buf[0] = av_buffer_create((uint8_t *)y, (size_t)y_stride * height, lent_back, h,
-                                   AV_BUFFER_FLAG_READONLY);
-  if (!frame->buf[0]) return AVERROR(ENOMEM);
-  h->lent = 1;
-  frame->data[0] = (uint8_t *)y;
-  frame->data[1] = (uint8_t *)u;
-  frame->data[2] = (uint8_t *)v;
-  frame->linesize[0] = y_stride;
-  frame->linesize[1] = u_stride;
-  frame->linesize[2] = v_stride;
-  return 0;
-}
-
-/* Copies an I420 picture into the frame the encoder reads: with its chroma
- * planes interleaved for VA-API's and AMF's NV12, and as it is for NVENC
- * where backcord_hwenc_copies asked for that. */
+/* Copies an I420 picture into the frame the encoder reads: as it is for
+ * NVENC, with its chroma planes interleaved for VA-API's and AMF's NV12. */
 static int fill(struct backcord_hwenc *h, const uint8_t *y, int y_stride, const uint8_t *u,
                 int u_stride, const uint8_t *v, int v_stride) {
   AVFrame *frame = h->frame;
@@ -358,21 +332,31 @@ static int fill(struct backcord_hwenc *h, const uint8_t *y, int y_stride, const 
   return 0;
 }
 
-/* Encodes the frame in `h->frame` into `out`; see backcord_hwenc_encode. */
-static long encode_frame(struct backcord_hwenc *h, int keyframe, unsigned char *out,
-                         size_t capacity, int *is_key) {
-  int ret;
+/* Encodes one I420 frame into `out`. Returns the encoded size, 0 when the
+ * encoder gave no frame, or a negative number on failure. `pts` and
+ * `duration` are unused: frames are timed by the frame rate. */
+long backcord_hwenc_encode(struct backcord_hwenc *h, const unsigned char *y, int y_stride,
+                          const unsigned char *u, int u_stride, const unsigned char *v,
+                          int v_stride, long long pts, unsigned long duration, int keyframe,
+                          unsigned char *out, size_t capacity, int *is_key) {
+  (void)pts;
+  (void)duration;
+  first_error[0] = 0;
+  int ret = fill(h, y, y_stride, u, u_stride, v, v_stride);
+  if (ret < 0) return failed(h, "av_frame_make_writable", ret);
   AVFrame *frame = h->frame;
   if (h->surface) {
     av_frame_unref(h->surface);
     ret = av_hwframe_get_buffer(h->codec->hw_frames_ctx, h->surface, 0);
-    if (ret >= 0) ret = av_hwframe_transfer_data(h->surface, h->frame, 0);
-    if (ret < 0) return -1;
+    if (ret < 0) return failed(h, "av_hwframe_get_buffer", ret);
+    ret = av_hwframe_transfer_data(h->surface, h->frame, 0);
+    if (ret < 0) return failed(h, "av_hwframe_transfer_data", ret);
     frame = h->surface;
   }
   frame->pts = h->index++;
   frame->pict_type = keyframe ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
-  if (avcodec_send_frame(h->codec, frame) < 0) return -1;
+  ret = avcodec_send_frame(h->codec, frame);
+  if (ret < 0) return failed(h, "avcodec_send_frame", ret);
   size_t size = 0;
   *is_key = 0;
   /* AMF waits a millisecond at most for each receive: polled for the
@@ -388,6 +372,7 @@ static long encode_frame(struct backcord_hwenc *h, int keyframe, unsigned char *
     if (ret < 0) break;
     if (size + (size_t)h->packet->size > capacity) {
       av_packet_unref(h->packet);
+      snprintf(h->why, sizeof h->why, "a frame larger than the %zu bytes for it", capacity);
       return -2;
     }
     memcpy(out + size, h->packet->data, (size_t)h->packet->size);
@@ -395,45 +380,14 @@ static long encode_frame(struct backcord_hwenc *h, int keyframe, unsigned char *
     *is_key |= (h->packet->flags & AV_PKT_FLAG_KEY) != 0;
     av_packet_unref(h->packet);
   }
-  if (ret != AVERROR(EAGAIN)) return -1;
+  if (ret != AVERROR(EAGAIN)) return failed(h, "avcodec_receive_packet", ret);
   return (long)size;
 }
 
-/* Encodes one I420 frame into `out`. Returns the encoded size, 0 when the
- * encoder gave no frame, or a negative number on failure. `pts` and
- * `duration` are unused: frames are timed by the frame rate. Nothing refers
- * to the planes once it returns a frame or 0. */
-long backcord_hwenc_encode(struct backcord_hwenc *h, const unsigned char *y, int y_stride,
-                          const unsigned char *u, int u_stride, const unsigned char *v,
-                          int v_stride, long long pts, unsigned long duration, int keyframe,
-                          unsigned char *out, size_t capacity, int *is_key) {
-  (void)pts;
-  (void)duration;
-  if (h->failed) return -1;
-  int ret = h->lends ? lend(h, y, y_stride, u, u_stride, v, v_stride)
-                     : fill(h, y, y_stride, u, u_stride, v, v_stride);
-  if (ret < 0) return -1;
-  long size = encode_frame(h, keyframe, out, capacity, is_key);
-  if (h->lends) {
-    av_frame_unref(h->frame);
-    /* FFmpeg kept the frame for later, as after an error or with no free
-     * surface: the planes may be gone by then, so nothing more is encoded
-     * here. Closing only lets go of them. */
-    if (h->lent) {
-      h->failed = 1;
-      return -1;
-    }
-  }
-  return size;
-}
-
-/* Has NVENC's frames copied before they're handed over, as they were before
- * they were lent: for the test that both give the same stream. Returns 0. */
-int backcord_hwenc_copies(struct backcord_hwenc *h) {
-  if (!h->lends) return 0;
-  h->lends = 0;
-  return av_frame_get_buffer(h->frame, 0);
-}
+/* After a frame failed, which call failed and FFmpeg's error; before, why the
+ * encoders tried before this one didn't open. Empty when there's nothing to
+ * say. It lasts until the encoder's next call. */
+const char *backcord_hwenc_why(const struct backcord_hwenc *h) { return h->why; }
 
 /* Changes the bitrate aimed for, from the next frame on, without a
  * keyframe: patches/ in vendor/ffmpeg-src make NVENC and VA-API follow it.
