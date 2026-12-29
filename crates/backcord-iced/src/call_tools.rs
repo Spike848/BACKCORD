@@ -476,7 +476,9 @@ pub fn double_join(app: &App, room: String) -> Task<Message> {
     let opened = async move {
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&folder)?;
-            std::fs::write(folder.join(JOIN_FILE), request)?;
+            // Whole or not there: the other window takes away what it reads,
+            // and half a request was a call never joined.
+            crate::small_tools::write_whole(&folder.join(JOIN_FILE), request)?;
             crate::status::open_window(&root, &id)
         })
         .await

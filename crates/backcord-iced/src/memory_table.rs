@@ -74,7 +74,12 @@ pub fn subscription() -> Option<Subscription<Message>> {
 
 /// Settings' Performance's clock: only while it shows.
 pub fn page_subscription(app: &App) -> Option<Subscription<Message>> {
-    page_shows(app).then(|| iced::time::every(EVERY).map(|_| look_now()))
+    page_look(app).map(|_| iced::time::every(EVERY).map(|_| look_now()))
+}
+
+/// [`look_now`], while the page shows.
+pub fn page_look(app: &App) -> Option<Message> {
+    page_shows(app).then(look_now)
 }
 
 /// Asks for the table for Settings' Performance, when it's due.

@@ -6,9 +6,12 @@
 //! five while the window isn't in front ([`set_slow`]). [`turns`] tells of a
 //! reading only when it changes the readout's words.
 
-use std::sync::{
-    LazyLock, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Condvar, LazyLock, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use tokio::sync::watch;
@@ -73,9 +76,8 @@ fn tell(turns: &watch::Sender<Turns>, last: Option<Usage>, read: Option<Usage>) 
 pub const SUPPORTED: bool = cfg!(windows);
 
 static NOW: Mutex<Option<Usage>> = Mutex::new(None);
-static WANTED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
-static BEHIND: AtomicBool = AtomicBool::new(false);
+static PACE: Pace = Pace::new();
 
 /// The seconds between readings while the window isn't in front.
 pub const SLOW: u64 = 5;
@@ -84,14 +86,80 @@ pub const SLOW: u64 = 5;
 /// front: Windows tells of every program's use of the graphics card to
 /// tell BACKCORD's own.
 pub fn set_slow(slow: bool) {
-    BEHIND.store(slow, Ordering::Relaxed);
+    PACE.change(|asked| asked.slow = slow);
 }
 
-/// Reads while `on`; the thread stops a second after it's no longer.
+/// What the readings are asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Asked {
+    wanted: bool,
+    slow: bool,
+}
+
+impl Asked {
+    /// How much longer to sleep, `gone` after a reading; none once it's time
+    /// for the next, or to stop. In one piece: slowly read, it wakes each
+    /// [`SLOW`] seconds and not each second.
+    fn left(self, gone: Duration) -> Option<Duration> {
+        let slow = self.wanted && self.slow;
+        let most = Duration::from_secs(if slow { SLOW } else { 1 });
+        most.checked_sub(gone).filter(|left| !left.is_zero())
+    }
+}
+
+/// What's asked, and the thread's sleep between two readings, which a change
+/// of it cuts short.
+struct Pace {
+    asked: Mutex<Asked>,
+    changed: Condvar,
+}
+
+impl Pace {
+    const fn new() -> Self {
+        Self {
+            asked: Mutex::new(Asked {
+                wanted: false,
+                slow: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Asked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes what's asked; what it was.
+    fn change(&self, change: impl FnOnce(&mut Asked)) -> Asked {
+        let mut asked = self.lock();
+        let was = *asked;
+        change(&mut asked);
+        if *asked != was {
+            self.changed.notify_all();
+        }
+        was
+    }
+
+    /// Sleeps from one reading to the next; whether one is still wanted.
+    fn rest(&self) -> bool {
+        let began = Instant::now();
+        let mut asked = self.lock();
+        while let Some(left) = asked.left(began.elapsed()) {
+            asked = self
+                .changed
+                .wait_timeout(asked, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        asked.wanted
+    }
+}
+
+/// Reads while `on`; the thread stops within a second of it's no longer.
 pub fn watch(on: bool) {
     // Asked again after every change of the window: only a change does
     // anything.
-    let was = WANTED.swap(on, Ordering::Relaxed);
+    let was = PACE.change(|asked| asked.wanted = on).wanted;
     if !on {
         if was {
             *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -105,21 +173,15 @@ pub fn watch(on: bool) {
         .name("backcord-perf".to_owned())
         .spawn(|| {
             let mut reader = imp::Reader::new();
-            while WANTED.load(Ordering::Relaxed) {
+            let mut wanted = PACE.lock().wanted;
+            while wanted {
                 let read = reader.read();
                 let last = std::mem::replace(
                     &mut *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
                     read,
                 );
                 tell(&TURNS, last, read);
-                // A second at a time, so it stops, or reads each second
-                // again, as soon as asked.
-                for _ in 0..SLOW {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    if !WANTED.load(Ordering::Relaxed) || !BEHIND.load(Ordering::Relaxed) {
-                        break;
-                    }
-                }
+                wanted = PACE.rest();
             }
             *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             STARTED.store(false, Ordering::Release);
@@ -357,6 +419,45 @@ mod tests {
         assert_eq!(USAGE.words(), "CPU 3%  ·  RAM 300 MB  ·  GPU 13%");
         let usage = Usage { gpu: None, ..USAGE };
         assert_eq!(usage.words(), "CPU 3%  ·  RAM 300 MB");
+    }
+
+    /// Behind other windows the thread woke each second to read each fifth.
+    #[test]
+    fn slow_readings_are_one_sleep_apart() {
+        let after = Duration::from_secs;
+        let asked = |wanted, slow| Asked { wanted, slow };
+        assert_eq!(asked(true, true).left(after(0)), Some(after(SLOW)));
+        assert_eq!(asked(true, true).left(after(SLOW)), None);
+        assert_eq!(asked(true, false).left(after(0)), Some(after(1)));
+        // In front again, or no longer wanted, a second after the last.
+        assert_eq!(asked(true, false).left(after(2)), None);
+        assert_eq!(asked(false, true).left(after(2)), None);
+        assert_eq!(asked(false, true).left(after(0)), Some(after(1)));
+    }
+
+    #[test]
+    fn a_window_in_front_again_is_read_at_once() {
+        let pace = std::sync::Arc::new(Pace::new());
+        pace.change(|asked| (asked.wanted, asked.slow) = (true, true));
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let reader = {
+            let pace = pace.clone();
+            std::thread::spawn(move || {
+                woke.send(pace.rest()).unwrap();
+                woke.send(pace.rest()).unwrap();
+            })
+        };
+        let begun = Instant::now();
+        assert!(
+            wakes.recv_timeout(Duration::from_millis(1500)).is_err(),
+            "it sleeps on past the second"
+        );
+        pace.change(|asked| asked.slow = false);
+        assert_eq!(wakes.recv_timeout(Duration::from_secs(2)), Ok(true));
+        assert!(begun.elapsed() < Duration::from_secs(SLOW));
+        pace.change(|asked| asked.wanted = false);
+        assert_eq!(wakes.recv_timeout(Duration::from_secs(4)), Ok(false));
+        reader.join().unwrap();
     }
 
     /// A reading that shows as the same words wakes nobody.

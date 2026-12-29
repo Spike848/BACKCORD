@@ -75,8 +75,11 @@ const ANTIALIASING: Option<Antialiasing> = Some(Antialiasing::MSAAx4);
 /// BACKCORD port: the device and pipelines of the card among `adapters` the
 /// window most likely draws with, by the rank it chooses by; none without a
 /// card, or when its device can't be made, which the window then finds out
-/// for itself.
-pub(crate) fn make(adapters: &[wgpu::Adapter]) -> Option<Made> {
+/// for itself. `tell` hears of the device.
+pub(crate) fn make(
+    adapters: &[wgpu::Adapter],
+    tell: fn(crate::Step),
+) -> Option<Made> {
     let low_power = power_preference() == wgpu::PowerPreference::LowPower;
     let adapter = adapters
         .iter()
@@ -85,6 +88,7 @@ pub(crate) fn make(adapters: &[wgpu::Adapter]) -> Option<Made> {
         })
         .min_by_key(|adapter| rank(adapter.get_info().device_type, low_power))?;
     let (device, queue) = at_once(request_device(adapter))?.ok()?;
+    tell(crate::Step::Device);
     // The first of Direct3D 12's formats the window takes.
     let format = if color::GAMMA_CORRECTION {
         wgpu::TextureFormat::Bgra8UnormSrgb

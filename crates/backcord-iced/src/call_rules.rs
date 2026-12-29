@@ -286,8 +286,8 @@ pub fn synced(app: &App) {
 
 /// Their clock, while a call is on and one of them is, or one has
 /// something to end. A look that finds nothing to do sends no message, which
-/// would build the window again twice a second; with Settings open each
-/// does, for the time left it shows.
+/// would build the window again twice a second; with Settings open in a
+/// window that shows each does, for the time left there.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let on = [CallRules::SleepTimer, CallRules::InputModePerChannel]
@@ -296,7 +296,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let needed = (on && call_room(app.client.state()).is_some()) || BUSY.load(Ordering::Relaxed);
     needed.then(|| {
         let looks = iced::time::every(EVERY);
-        if app.win.settings.is_open() {
+        if app.window_shows() && app.win.settings.is_open() {
             return looks.map(|_| Message::CallRules(Event::Tick));
         }
         looks

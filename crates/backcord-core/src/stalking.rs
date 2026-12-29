@@ -1226,6 +1226,8 @@ static SETTINGS: RwLock<Option<Arc<Settings>>> = RwLock::new(None);
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 /// What waits to be told, oldest first.
 static NOTICES: Mutex<Vec<Notice>> = Mutex::new(Vec::new());
+/// Wakes the window as some join [`NOTICES`].
+static WAKE_NOTICES: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// The last snapshot taken in, while the core holds it: names, places,
 /// and where the targets are in voice as they're chosen.
 static LAST: Mutex<Option<Weak<Snapshot>>> = Mutex::new(None);
@@ -1427,6 +1429,8 @@ fn keep(out: Out) {
         notices.extend(out.notices);
         let over = notices.len().saturating_sub(MOST_WAITING);
         notices.drain(..over);
+        drop(notices);
+        WAKE_NOTICES.notify_one();
     }
     if out.logs.is_empty() {
         return;
@@ -1477,6 +1481,12 @@ pub fn take_notices() -> Vec<Notice> {
 /// Whether [`take_notices`] has any to give.
 pub fn notices_waiting() -> bool {
     !lock(&NOTICES).is_empty()
+}
+
+/// Returns once notices may have come since it was last asked: the window
+/// waits on it rather than looking each second.
+pub async fn notices_come() {
+    WAKE_NOTICES.notified().await;
 }
 
 /// Counts the entries written.

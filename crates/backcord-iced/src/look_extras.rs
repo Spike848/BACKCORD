@@ -1182,7 +1182,8 @@ fn reshow(app: &mut App) {
     app.show_theme(base);
 }
 
-/// Wallpaper Colours' clock, while on.
+/// Wallpaper Colours' clock, while on, and Controller Navigation's reads,
+/// while the window is in front: elsewhere its buttons are another program's.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let mut subscriptions = Vec::new();
@@ -1190,7 +1191,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         subscriptions
             .push(iced::time::every(WALL_EVERY).map(|_| Message::LookExtras(Event::WallDue)));
     }
-    if is_on(prefs, LookExtras::Controller) && !crate::chatwin::is_child() {
+    if is_on(prefs, LookExtras::Controller) && app.shell.focused && !crate::chatwin::is_child() {
         subscriptions.push(
             Subscription::run(crate::controller::presses)
                 .map(|pressed| Message::LookExtras(Event::Pad(pressed))),

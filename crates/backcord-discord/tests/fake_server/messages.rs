@@ -123,7 +123,9 @@ async fn reads_history_and_member_lists() {
     let mut live = discord.live();
     discord.view(&guild, Some(&general));
     let members = live_where(&mut live, |event| match event {
-        Live::Members { channel, members } if channel == general => Some(members),
+        Live::Members {
+            channel, members, ..
+        } if channel == general => Some(members),
         _ => None,
     })
     .await;
@@ -155,7 +157,9 @@ async fn reads_history_and_member_lists() {
     // without asking Discord again, and so does going back.
     discord.view(&guild, Some(&lounge));
     let shared = live_where(&mut live, |event| match event {
-        Live::Members { channel, members } if channel == lounge => Some(members),
+        Live::Members {
+            channel, members, ..
+        } if channel == lounge => Some(members),
         _ => None,
     })
     .await;
@@ -186,14 +190,18 @@ async fn reads_history_and_member_lists() {
     .await;
     discord.view(&guild, Some(&lounge));
     let own = live_where(&mut live, |event| match event {
-        Live::Members { channel, members } if channel == lounge => Some(members),
+        Live::Members {
+            channel, members, ..
+        } if channel == lounge => Some(members),
         _ => None,
     })
     .await;
     assert_eq!(own, members);
     discord.view(&guild, Some(&general));
     let again = live_where(&mut live, |event| match event {
-        Live::Members { channel, members } if channel == general => Some(members),
+        Live::Members {
+            channel, members, ..
+        } if channel == general => Some(members),
         _ => None,
     })
     .await;
@@ -223,7 +231,9 @@ async fn reads_history_and_member_lists() {
     ] {
         discord.set_status(status).await.unwrap();
         let shown = live_where(&mut live, |event| match event {
-            Live::Members { channel, members } if channel == general => Some(members),
+            Live::Members {
+                channel, members, ..
+            } if channel == general => Some(members),
             _ => None,
         })
         .await;

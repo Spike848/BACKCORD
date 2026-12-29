@@ -97,14 +97,21 @@ pub fn switched(cx: &mut Cx<'_>, plugin: FunExtras, on: bool) {
     }
 }
 
-/// Idle Games' clock while its panel is open.
+/// Idle Games' clock while its panel shows.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     idle_games::set_root(app.client.root());
-    if app.fun_extras.panel == Some(Panel::Idle) {
+    if look(app).is_some() {
         vec![iced::time::every(Duration::from_secs(1)).map(|_| Message::FunExtras(Event::Tick))]
     } else {
         Vec::new()
     }
+}
+
+/// How far Idle Games' things got, while the panel shows: they go by the
+/// clock, so nothing is missed meanwhile.
+pub fn look(app: &App) -> Option<Message> {
+    let shows = app.fun_extras.panel == Some(Panel::Idle) && app.window_shows();
+    shows.then_some(Message::FunExtras(Event::Tick))
 }
 
 /// Changes the progress with `change`, keeps it, and says what it says.

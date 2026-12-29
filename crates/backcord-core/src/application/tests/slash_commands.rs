@@ -35,6 +35,7 @@ pub(super) fn in_discord_channel() -> (Application, String) {
     });
     app.apply(Event::Members {
         room: room.clone(),
+        readers: None,
         members: Ok(vec![member("2", "Bob")]),
     });
     (app, room)
@@ -858,6 +859,7 @@ fn an_options_names_match_in_any_case_and_alphabet() {
     let (mut app, room) = in_discord_channel();
     app.apply(Event::Members {
         room: room.clone(),
+        readers: None,
         members: Ok(vec![
             member("200000000000000002", "Émile"),
             member("200000000000000003", "Bob"),

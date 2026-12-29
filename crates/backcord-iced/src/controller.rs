@@ -78,16 +78,24 @@ pub fn newly(before: u16, held: u16) -> u16 {
     held & !before
 }
 
-/// The buttons just pressed, each time some are.
+/// What a read of the buttons `held` `now` says was just pressed. The first
+/// one only notes them: one held as the window comes to the front was pressed
+/// for another program.
+fn read(held: &mut Option<u16>, now: u16) -> u16 {
+    held.replace(now).map_or(0, |before| newly(before, now))
+}
+
+/// The buttons just pressed, each time some are, from now on.
 pub fn presses() -> impl Stream<Item = u16> + Send + 'static {
     iced::futures::stream::unfold(
-        (Reader::default(), 0u16),
+        (Reader::default(), None),
         |(mut reader, mut held)| async move {
             loop {
-                tokio::time::sleep(reader.rest()).await;
-                let now = reader.held();
-                let pressed = newly(held, now);
-                held = now;
+                // At once the first time, so none pressed after is missed.
+                if held.is_some() {
+                    tokio::time::sleep(reader.rest()).await;
+                }
+                let pressed = read(&mut held, reader.held());
                 if pressed != 0 {
                     return Some((pressed, (reader, held)));
                 }
@@ -268,6 +276,15 @@ mod tests {
         assert_eq!(rest(false, false), EVERY, "the first look comes at once");
         assert_eq!(rest(true, false), LOOKS);
         assert_eq!(rest(true, true), EVERY);
+    }
+
+    #[test]
+    fn one_held_as_the_reads_begin_acts_only_once_pressed_again() {
+        let mut held = None;
+        assert_eq!(read(&mut held, A | X), 0, "pressed in a game");
+        assert_eq!(read(&mut held, A | X | UP), UP);
+        assert_eq!(read(&mut held, UP), 0);
+        assert_eq!(read(&mut held, UP | X), X);
     }
 
     #[test]

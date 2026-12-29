@@ -199,6 +199,8 @@ static STATE: Mutex<Option<Shared>> = Mutex::new(None);
 static INPUT: OnceLock<Mutex<mpsc::Sender<Input>>> = OnceLock::new();
 static CONSOLE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ALERTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Wakes the window as some join [`ALERTS`].
+static WAKE_ALERTS: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// The gateway events a running plug-in hears; "*" for all.
 static WANTED: RwLock<Option<HashSet<String>>> = RwLock::new(None);
 /// The gateway events the host hasn't taken yet.
@@ -308,6 +310,22 @@ pub fn take_alerts() -> Vec<(String, String)> {
 /// Whether [`take_alerts`] has any to give.
 pub fn alerts_waiting() -> bool {
     !lock(&ALERTS).is_empty()
+}
+
+/// Keeps a plug-in's notification for the window, and wakes it.
+fn keep_alert(title: String, body: String) {
+    let mut alerts = lock(&ALERTS);
+    if alerts.len() < WAITING_ALERTS {
+        alerts.push((title, body));
+    }
+    drop(alerts);
+    WAKE_ALERTS.notify_one();
+}
+
+/// Returns once notifications may have come since it was last asked: the
+/// window waits on it rather than looking each second.
+pub async fn alerts_come() {
+    WAKE_ALERTS.notified().await;
 }
 
 /// Turns a plug-in on or off. On, it's allowed what its card shows it asks
@@ -1980,12 +1998,7 @@ impl Host {
                         due: Instant::now() + after,
                         every: repeat.then_some(after),
                     }),
-                    Output::Notify(title, body) => {
-                        let mut alerts = lock(&ALERTS);
-                        if alerts.len() < WAITING_ALERTS {
-                            alerts.push((title, body));
-                        }
-                    }
+                    Output::Notify(title, body) => keep_alert(title, body),
                     send @ (Output::Send { .. } | Output::React { .. }) => {
                         let now = Instant::now();
                         while vm
@@ -2192,6 +2205,24 @@ mod tests {
             .collect();
         assert_eq!(outputs, ["command dado", "got ciao", "42"]);
         assert_eq!(vm.wanted(), ["MESSAGE_CREATE"]);
+    }
+
+    /// The window looked each second whether there were any.
+    #[test]
+    fn a_notification_wakes_the_window_that_waits_for_it() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            keep_alert("wakes".into(), "the window".into());
+            // Kept for one that wasn't waiting yet.
+            tokio::time::timeout(Duration::from_secs(5), alerts_come())
+                .await
+                .expect("woken");
+        });
+        assert!(alerts_waiting());
+        assert!(take_alerts().iter().any(|(title, _)| title == "wakes"));
     }
 
     #[test]

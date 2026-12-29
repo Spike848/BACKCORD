@@ -942,6 +942,10 @@ pub enum Live {
     /// The member list of the channel last viewed, as it stands now.
     Members {
         channel: String,
+        /// The server, and Discord's id for who can read the channel
+        /// ([`crate::ready::Server::readers`]): channels with the same have
+        /// the same list. None for a group DM's.
+        readers: Option<(String, String)>,
         /// Shared: every listener of [`Live`] gets a copy of the event.
         members: Arc<[ListedMember]>,
     },

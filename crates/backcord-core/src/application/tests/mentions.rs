@@ -75,6 +75,7 @@ fn matrix_mentions_link_to_the_person() {
     let mut app = connected();
     app.apply(Event::Members {
         room: "dm".into(),
+        readers: None,
         members: Ok(vec![member("@sam:test", "Sam")]),
     });
     // Matrix lists every member, so nothing is searched for.
@@ -108,6 +109,7 @@ fn whoever_wrote_last_is_suggested_first() {
     let mut app = connected();
     app.apply(Event::Members {
         room: "dm".into(),
+        readers: None,
         members: Ok(vec![
             member("@sam:test", "Sam"),
             member("@sara:test", "Sara"),
@@ -195,6 +197,7 @@ fn discord_mentions_search_the_server_and_name_roles() {
     });
     app.apply(Event::Members {
         room: room.clone(),
+        readers: None,
         members: Ok(vec![
             ChatMember {
                 bot: false,

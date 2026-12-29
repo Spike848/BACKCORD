@@ -7,7 +7,7 @@ use crate::triangle;
 use std::sync::{Arc, OnceLock, RwLock};
 
 /// BACKCORD port: what `thread` made; one that panicked panics here.
-fn made<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+pub(crate) fn made<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
     thread
         .join()
         .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
@@ -40,26 +40,29 @@ impl Engine {
         shell: Shell,
     ) -> Self {
         // BACKCORD port: the shaders compiled at once, each kind of pipeline
-        // on a thread of its own, while the window waits for all of them.
+        // on a thread of its own, while the window waits for all of them. The
+        // text's too, which the first frame would compile.
         #[cfg(any(feature = "image", feature = "svg"))]
         let backend = _adapter.get_info().backend;
-        let (quad_pipeline, _image) =
+        let (quad_pipeline, text_pipeline, _image) =
             std::thread::scope(|threads| {
                 let quad =
                     threads.spawn(|| quad::Pipeline::new(&device, format));
+                let text = threads
+                    .spawn(|| text::Pipeline::new(&device, &queue, format));
                 #[cfg(any(feature = "image", feature = "svg"))]
                 let image =
                     crate::image::Pipeline::new(&device, format, backend);
                 #[cfg(not(any(feature = "image", feature = "svg")))]
                 let image = ();
-                (made(quad), image)
+                (made(quad), made(text), image)
             });
 
         Self {
             format,
 
             quad_pipeline,
-            text_pipeline: text::Pipeline::new(&device, &queue, format),
+            text_pipeline,
             triangle_pipeline: Arc::new(OnceLock::new()),
             antialiasing,
             #[cfg(any(feature = "image", feature = "svg"))]

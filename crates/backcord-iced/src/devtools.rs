@@ -143,7 +143,7 @@ pub fn toggles(
 }
 
 /// F12 and Ctrl+Shift+I toggle the panel wherever the keys are; while it's
-/// open, what it shows is drawn again twice a second.
+/// open and the window shows, what it shows is drawn again twice a second.
 pub fn subscription(app: &App) -> Subscription<Message> {
     let keys = iced::event::listen_with(|event, _, _| match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -155,7 +155,7 @@ pub fn subscription(app: &App) -> Subscription<Message> {
         }) if toggles(&key, physical_key, modifiers) => Some(Message::DevTools(Event::Toggle)),
         _ => None,
     });
-    if app.devtools.open {
+    if app.devtools.open && app.window_shows() {
         Subscription::batch([
             keys,
             iced::time::every(std::time::Duration::from_millis(500))
@@ -164,6 +164,15 @@ pub fn subscription(app: &App) -> Subscription<Message> {
     } else {
         keys
     }
+}
+
+/// The window shows again: the memory's table is worked out anew, as the one
+/// of before may be old.
+pub fn seen_again(app: &mut App) -> Option<Message> {
+    app.devtools.open.then(|| {
+        app.devtools.memory = crate::memory_table::Table::default();
+        Message::DevTools(Event::Tick)
+    })
 }
 
 /// When something was kept, as a clock reads it.

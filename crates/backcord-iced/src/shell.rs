@@ -772,6 +772,7 @@ impl App {
             Event::Resized(size) => {
                 let minimized = size.width < 1.0 || size.height < 1.0;
                 let newly = minimized && !self.shell.minimized;
+                let back = !minimized && self.shell.minimized;
                 if newly {
                     // Minimized a while, it hands back what it freed.
                     backcord_core::memory::free_unused(std::time::Duration::from_secs(5));
@@ -805,11 +806,17 @@ impl App {
                 if woke || !self.call.popouts.is_empty() {
                     crate::call::stage::place_videos(self);
                 }
+                let looked = if back {
+                    self.seen_again()
+                } else {
+                    Task::none()
+                };
                 Task::batch([
                     long,
                     crate::window_bar::read_window_state(self),
                     refitted,
                     crate::look_extras::after_resize(self),
+                    looked,
                 ])
             }
             Event::Zoom(key, physical) => self.zoom_key(&key, physical).unwrap_or_else(Task::none),
@@ -1311,7 +1318,25 @@ impl App {
         self.shell.window = Some(id);
         // A picture being taken of the window as it closed never comes.
         self.backdrop.capturing = false;
-        opened.map(|id| Message::Shell(Event::Opened(id)))
+        Task::batch([
+            opened.map(|id| Message::Shell(Event::Opened(id))),
+            self.seen_again(),
+        ])
+    }
+
+    /// The window shows again: what's open in it and is read on a clock, which
+    /// stood still meanwhile, is read now, before it's drawn.
+    fn seen_again(&mut self) -> Task<Message> {
+        let looks = [
+            crate::devtools::seen_again(self),
+            crate::memory_table::page_look(self),
+            crate::backy::look(self),
+            crate::fun_extras::look(self),
+            crate::hardening::look(self),
+            crate::inspect_tools::stats_look(self),
+            crate::system_tools::check_shown(self),
+        ];
+        Task::batch(looks.into_iter().flatten().map(|look| self.update(look)))
     }
 
     /// The window as BACKCORD makes it: its size (the test display's, or the

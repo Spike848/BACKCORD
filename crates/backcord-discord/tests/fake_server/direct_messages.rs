@@ -119,7 +119,9 @@ async fn lists_dms_and_notifies() {
     // A group DM lists everyone in it, with friends' presence.
     discord.view(PRIVATE, Some(&weekend));
     let members = live_where(&mut live, |event| match event {
-        Live::Members { channel, members } if channel == weekend => Some(members),
+        Live::Members {
+            channel, members, ..
+        } if channel == weekend => Some(members),
         _ => None,
     })
     .await;

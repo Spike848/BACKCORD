@@ -74,35 +74,41 @@ pub fn media(prefs: &Prefs) -> bool {
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let mut subscriptions = Vec::new();
-    // Bot Stats reads again every two seconds while its dialog is open.
-    if on(prefs, InspectTools::BotStats) && dialog_open(app, InspectTools::BotStats) {
+    // Bot Stats reads again every two seconds while its dialog shows.
+    if stats_look(app).is_some() {
         subscriptions.push(
             iced::time::every(std::time::Duration::from_secs(2))
                 .map(|_| Message::InspectTools(Event::BotTick)),
         );
     }
     subscriptions.extend(crate::lyrics_status::subscription(app));
-    // System Media Controls' dialog follows the player each second.
-    if on(prefs, InspectTools::MediaControls) && dialog_open(app, InspectTools::MediaControls) {
+    // System Media Controls' dialog follows the player.
+    if on(prefs, InspectTools::MediaControls) && dialog_shows(app, InspectTools::MediaControls) {
         subscriptions.push(media_ticks(backcord_core::local_media::version()));
     }
     subscriptions
 }
 
-/// What the player plays, looked at each second: the window, which shows it
-/// as it was at `shown`, is woken once it's something else.
+/// What the player plays: the window, which shows it as it was at `shown`, is
+/// woken as it's something else.
 pub(crate) fn media_ticks(shown: u64) -> Subscription<Message> {
-    iced::time::every(std::time::Duration::from_secs(1))
-        .with(shown)
-        .filter_map(|(shown, _)| {
-            (backcord_core::local_media::version() != shown)
-                .then_some(Message::InspectTools(Event::MediaTick))
-        })
+    Subscription::run_with(shown, |&shown| {
+        iced::futures::stream::once(backcord_core::local_media::changed_from(shown))
+    })
+    .map(|_| Message::InspectTools(Event::MediaTick))
 }
 
-/// Whether Settings shows the plug-in's dialog.
-fn dialog_open(app: &App, plugin: InspectTools) -> bool {
-    app.win.settings.get().is_some_and(|settings| {
+/// Bot Stats' numbers read again, while its dialog shows.
+pub fn stats_look(app: &App) -> Option<Message> {
+    let shows =
+        on(&app.layout.prefs, InspectTools::BotStats) && dialog_shows(app, InspectTools::BotStats);
+    shows.then_some(Message::InspectTools(Event::BotTick))
+}
+
+/// Whether Settings, in a window that shows, has the plug-in's dialog.
+fn dialog_shows(app: &App, plugin: InspectTools) -> bool {
+    let settings = app.win.settings.get().filter(|_| app.window_shows());
+    settings.is_some_and(|settings| {
         settings.extra_open() == Some(crate::settings::Extra::InspectTools(plugin))
     })
 }

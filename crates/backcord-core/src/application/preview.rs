@@ -8,6 +8,8 @@ impl Application {
             return vec![];
         }
         self.state.preview = true;
+        #[cfg(feature = "discord")]
+        backcord_discord::startup::no_chat();
         self.state.servers = [
             ChatServer {
                 id: "friends".into(),

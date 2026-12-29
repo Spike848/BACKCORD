@@ -85,7 +85,10 @@ messages stay as a window instead, as a jump's, and what was missed loads
 below them. The UI
 keeps the same 40 channels' last timeline and member list (the newest 200
 messages of the eight closed last, 100 of the others), so going back shows
-them before the chat side answers, without "Loading messages...". Channels also
+them before the chat side answers, without "Loading messages...". Channels with
+the same readers (`Server::readers`) have one member list on Discord, so they
+hold one here too, the last that came (`Shown::readers`,
+`Application::remember_view`). Channels also
 go to disk, as the startup cache below describes, so a channel opened after a
 restart shows its saved messages while the latest page loads and fits in the
 same way. While BACKCORD is still connecting, at the start or after switching
@@ -323,8 +326,11 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   folders, which it couldn't read, and a refreshed token renames its folder.
   Pictures BACKCORD kept before in `discord-pictures/` and
   `discord-previews/` move in as they're asked for, and 14 days after the
-  first start that found them the rest go. Clear in Settings › Advanced moves
-  the folder aside and deletes it on a thread of its own. A moving picture
+  first start that found them the rest go. Clear in Settings › Advanced empties
+  the index at once; a thread of its own moves the folder aside and deletes
+  it, or where a file in it is open, deletes the files one by one. A picture
+  kept meanwhile stays, and a clear that BACKCORD's end cuts short goes on at
+  the next start (`discord-media/clearing`). A moving picture
   whose file a larger one replaced reads that one, and a preview whose file
   went downloads again when it next shows. Attachments' own
   files aren't kept.

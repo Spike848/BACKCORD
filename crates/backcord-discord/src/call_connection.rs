@@ -1451,6 +1451,7 @@ impl Media {
             .speakers
             .values_mut()
             .map(|speaker| {
+                speaker.weigh();
                 let (cushion, queued) = (speaker.surplus.cushion(), speaker.queued());
                 speaker.arrivals.stats(speaker.user, cushion, queued, now)
             })
@@ -1550,6 +1551,8 @@ struct Speaker {
     /// What waits for the next packet to fill 20 ms with, of shorter ones.
     short: Vec<i16>,
     heard: std::time::Instant,
+    /// What it takes, in the memory table; see [`Speaker::weigh`].
+    memory: crate::held::Held,
 }
 
 /// The most samples per channel an Opus packet decodes to: 120 ms.
@@ -1574,7 +1577,7 @@ fn before(a: u16, b: u16) -> bool {
 
 impl Speaker {
     fn new(user: u64) -> Result<Self> {
-        Ok(Self {
+        let mut speaker = Self {
             user,
             decoder: opus::Decoder::new(crate::voice::CHANNELS)?,
             waiting: VecDeque::with_capacity(MOST + 1),
@@ -1593,7 +1596,29 @@ impl Speaker {
             packet: FRAME,
             short: Vec::new(),
             heard: std::time::Instant::now(),
-        })
+            memory: crate::held::VOICES.hold(0),
+        };
+        speaker.weigh();
+        Ok(speaker)
+    }
+
+    /// The memory it takes: its decoder, its sound and the packets waiting.
+    fn bytes(&self) -> usize {
+        let packets: usize = self
+            .waiting
+            .iter()
+            .map(|(_, _, opus)| opus.capacity())
+            .sum();
+        self.decoder.bytes()
+            + size_of::<i16>() * (self.pcm.capacity() + self.short.capacity())
+            + size_of::<(u16, u32, Vec<u8>)>() * self.waiting.capacity()
+            + packets
+    }
+
+    /// Tells the memory table what it takes now.
+    fn weigh(&mut self) {
+        let bytes = self.bytes();
+        self.memory.set(bytes);
     }
 
     fn push(&mut self, sequence: u16, timestamp: u32, opus: Vec<u8>) {
@@ -2300,6 +2325,26 @@ mod tests {
         media.keep(Order::Film(None), 7);
         assert!(media.filming.is_none() && media.untold);
         assert!(media.numbering.is_some(), "for one turned on again");
+    }
+
+    /// The memory table says what a voice takes, its packets waiting too.
+    #[test]
+    fn a_voice_weighs_its_decoder_its_sound_and_its_packets() {
+        let voices = || crate::held::VOICES.row("Call", "Voices").bytes;
+        let mut speaker = Speaker::new(7).unwrap();
+        let alone = speaker.bytes();
+        assert!(speaker.decoder.bytes() > 1000, "libopus says its size");
+        assert!(alone > speaker.decoder.bytes() + (LONGEST + FRAME) * CHANNELS * 2);
+        assert!(alone < 1_000_000, "{alone}");
+        // More than all the voices of the tests beside this one.
+        const LARGE: usize = 16 << 20;
+        speaker.push(1, 0, Vec::with_capacity(LARGE));
+        assert_eq!(speaker.bytes(), alone + LARGE);
+        assert!(voices() < Some(LARGE as u64), "not weighed yet");
+        speaker.weigh();
+        assert!(voices() >= Some(LARGE as u64));
+        drop(speaker);
+        assert!(voices() < Some(LARGE as u64));
     }
 
     /// Someone who leaves while they speak with priority kept the others

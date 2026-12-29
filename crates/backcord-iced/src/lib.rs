@@ -185,6 +185,7 @@ mod message_tools;
 mod mod_undo;
 mod mod_view;
 mod modify_attachment;
+mod moments;
 mod moving;
 mod pip;
 mod risky_tick;
@@ -519,7 +520,14 @@ pub fn run(
     // The graphics driver starts beside what's read here, for the window.
     // In the tray there's none yet.
     if !options.background {
-        iced_wgpu::start_ahead(backcord_core::backcord_discord::startup::graphics_ready);
+        iced_wgpu::start_ahead(|step| {
+            use backcord_core::backcord_discord::startup;
+            match step {
+                iced_wgpu::Step::Found => startup::card_found(),
+                iced_wgpu::Step::Device => startup::device_made(),
+                iced_wgpu::Step::Ready => startup::graphics_ready(),
+            }
+        });
     }
     BUILD.set(options.build).ok();
     desktop::install(options.desktop);
@@ -650,6 +658,7 @@ pub fn save_last() {
     inbox_to_do::keep_reached();
     status_plugins::keep_last();
     data_use::keep();
+    backcord_core::slow_frames::save();
     layout::flush_all();
     layout::finish_notes();
     layout::finish_last();

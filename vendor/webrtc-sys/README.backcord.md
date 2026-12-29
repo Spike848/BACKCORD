@@ -1,7 +1,7 @@
 # BACKCORD patches
 
 This is webrtc-sys 0.3.35 from crates.io under its original Apache-2.0 license.
-Five changes differ from it.
+Six changes differ from it.
 
 ## Windows link fix
 
@@ -52,3 +52,13 @@ its capturers capture them as well as any. src/desktop_capturer.cpp lists a
 window capturer's windows on Windows itself, with EnumWindows: visible,
 uncloaked, titled windows of other processes, top first, then any libwebrtc
 listed besides. include/livekit/desktop_capturer.h gains `lists_windows`.
+
+## Which captured frame is new
+
+On Windows a capturer gives its last frame again while nothing moves, and
+libwebrtc's Rust `DesktopFrame` doesn't say so. The new `last_frame_notes`
+bridge function says, of the last frame handed over on the calling thread,
+whether Windows.Graphics.Capture gave it, whether anything in it is marked as
+changed and whether the pointer may be in it. It changes nothing in how frames
+are captured. It's in src/desktop_capturer.cpp, src/desktop_capturer.rs and
+include/livekit/desktop_capturer.h.

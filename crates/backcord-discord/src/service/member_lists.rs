@@ -716,6 +716,7 @@ impl MemberLists {
             self.show_own(&mut members, &tracker.me);
             let _ = self.live.send(Live::Members {
                 channel: channel.clone(),
+                readers: None,
                 members: members.into(),
             });
         }
@@ -738,6 +739,7 @@ impl MemberLists {
         self.show_own(&mut members, &tracker.me);
         let _ = self.live.send(Live::Members {
             channel: list.channel().to_owned(),
+            readers: Some((list.guild().to_owned(), list.readers().to_owned())),
             members: members.into(),
         });
     }
@@ -776,6 +778,7 @@ impl MemberLists {
         }
         let _ = self.live.send(Live::Members {
             channel: channel.to_owned(),
+            readers: Some((guild.to_owned(), readers)),
             members: members.into(),
         });
         if let Some(mut shown) = listed(list) {
@@ -1109,6 +1112,37 @@ mod tests {
             after(Event::PresenceUpdate, presence("970042", "idle")),
             None
         );
+    }
+
+    /// The window keeps one list for the channels with the same readers: it's
+    /// told who reads a server's, and that a group's is its own.
+    #[tokio::test]
+    async fn a_list_says_who_reads_its_channel() {
+        let (live, mut shown) = broadcast::channel(8);
+        let names = Arc::<RwLock<Names>>::default();
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "bob"}],
+            "private_channels": [{"id": "20", "type": 3, "recipient_ids": ["2"]}],
+        });
+        let tracker = Tracker::from_ready("1".into(), &ready, names.clone());
+        let mut lists = MemberLists::new(Vec::new(), live, names, Presence::Online);
+        let mut told = || match shown.try_recv() {
+            Ok(Live::Members {
+                channel, readers, ..
+            }) => (channel, readers),
+            _ => panic!("no member list"),
+        };
+        lists.shown = Some(MemberList::new("10".into(), "11".into(), "everyone".into()));
+        lists.update(&tracker, &sync("everyone"));
+        let everyone = Some(("10".to_owned(), "everyone".to_owned()));
+        assert_eq!(told(), ("11".to_owned(), everyone.clone()));
+        lists.shown.as_mut().unwrap().show_for("12");
+        lists.publish(&tracker);
+        assert_eq!(told(), ("12".to_owned(), everyone));
+        lists.group = Some("20".into());
+        lists.publish_group(&tracker);
+        assert_eq!(told(), ("20".to_owned(), None));
     }
 
     #[tokio::test]

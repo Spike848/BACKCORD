@@ -32,7 +32,11 @@ Changes, marked `BACKCORD port` in the source:
    paragraph's start.
 4. `src/font/system.rs` `FontSystem::held`, `src/shape_run_cache.rs`
    `ShapeRunCache::held`: about the bytes and the count of the fonts and the
-   shaped runs kept, for DevTools' memory table.
+   shaped runs kept, for DevTools' memory table. `FontSystem::forget`: lets
+   go of a font's faces and of what's cached of it. Stock, a face removed
+   from the database stays in the cache, its file with it, for good: Font
+   Loader's fonts were never let go of
+   (`crates/backcord-iced-kit/src/fonts.rs`).
 5. `src/shape.rs` `ShapeLine::turn_line`: a line also ends before a word
    that begins a span, where the text's direction turns, and doesn't fit.
    Stock ended a line only within a span, so in text that mixes Arabic or

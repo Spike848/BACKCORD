@@ -50,8 +50,7 @@ pub(crate) fn mass_ticks(shown: Count) -> Subscription<Message> {
 pub(crate) fn wake_at(due: (u64, u64)) -> Subscription<Message> {
     Subscription::run_with(due, |&(at, _)| {
         iced::futures::stream::once(async move {
-            let left = at.saturating_sub(backcord_core::clock::now_ms());
-            tokio::time::sleep(Duration::from_millis(left)).await;
+            crate::moments::sleep_until(crate::moments::Moment::Clock(at)).await;
         })
     })
     .map(|()| Message::RiskyTick)

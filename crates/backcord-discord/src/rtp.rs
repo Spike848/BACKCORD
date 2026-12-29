@@ -711,6 +711,11 @@ impl Assembler {
         self.codec
     }
 
+    /// The memory the frame being put together takes.
+    pub fn bytes(&self) -> usize {
+        self.frame.capacity() + self.obu.capacity()
+    }
+
     /// Drops frames until the next keyframe, as after one the decoder never
     /// got.
     pub fn wait_for_keyframe(&mut self) {
@@ -1634,6 +1639,14 @@ impl Reorder {
         } else {
             Arrival::New
         }
+    }
+
+    /// The memory the packets waiting for one before them take.
+    pub fn bytes(&self) -> usize {
+        self.held
+            .values()
+            .map(|packet| size_of::<Held>() + packet.payload.capacity())
+            .sum()
     }
 
     /// The packets ready in sequence, and how many were given up on.

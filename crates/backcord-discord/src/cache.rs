@@ -159,8 +159,8 @@ pub use kept_search::{
 pub use late_key::{key_comes, try_key, waits_for_key};
 pub use logins::{forget, let_go};
 pub use media::{
-    BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Kind as MediaKind,
-    Kinds as MediaKinds, Usage as MediaUsage,
+    BUDGETS as MEDIA_BUDGETS, Clearing as MediaClearing, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET,
+    Kind as MediaKind, Kinds as MediaKinds, Usage as MediaUsage,
     place::{
         NotMoved as MediaNotMoved, Standing as MediaPlace, forget as forget_media_place,
         move_to as move_media, standing as media_place,

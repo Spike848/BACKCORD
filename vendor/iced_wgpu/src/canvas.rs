@@ -804,7 +804,7 @@ impl Renderer {
         let window = Rectangle::<f32>::from(Rectangle::with_size(
             viewport.physical_size(),
         ));
-        let hidden = crate::covered::hidden(
+        let shown = crate::covered::shown(
             self.layers.iter(),
             viewport.physical_size(),
             scale,
@@ -822,7 +822,7 @@ impl Renderer {
             let (mut quads, mut texts) = (0, 0);
             #[cfg(any(feature = "svg", feature = "image"))]
             let mut images = 0;
-            for (layer, hidden) in self.layers.iter().zip(&hidden) {
+            for (layer, shown) in self.layers.iter().zip(&shown) {
                 let Some(bounds) = window.intersection(&(layer.bounds * scale))
                 else {
                     continue;
@@ -831,7 +831,7 @@ impl Renderer {
                     continue;
                 };
                 // One that solid boxes hide is counted as one elsewhere.
-                let seen = common(&seen, place).filter(|_| !hidden);
+                let seen = common(&seen, place).filter(|_| !shown.hidden);
 
                 let boxes = layer.quads.borrow();
                 if !boxes.is_empty() {
@@ -839,7 +839,8 @@ impl Renderer {
                         self.quad.render(
                             &self.engine.quad_pipeline,
                             quads,
-                            seen,
+                            &[seen],
+                            &[],
                             &boxes,
                             &mut pass,
                         );

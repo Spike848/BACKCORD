@@ -26,6 +26,7 @@ use crate::{
     camera::{self, Camera},
     decode::Decoder,
     encode::{CLOCK, Colours, Effort, EncodeLoad, Encoder, camera_on_gpu},
+    held::{CAMERA_DECODERS, Held},
     picture::{Feed, I420, Stamp, Turn},
     voice::CameraQuality,
 };
@@ -610,9 +611,10 @@ fn decode(
     keyframes: &KeyframeAsks,
     feeds: &Mutex<HashMap<u64, Feed>>,
 ) {
-    // Each camera's decoder, the feed it writes, and the sink writing it.
+    // Each camera's decoder, the feed it writes, the sink writing it, and
+    // its place in the memory table.
     type Sink = Box<dyn FnMut(&I420<'_>, Turn, Colours) + Send>;
-    let mut decoders: HashMap<u64, (Decoder, Feed, Sink)> = HashMap::new();
+    let mut decoders: HashMap<u64, (Decoder, Feed, Sink, Held)> = HashMap::new();
     // When each camera's last frame was shown, for the receive limit's
     // rate.
     let mut last_shown: HashMap<u64, Instant> = HashMap::new();
@@ -662,7 +664,7 @@ fn decode(
         if pruned.elapsed() >= PRUNE {
             pruned = Instant::now();
             let feeds = lock(feeds);
-            decoders.retain(|user, (_, shown, _)| {
+            decoders.retain(|user, (_, shown, _, _)| {
                 feeds
                     .get(user)
                     .is_some_and(|feed| feed == shown && feed.shown_at().is_some())
@@ -708,7 +710,7 @@ fn decode(
             };
             let current = decoders
                 .get(&frame.user)
-                .is_some_and(|(decoder, shown, _)| {
+                .is_some_and(|(decoder, shown, _, _)| {
                     decoder.codec() == frame.codec && *shown == feed
                 });
             if !current {
@@ -723,7 +725,8 @@ fn decode(
                 match Decoder::for_camera(frame.codec, decoders.len(), shown) {
                     Ok(decoder) => {
                         let sink = Box::new(feed.coloured_sink());
-                        decoders.insert(frame.user, (decoder, feed, sink));
+                        let held = CAMERA_DECODERS.hold(0);
+                        decoders.insert(frame.user, (decoder, feed, sink, held));
                         // Its pictures start over from this keyframe.
                         filmed.remove(&frame.user);
                     }
@@ -733,7 +736,7 @@ fn decode(
                     }
                 }
             }
-            let Some((decoder, stamped, sink)) = decoders.get_mut(&frame.user) else {
+            let Some((decoder, stamped, sink, _)) = decoders.get_mut(&frame.user) else {
                 continue;
             };
             // A phone films on its side, and says how to turn it.
@@ -1023,6 +1026,8 @@ mod tests {
     /// Someone's camera off and on again, a hundred times, each at another
     /// size than the last and with a late frame of the last still coming:
     /// every tile gets its own camera's picture, and never the one before's.
+    /// The memory table counts the decoder while there's one, and none once
+    /// the call is over.
     #[test]
     fn a_camera_off_and_on_a_hundred_times_leaves_no_old_picture() {
         const USER: u64 = 990_017;
@@ -1031,6 +1036,7 @@ mod tests {
             frames: received,
             keyframes: KeyframeAsks::default(),
         }));
+        let decoders = || CAMERA_DECODERS.row("Call", "Decoders").count;
         let started = Instant::now();
         let send = |data: &[u8], keyframe: bool| {
             let whole = Instant::now();
@@ -1042,6 +1048,7 @@ mod tests {
                 orientation: Default::default(),
                 timestamp: ((whole - started).as_micros() as u64 * CLOCK / 1_000_000) as u32,
                 whole,
+                held: None,
             };
             frames.send(frame).expect("the decoding thread");
         };
@@ -1062,6 +1069,7 @@ mod tests {
             loop {
                 if let Some(shown) = feed.take(|buffer| buffer.size()) {
                     assert_eq!(Some(shown), its_own, "round {round}");
+                    assert!(decoders() >= Some(1), "round {round}");
                     break;
                 }
                 assert!(
@@ -1072,6 +1080,12 @@ mod tests {
             }
             watching.film(&[]);
             assert!(watching.feed(USER).is_none());
+        }
+        drop(frames);
+        let over = Instant::now();
+        while decoders() != Some(0) {
+            assert!(over.elapsed() < Duration::from_secs(20), "a decoder left");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -1182,6 +1196,7 @@ mod tests {
             orientation: Default::default(),
             timestamp: 0,
             whole: start,
+            held: None,
         };
         let mut waiting = vec![
             (start, frame(1)),

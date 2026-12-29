@@ -21,6 +21,7 @@ use backcord_core::{
     backcord_discord::startup::{self, Part, Step},
     hang_watch::{self, Hang},
     held::Row,
+    slow_frames::{self, Day},
 };
 use backcord_iced_kit::i18n::{tf, tr};
 use iced::{
@@ -65,6 +66,8 @@ pub struct State {
     start: Vec<Step>,
     /// The times the window stopped answering, once read.
     hangs: Option<Vec<Hang>>,
+    /// The last days' slow frames, oldest first, once read.
+    pub(super) slow: Vec<Day>,
 }
 
 #[derive(Clone, Debug)]
@@ -77,17 +80,27 @@ pub enum Event {
     Hangs(Vec<Hang>),
     /// All of them, copied as text.
     Copy,
+    /// The last days' slow frames, as read or once deleted.
+    Slow(Vec<Day>),
+    CopySlow,
+    DeleteSlow,
 }
 
-fn message(event: Event) -> Message {
+pub(super) fn message(event: Event) -> Message {
     Message::Settings(SettingsEvent::Usage(event))
 }
 
-/// As the page opens: the memory is worked out, and the hangs that `root`
-/// keeps are read.
+/// As the page opens: the memory is worked out, and the hangs and slow frames
+/// that `root` keeps are read.
 pub fn open(root: PathBuf) -> Task<Message> {
+    let of_slow = root.clone();
     let read = async move {
         tokio::task::spawn_blocking(move || hang_watch::kept(&root))
+            .await
+            .unwrap_or_default()
+    };
+    let slow = async move {
+        tokio::task::spawn_blocking(move || slow_frames::kept(&of_slow))
             .await
             .unwrap_or_default()
     };
@@ -95,6 +108,7 @@ pub fn open(root: PathBuf) -> Task<Message> {
         Task::done(crate::memory_table::look_now()),
         Task::done(message(Event::Started(startup::report()))),
         Task::perform(read, |hangs| message(Event::Hangs(hangs))),
+        Task::perform(slow, |days| message(Event::Slow(days))),
     ])
 }
 
@@ -110,6 +124,28 @@ impl Settings {
                     .chain(hangs.iter().map(Hang::line))
                     .collect::<Vec<_>>();
                 return iced::clipboard::write(lines.join("\n"));
+            }
+            Event::Slow(days) => self.usage.slow = days,
+            Event::CopySlow => {
+                let mut lines = vec![cx.build.summary.clone()];
+                lines.extend(slow_frames::report(&self.usage.slow));
+                return iced::clipboard::write(lines.join("\n"));
+            }
+            Event::DeleteSlow => {
+                let root = cx.client.root().to_owned();
+                let delete = async move {
+                    tokio::task::spawn_blocking(move || {
+                        // One that couldn't be deleted still shows.
+                        if slow_frames::clear(&root) {
+                            Vec::new()
+                        } else {
+                            slow_frames::kept(&root)
+                        }
+                    })
+                    .await
+                    .unwrap_or_default()
+                };
+                return Task::perform(delete, |days| message(Event::Slow(days)));
             }
         }
         Task::none()
@@ -353,7 +389,7 @@ fn start_time(ms: u64) -> String {
     }
 }
 
-fn line_text<'a>(words: String, ink: Color) -> iced::widget::Text<'a> {
+pub(super) fn line_text<'a>(words: String, ink: Color) -> iced::widget::Text<'a> {
     text(words).size(14).font(MEDIUM).color(ink)
 }
 
@@ -599,7 +635,7 @@ const RUN: Duration = Duration::from_millis(500);
 /// A bar with `share` of it in `ink`, the rest in `rest`. It grows from
 /// nothing as it first shows and glides to each new size, painted without the
 /// rest of the window; with Reduce motion on it's there at once.
-fn bar<'a>(share: f32, ink: Color, rest: Color) -> Element<'a, Message> {
+pub(super) fn bar<'a>(share: f32, ink: Color, rest: Color) -> Element<'a, Message> {
     Wrap::new(
         Space::new().width(Length::Fill).height(HEIGHT),
         Bar {

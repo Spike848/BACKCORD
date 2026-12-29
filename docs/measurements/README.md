@@ -166,16 +166,82 @@ powershell -ExecutionPolicy Bypass -File scripts/check-weight.ps1 -New NEW.exe -
 ```
 
 It starts each in turn on the preview, five times, and compares the middle of
-the runs. It fails when the new build takes over 8 MB or 3% more private
-memory (whichever is more), over 4 MB more of the graphics card's, or over 4
-threads more. It only warns of 15% more handles or a file 2% larger, and
-prints the processor's and the card's shares without judging them: they vary
-too much. It says it can't tell when the base build alone varies by more than
-a margin. These margins (`MARGINS` in `testing/usage_report.py`) are first
-guesses: give one build as both `-New` and `-Base`, which must pass. The
-preview has no network and no call, so their weight isn't in it.
+the runs; then each 15 times more (`-Starts`, 0 for none), 4 seconds each, for
+the first frame alone, read from the log of that start. It fails when the new
+build takes over 5 MB or 3% more private memory (whichever is more), over 4 MB
+more of the graphics card's, over 4 threads more, or over 25 ms more to its
+first frame. It only warns of 15% more handles or a file 2% larger, and prints
+the processor's and the card's shares without judging them: they vary too much.
+It takes about 16 minutes, with its windows behind the others.
+
+- A failure is measured once more, for those numbers alone, and only what fails
+  twice in a row exits with 1. It exits with 2 when it can't tell, as when the
+  base build alone varies by more than a margin, or when anything went wrong.
+- A window of another size takes other memory: of ten runs of builds 75 and 71,
+  one had stayed at 1120×760 and one was 1418×978, which made one build differ
+  from itself by 13.6 MB of the graphics card's. So the size is read back, a run
+  at another one is thrown away and done again, three times at most, and
+  `usage_report.py --gate` can't tell from runs whose sizes differ.
+- Each build's first start is left out. The others are judged by the middle one,
+  as one far slower is usual (256 258 262 265 265 275 287 342 ms for one build),
+  and nothing is said when half of the base's own are over 25 ms from its
+  middle. Drawn at random from those eight, a like build fails once in two
+  thousand times, one 30 ms slower six times in seven. They are few and of an
+  older build: take 30 starts of today's before trusting the 25.
+- A build from before the preview wrote its `startup:` line has no first frame to
+  compare: as `-Base`, give `-Starts 0` too, or it can't tell.
+- The margins are `MARGINS` and `FIRST_FRAME` in `testing/usage_report.py`. To
+  see that they hold, give one build as both `-New` and `-Base`, which must pass,
+  five times in a row; a build that sleeps 50 ms before its window, and one that
+  holds 12 MB more, must fail. Not done yet.
+- The preview has no network and no call, so their weight isn't in it, and the
+  report says so.
+
+Growth under the margin passes at each build. `-Accepted FILE` in place of
+`-Base` takes the base from a file with the name and SHA-256 of the last accepted
+build, and of an older one, which is measured too and only warns, at twice the
+margin. Both programs are looked for beside the new one, then beside the file.
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/check-weight.ps1 -New NEW.exe -Accepted accepted.json
+powershell -ExecutionPolicy Bypass -File scripts/check-weight.ps1 -New NEW.exe -Accepted accepted.json -Accept
+```
+
+Only `-Accept` writes the file, and measures nothing; with `-Fixed` the build
+becomes the older one too, as the first accepted is. `scripts/night-tests.ps1
+-Weigh NEW.exe -Accepted accepted.json` does it after the night's tests, and
+stops when someone is back at the PC (`-Idle`). `-SelfTest` tries the script's
+rules on made-up numbers, `testing/test_usage_report.py` the report's.
+
 `testing/usage_report.py --bench NEW BASE` does the same for two tables of
 `scripts/bench-discord`, by their allocations and renders.
+
+On four slow cores and without a graphics card, on Windows:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/weak-pc.ps1 -Exe BACKCORD.exe
+```
+
+It starts one build on the preview in three ways in turn, five times each: as
+it is; on four of this PC's slowest cores, one thread of each (`-Cores`); and on
+those with `--renderer software`. The difference of the first two is the cores',
+of the last two the card's. It prints the middle of the runs: settings read and
+first frame, processor at rest, and memory, with `OVER` where a target above is
+passed. It compares no builds. It takes about 22 minutes, with its windows
+behind the others, and hasn't been run yet, so no numbers are here.
+
+- Windows says which cores are the slowest (`GetSystemCpuSetInformation`). The
+  program inherits them as it starts, which is checked, and what measures it runs
+  on the others too.
+- BACKCORD still counts all of this PC's processors (`available_parallelism`), so it
+  may start more threads than on a true weak PC: the result is on the hard side.
+- 8 GB of memory isn't imitated. BACKCORD alone never fills it, and what slows such
+  a PC is what else runs: only its own memory is told. Nor is a slow disk, or a
+  card that's there but weak. A Windows without any card draws on the processor
+  after trying the card first, which `--renderer software` skips.
+- It says nothing of moving screens: scroll by hand with DevTools' Performance.
+- `-SelfTest` tries its rules, and that a program started has the cores chosen,
+  on a command prompt without a window.
 
 How weight went from build to build, on Windows:
 
@@ -269,13 +335,21 @@ threads' stacks among it.
 - Servers, names, messages and lists are estimates: texts and entries as
   kept, without what the allocator rounds up. Messages of the channels kept
   and Message Logger are worked out from a sample.
+- A call's voices, each with its Opus decoder and packets, and its cameras'
+  packets and whole frames waiting to be decoded have their bytes under Call.
+  Voices and packets are weighed once a second. The cameras' decoders only
+  have their number: what one takes is in the graphics memory or, decoding
+  on the processor, in the heap nothing names.
 - Heap, in use by nothing listed here is what still has to be found: the
-  widgets' own state and laid out text, the network's and the sound's
-  buffers and libraries' memory are in it.
+  widgets' own state and laid out text, the sockets' and the sound devices'
+  buffers and libraries' memory are in it. To tell whether a call is what
+  fills it, compare the `memory:` lines before a call, in it with no camera,
+  with cameras, and after it.
 - A stream watched or shared runs in a process of its own, whose memory and
   replay aren't here.
 - Nothing is worked out while nobody asks, but the counts of pictures and
-  frames, two additions as one is made and as it goes.
+  frames, two additions as one is made and as it goes, and in a call the
+  weight of its voices and cameras' packets, once a second.
 
 It also gives how often each thread woke in a second, which is what timers
 cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
@@ -286,7 +360,8 @@ cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
   `session restored` and `chat shown` are milliseconds from
   the process's start, the chat's from the disk when it was kept. From
   `settings` to `window` is making the window and what's left of the GPU's
-  start. The first start after the
+  start; from `device` to `graphics`, compiling its shaders, side by side.
+  The first start after the
   computer's is the cold one; the second in a row, the warm one.
 - At rest: a channel open, nobody writing, the pointer out of the window,
   `-Seconds 60`; then again minimised for over ten seconds.
@@ -411,6 +486,13 @@ scroll, at 125% only those whose step is whole.
 `cargo test -p iced_wgpu -- --ignored kept_text` compares the pixels on the
 graphics card.
 
+## What noting slow frames costs
+
+`cargo test -p backcord-iced --profile fast --lib noting_cost -- --ignored
+--nocapture` (`perf.rs`) prints what a frame of eight things done costs with
+Performance's slow frames noted, a tenth of them late, and without; it fails
+at 5 µs a frame.
+
 ## What each screen draws
 
 `cargo test -p backcord-iced --lib screen_cost -- --ignored --nocapture`
@@ -420,10 +502,12 @@ for each, the most pixels first:
 
 - layers, boxes, pictures and texts in view;
 - `filled`, how many times over they fill the window, by the boxes around
-  them, and `hidden`, how much of that lies under a solid box. The renderer
-  leaves out only layers that are hidden wholly
-  (`vendor/iced_wgpu/src/covered.rs`), so `hidden` is the most that could be
-  saved, not what is. Shaders, shadows and rounded corners aren't in it;
+  them, `hidden`, how much of that lies under a solid box, and `drawn`, what
+  the graphics card fills once the renderer leaves out what it can of it
+  (`vendor/iced_wgpu/src/covered.rs`): a layer behind solid boxes is drawn in
+  the few places it shows in, or not at all. Shaders and shadows aren't in
+  it. Under one is no fault: where nothing is drawn, as over most of Friends,
+  the window shows the colour it's cleared to;
 - `MB`, the pixels of its pictures, each uploaded once as it first shows;
 - `moving p/s/f`, the most one frame of its animations alone does: parts
   painted, their shapes, and new frames of pictures;
@@ -433,8 +517,27 @@ for each, the most pixels first:
 Drawing a scrolled frame only where it changed would be drawn on the canvas
 (below), which is then copied to the screen's texture: it can only win where
 `scroll fill` and that copy, one more time the window, come to clearly less
-than `filled`. The canvas isn't used above a third of the window for the same
-reason. No numbers are written here yet: the table is to be run first.
+than `drawn`. The canvas isn't used above a third of the window for the same
+reason.
+
+Measured under WSL at build 88 (e5411bc1), before Settings' card left out the
+window behind it, so with no `drawn` yet (a dash wasn't noted down):
+
+| Screen | Layers | Filled | Hidden |
+| --- | --- | --- | --- |
+| Settings' Themes | 151 | 6.32 | 3.84 |
+| Settings' Plugins | 15 | 5.67 | 3.35 |
+| Settings' Chat | — | 5.60 | 3.27 |
+| Settings' Performance | — | 5.56 | 3.22 |
+| Settings' Voice | — | 5.54 | 3.25 |
+| The emoji picker | — | 1.65 | 0.48 |
+| A call of nine | 45 | 1.44 | 0.41 |
+| A DM | — | 1.33 | — |
+| Friends | — | 0.87 | 0.33 |
+
+`filled` and `hidden` stay as they are after it: `drawn` is what falls.
+`what_settings_hide_is_left_out_and_every_pixel_stays` holds it at two
+windows under `filled` on each of Settings' pages, with every pixel the same.
 
 What the card is really given is in the `perf:` line's `drawn each frame`
 (DevTools' Performance: Drawn each frame), from `iced_wgpu::tally`: layers
@@ -501,3 +604,17 @@ driver is sent commands that do nothing until it has given the memory back
 else moves. By calculation; not measured yet. To measure it, watch a stream or
 a camera, close it, leave the window alone, and read DevTools' GPU memory and
 Task Manager's dedicated GPU memory after 5 and after 80 seconds.
+
+A closed picture's texture goes too with nothing moving: the window is drawn
+once or twice more within about eight seconds (`vendor/iced_wgpu/src/settle.rs`),
+and the heap's free pages go back five seconds after the viewer closed
+(`memory::free_unused`). Not measured yet. To measure it, against the fake
+Discord with the composer not focused and no moving picture in view, open a
+picture of 4000×3000 (45.8 MiB on the card), close it and touch nothing for 15
+seconds; read the dedicated GPU memory and the private memory from outside
+before, open and after, as DevTools' own reading may draw the frame.
+
+Channels with the same readers hold one member list. Not measured yet. To
+measure it, start the fake Discord with `--members 300`, open 20 channels with
+the same readers, and read "Members listed" in DevTools' memory table: about 300
+people, where it was 20 times that.

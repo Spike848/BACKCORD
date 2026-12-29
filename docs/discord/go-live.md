@@ -66,6 +66,11 @@ on decoding, as each frame builds on the last, but scales and colours one
 frame a second instead of all, and draws the shared screen's own view once a
 second; Discord gets every frame as before. As soon as the UI takes a frame,
 the last one decoded is made at once, a still stream's too.
+On the graphics card a picture that won't show, as nobody sees it, the stream is
+frozen or the limit passes it over, isn't read back to memory either
+(`Decoder::decode_for`): the card copies it aside, and it's read once it's asked
+for (`Decoder::last`), by the return to view, Freeze Picture or a screenshot. One
+is read every 2 seconds all the same, so a card that falls behind is noticed.
 The worker's standard error goes to BACKCORD's log file. If its output ends
 without an `ended` report, as when it crashes, the popup says "Screen sharing
 stopped unexpectedly." and BACKCORD logs a warning, "the stream worker ended
@@ -201,8 +206,20 @@ trials 1080p30 at 3.5 or 5 Mbit/s for them. The worker converts captured
 frames to I420 with libyuv, scales them with libyuv's filtering scaler, and
 encodes those; the preview is the same picture scaled down to its tile's pixels,
 720p at most, rather than to 720p for a small tile to scale again. While it's
-drawn under 720p the last picture is kept, one frame's memory, and drawn again as the
-tile grows, since a still screen gives no other (`Sink::draw_hidden`).
+drawn under 720p the last picture is drawn again as the
+tile grows, since a still screen gives no new one (`Sink::draw_again`).
+
+One picture's buffer is kept: each captured frame is converted over the last.
+On Windows the capturer hands the same frame over again, at the stream's rate,
+while nothing moves. It's known by its place in memory (each new frame goes in
+the other of the capturer's two buffers), by nothing in it being marked as
+changed, as a moved pointer is, and by the pointer being in it or out of it as
+before (`last_frame_notes`, a BACKCORD patch to webrtc-sys). The last picture then
+goes to the encoder again unconverted, so a still picture still sharpens and
+the frames keep their pace. Zoomed in, or with an area hidden, each frame is
+converted. The call's timings count these as `unchanged frame`, beside
+`convert`.
+
 Discord's preview is made from the whole picture where the tile's is smaller.
 
 Under the cap, the bitrate follows what the sender's uplink carries
@@ -692,6 +709,11 @@ logs which encoder each stream got ("encoding the stream", `engine` and
 `codec`), and for each codec none opened for, why each GPU encoder failed
 ("no GPU encoder opened"). The call's Stream tab shows the encoder and the
 codec Discord chose ([Voice](voice.md)).
+
+NVENC's encoder reads a picture's planes where they are, into the driver's own
+buffer, before the call returns; AMF's and VA-API's get a copy with the chroma
+interleaved. Should FFmpeg still refer to the planes at the call's end, that
+encoder is done with, as when it fails.
 
 FFmpeg is built from `vendor/ffmpeg-src` into the one binary, with only its
 hardware encoders and every symbol prefixed so it can't meet the FFmpeg

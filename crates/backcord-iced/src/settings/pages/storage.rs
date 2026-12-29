@@ -6,7 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use backcord_core::media_cache::{self, Kind as PictureKind, Kinds};
+use backcord_core::{
+    media_cache::{self, Clearing, Kind as PictureKind, Kinds},
+    slow_frames,
+};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Task,
@@ -68,7 +71,7 @@ impl Part {
             "discord-messages" | "discord-profiles" => Part::Chats,
             "discord-gifs" | "discord-gif-home" | "discord-gif-home.json" => Part::Gifs,
             "cache" => Part::Web,
-            "backcord.log" => Part::Logs,
+            "backcord.log" | slow_frames::FILE => Part::Logs,
             "fonts" | "emojiplus" | "emojiplus-packs" => Part::Fonts,
             "windows" => Part::Accounts,
             _ if is_report(name) => Part::Logs,
@@ -77,7 +80,7 @@ impl Part {
     }
 
     /// What Clean moves aside and deletes; the pictures are the cache's own
-    /// to clear, and of the logs only the crash and hang reports go.
+    /// to clear, and of the logs only the reports and the slow frames noted go.
     fn cleaned(self) -> &'static [&'static str] {
         match self {
             Part::Played => &["discord-videos"],
@@ -123,7 +126,7 @@ impl Part {
             Part::Gifs => tr("The GIF picker's thumbnails. They download again as they show."),
             Part::Web => tr("What the built-in browser keeps for videos, Activities and checks."),
             Part::Logs => tr(
-                "The log keeps to its own size and stays; Clean deletes the crash and hang reports.",
+                "The log keeps to its own size and stays; Clean deletes the crash and hang reports and the slow frames noted.",
             ),
             Part::Clips => tr("Your clips and screenshots. Delete them one by one in Clips."),
             Part::Fonts => tr("Those you downloaded. Their plug-ins remove them."),
@@ -142,7 +145,7 @@ impl Part {
                 "Delete what web pages and Activities keep on this PC? You may have to sign in to them again, and an Activity can forget what it saved here.",
             )),
             Part::Logs => Some(tr(
-                "Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.",
+                "Delete the crash and hang reports and the slow frames noted? They don't come back, and they help find out why BACKCORD closed or stopped answering.",
             )),
             _ => None,
         }
@@ -261,6 +264,8 @@ pub fn clean(root: &Path, part: Part) -> bool {
     let mut whole = true;
     let entries = || std::fs::read_dir(root).into_iter().flatten().flatten();
     if part == Part::Logs {
+        // With what's noted since it was written, or it would be back.
+        whole &= slow_frames::clear(root);
         for entry in entries() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -298,11 +303,18 @@ pub fn clean(root: &Path, part: Part) -> bool {
     whole
 }
 
-/// Cleans `part`, if one is given, and counts, away from the window.
-fn work(root: PathBuf, clips: Option<PathBuf>, part: Option<Part>) -> Task<Message> {
+/// Cleans `part`, if one is given, and counts once the pictures being
+/// `cleared` are gone, away from the window.
+fn work(
+    root: PathBuf,
+    clips: Option<PathBuf>,
+    part: Option<Part>,
+    cleared: Clearing,
+) -> Task<Message> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
+                cleared.wait();
                 let whole = part.is_none_or(|part| clean(&root, part));
                 (count(&root, clips.as_deref()), whole)
             })
@@ -379,12 +391,14 @@ impl Settings {
         storage.asking = None;
         storage.in_use = false;
         storage.busy = true;
-        if part == Some(Part::Pictures) {
-            media_cache::clear();
-        }
+        let cleared = if part == Some(Part::Pictures) {
+            media_cache::clear()
+        } else {
+            Clearing::default()
+        };
         let read = storage.reads(part);
         let root = cx.client.root().to_owned();
-        let sizes = work(root, cx.layout.clips.folder(), part);
+        let sizes = work(root, cx.layout.clips.folder(), part, cleared);
         // The sizes show first: the kinds take longer.
         match read {
             Some(read) => sizes.chain(read_kinds(read)),
@@ -505,6 +519,7 @@ mod tests {
         put(root, "discord-gifs/x", 3);
         put(root, "crash-1.txt", 30);
         put(root, "hang-1.txt", 10);
+        put(root, "slow-frames.json", 5);
         put(root, "crash-told", 1);
         put(root, "backcord.log", 100);
         put(root, "windows/7/layout.json", 9);
@@ -517,7 +532,7 @@ mod tests {
         assert_eq!(before.of(Part::Pictures), 10);
         assert_eq!(before.of(Part::Chats), 25);
         assert_eq!(before.of(Part::Gifs), 10, "not what's on its way out");
-        assert_eq!(before.of(Part::Logs), 141);
+        assert_eq!(before.of(Part::Logs), 146);
         assert_eq!(before.of(Part::Accounts), 9);
         assert_eq!(before.of(Part::Rest), 170);
         assert_eq!(before.of(Part::Clips), 0);

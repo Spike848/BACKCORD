@@ -13470,6 +13470,10 @@ Sound frames to use again	Blocchi audio da riusare
 Soundboard files	File della soundboard
 Noise suppression networks	Reti di soppressione del rumore
 Replay kept for clips	Replay tenuto per le clip
+Voices with their decoders	Voci con i loro decodificatori
+Camera packets waiting for others	Pacchetti delle webcam in attesa di altri
+Camera frames waiting to be decoded	Fotogrammi delle webcam da decodificare
+Camera decoders	Decodificatori delle webcam
 DevTools' payloads	Payload dei DevTools
 Held by the renderer	Presi dal renderer
 Used of it	Di cui usati
@@ -13723,14 +13727,14 @@ Kept until BACKCORD closes, so playing them again is instant.	Tenuti finché BAC
 The messages and profiles shown lately, so they open at once.	I messaggi e i profili visti di recente, così si aprono subito.
 The GIF picker's thumbnails. They download again as they show.	Le miniature del selettore GIF. Si riscaricano quando servono.
 What the built-in browser keeps for videos, Activities and checks.	Quello che il browser integrato tiene per video, Attività e verifiche.
-The log keeps to its own size and stays; Clean deletes the crash and hang reports.	Il registro limita da solo la sua dimensione e resta; Pulisci elimina le segnalazioni di arresto e di blocco.
+The log keeps to its own size and stays; Clean deletes the crash and hang reports and the slow frames noted.	Il registro limita da solo la sua dimensione e resta; Pulisci elimina le segnalazioni di arresto e di blocco e i fotogrammi lenti annotati.
 Your clips and screenshots. Delete them one by one in Clips.	Le tue clip e i tuoi screenshot. Eliminali uno per uno in Clip.
 Those you downloaded. Their plug-ins remove them.	Quelli che hai scaricato. Li tolgono i loro plug-in.
 Each account opened in its own window keeps its own data.	Ogni account aperto in una finestra sua tiene i suoi dati.
 Your settings, logins, drafts, plug-ins and what they save.	Le tue impostazioni, gli accessi, le bozze, i plug-in e quello che salvano.
 Delete the recent chats kept on this PC? Discord still has them, but searching on this PC finds nothing until you open them again, and messages deleted since are gone.	Eliminare le chat recenti tenute su questo PC? Discord le ha ancora, ma la ricerca su questo PC non trova niente finché non le riapri, e i messaggi eliminati nel frattempo spariscono.
 Delete what web pages and Activities keep on this PC? You may have to sign in to them again, and an Activity can forget what it saved here.	Eliminare quello che pagine web e Attività tengono su questo PC? Potresti dover rifare l'accesso, e un'Attività può dimenticare quello che ha salvato qui.
-Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.	Eliminare le segnalazioni di arresto e di blocco? Non si recuperano, e aiutano a capire perché BACKCORD si è chiuso o non rispondeva.
+Delete the crash and hang reports and the slow frames noted? They don't come back, and they help find out why BACKCORD closed or stopped answering.	Eliminare le segnalazioni di arresto e di blocco e i fotogrammi lenti annotati? Non si recuperano, e aiutano a capire perché BACKCORD si è chiuso o non rispondeva.
 What BACKCORD takes on this disk, part by part. Clean deletes what comes back by itself, and asks first where not all of it does.	Quanto occupa BACKCORD su questo disco, parte per parte. Pulisci elimina quello che torna da solo, e prima chiede dove non tutto torna.
 Some of it is in use and stays. Stop what's playing or close its window, then clean it again.	Una parte è in uso e resta. Ferma quello che è in riproduzione o chiudi la sua finestra, poi pulisci di nuovo.
 Counting…	Conteggio…
@@ -14125,6 +14129,24 @@ Reaching Discord	Collegamento a Discord
 Discord's first answer	Prima risposta di Discord
 Making servers and chats ready	Preparazione di server e chat
 THIS START	QUESTO AVVIO
+SLOW FRAMES	FOTOGRAMMI LENTI
+Note slow frames for a week	Annota i fotogrammi lenti per una settimana
+Counts the frames that come late while something moves, and what held them up: only kinds of work, the graphics card and the screen's rate, no messages, names or ids. The last seven days stay on this computer and are sent nowhere.	Conta i fotogrammi arrivati in ritardo mentre qualcosa si muove, e che cosa li ha trattenuti: solo il tipo di lavoro, la scheda grafica e la frequenza dello schermo, senza messaggi, nomi o ID. Gli ultimi sette giorni restano su questo computer e non vengono inviati da nessuna parte.
+None noted when this page opened.	Nessuno annotato all'apertura di questa pagina.
+It's off. What was noted stays until you delete it.	È spento. Ciò che è stato annotato resta finché non lo elimini.
+Late: {0}% of {1} frames. Stuck: {2}. The longest: {3} ms.	In ritardo: {0}% di {1} fotogrammi. Blocchi: {2}. Il più lungo: {3} ms.
+×{0}, {1} ms in all, the longest {2} ms	×{0}, {1} ms in tutto, il più lungo {2} ms
+Waiting for the graphics card is often the screen's own pace and nothing slow. Unexplained is time that none of the window's own work took, often another program's.	L'attesa della scheda grafica è spesso il ritmo dello schermo e non una lentezza. Senza spiegazione è il tempo non impiegato da nessun lavoro della finestra, spesso di un altro programma.
+The processor	Il processore
+Unexplained	Senza spiegazione
+Stepping animations	Faceva avanzare le animazioni
+Preparing boxes	Preparava i riquadri
+Preparing shapes	Preparava le forme
+Preparing effects	Preparava gli effetti
+Preparing pictures	Preparava le immagini
+Preparing text	Preparava il testo
+Handing over to the graphics card	Passava il lavoro alla scheda grafica
+Waiting for the graphics card	Aspettava la scheda grafica
 What BACKCORD spent its time on as it started. Discord is reached while the window opens, so the steps overlap and don't add up to the total.	In che cosa BACKCORD ha impiegato il tempo mentre si avviava. Discord viene raggiunto mentre si apre la finestra, quindi i passaggi si sovrappongono e la loro somma non è il totale.
 Nothing was timed.	Non è stato misurato niente.
 Everything ready after {}	Tutto pronto dopo {}

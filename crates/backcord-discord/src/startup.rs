@@ -11,11 +11,17 @@
 //! `startup: settings 60 ms | fonts 40 | graphics 110 | window 120 | first frame
 //! 180 | presented 190 | session restored 150 | chat shown 240`
 //!
+//! with `card … | device …` before `graphics` where a thread made those ahead:
+//! the graphics card found and its device made, so what's left of `graphics` is
+//! compiling the shaders.
+//!
 //! `settings` is when the window had read its own and could be made, `fonts` and
 //! `graphics` when their threads were done (`-` on the processor), `first frame`
 //! when the window began to draw it, `presented` when it was handed to the
 //! screen, and `session restored` when the account as last saved went to the
-//! window (`-` when there was none before the chat).
+//! window (`-` when there was none before the chat). A start on the preview has
+//! no chat to wait for ([`no_chat`]): its line goes with the first frame, with
+//! `chat shown -`.
 //!
 //! Times are from the process's start ([`begin`]). Each later IDENTIFY
 //! logs a `reconnect:` line, its times from when it began connecting.
@@ -39,7 +45,12 @@ static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 static PRESENTED: AtomicU64 = AtomicU64::new(u64::MAX);
 static FONTS: AtomicU64 = AtomicU64::new(u64::MAX);
 static GRAPHICS: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Of `GRAPHICS`: the adapters found, and the device made.
+static CARD: AtomicU64 = AtomicU64::new(u64::MAX);
+static DEVICE: AtomicU64 = AtomicU64::new(u64::MAX);
 static CHAT: AtomicU64 = AtomicU64::new(u64::MAX);
+/// This start opens the preview: no chat is waited for.
+static NO_CHAT: AtomicBool = AtomicBool::new(false);
 /// Settings sync, when it's on, had looked in its folder.
 static SYNCED: AtomicU64 = AtomicU64::new(u64::MAX);
 /// It started in the tray: its window opens when it's asked for.
@@ -107,6 +118,16 @@ pub fn graphics_ready() {
     let _ = GRAPHICS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
 }
 
+/// Of [`graphics_ready`]'s work, the graphics card was found.
+pub fn card_found() {
+    let _ = CARD.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// Its device was made, and its pipelines are begun.
+pub fn device_made() {
+    let _ = DEVICE.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
 /// The window opened.
 pub fn window_opened() {
     let _ = WINDOW.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
@@ -139,7 +160,20 @@ pub fn chat_shown() {
     seen(&CHAT);
 }
 
-/// Notes the first time of `mark`, and logs both once both came.
+/// The preview opened, whose messages come from nowhere: the line of what was
+/// seen doesn't wait for a chat.
+pub fn no_chat() {
+    NO_CHAT.store(true, Ordering::SeqCst);
+    log_seen();
+}
+
+/// Whether all that a start's line waits for came.
+fn all_seen(presented: bool, chat: bool, no_chat: bool) -> bool {
+    presented && (chat || no_chat)
+}
+
+/// Notes the first time of `mark`, and logs the line once all it waits for
+/// came.
 fn seen(mark: &AtomicU64) {
     if mark
         .compare_exchange(u64::MAX, now(), Ordering::SeqCst, Ordering::Relaxed)
@@ -147,14 +181,25 @@ fn seen(mark: &AtomicU64) {
     {
         return;
     }
+    log_seen();
+}
+
+fn log_seen() {
     let at = |mark: &AtomicU64| {
         let at = mark.load(Ordering::SeqCst);
         (at != u64::MAX).then_some(at)
     };
-    if at(&PRESENTED).is_some() && at(&CHAT).is_some() && !SEEN.swap(true, Ordering::Relaxed) {
+    let ready = all_seen(
+        at(&PRESENTED).is_some(),
+        at(&CHAT).is_some(),
+        NO_CHAT.load(Ordering::SeqCst),
+    );
+    if ready && !SEEN.swap(true, Ordering::Relaxed) {
         let line = seen_line(&Seen {
             settings: at(&SETTINGS),
             fonts: at(&FONTS),
+            card: at(&CARD),
+            device: at(&DEVICE),
             graphics: at(&GRAPHICS),
             window: at(&WINDOW),
             frame: at(&FRAME),
@@ -172,6 +217,9 @@ fn seen(mark: &AtomicU64) {
 struct Seen {
     settings: Option<u64>,
     fonts: Option<u64>,
+    /// Two steps on the way to `graphics`, said only where they happened.
+    card: Option<u64>,
+    device: Option<u64>,
     graphics: Option<u64>,
     window: Option<u64>,
     frame: Option<u64>,
@@ -180,14 +228,19 @@ struct Seen {
     chat: Option<u64>,
 }
 
-/// `scripts/weight-history.ps1` reads `first frame` from it.
+/// `scripts/weight-history.ps1` and `scripts/check-weight.ps1` read `first frame`
+/// from it, the latter `settings` and `graphics` too.
 fn seen_line(seen: &Seen) -> String {
     let at = |mark: Option<u64>| mark.map_or_else(|| "-".to_owned(), |at| at.to_string());
+    let step =
+        |name, mark: Option<u64>| mark.map_or_else(String::new, |at| format!(" | {name} {at}"));
     format!(
-        "startup: settings {} ms | fonts {} | graphics {} | window {} | first frame {} | \
+        "startup: settings {} ms | fonts {}{}{} | graphics {} | window {} | first frame {} | \
          presented {} | session restored {} | chat shown {}",
         at(seen.settings),
         at(seen.fonts),
+        step("card", seen.card),
+        step("device", seen.device),
         at(seen.graphics),
         at(seen.window),
         at(seen.frame),
@@ -339,6 +392,8 @@ pub fn report() -> Vec<Step> {
         &Seen {
             settings: mark(&SETTINGS),
             fonts: mark(&FONTS),
+            card: mark(&CARD),
+            device: mark(&DEVICE),
             graphics: mark(&GRAPHICS),
             window: window(&WINDOW),
             frame: window(&FRAME),
@@ -394,6 +449,7 @@ mod tests {
                 presented: Some(190),
                 restored: Some(150),
                 chat: Some(240),
+                ..Seen::default()
             }),
             "startup: settings 60 ms | fonts 40 | graphics 110 | window 120 | first frame 180 | \
              presented 190 | session restored 150 | chat shown 240"
@@ -406,8 +462,33 @@ mod tests {
             "startup: settings - ms | fonts - | graphics - | window - | first frame 180 | \
              presented - | session restored - | chat shown -"
         );
+        // The graphics card's own steps, where they were made ahead.
+        assert_eq!(
+            seen_line(&Seen {
+                card: Some(70),
+                device: Some(90),
+                graphics: Some(110),
+                ..Seen::default()
+            }),
+            "startup: settings - ms | fonts - | card 70 | device 90 | graphics 110 | window - | \
+             first frame - | presented - | session restored - | chat shown -"
+        );
         first_frame();
         assert!(drew(), "nothing listens for frames from here on");
+    }
+
+    #[test]
+    fn a_preview_waits_for_no_chat() {
+        assert!(!all_seen(true, false, false), "a chat may still come");
+        assert!(all_seen(true, true, false));
+        assert!(all_seen(true, false, true), "the preview's");
+        assert!(!all_seen(false, false, true), "nothing drawn yet");
+        assert!(!all_seen(false, true, false));
+        // As the preview opens, whether before the first frame or after it.
+        no_chat();
+        assert!(!SEEN.load(Ordering::Relaxed), "nothing drawn yet");
+        presented();
+        assert!(SEEN.load(Ordering::Relaxed), "the line went");
     }
 
     #[test]

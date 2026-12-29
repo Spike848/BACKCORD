@@ -35,6 +35,7 @@ unsafe extern "C" {
     ) -> i32;
     fn opus_encoder_ctl(encoder: *mut RawEncoder, request: c_int, ...) -> c_int;
     fn opus_decoder_create(rate: i32, channels: c_int, error: *mut c_int) -> *mut RawDecoder;
+    fn opus_decoder_get_size(channels: c_int) -> c_int;
     fn opus_decoder_destroy(decoder: *mut RawDecoder);
     fn opus_decode(
         decoder: *mut RawDecoder,
@@ -233,6 +234,13 @@ impl Decoder {
             raw,
             channels: usize::from(channels),
         })
+    }
+
+    /// The memory libopus takes for it.
+    pub fn bytes(&self) -> usize {
+        // SAFETY: it only works a size out, of the channels it was made with.
+        let bytes = unsafe { opus_decoder_get_size(self.channels as c_int) };
+        usize::try_from(bytes).unwrap_or(0)
     }
 
     /// Decodes a packet into interleaved samples, returning the samples per

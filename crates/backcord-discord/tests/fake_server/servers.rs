@@ -697,9 +697,9 @@ async fn who_leaves_or_joins_shows_at_once() {
     let mut live = discord.live();
     discord.view(&guild, Some(&general));
     let lists_dave = |live: Live| match live {
-        Live::Members { channel, members } if channel == general => {
-            Some(members.iter().any(|member| member.user_id == dave))
-        }
+        Live::Members {
+            channel, members, ..
+        } if channel == general => Some(members.iter().any(|member| member.user_id == dave)),
         _ => None,
     };
     live_where(&mut live, |live| lists_dave(live).filter(|listed| *listed)).await;
@@ -754,7 +754,10 @@ async fn acts_from_a_members_menu() {
     let listed =
         |live: Live,
          check: &dyn Fn(Option<&backcord_discord::member_list::ListedMember>) -> bool| {
-            let Live::Members { channel, members } = live else {
+            let Live::Members {
+                channel, members, ..
+            } = live
+            else {
                 return None;
             };
             (channel == general && check(members.iter().find(|member| member.user_id == dave)))

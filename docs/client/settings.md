@@ -488,7 +488,7 @@ out of its history (`copy_secret`).
   Show what takes space counts the data folder and the clips' folder, on a
   thread of its own and only when pressed, and lists pictures, videos and
   sounds played, recent chats and profiles, GIF previews, web pages and
-  Activities, the log, crash and hang reports, clips, fonts and emoji packs, other
+  Activities, the log, crash and hang reports (with the slow frames noted), clips, fonts and emoji packs, other
   accounts' windows and everything else. Under pictures it says what each kind takes
   (WebP, without loss, moving, GIF, moving PNG, others), read from each kept
   file's first bytes (`cache/media/kinds.rs`) after the sizes show, and read
@@ -650,6 +650,10 @@ out of its history (`copy_secret`).
   is](../measurements/README.md)), whose rows Details shows, and glide to
   their new sizes. It's worked out as the page opens and every 10 seconds
   while it shows, by the table's own collector, and let go of with the page.
+  Then [slow frames](window.md#slow-frames) (`pages/slow_frames_page.rs`): the
+  switch that has them noted (`slow_frames`), a line for each day, a bar for
+  each of the five dearest causes, Copy report and Delete. What was noted shows
+  with the switch off too, until deleted.
   Then the times the window stopped answering ([hangs](window.md#hangs)),
   read once as the page opens, with Open folder and Copy report.
 - Blocked accounts (`Section::Discord` in the code): linking, as the
@@ -722,8 +726,8 @@ out of its history (`copy_secret`).
   table of the custom plug-ins and what each may use (internet, files,
   programs, Discord), from their `plugin.toml`; and the problem report
   (`backcord_core::problem_report`): the version, Windows and its build, the
-  graphics cards, a few settings, the times the window stopped answering and
-  the last 20 different warnings and errors of `backcord.log`. It's made when asked, shown, and copied only then;
+  graphics cards, a few settings, the times the window stopped answering, the
+  week's slow frames while they're noted, and the last 20 different warnings and errors of `backcord.log`. It's made when asked, shown, and copied only then;
   nothing is sent. Its cleaning keeps what's known to be harmless rather than
   taking out what looks private: only words in `problem_report/words.txt` and
   short numbers on their own stay, and names BACKCORD knows go even when
@@ -1311,8 +1315,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   was shared before stays, and a notice says so. The last thing picked counts,
   and Toggle Screen Share pressed again calls it off. The accounts' windows
   hide and show with the main one's (`account_lock::tell_proof`), and answer
-  in `stream-proof.done` in their folder; `windows/stream-proof.json` tells
-  one that starts meanwhile. It's the same whichever window shares: a chat
+  in `stream-proof.done` in their folder; `windows/stream-proof.json`, replaced
+  whole, tells one that starts meanwhile. It's the same whichever window shares: a chat
   window asks the main one (`chatwin::tell_asks`), and an account's window
   leaves what it asks in `stream-proof.asks` in its folder and says so to the
   main window (`account_lock::tell_asks`), which listens as they do once it

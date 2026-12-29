@@ -174,6 +174,7 @@ pub fn member_server(alice: &[&str]) -> Application {
     };
     app.apply(Event::Members {
         room: "discord:10:11".into(),
+        readers: None,
         members: Ok(["Al:1", "Cara:3", "Dave:4", "Gus:6", "Hal:7", "Owen:99"]
             .iter()
             .map(|entry| {

@@ -323,6 +323,7 @@ fn memory_and_hangs_fit_the_smallest_window_in_italian() {
         backcord_discord::startup::{Part, Step as Started},
         hang_watch::{Hang, Step},
         held::Row,
+        slow_frames::{Cost, Day},
     };
     let (mut app, _folder) = preview();
     let _ = app.update(Message::Settings(Event::Open(Section::Performance)));
@@ -334,7 +335,34 @@ fn memory_and_hangs_fit_the_smallest_window_in_italian() {
         step: Step::Message,
         kind: "Timeline".into(),
     };
-    for event in [Usage::Hangs(vec![hang]), Usage::Details] {
+    let causes = [
+        "Waiting for the graphics card",
+        "Handing over to the graphics card",
+        "A message: PersonMenuOpenedInAnotherWindow",
+        "Unexplained",
+        "Others",
+    ];
+    let cost = Cost {
+        times: 12_345,
+        total: 1_234_567,
+        worst: 1_999,
+    };
+    let day = Day {
+        day: "2026-12-29".into(),
+        build: "BACKCORD 1.9.9-nightly.20261229.12 (0123456789, 2026-12-29)".into(),
+        card: "NVIDIA GeForce RTX 4090 Laptop GPU".into(),
+        rate: 240,
+        frames: 12_345_678,
+        late: 1_234_567,
+        stuck: 1_234,
+        worst: 1_999,
+        causes: causes.map(|name| (name.to_owned(), cost)).into(),
+    };
+    for event in [
+        Usage::Hangs(vec![hang]),
+        Usage::Slow(vec![day]),
+        Usage::Details,
+    ] {
         let _ = app.update(Message::Settings(Event::Usage(event)));
     }
     let parts = [
@@ -369,6 +397,7 @@ fn memory_and_hangs_fit_the_smallest_window_in_italian() {
     fits_in_italian(&mut app, "This start", Some("THIS START"));
     fits_in_italian(&mut app, "What moves", Some("WHAT MOVES"));
     fits_in_italian(&mut app, "Memory", Some("MEMORY"));
+    fits_in_italian(&mut app, "Slow frames", Some("SLOW FRAMES"));
     fits_in_italian(&mut app, "Hangs", Some("WHEN IT STOPPED ANSWERING"));
 }
 

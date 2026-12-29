@@ -3,6 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/night-tests.ps1
 #     [-Build '~/src/backcord'] [-BuildHours 3] [-Quick] [-Idle 20] [-Room 30]
 #     [-Keep 30] [-From FOLDER] [-Folder FOLDER]
+#     [-Weigh NEW.exe -Accepted FILE]
 #   ... -SelfTest    its rules, on made-up results
 # It makes no scheduled task: docs/windows-beta.md has the command to give one.
 # -Build builds the tests first in the checkout at that path in WSL, as it is:
@@ -11,14 +12,18 @@
 # the PC is on its battery, someone used the mouse or keyboard in the last -Idle
 # minutes (0 doesn't ask), a disk it needs has less than -Room GB free, or cargo
 # already builds in WSL. While it runs, the PC doesn't go to sleep by itself.
+# -Weigh then has scripts/check-weight.ps1 say whether that build is heavier or
+# slower to start than the last accepted one, which FILE names: 16 minutes or
+# more of windows behind the others, unless someone is back at the PC.
 # Each run leaves a folder in -Folder, target\night unless given: report.txt,
-# output.log and results.log; latest.txt there is the last report. The last
+# output.log, results.log and, with -Weigh, weight.log; latest.txt there is the last report. The last
 # -Keep runs stay. Nothing is sent anywhere.
-# It exits with 0 when all passed, 1 when a test failed, 2 when it can't tell,
-# as after a failed build, and 3 when it didn't run for one of the reasons above.
+# It exits with 0 when all passed, 1 when a test failed or the build is heavier or
+# slower, 2 when it can't tell, as after a failed build, and 3 when it didn't run for one of the reasons above.
 param([string]$Build = '', [ValidateRange(0.01, 24)][double]$BuildHours = 3, [switch]$Quick,
   [ValidateRange(0, 1440)][int]$Idle = 20, [ValidateRange(0, 10000)][int]$Room = 30,
-  [ValidateRange(2, 1000)][int]$Keep = 30, [string]$From = '', [string]$Folder = '', [switch]$SelfTest)
+  [ValidateRange(2, 1000)][int]$Keep = 30, [string]$From = '', [string]$Folder = '',
+  [string]$Weigh = '', [string]$Accepted = '', [switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
 $plain = New-Object Text.UTF8Encoding $false
 $invariant = [Globalization.CultureInfo]::InvariantCulture
@@ -67,6 +72,17 @@ function Format-Names([string]$Heading, [string[]]$Names, [hashtable]$Why) {
   ''
 }
 
+# The exit code of the tests and of the weighing together: what failed first,
+# then what can't be told.
+function Join-Codes([int]$Tests, [int]$Weight) {
+  if ($Tests -eq 1 -or $Weight -eq 1) { 1 } elseif ($Tests) { $Tests } elseif ($Weight) { 2 } else { 0 }
+}
+
+# What check-weight.ps1 found, without its progress and its table.
+function Get-WeightLines([string[]]$Lines) {
+  @($Lines | Where-Object { $_ -cmatch "^(HEAVIER|SLOWER|Warning|CAN'T TELL|Not heavier|First frame|On the preview|Once more|Twice in a row|It wasn't found|against )" })
+}
+
 if ($SelfTest) {
   $wrong = 0
   function Test-Same([string]$What, $Got, $Wanted) {
@@ -90,6 +106,9 @@ if ($SelfTest) {
   Test-Same 'few runs all stay' (Get-Old $runs @() 9) ''
   Test-Same 'nothing under an empty heading' (Format-Names 'Broke' @() $now) ''
   Test-Same 'a heading and why' (Format-Names 'Broke' @('a') $now) 'Broke:   a: failed (101) '
+  Test-Same 'both codes' ((@(0, 0), @(0, 1), @(0, 2), @(1, 0), @(1, 2), @(2, 1), @(2, 0), @(101, 0) | ForEach-Object { Join-Codes $_[0] $_[1] }) -join ' ') '0 1 2 1 1 1 2 101'
+  $weighed = 'against a.exe', 'pair 1 of 5: base', 'private     new   170 MB', 'HEAVIER: private: 182 MB', "Once more, for private alone.", 'samples: x', 'Twice in a row: private.'
+  Test-Same 'what the weighing found' ((Get-WeightLines $weighed) -join '|') 'against a.exe|HEAVIER: private: 182 MB|Once more, for private alone.|Twice in a row: private.'
   if ($wrong) { "$wrong wrong"; exit 1 }
   exit 0
 }
@@ -100,6 +119,11 @@ if (-not $From) { $From = Join-Path $repository 'target\windows-tests' }
 if (-not $Folder) { $Folder = Join-Path $repository 'target\night' }
 $From = $paths.GetUnresolvedProviderPathFromPSPath($From)
 $Folder = $paths.GetUnresolvedProviderPathFromPSPath($Folder)
+if ([bool]$Weigh -ne [bool]$Accepted) { throw '-Weigh and -Accepted go together' }
+if ($Weigh) {
+  $Weigh = $paths.GetUnresolvedProviderPathFromPSPath($Weigh)
+  $Accepted = $paths.GetUnresolvedProviderPathFromPSPath($Accepted)
+}
 if ($Build -and $Build -notmatch '^[~/\w.-]+$') { throw '-Build is a path in WSL, without spaces' }
 [void](New-Item -ItemType Directory -Force $Folder)
 $latest = Join-Path $Folder 'latest.txt'
@@ -245,6 +269,17 @@ try {
         $report += Format-Names 'No longer there' $told.Gone $null
       }
       $report += Format-Names 'Left out' $told.Out $now
+    }
+    if ($Weigh) {
+      $weight = Join-Path $run 'weight.log'
+      $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'check-weight.ps1'),
+        '-New', $Weigh, '-Accepted', $Accepted, '-Idle', $Idle, '-Out', (Join-Path $run 'weight.jsonl'))
+      $ErrorActionPreference = 'Continue'
+      & (Get-Process -Id $PID).Path $arguments 2>&1 | ForEach-Object { "$_" } | Out-File -LiteralPath $weight -Encoding utf8
+      $code = Join-Codes $code $LASTEXITCODE
+      $ErrorActionPreference = 'Stop'
+      $report += '', "The weight of $(Split-Path $Weigh -Leaf):"
+      $report += Get-WeightLines (Get-Content -LiteralPath $weight -Encoding UTF8) | ForEach-Object { "  $_" }
     }
     $text = ($report -join "`r`n").TrimEnd() + "`r`n"
     [IO.File]::WriteAllText((Join-Path $run 'report.txt'), $text, $plain)

@@ -49,6 +49,15 @@ Changes, marked `BACKCORD port` in the source:
   begins with the first frame that lacks a video, or a shader's box, the last
   one had (`Resting`, one thread for each window): a still window brought no
   commands, and kept a stream's memory until something moved in it.
+- `src/settle.rs` (new), `waits` in `src/belt.rs`, `src/image/cache.rs`,
+  `raster.rs`, `frames.rs` and `atlas/pages.rs`: pictures, empty textures and
+  large upload buffers no frame uses go as a frame ends, two to five seconds
+  later, so in a window that then stood still they stayed until something
+  moved. A frame now says until when it keeps 1 MiB or more of them, and the
+  client is asked for one more frame by then (`on_waiting`, `next`), if none
+  came by itself; at most two until nothing waits, and none, nor a timer, in a
+  window that keeps nothing. Nothing goes sooner than before, but for a large
+  upload buffer, counted from its last use rather than from when it came back.
 - `src/swap.rs` `draw_part`, `next_parts`: a widget's own quads, gradients
   and pictures that move by themselves are noted in their layer
   (`src/layer.rs` `Part`: where they are, their transformation and fade),
@@ -97,10 +106,13 @@ Changes, marked `BACKCORD port` in the source:
   copied itself for it, and a 4K one was cut into pieces.
   `Pool::ended`: a video that ends lets go of its texture in the first
   frame without it, not at the next sweep.
-- `src/covered.rs` (new), `render` in `src/lib.rs`, `src/canvas.rs`: a layer
-  wholly behind solid boxes of the layers over it (a wallpaper or the chat
-  under a full page) isn't drawn, though it's prepared, so nothing is uploaded
-  again as it shows. Stock filled its pixels, to be painted over.
+- `src/covered.rs` (new), `render` in `src/lib.rs` and `src/quad.rs`,
+  `src/canvas.rs`: a layer behind solid boxes of the layers over it is drawn
+  only where it shows, in six places at most (the window round Settings'
+  card), and not at all wholly behind them (a wallpaper or the chat under a
+  full page); so is a large box behind others of its own layer. All of it is
+  prepared, so nothing is uploaded again as it shows. The scissor cuts, so
+  the pixels are the same. Stock filled those hidden, to be painted over.
 - `src/tally.rs` (new): what a frame had the card draw, counted while the
   client asks (`crates/backcord-iced/src/perf.rs`).
 - `src/image/atlas/pages.rs` (new), `src/image/atlas.rs` `DEFAULT_SIZE`:
@@ -174,11 +186,14 @@ Changes, marked `BACKCORD port` in the source:
   the card the window most likely draws with (`compositor.rs` `make`), used
   when the window's surface takes that card; the pipelines are made again
   if its format or antialiasing differ, and all of it if the card does.
-  `start_ahead` takes what to call once it's done, for the log's `startup:`
-  line. With no such adapter, an instance of every backend is made, as stock does.
-- `src/engine.rs` `Engine::new`: the quads' and pictures' pipelines are made
-  at once, on two threads, as compiling their shaders is most of the work and
-  the window waits for both. The meshes' are made with the first mesh drawn
+  `start_ahead` takes what to call after each step (`Step`), for the log's
+  `startup:` line. With no such adapter, an instance of every backend is made, as stock does.
+- `src/engine.rs` `Engine::new`, `src/quad.rs` `Pipeline::new`,
+  `src/text.rs` `Pipeline::new`: the plain and the gradient quads', the
+  pictures' and the text's pipelines are made at once, on four threads, as
+  compiling their shaders is most of the work and the window waits for all of
+  them. wgpu-hal's Direct3D 12 keeps no lock while it compiles. The text's was
+  made in the first frame, on the window's thread. The meshes' are made with the first mesh drawn
   (`Engine::triangles`): BACKCORD draws none.
 - `src/memory.rs` (new), `src/window/compositor.rs` `present`: what the
   renderer's buffers and textures take on the GPU, by name (`gpu_memory`,

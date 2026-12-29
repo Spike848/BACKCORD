@@ -4,14 +4,18 @@
 //! with the moving pictures' frames that weren't decoded in time, and what
 //! had the window drawn whole ([`Cause`]). For finding what makes a frame
 //! late or heavy; it changes nothing on screen.
+//!
+//! What made a frame late is worked out here for the log and, with
+//! Performance's Note slow frames on, for `backcord_core::slow_frames`, which
+//! keeps a week of it.
 
 use std::{
-    borrow::Cow,
     cell::{Cell, RefCell},
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
+use backcord_core::slow_frames::{self, Cause as Slow};
 use iced::{
     Element,
     advanced::Shell,
@@ -223,9 +227,136 @@ struct Stats {
     whole: Whole,
 }
 
-/// Something done on the way to a frame: what, how long it took and when it
-/// ended.
-type Done = (Cow<'static, str>, Duration, Instant);
+/// Something done on the way to a frame, in words written in the program: a
+/// message by its kind, or a part of the window's work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Task {
+    Message(&'static str),
+    Part(&'static str),
+}
+
+/// What the parts of a late frame are called in what's kept of it: the parts
+/// this file times, then the renderer's (`iced_wgpu::timing`).
+pub const PARTS: [(&str, &str); 13] = [
+    ("the view", "Building the view"),
+    ("the picker's view", "Building the view"),
+    ("the layout", "Laying out"),
+    ("the animations", "Stepping animations"),
+    ("drawing", "Drawing"),
+    ("boxes", "Preparing boxes"),
+    ("shapes", "Preparing shapes"),
+    ("shaders", "Preparing effects"),
+    ("pictures", "Preparing pictures"),
+    ("letters", "Preparing text"),
+    ("handing over", "Handing over to the graphics card"),
+    ("waiting for the GPU", "Waiting for the graphics card"),
+    ("showing", "Showing a frame"),
+];
+
+impl Task {
+    fn said(self) -> String {
+        match self {
+            Self::Message(kind) => format!("message {kind}"),
+            Self::Part(what) => what.to_owned(),
+        }
+    }
+
+    fn slow(self) -> Slow {
+        match self {
+            Self::Message(kind) => Slow::Message(kind),
+            Self::Part(what) => PARTS
+                .iter()
+                .find(|(part, _)| *part == what)
+                .map_or(Slow::Part(slow_frames::ELSE), |&(_, name)| Slow::Part(name)),
+        }
+    }
+}
+
+/// The most things done that are remembered between two frames, past which
+/// the older half goes: a window nobody sees isn't redrawn for hours.
+const MOST_DONE: usize = 512;
+
+/// What was done since the frame on screen was begun: what, how long it took
+/// and when it ended.
+#[derive(Default)]
+struct Work(Vec<(Task, Duration, Instant)>);
+
+impl Work {
+    fn add(&mut self, what: Task, took: Duration, ended: Instant) {
+        if self.0.len() >= MOST_DONE {
+            self.0.drain(..MOST_DONE / 2);
+        }
+        self.0.push((what, took, ended));
+    }
+
+    /// Each thing done with all of its times together, the longest first.
+    fn longest(&self) -> Vec<(Task, Duration)> {
+        let mut sums: Vec<(Task, Duration)> = Vec::new();
+        for (what, took, _) in &self.0 {
+            match sums.iter_mut().find(|(task, _)| task == what) {
+                Some((_, all)) => *all += *took,
+                None => sums.push((*what, *took)),
+            }
+        }
+        sums.sort_by_key(|(_, took)| std::cmp::Reverse(*took));
+        sums
+    }
+
+    /// The longest time until `now` that nothing was at work, and what it
+    /// came after.
+    fn gap(&mut self, now: Instant) -> Option<(Task, Duration)> {
+        self.0
+            .sort_by_key(|(_, took, ended)| ended.checked_sub(*took).unwrap_or(*ended));
+        let mut last: Option<(Task, Instant)> = None;
+        let mut gap: Option<(Task, Duration)> = None;
+        let mut waits = |last: Option<(Task, Instant)>, then: Instant| {
+            if let Some((after, ended)) = last {
+                let long = then.saturating_duration_since(ended);
+                if gap.is_none_or(|(_, longest)| long > longest) {
+                    gap = Some((after, long));
+                }
+            }
+        };
+        for (what, took, ended) in &self.0 {
+            waits(last, ended.checked_sub(*took).unwrap_or(*ended));
+            if last.is_none_or(|(_, before)| *ended >= before) {
+                last = Some((*what, *ended));
+            }
+        }
+        waits(last, now);
+        gap
+    }
+
+    /// What held the frame drawn at `now` up most: the longest thing done, or
+    /// something else when nothing was at work for longer than that.
+    fn cause(&mut self, now: Instant) -> Slow {
+        let gap = self.gap(now).map_or(Duration::ZERO, |(_, long)| long);
+        match self.longest().first() {
+            Some((what, took)) if *took >= gap => what.slow(),
+            _ => Slow::Part(slow_frames::ELSE),
+        }
+    }
+
+    /// The four longest things done and the longest time nothing was, for
+    /// the log.
+    fn said(&mut self, now: Instant) -> String {
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        let mut parts: Vec<String> = self
+            .longest()
+            .into_iter()
+            .take(4)
+            .map(|(what, took)| format!("{} {:.1}", what.said(), ms(took)))
+            .collect();
+        if let Some((after, long)) = self.gap(now) {
+            parts.push(format!(
+                "nothing for {:.1} after {}",
+                ms(long),
+                after.said()
+            ));
+        }
+        parts.join(", ")
+    }
+}
 
 thread_local! {
     /// The last summary, as DevTools' Performance section shows it.
@@ -236,9 +367,9 @@ thread_local! {
     static MOVING: Cell<bool> = const { Cell::new(false) };
     /// What happened since the main window was last drawn whole.
     static SINCE: RefCell<Since> = const { RefCell::new(Since::new()) };
-    /// What was done since the frame on screen was begun, for the log line
-    /// of the next if it's late.
-    static DONE: RefCell<Vec<Done>> = const { RefCell::new(Vec::new()) };
+    /// What was done since the frame on screen was begun, for what's said of
+    /// the next if it's late.
+    static DONE: RefCell<Work> = RefCell::default();
     /// What the window's animations step by, and whether the last frame asked
     /// for the next at once.
     static CLOCK: RefCell<crate::even_clock::EvenClock> = RefCell::default();
@@ -262,70 +393,72 @@ fn read() -> bool {
             .is_some_and(|read| read.elapsed() < Duration::from_secs(3))
 }
 
+/// Whether anyone is told what a late frame was held up by: the log, or the
+/// week's record of them.
+fn told() -> bool {
+    slow_frames::on() || tracing::enabled!(tracing::Level::DEBUG)
+}
+
 /// `what` took `took`, on the way to the next frame.
-fn done(what: impl Into<Cow<'static, str>>, took: Duration) {
-    if tracing::enabled!(tracing::Level::DEBUG) {
-        DONE.with_borrow_mut(|done| done.push((what.into(), took, Instant::now())));
+fn done(what: Task, took: Duration) {
+    if told() {
+        DONE.with_borrow_mut(|work| work.add(what, took, Instant::now()));
     }
 }
 
-/// Which message `message` is, as its place in its list and nothing it
-/// holds: only when the log's debug lines are on.
-pub fn name<M>(message: &M) -> Option<String> {
-    tracing::enabled!(tracing::Level::DEBUG)
-        .then(|| format!("message {:?}", std::mem::discriminant(message)))
+/// A message of this `kind`, the name of its variant and nothing it holds,
+/// was handled in `took`.
+pub fn handled(kind: &'static str, took: Duration) {
+    done(Task::Message(kind), took);
 }
 
-/// The message called `name` was handled in `took`.
-pub fn handled(name: Option<String>, took: Duration) {
-    if let Some(name) = name {
-        done(name, took);
-    }
+/// The picker's view, itself a part of the window's, was built in `took`.
+pub fn picker_viewed(took: Duration) {
+    done(Task::Part("the picker's view"), took);
 }
 
-/// Writes what the frame that came at `now`, `waited` after it was due, was
-/// held up by, the longest first, and forgets it: only for one more than
-/// half a frame late.
-fn say_slow(now: Instant, waited: Duration) {
-    let drawn = iced_wgpu::timing::take();
-    DONE.with_borrow_mut(|done| {
-        let frame = crate::video::screen_period();
-        if waited > frame * 3 / 2 && waited < HIDDEN {
-            done.extend(
-                drawn
-                    .into_iter()
-                    .map(|(what, took, ended)| (what.into(), took, ended)),
-            );
-            let gap = longest_gap(done, now);
-            done.sort_by_key(|(_, took, _)| std::cmp::Reverse(*took));
-            let ms = |time: Duration| time.as_secs_f64() * 1000.0;
-            let mut parts: Vec<String> = done
-                .iter()
-                .take(4)
-                .map(|(what, took, _)| format!("{what} {:.1}", ms(*took)))
-                .collect();
-            if let Some((after, long)) = gap {
-                parts.push(format!("nothing for {:.1} after {after}", ms(long)));
-            }
-            tracing::debug!("late frame: {:.1}ms: {}", ms(waited), parts.join(", "));
+/// Whether no window is there to see: the system then draws them as seldom as
+/// it likes, and no frame is late.
+pub fn set_unseen(unseen: bool) {
+    PACE.with_borrow_mut(|pace| {
+        pace.unseen = unseen;
+        if unseen {
+            pace.due = None;
         }
-        done.clear();
     });
 }
 
-/// The longest time none of `done` was at work before `now`, and what it
-/// came after.
-fn longest_gap(done: &mut [Done], now: Instant) -> Option<(Cow<'static, str>, Duration)> {
-    done.sort_by_key(|(_, _, ended)| *ended);
-    let next = done
-        .iter()
-        .skip(1)
-        .map(|(_, took, ended)| ended.checked_sub(*took).unwrap_or(*ended))
-        .chain([now]);
-    done.iter()
-        .zip(next)
-        .map(|((what, _, ended), began)| (what.clone(), began.saturating_duration_since(*ended)))
-        .max_by_key(|(_, long)| *long)
+/// The frame that came at `now`, for one that was due how long it `waited`
+/// past that: with one more than half a frame late, says what held it up.
+/// What was done for it is forgotten.
+fn say_slow(now: Instant, waited: Option<Duration>) {
+    let drawn = iced_wgpu::timing::take();
+    let waited = waited.filter(|waited| *waited < HIDDEN);
+    let late = waited.filter(|waited| *waited > crate::video::screen_period() * 3 / 2);
+    DONE.with_borrow_mut(|work| {
+        if late.is_some() && told() {
+            for (what, took, ended) in drawn {
+                work.add(Task::Part(what), took, ended);
+            }
+        }
+        if let Some(late) = late
+            && tracing::enabled!(tracing::Level::DEBUG)
+        {
+            tracing::debug!(
+                "late frame: {:.1}ms: {}",
+                late.as_secs_f64() * 1000.0,
+                work.said(now)
+            );
+        }
+        if waited.is_some() && slow_frames::on() {
+            slow_frames::frame(
+                late.map(|late| (late, work.cause(now))),
+                crate::smooth::screen_rate(),
+            );
+        }
+        // The room it took stays for the next frame's.
+        work.0.clear();
+    });
 }
 
 /// When the frame after `now` is due, if what's drawn moves; and whether
@@ -343,6 +476,8 @@ struct Pace {
     /// The frame on screen, and when the one after it is due.
     drawn: Option<Instant>,
     due: Option<(Instant, bool)>,
+    /// No window is there to see ([`set_unseen`]).
+    unseen: bool,
     /// How long after it was due each frame came, and whether it was due
     /// at once: those say the screen's own rate.
     waits: Vec<(Duration, bool)>,
@@ -363,6 +498,7 @@ impl Pace {
         Self {
             drawn: None,
             due: None,
+            unseen: false,
             waits: Vec::new(),
         }
     }
@@ -378,12 +514,12 @@ impl Pace {
             if waited < HIDDEN {
                 self.waits.push((waited, at_once));
             }
-            say_slow(now, waited);
+            say_slow(now, Some(waited));
         } else if self.drawn != Some(now) {
-            say_slow(now, Duration::ZERO);
+            say_slow(now, None);
         }
         self.drawn = Some(now);
-        self.due = due(now, asked);
+        self.due = due(now, asked).filter(|_| !self.unseen);
     }
 
     /// The frames since this was last asked: one is late when it came more
@@ -604,7 +740,7 @@ pub fn fits_in_view() -> u32 {
 
 /// Building the view took `took`.
 pub fn viewed(took: Duration) {
-    done("the view", took);
+    done(Task::Part("the view"), took);
     cost::add(WHOLE_WINDOW, 0, took);
     SINCE.with_borrow_mut(|since| since.built = true);
     note(|stats| &mut stats.view, took);
@@ -628,7 +764,7 @@ impl<M> Hooks<M> for Timed {
     ) -> iced::advanced::layout::Node {
         let start = Instant::now();
         let node = child(limits);
-        done("the layout", start.elapsed());
+        done(Task::Part("the layout"), start.elapsed());
         cost::add(WHOLE_WINDOW, 0, start.elapsed());
         note(|stats| &mut stats.layout, start.elapsed());
         node
@@ -660,12 +796,18 @@ impl<M> Hooks<M> for Timed {
             };
             NEXT.set(asked == RedrawRequest::NextFrame);
             MOVING.set(due(*now, asked).is_some());
-            if read() {
-                PACE.with_borrow_mut(|pace| pace.came(*now, asked));
+            if slow_frames::on() || read() {
+                PACE.with_borrow_mut(|pace| {
+                    pace.came(*now, asked);
+                    // Only those who read empty them.
+                    if !read() {
+                        pace.waits.clear();
+                    }
+                });
             } else {
                 PACE.with_borrow_mut(|pace| *pace = Pace::new());
             }
-            done("the animations", start.elapsed());
+            done(Task::Part("the animations"), start.elapsed());
             cost::add(WHOLE_WINDOW, 0, start.elapsed());
             note(|stats| &mut stats.update, start.elapsed());
         } else {
@@ -686,7 +828,7 @@ impl<M> Hooks<M> for Timed {
     ) {
         let start = Instant::now();
         child(renderer);
-        done("drawing", start.elapsed());
+        done(Task::Part("drawing"), start.elapsed());
         cost::add(WHOLE_WINDOW, 1, start.elapsed());
         note(|stats| &mut stats.draw, start.elapsed());
     }
@@ -826,14 +968,124 @@ mod tests {
     #[test]
     fn the_longest_time_nothing_was_done_is_told() {
         let start = Instant::now();
-        let mut done = vec![
-            ("showing".into(), MS, start + MS * 20),
-            ("the view".into(), MS * 2, start + MS * 4),
-            ("the layout".into(), MS, start + MS * 6),
-        ];
-        let (after, long) = longest_gap(&mut done, start + MS * 22).unwrap();
-        assert_eq!((&*after, long), ("the layout", MS * 13));
-        assert_eq!(longest_gap(&mut [], start), None);
+        let mut work = Work::default();
+        assert_eq!(work.gap(start), None);
+        // The renderer's parts are told last, whenever they were.
+        work.add(Task::Part("the view"), MS * 2, start + MS * 4);
+        work.add(Task::Part("showing"), MS, start + MS * 20);
+        work.add(Task::Part("the layout"), MS, start + MS * 6);
+        let now = start + MS * 22;
+        assert_eq!(work.gap(now), Some((Task::Part("the layout"), MS * 13)));
+        assert_eq!(work.cause(now), Slow::Part(slow_frames::ELSE));
+        assert!(work.said(now).starts_with("the view 2.0, "));
+        assert!(
+            work.said(now)
+                .ends_with("nothing for 13.0 after the layout")
+        );
+    }
+
+    /// The longest thing gives a late frame its cause, a kind of message with
+    /// all of its times.
+    #[test]
+    fn a_late_frame_goes_under_what_took_longest() {
+        let start = Instant::now();
+        let at = |ms: u32| start + MS * ms;
+        let mut work = Work::default();
+        work.add(Task::Message("Timeline"), MS * 15, at(15));
+        work.add(Task::Part("the view"), MS * 20, at(35));
+        assert_eq!(work.cause(at(35)), Slow::Part("Building the view"));
+        work.add(Task::Message("Timeline"), MS * 15, at(50));
+        assert_eq!(work.cause(at(50)), Slow::Message("Timeline"));
+        work.add(Task::Part("waiting for the GPU"), MS * 40, at(90));
+        assert_eq!(
+            work.cause(at(90)),
+            Slow::Part("Waiting for the graphics card")
+        );
+        for _ in 0..MOST_DONE * 3 {
+            work.add(Task::Message("Events"), MS, at(90));
+        }
+        assert!(work.0.len() <= MOST_DONE);
+    }
+
+    /// What the renderer times is known here by name, or its frames would go
+    /// under something else.
+    #[test]
+    fn every_part_of_drawing_has_a_name() {
+        let renderer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vendor/iced_wgpu/src/");
+        let mut found = 0;
+        for file in ["lib.rs", "window/compositor.rs"] {
+            let text = std::fs::read_to_string(format!("{renderer}{file}")).expect("the source");
+            for after in text.split("timing::add(\"").skip(1) {
+                let what = after.split('"').next().unwrap_or_default();
+                assert!(PARTS.iter().any(|(part, _)| *part == what), "{what}");
+                found += 1;
+            }
+        }
+        assert!(found > 0);
+    }
+
+    /// With nobody told, nothing is kept of what a frame was made of.
+    #[test]
+    fn nothing_is_noted_while_nobody_is_told() {
+        assert!(!told());
+        handled("Timeline", MS);
+        DONE.with_borrow(|work| {
+            assert_eq!(work.0.capacity(), 0);
+        });
+    }
+
+    #[test]
+    fn a_frame_after_the_window_was_out_of_sight_is_not_late() {
+        let start = Instant::now();
+        let came = |ms: u32| {
+            PACE.with_borrow_mut(|pace| pace.came(start + MS * ms, RedrawRequest::NextFrame));
+        };
+        came(0);
+        set_unseen(true);
+        // As the system has it: about once a second.
+        came(900);
+        came(1_900);
+        set_unseen(false);
+        came(2_900);
+        assert_eq!(PACE.with_borrow_mut(Pace::take).frames, 0);
+        came(2_910);
+        assert_eq!(PACE.with_borrow_mut(Pace::take).frames, 1, "seen again");
+    }
+
+    /// What a frame costs with the slow ones noted, a tenth of them late, and
+    /// without: `cargo test -p backcord-iced --profile fast --lib
+    /// noting_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures what noting slow frames costs; run it alone by name"]
+    fn noting_cost() {
+        const FRAMES: u32 = 100_000;
+        let folder = tempfile::tempdir().expect("a folder");
+        slow_frames::start(folder.path(), "test".into(), String::new);
+        let run = || {
+            let mut pace = Pace::new();
+            let mut now = Instant::now();
+            let began = Instant::now();
+            for frame in 0..FRAMES {
+                for part in ["the animations", "the view", "the layout", "drawing"] {
+                    done(Task::Part(part), MS);
+                }
+                for kind in ["Timeline", "Events", "Shell", "Settings"] {
+                    handled(kind, MS);
+                }
+                now += if frame % 10 == 0 { MS * 60 } else { MS * 10 };
+                if told() {
+                    pace.came(now, RedrawRequest::NextFrame);
+                    pace.waits.clear();
+                }
+            }
+            began.elapsed() / FRAMES
+        };
+        let off = run();
+        slow_frames::set_on(true);
+        let on = run();
+        slow_frames::set_on(false);
+        println!("a frame: {off:?} off, {on:?} on");
+        assert!(on < Duration::from_micros(5), "{on:?}");
     }
 
     #[test]

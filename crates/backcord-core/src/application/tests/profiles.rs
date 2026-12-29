@@ -133,6 +133,7 @@ fn matrix_profiles_show_what_the_member_list_knows() {
     app.dispatch(Action::SelectRoom("general".into()));
     app.apply(Event::Members {
         room: "general".into(),
+        readers: None,
         members: Ok(vec![ChatMember {
             bot: false,
             id: "@bob:test".into(),

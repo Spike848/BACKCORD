@@ -263,6 +263,107 @@ fn a_friend_search_looks_in_folded_sections() {
     assert!(!shows(&app, "Quill"), "folded again");
 }
 
+/// The friends list's lines are made once and kept while nothing they're
+/// made from changes, however many times the window's view is built; each of
+/// those things makes them once more, and what shows is always the new list.
+#[test]
+fn the_friends_list_is_made_again_only_as_something_in_it_changes() {
+    use crate::friends::sections::{FriendGroup, Grouping};
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![
+            friend("1", "Ann", Presence::Online),
+            friend("2", "Bea", Presence::Online),
+            friend("3", "Cy", Presence::Offline),
+        ];
+        state.friends[0].since = Some(1);
+        state.friends[1].since = Some(2);
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    assert!(shows(&app, "Online \u{2014} 2"));
+    let start = app.friends.lines.made.get();
+    for _ in 0..10 {
+        drop(app.view());
+        drop(friends::friends_pictures(&app));
+        let _ = app.update(Message::Nothing);
+    }
+    assert_eq!(app.friends.lines.made.get(), start, "nothing changed");
+    // One change, seen by two views: made once more.
+    let mut last = start;
+    let mut once = |app: &App, what: &str| {
+        drop(app.view());
+        drop(app.view());
+        let made = app.friends.lines.made.get();
+        assert_eq!(made, last + 1, "{what}");
+        last = made;
+    };
+    // The core's own way to say a friend's presence changed.
+    app.client.app.state.friends[2].presence = Some(Presence::Idle);
+    app.client.app.state.friends_moved();
+    let _ = app.sync();
+    once(&app, "a presence");
+    assert!(shows(&app, "Online \u{2014} 3"));
+    app.client.app.state.friends[2].name = "Dora".into();
+    app.client.app.state.people_changed();
+    let _ = app.sync();
+    once(&app, "a name");
+    assert!(shows(&app, "Dora") && !shows(&app, "Cy"));
+    app.friends.all = true;
+    once(&app, "the tab");
+    assert!(shows(&app, "All Friends \u{2014} 3"));
+    app.friends.filter = "a".into();
+    once(&app, "the search");
+    app.friends.filter.clear();
+    once(&app, "the search cleared");
+    {
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        once(&app, "the language");
+        assert!(shows(&app, "Tutti gli amici \u{2014} 3"));
+    }
+    once(&app, "the language again");
+    app.layout.friends_list.groups.push(FriendGroup {
+        id: "g".into(),
+        name: "Raid".into(),
+        users: vec!["2".into()],
+    });
+    once(&app, "a group");
+    assert!(shows(&app, "Raid \u{2014} 1"));
+    let _ = app.update(Message::Friends(friends::Event::Fold("group:g".into())));
+    once(&app, "a section folded");
+    assert!(!shows(&app, "Bea"));
+    app.layout.friends_list.groups.clear();
+    once(&app, "the group gone");
+    app.layout.friends_list.grouping = Grouping::Game;
+    once(&app, "the order");
+    app.layout.friends_list.group_voice = true;
+    once(&app, "Group Friends in Voice");
+    // Someone joins a voice channel, and leaves it.
+    let in_voice = |app: &mut App, people: Vec<backcord_core::chat::VoicePerson>| {
+        let state = &mut app.client.app.state;
+        let room = state.rooms.iter_mut().find(|room| room.id == "party-voice");
+        Arc::make_mut(room.expect("the voice channel")).people = people;
+        state.list_changes += 1;
+        let _ = app.sync();
+    };
+    let ann = backcord_core::chat::VoicePerson {
+        id: "1".into(),
+        name: "Ann".into(),
+        ..Default::default()
+    };
+    in_voice(&mut app, vec![ann]);
+    once(&app, "a voice channel joined");
+    assert!(shows(&app, "Party \u{2014} Co-op crew \u{2014} 1"));
+    in_voice(&mut app, Vec::new());
+    once(&app, "a voice channel left");
+    assert!(!shows(&app, "Party \u{2014} Co-op crew \u{2014} 1"));
+    let by_date = crate::settings::call_rules_page::CallRules::SortFriendsByDate;
+    app.layout
+        .prefs
+        .mp4_on
+        .insert(by_date.key().to_owned(), true);
+    once(&app, "Sort Friends by Date");
+}
+
 /// Customize Friends List offers Phoenix's orders, Group Friends in Voice
 /// and Create Friend Group; a group made there heads the list, folds away
 /// under its heading, and is kept, edited and deleted.

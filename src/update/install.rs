@@ -20,7 +20,7 @@
 //!   and checked, its program unpacked beside the running one, and, once
 //!   BACKCORD has quit, the running file renamed aside (Windows allows that of
 //!   a running program) and the new one put in its place, then started. A
-//!   release that carries the program alone in zstd as well ([`super::packed`])
+//!   release that carries the program alone as well ([`super::packed`])
 //!   is updated to from that smaller file, and from the ZIP when it can't be
 //!   used.
 //!
@@ -130,7 +130,7 @@ fn packed_of<'a>(release: &'a Release, flavour: &str) -> Option<&'a Asset> {
     release
         .assets
         .iter()
-        .find(|asset| of_flavour(&asset.name, "-windows-x64.exe.zst", flavour))
+        .find(|asset| of_flavour(&asset.name, "-windows-x64.update", flavour))
 }
 
 /// The release's file for this install, of this build's `flavour`. The
@@ -512,7 +512,7 @@ fn open_part(path: &Path) -> std::io::Result<File> {
 }
 
 /// Bytes as lower-case hexadecimal.
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         let _ = write!(hex, "{byte:02x}");
@@ -1972,20 +1972,20 @@ mod tests {
         let mut release = release();
         assert_eq!(packed_of(&release, ""), None);
         for name in [
-            "BACKCORD-0.4.1-full-preview-windows-x64.exe.zst",
-            "BACKCORD-0.4.1-windows-x64.exe.zst",
+            "BACKCORD-0.4.1-full-preview-windows-x64.update",
+            "BACKCORD-0.4.1-windows-x64.update",
         ] {
             release.assets.insert(0, asset(name));
         }
         let name = |flavour| packed_of(&release, flavour).unwrap().name.clone();
-        assert_eq!(name(""), "BACKCORD-0.4.1-windows-x64.exe.zst");
+        assert_eq!(name(""), "BACKCORD-0.4.1-windows-x64.update");
         assert_eq!(
             name("-full-preview"),
-            "BACKCORD-0.4.1-full-preview-windows-x64.exe.zst"
+            "BACKCORD-0.4.1-full-preview-windows-x64.update"
         );
         // Versions that don't know it look for these ends, and find the ZIP.
         for end in ["-windows-x64.zip", "-windows-x64-setup.exe"] {
-            assert!(!of_flavour("BACKCORD-0.4.1-windows-x64.exe.zst", end, ""));
+            assert!(!of_flavour("BACKCORD-0.4.1-windows-x64.update", end, ""));
         }
         if !cfg!(all(windows, target_arch = "x86_64")) {
             return;
@@ -1997,11 +1997,11 @@ mod tests {
         else {
             panic!("a portable copy was expected");
         };
-        assert_eq!(asset.name, "BACKCORD-0.4.1-windows-x64.exe.zst");
+        assert_eq!(asset.name, "BACKCORD-0.4.1-windows-x64.update");
         assert_eq!(zip.unwrap().name, "BACKCORD-0.4.1-windows-x64.zip");
     }
 
-    const PACKED: &str = "BACKCORD-0.4.1-windows-x64.exe.zst";
+    const PACKED: &str = "BACKCORD-0.4.1-windows-x64.update";
     const ZIP: &str = "BACKCORD-0.4.1-windows-x64.zip";
 
     /// Updates a portable copy from a release that serves `files` and signed
@@ -2080,7 +2080,7 @@ mod tests {
     fn a_portable_copy_takes_the_packed_program_and_falls_back_to_the_zip() {
         let packed = crate::update::packed::pack(b"from the packed file", 20, true);
         let zip = zip_of(b"from the ZIP");
-        let odd = b"signed, but not zstd".to_vec();
+        let odd = b"signed, but not an update".to_vec();
         let both = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
         let update = |files, sums: &[(&str, String)]| {
             portable_update(files, sums, &Progress::default(), |_| Ok(Tried::Passed))

@@ -200,6 +200,8 @@ pub fn move_to(parent: Option<&Path>) -> Result<(), NotMoved> {
     let (Some(data), Some(media)) = (data, crate::cache::pictures::media()) else {
         return Err(NotMoved::Copy("no data folder".to_owned()));
     };
+    // What a clear is deleting isn't copied.
+    drop(lock(&media.clearing));
     let target = match parent {
         Some(parent) => {
             let parent = parent.canonicalize()?;
@@ -439,7 +441,7 @@ mod tests {
         let media = open_within(&data, long);
         assert_eq!(media.root, at);
         // Cleared, it's still known for one of these.
-        media.clear();
+        media.clear().wait();
         assert!(is_ours(&at));
         kept(&at, b"new");
         tidy(&data, &media);

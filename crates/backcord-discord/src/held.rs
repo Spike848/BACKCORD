@@ -107,6 +107,15 @@ impl Tally {
     }
 }
 
+/// The voices a call plays, each with its decoder and the packets waiting in
+/// it, weighed once a second.
+pub static VOICES: Tally = Tally::new();
+/// The packets of a call's cameras waiting for one before them, and the
+/// frames being put together, one for each camera, weighed once a second.
+pub static CAMERA_PACKETS: Tally = Tally::new();
+/// The whole frames of a call's cameras, until they're decoded.
+pub static CAMERA_FRAMES: Tally = Tally::new();
+
 /// A buffer counted in a [`Tally`], kept beside it.
 pub struct Held {
     tally: &'static Tally,

@@ -363,11 +363,13 @@ fn setting(setting: Setting) -> Message {
 
 /// Looks for changes to the trail while its page shows.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    app.win
-        .settings
-        .get()
-        .is_some_and(|settings| is_page(settings.section()))
-        .then(|| iced::time::every(EVERY).map(|_| message(Event::Tick)))
+    look(app).map(|_| iced::time::every(EVERY).map(|_| message(Event::Tick)))
+}
+
+/// A look at it, while its page and the window show.
+pub fn look(app: &App) -> Option<Message> {
+    let settings = app.win.settings.get().filter(|_| app.window_shows())?;
+    is_page(settings.section()).then(|| message(Event::Tick))
 }
 
 /// One of Backy's events come after Settings closed, its page gone with

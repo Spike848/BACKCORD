@@ -392,7 +392,7 @@ fn keep_proof(root: &Path, proof: Proof) {
         }
         serde_json::to_vec(&proof)
             .map_err(std::io::Error::other)
-            .and_then(|json| std::fs::write(&place, json))
+            .and_then(|json| put_whole(&place, &json))
     } else {
         std::fs::remove_file(&place)
     };
@@ -401,6 +401,20 @@ fn keep_proof(root: &Path, proof: Proof) {
     {
         tracing::warn!(%error, "an account's window that starts now won't hide its chats");
     }
+}
+
+/// Puts `json` in `place`, whole or not there for who reads it meanwhile: a
+/// window that started on half of it hid nothing. In place where it can't be
+/// put over the one there, as while a scanner holds that.
+fn put_whole(place: &Path, json: &[u8]) -> std::io::Result<()> {
+    // Its own for each BACKCORD: two accounts' windows may write it at once.
+    let beside = place.with_extension(format!("{}.tmp", std::process::id()));
+    let put = std::fs::write(&beside, json).and_then(|()| std::fs::rename(&beside, place));
+    if put.is_err() {
+        std::fs::remove_file(&beside).ok();
+        return std::fs::write(place, json);
+    }
+    put
 }
 
 /// What the main window on `root` left there.
@@ -1045,6 +1059,34 @@ mod tests {
         proof.active = false;
         keep_proof(root, proof);
         assert_eq!(proof_of(root), None);
+    }
+
+    /// An account's window that starts as the main one hides its chats again
+    /// read half of how, and hid none of its own.
+    #[test]
+    fn a_window_that_starts_never_reads_half_of_how_the_chats_hide() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let place = root.join(WINDOWS).join(PROOF);
+        std::fs::create_dir_all(root.join(WINDOWS)).expect("folders");
+        let proof = |turn| Proof {
+            active: true,
+            turn,
+            ..Proof::default()
+        };
+        keep_proof(root, proof(0));
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| (1..500).for_each(|turn| keep_proof(root, proof(turn))));
+            while !writer.is_finished() {
+                if let Ok(json) = std::fs::read(&place) {
+                    let read = serde_json::from_slice::<Proof>(&json);
+                    assert!(read.is_ok_and(|proof| proof.active), "half of it");
+                }
+            }
+        });
+        assert_eq!(proof_of(root), Some(proof(499)));
+        let left = std::fs::read_dir(root.join(WINDOWS)).expect("a folder");
+        assert_eq!(left.count(), 1, "nothing beside it");
     }
 
     #[test]

@@ -137,12 +137,14 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         .settings
         .get()
         .and_then(|settings| settings.system_tools_extra());
-    if matches!(
-        dialog,
-        Some(crate::settings::Extra::OutsideWindow(
-            OutsideWindow::IrcBridge | OutsideWindow::FolderMirror
-        ))
-    ) {
+    if app.window_shows()
+        && matches!(
+            dialog,
+            Some(crate::settings::Extra::OutsideWindow(
+                OutsideWindow::IrcBridge | OutsideWindow::FolderMirror
+            ))
+        )
+    {
         subscriptions.push(
             iced::time::every(Duration::from_secs(2)).map(|_| Message::OutsideWindow(Event::Tick)),
         );

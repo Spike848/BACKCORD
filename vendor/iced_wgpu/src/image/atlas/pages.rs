@@ -132,6 +132,12 @@ impl Pages {
         self.shelf.trim(now);
     }
 
+    /// When the last trim's empty pages go, if a frame ends by then; none
+    /// when all that's left stays.
+    pub fn waits(&self) -> Option<Instant> {
+        self.shelf.waits
+    }
+
     /// A page to empty, now and then: see [`Shelf::sparse`].
     #[cfg(feature = "image")]
     pub fn sparse(&mut self, now: Instant) -> Option<usize> {
@@ -155,6 +161,8 @@ struct Shelf<T> {
     pages: Vec<Option<Page<T>>>,
     /// When a page to empty was last looked for.
     looked: Option<Instant>,
+    /// See [`Pages::waits`].
+    waits: Option<Instant>,
 }
 
 impl<T> Default for Shelf<T> {
@@ -162,6 +170,7 @@ impl<T> Default for Shelf<T> {
         Self {
             pages: Vec::new(),
             looked: None,
+            waits: None,
         }
     }
 }
@@ -293,14 +302,19 @@ impl<T> Shelf<T> {
                 !allocator.is_empty() && allocator.used() < AREA / 4 * 3
             })
         });
+        self.waits = None;
         for slot in &mut self.pages {
             let Some(since) = slot.as_ref().and_then(|page| page.empty_since)
             else {
                 continue;
             };
             // The first stays, for the next picture, unless there's room.
-            if spare && now.saturating_duration_since(since) >= KEPT_FOR {
-                *slot = None;
+            if spare {
+                if now.saturating_duration_since(since) >= KEPT_FOR {
+                    *slot = None;
+                } else {
+                    self.waits = self.waits.max(Some(since + KEPT_FOR));
+                }
             }
             spare = true;
         }
@@ -381,8 +395,10 @@ mod tests {
         }
         shelf.trim(start + KEPT_FOR / 2);
         assert_eq!(there(&shelf), 4, "too early");
+        assert_eq!(shelf.waits, Some(start + KEPT_FOR));
         shelf.trim(start + KEPT_FOR);
         assert_eq!(there(&shelf), 2, "the picture's and a spare");
+        assert_eq!(shelf.waits, None, "the spare waits for no frame");
         assert_eq!(shelf.texture(held[3].0), Some(&4), "still at its index");
         let _ = put(&mut shelf, &mut made, 1000);
         assert_eq!(made, 4, "the spare was taken");

@@ -121,6 +121,12 @@ impl Frames {
     pub fn trim(&mut self, now: Instant) {
         self.pool.trim(now);
     }
+
+    /// When those still waiting for one go, if a frame ends by then; none
+    /// when nothing worth one waits.
+    pub fn waits(&self) -> Option<Instant> {
+        self.pool.waits()
+    }
 }
 
 struct Waiting<T> {
@@ -281,6 +287,15 @@ impl<T> Pool<T> {
         self.frame += 1;
         self.turn = 0;
     }
+
+    fn waits(&self) -> Option<Instant> {
+        let waiting = self.waiting.iter().map(|free| {
+            let size = free.size;
+            let bytes = u64::from(size.width) * u64::from(size.height) * 4;
+            (bytes, free.since)
+        });
+        crate::settle::until(waiting, KEPT_FOR)
+    }
 }
 
 #[cfg(test)]
@@ -399,6 +414,24 @@ mod tests {
         assert!(pool.held.contains_key(&still.0));
         assert!(pool.held.contains_key(&other.0));
         assert!(pool.waiting.is_empty(), "none waits for another frame");
+    }
+
+    /// A closed picture's empty texture says when it goes, and a frame then
+    /// leaves none waiting.
+    #[test]
+    fn an_empty_texture_says_until_when_it_waits() {
+        let still = (id(), Size::new(4000, 3000));
+        let mut pool = Pool::<u32>::default();
+        let mut made = 0;
+        let now = Instant::now();
+        let _ = frame(&mut pool, &mut made, &[still], now);
+        assert_eq!(pool.waits(), None, "it's drawn");
+        let _ = frame(&mut pool, &mut made, &[], now);
+        let due = now + KEPT_FOR;
+        assert_eq!(pool.waits(), Some(due));
+        let _ = frame(&mut pool, &mut made, &[], due);
+        assert_eq!(pool.waits(), None);
+        assert!(pool.waiting.is_empty() && pool.held.is_empty());
     }
 
     #[test]

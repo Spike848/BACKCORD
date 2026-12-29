@@ -6,9 +6,11 @@
 //! a thread of its own while asked for; nothing elsewhere.
 
 use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, LazyLock, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
+
+use tokio::sync::watch;
 
 /// What the local Spotify plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,8 +32,8 @@ pub enum Control {
 }
 
 static NOW: Mutex<Option<Local>> = Mutex::new(None);
-/// Counts each change of [`NOW`].
-static VERSION: AtomicU64 = AtomicU64::new(0);
+/// Counts each change of [`NOW`], and wakes who follows it.
+static VERSION: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::Sender::new(0));
 /// Whether it's watched: the reading thread sleeps while it isn't.
 static WANTED: crate::wanted::Wanted = crate::wanted::Wanted::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -69,14 +71,30 @@ pub fn now() -> Option<Local> {
 
 /// Changes each time [`now`] does.
 pub fn version() -> u64 {
-    VERSION.load(Ordering::Relaxed)
+    *VERSION.borrow()
+}
+
+/// Returns the [`version`] once it's another than `shown`: at once when it
+/// already is, else as it changes, with no look now and then.
+pub async fn changed_from(shown: u64) -> u64 {
+    other_than(VERSION.subscribe(), shown).await
+}
+
+async fn other_than(mut version: watch::Receiver<u64>, shown: u64) -> u64 {
+    let other = version.wait_for(|version| *version != shown).await;
+    let other = other.map(|version| *version).ok();
+    match other {
+        Some(version) => version,
+        // Nothing will change any more.
+        None => std::future::pending().await,
+    }
 }
 
 fn set(local: Option<Local>) {
     let mut now = NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if *now != local {
         *now = local;
-        VERSION.fetch_add(1, Ordering::Relaxed);
+        VERSION.send_modify(|version| *version += 1);
     }
 }
 
@@ -90,7 +108,7 @@ pub fn control(control: Control) {
                 Control::Pause => now.playing = false,
                 _ => {}
             }
-            VERSION.fetch_add(1, Ordering::Relaxed);
+            VERSION.send_modify(|version| *version += 1);
         }
     }
     let _ = std::thread::Builder::new()
@@ -257,4 +275,32 @@ mod imp {
 mod imp {
     pub(super) fn run() {}
     pub(super) fn send(_control: super::Control) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// The window looked each second whether another song played.
+    #[test]
+    fn who_follows_what_plays_hears_of_each_change_and_nothing_else() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let version = watch::Sender::new(3);
+            let other = |shown| other_than(version.subscribe(), shown);
+            let soon = Duration::from_millis(50);
+            assert_eq!(other(2).await, 3, "behind already");
+            assert!(tokio::time::timeout(soon, other(3)).await.is_err());
+            // The Island and the dialog may both wait.
+            let both = async { tokio::join!(other(3), other(3)) };
+            let changes = async { version.send_modify(|version| *version += 1) };
+            let (heard, ()) = tokio::join!(both, changes);
+            assert_eq!(heard, (4, 4));
+        });
+    }
 }

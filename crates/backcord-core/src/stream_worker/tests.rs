@@ -958,14 +958,11 @@ fn a_shared_screens_view_rests_while_nobody_sees_it() {
     sink.frame(&mut picture, Instant::now()).unwrap();
     assert!(sink.previewed.is_some(), "drawn once it's seen again");
     // With nothing new to take, the last one taken meanwhile is.
-    let mut hidden = Some(picture);
     sink.previewed = None;
     sink.writer.unread_for(Duration::from_secs(5));
-    sink.draw_hidden(&mut hidden);
-    assert!(hidden.is_some() && sink.previewed.is_none(), "not yet");
+    assert!(sink.draw_again(&mut picture) && sink.previewed.is_none());
     assert!(frames.take(|_, _, _| ()).is_some());
-    sink.draw_hidden(&mut hidden);
-    assert!(hidden.is_none() && sink.previewed.is_some());
+    assert!(!sink.draw_again(&mut picture) && sink.previewed.is_some());
 }
 
 /// BACKCORD's own view of its stream is made at its tile's size, no larger,
@@ -1020,19 +1017,17 @@ fn a_shared_screens_view_is_made_at_its_tiles_size() {
     assert_eq!(sent, whole, "made of the whole picture, not the tile's");
     // Kept while the tile may grow, and drawn again only once it does.
     assert!(sink.keeps(&picture));
-    let mut kept = Some(picture);
     std::thread::sleep(PREVIEW_EVERY);
-    sink.draw_hidden(&mut kept);
-    assert!(size().is_none() && kept.is_some(), "the same tile");
+    assert!(sink.draw_again(&mut picture));
+    assert!(size().is_none(), "the same tile");
     frames.show_at(Some((640, 360)), true);
-    sink.draw_hidden(&mut kept);
+    assert!(sink.draw_again(&mut picture));
     assert_eq!(size(), Some((640, 360)));
     // As large as it can be, on a larger tile: no need of it any more.
     frames.show_at(Some((2560, 1440)), true);
     std::thread::sleep(PREVIEW_EVERY);
-    sink.draw_hidden(&mut kept);
+    assert!(!sink.draw_again(&mut picture));
     assert_eq!(size(), Some((PREVIEW_WIDTH, PREVIEW_HEIGHT)));
-    assert!(kept.is_none());
 }
 
 #[test]

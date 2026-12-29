@@ -1302,6 +1302,9 @@ pub enum Event {
     /// The open room's joined members, by role and then name.
     Members {
         room: String,
+        /// For a Discord server's channel, the server and Discord's id for
+        /// who can read it: channels with the same have the same list.
+        readers: Option<(String, String)>,
         members: Result<Vec<ChatMember>, &'static str>,
     },
     /// The send queue accepted or refused a message; delivery shows on its timeline item.

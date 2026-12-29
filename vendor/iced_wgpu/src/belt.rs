@@ -25,6 +25,9 @@ pub struct StagingBelt {
     active_chunks: Vec<Chunk>,
     closed_chunks: Vec<Chunk>,
     free_chunks: Vec<Chunk>,
+    /// The size of each chunk larger than the belt's own that the GPU still
+    /// has, and when its commands were submitted.
+    away: Vec<(BufferAddress, Instant)>,
     sender: Exclusive<mpsc::Sender<Chunk>>,
     receiver: Exclusive<mpsc::Receiver<Chunk>>,
 }
@@ -39,6 +42,7 @@ impl StagingBelt {
             active_chunks: Vec::new(),
             closed_chunks: Vec::new(),
             free_chunks: Vec::new(),
+            away: Vec::new(),
             sender: Exclusive::new(sender),
             receiver: Exclusive::new(receiver),
         }
@@ -141,9 +145,14 @@ impl StagingBelt {
     /// [`KEPT_FOR`].
     pub fn recall(&mut self) {
         self.receive_chunks();
-        self.drop_unused(Instant::now());
+        let now = Instant::now();
+        self.drop_unused(now);
 
-        for chunk in self.closed_chunks.drain(..) {
+        for mut chunk in self.closed_chunks.drain(..) {
+            chunk.freed = now;
+            if chunk.buffer.size() > self.chunk_size {
+                self.away.push((chunk.buffer.size(), now));
+            }
             let sender = self.sender.get_mut().clone();
             chunk
                 .buffer
@@ -159,7 +168,18 @@ impl StagingBelt {
         let now = Instant::now();
         while let Ok(mut chunk) = self.receiver.get_mut().try_recv() {
             chunk.offset = 0;
-            chunk.freed = now;
+            // A large one counts from its last use: in a still window it
+            // comes back only with the frame that is to let it go.
+            let size = chunk.buffer.size();
+            if size > self.chunk_size {
+                let sent = (size, chunk.freed);
+                if let Some(at) = self.away.iter().position(|one| *one == sent)
+                {
+                    let _ = self.away.swap_remove(at);
+                }
+            } else {
+                chunk.freed = now;
+            }
             self.free_chunks.push(chunk);
         }
     }
@@ -173,6 +193,17 @@ impl StagingBelt {
         let chunk_size = self.chunk_size;
         self.free_chunks
             .retain(|chunk| chunk.buffer.size() <= chunk_size);
+    }
+
+    /// When the chunks made for one large write go, if a frame ends by then;
+    /// none when there are none worth one. Asked after [`Self::recall`].
+    pub fn waits(&self) -> Option<Instant> {
+        let free = self
+            .free_chunks
+            .iter()
+            .map(|chunk| (chunk.buffer.size(), chunk.freed))
+            .filter(|(size, _)| *size > self.chunk_size);
+        crate::settle::until(free.chain(self.away.iter().copied()), KEPT_FOR)
     }
 
     /// Drops the free chunks unused for [`KEPT_FOR`] but one of the belt's
@@ -209,7 +240,8 @@ impl std::fmt::Debug for StagingBelt {
 struct Chunk {
     buffer: Buffer,
     offset: BufferAddress,
-    /// When the GPU last gave it back.
+    /// When the GPU last gave it back, or was given it for one larger than
+    /// the belt's own.
     freed: Instant,
 }
 

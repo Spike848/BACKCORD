@@ -327,7 +327,9 @@ member list, the DMs, and the lists still to come build on it.
   their avatar decoration and their status's emoji (both playing), ruled apart from 6 px in to
   20 px short of the right, with a message button and a kebab that opens
   their menu; a click opens their DM, a right click their menu. Only
-  the rows in view are built. With the conversation at least 1000 px wide,
+  the rows in view are built, from lines kept from one view to the next (`friends/lines.rs`): they're
+  sorted into sections again only as the friends, the rooms and servers, the search, the tab, the
+  language or the list's own choices change. With the conversation at least 1000 px wide,
   Active Now (`active_now.rs`) stands beside it: friends together in a
   voice channel, in one game party, or each doing something Discord can
   name, a card each, made as Discord's `NowPlayingViewStore` makes them,

@@ -903,10 +903,13 @@ published …` (`startup.rs`). A start logs another, once both happened:
 `startup: settings … ms | fonts … | graphics … | window … | first frame … |
 presented … | session restored … | chat shown …`: when the window had read its
 settings and could be made, when the threads that read the fonts and make the
-graphics card's device and pipelines were done (`-` on the processor), when the
+graphics card's device and pipelines were done (`-` on the processor; before
+`graphics`, `card … | device …` say when that thread had found the card and made
+its device, so the rest is compiling shaders), when the
 window opened, began its first frame and handed it to the screen, when the
 account as last saved went to it, and when the open chat first had messages,
-from the disk or from Discord. A start that shows no chat logs none.
+from the disk or from Discord. A start that shows no chat logs none, but one on
+the preview logs it with its first frame, with `chat shown -`.
 Settings › Performance shows the same marks as steps (`startup::report`), with
 the time Settings sync took when it's on.
 An account's HTTP client is made beside reading its saved files, at the start

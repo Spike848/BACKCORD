@@ -1,13 +1,12 @@
 //! What the window listens to besides its widgets: keys nothing took,
 //! fonts the shaper wants, the window's size, timers, the test display.
 
-use std::{
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 
+use backcord_core::{local_media, plugins};
 use iced::{
     Subscription,
+    futures::{Stream, stream},
     keyboard::{self, key},
 };
 
@@ -41,6 +40,7 @@ impl App {
         let fonts = Subscription::batch([
             Subscription::run(fonts::wakes),
             Subscription::run(fonts::unfinished),
+            Subscription::run(fonts::settled),
         ])
         .map(|()| Message::FontsLoaded);
         let drops = iced::event::listen_with(|event, _, _| match event {
@@ -147,23 +147,18 @@ impl App {
         let island = self.layout.prefs.island == Some(true) && shown;
         let media = crate::inspect_tools::media(&self.layout.prefs);
         backcord_core::mpris::set_on(media);
-        backcord_core::local_media::watch(island || media);
+        local_media::watch(island || media);
         // The title bar's performance readout reads each second while the
         // window is in front, and seldom while it only shows; what it reads
         // has it drawn again (`window_bar::follow_readings`).
         let perf = shown && backcord_core::perf::SUPPORTED && crate::window_bar::has_readout(self);
         backcord_core::perf::set_slow(!self.shell.focused);
         backcord_core::perf::watch(perf);
-        // Each looks every second and builds the window again only when
-        // there's something new to show.
+        // The window is built again as another song plays, or it stops.
         if island {
-            subscriptions.push(iced::time::every(Duration::from_secs(1)).filter_map(|_| {
-                moved(&PLAYED, backcord_core::local_media::version())
-                    .then_some(Message::Island(crate::island::Event::Tick))
-            }));
-        } else {
-            // Shown again, its first look counts as something new.
-            PLAYED.store(UNSEEN, Ordering::Relaxed);
+            subscriptions.push(
+                Subscription::run(played).map(|()| Message::Island(crate::island::Event::Tick)),
+            );
         }
         // Fake Typing: "typing…" in the open channel, again and again.
         if self.layout.prefs.fake_typing.unwrap_or(false) {
@@ -246,23 +241,20 @@ impl App {
         if let Some(over) = crate::call_summary::subscription(self) {
             subscriptions.push(over);
         }
-        // Custom plug-ins' notifications, while one runs: a look each
-        // second, which builds the window again only for one waiting, or
-        // while Settings, which lists the plug-ins and their console, shows.
-        if backcord_core::plugins::running() {
-            let every = iced::time::every(Duration::from_secs(1));
+        // Custom plug-ins' notifications, while one runs: the window is woken
+        // as one comes, and each second while Settings, which lists the
+        // plug-ins and their console, shows.
+        if plugins::running() {
             subscriptions.push(if shown && self.win.settings.is_open() {
-                every.map(|_| Message::Plugins)
+                iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins)
             } else {
-                every.filter_map(|_| {
-                    backcord_core::plugins::alerts_waiting().then_some(Message::Plugins)
-                })
+                Subscription::run(alerts).map(|()| Message::Plugins)
             });
         }
         // How far a download got changes all the while, and nothing tells of
         // it: read a few times a second, while Settings, which show it, are
-        // open.
-        if crate::updates::updates_installing(self) {
+        // open and the window shows. That it's ready is told by itself.
+        if shown && crate::updates::updates_installing(self) {
             subscriptions.push(iced::time::every(Duration::from_millis(200)).map(|_| {
                 Message::Shell(crate::shell::Event::Heard(crate::desktop::Heard::Updates))
             }));
@@ -473,12 +465,8 @@ impl App {
         }
         // A slowmode's countdown and Send Queue's count by themselves. Once a
         // slowmode's is over, it's told; a message that waited says it goes.
-        let seconds = iced::time::every(std::time::Duration::from_secs(1));
         if let Some(until) = crate::composer::slowed_until(&self.composer) {
-            subscriptions.push(seconds.with(until).filter_map(|(until, _)| {
-                (std::time::Instant::now() >= until)
-                    .then_some(Message::Write(crate::composer::Event::SlowTick))
-            }));
+            subscriptions.push(slowmode_over(until));
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.extend(crate::sendguard::subscription(self));
@@ -533,17 +521,28 @@ impl App {
     }
 }
 
-/// No version of what plays: the next look counts as new.
-const UNSEEN: u64 = u64::MAX;
+/// Once as the Dynamic Island begins to show, then each time something else
+/// plays on this PC.
+fn played() -> impl Stream<Item = ()> {
+    stream::unfold(None, |shown| async move {
+        let version = match shown {
+            Some(shown) => local_media::changed_from(shown).await,
+            None => local_media::version(),
+        };
+        Some(((), Some(version)))
+    })
+}
 
-/// The version of what plays on this PC (`local_media::version`) the
-/// Dynamic Island was last built again for.
-static PLAYED: AtomicU64 = AtomicU64::new(UNSEEN);
+/// As custom plug-ins have notifications for the window.
+fn alerts() -> impl Stream<Item = ()> {
+    crate::moments::news(plugins::alerts_waiting, plugins::alerts_come)
+}
 
-/// Whether `version` isn't the one `seen`, which it is from now on: the
-/// window isn't built again each second while nothing changes.
-fn moved(seen: &AtomicU64, version: u64) -> bool {
-    seen.swap(version, Ordering::Relaxed) != version
+/// A slowmode's end, at `until`.
+pub(crate) fn slowmode_over(until: std::time::Instant) -> Subscription<Message> {
+    let until = crate::moments::Moment::Counted(until);
+    crate::moments::from_then_on(until, Duration::ZERO)
+        .map(|()| Message::Write(crate::composer::Event::SlowTick))
 }
 
 /// The key of a shortcut's letter, `letter` in lower case: that letter in
@@ -606,7 +605,7 @@ fn cameras_settled() -> impl iced::futures::Stream<Item = ()> {
 mod tests {
     use iced::keyboard::{Key, Modifiers, key};
 
-    use super::{AtomicU64, UNSEEN, is_letter, is_restart, modifies, moved};
+    use super::{is_letter, is_restart, modifies, played};
 
     #[test]
     fn a_held_key_is_heard_once_only_where_it_does_nothing_by_itself() {
@@ -632,11 +631,23 @@ mod tests {
 
     #[test]
     fn the_island_is_built_again_only_as_what_plays_changes() {
-        let seen = AtomicU64::new(UNSEEN);
-        assert!(moved(&seen, 0), "its first look");
-        assert!(!moved(&seen, 0), "nothing changed");
-        assert!(moved(&seen, 1), "another song");
-        assert!(!moved(&seen, 1));
+        use iced::futures::StreamExt;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let mut played = std::pin::pin!(played());
+            let soon = std::time::Duration::from_millis(300);
+            let first = tokio::time::timeout(soon, played.next()).await;
+            assert_eq!(first, Ok(Some(())), "its first look");
+            // Another song: `local_media`'s own test.
+            let version = super::local_media::version();
+            let next = tokio::time::timeout(soon, played.next()).await;
+            // The other tests in this process may have something play.
+            let changed = super::local_media::version() != version;
+            assert!(next.is_err() || changed, "nothing changed");
+        });
     }
 
     #[test]

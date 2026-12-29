@@ -215,6 +215,23 @@ impl Cache {
         })
     }
 
+    /// BACKCORD port: makes the pipeline a renderer with these will ask for,
+    /// ahead of it, on whichever thread has the time.
+    pub fn make_pipeline(
+        &self,
+        device: &Device,
+        format: TextureFormat,
+        multisample: MultisampleState,
+        depth_stencil: Option<DepthStencilState>,
+    ) {
+        drop(self.get_or_create_pipeline(device, format, multisample, depth_stencil));
+    }
+
+    /// BACKCORD port: how many pipelines were made.
+    pub fn pipelines(&self) -> usize {
+        self.0.cache.lock().expect("Read pipeline cache").len()
+    }
+
     pub(crate) fn get_or_create_pipeline(
         &self,
         device: &Device,

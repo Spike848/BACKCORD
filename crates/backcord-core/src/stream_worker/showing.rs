@@ -638,10 +638,9 @@ pub(super) mod tests {
         film(&mut sink, 235);
         assert_eq!((drawn(&frames), sink.unsent), (None, unsent + 1));
         // The picture kept for this window's own view goes too.
-        let mut hidden = Some(grey(320, 180, 235));
         sink.previewed = None;
-        sink.draw_hidden(&mut hidden);
-        assert!(hidden.is_none() && drawn(&frames).is_none());
+        assert!(!sink.draw_again(&mut grey(320, 180, 235)));
+        assert!(drawn(&frames).is_none());
         // Told to go on before what was asked for took over: not on what was
         // shared before it.
         controls.send(Control::Hold(None)).unwrap();

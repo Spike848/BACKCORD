@@ -162,6 +162,16 @@ pub struct VideoFrame {
     /// whole, which the decoding thread paces the pictures by.
     pub timestamp: u32,
     pub whole: std::time::Instant,
+    /// Counts it in the memory table until it's decoded; none in tests.
+    pub held: Option<crate::held::Held>,
+}
+
+impl VideoFrame {
+    /// Counted in the memory table from here on.
+    fn counted(mut self) -> Self {
+        self.held = Some(crate::held::CAMERA_FRAMES.hold(self.data.capacity()));
+        self
+    }
 }
 
 /// Cameras whose decoder waits for a keyframe, by Discord user id: the
@@ -637,9 +647,18 @@ struct Incoming {
     /// A frame was lost, and no keyframe has come since: one is asked for
     /// until it does, however soon after the last request it went.
     lost: bool,
+    /// What its packets take, in the memory table; see [`Incoming::weigh`].
+    memory: crate::held::Held,
 }
 
 impl Incoming {
+    /// Tells the memory table what its packets waiting, and the frame being
+    /// put together, take now.
+    fn weigh(&mut self) {
+        let frame = self.assembler.as_ref().map_or(0, Assembler::bytes);
+        self.memory.set(self.reorder.bytes() + frame);
+    }
+
     /// Asked for after a time it wasn't: it starts from a keyframe, and from
     /// the first packet to come. Those the server held back meanwhile aren't
     /// lost: counted so, they were all asked for again, and the server told
@@ -827,6 +846,7 @@ impl Receiving {
                 reported: (0, 0),
                 last_report: None,
                 lost: false,
+                memory: crate::held::CAMERA_PACKETS.hold(0),
             },
         );
         true
@@ -1077,6 +1097,7 @@ impl Receiving {
         if self.receiver_reports.elapsed() >= RECEIVER_REPORTS {
             self.receiver_reports = Instant::now();
             for (&ssrc, incoming) in &mut self.incoming {
+                incoming.weigh();
                 if !incoming.wanted {
                     continue;
                 }
@@ -1167,7 +1188,9 @@ fn deliver(
             orientation: incoming.orientation,
             timestamp: frame.timestamp,
             whole: now,
-        };
+            held: None,
+        }
+        .counted();
         // Taken before it's handed on: what the decoder asks after is new.
         let asked = keyframe && keyframes.take(incoming.user);
         if let Err(channel::TrySendError::Full(_)) = frames.try_send(frame) {
@@ -1325,6 +1348,79 @@ mod tests {
         assert!(incoming.reorder.to_ask(now).is_empty());
         assert_eq!(incoming.reorder.counts().map(|(_, lost)| lost), Some(0));
         assert!(incoming.awaiting_key);
+    }
+
+    /// The memory table says what a camera's packets take while one before
+    /// them is missing, and no more once they're handed on or it's off.
+    #[test]
+    fn a_cameras_packets_weigh_while_they_wait() {
+        // More than the cameras of the tests beside this one.
+        const LARGE: usize = 16 << 20;
+        let packets = || crate::held::CAMERA_PACKETS.row("Call", "Packets").bytes;
+        let (video, _) = video(1);
+        let mut receiving = Receiving::new(video);
+        receiving.learn(
+            12,
+            &json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101, "streams": []}),
+        );
+        let incoming = receiving.incoming.get_mut(&101).unwrap();
+        let now = std::time::Instant::now();
+        let insert = |incoming: &mut Incoming, sequence, room| {
+            let packet = rtp::Held {
+                payload_type: SEND_CODEC.payload_types().0,
+                marker: true,
+                sequence,
+                timestamp: 0,
+                ssrc: 101,
+                payload: Vec::with_capacity(room),
+                orientation: None,
+            };
+            incoming.reorder.insert(packet, now);
+        };
+        insert(incoming, 1, 10);
+        incoming.reorder.ready(now);
+        assert_eq!(incoming.reorder.bytes(), 0);
+        insert(incoming, 3, LARGE);
+        assert!(incoming.reorder.ready(now).0.is_empty(), "2 is missing");
+        incoming.weigh();
+        assert!(packets() >= Some(LARGE as u64));
+        insert(incoming, 2, 10);
+        assert_eq!(incoming.reorder.ready(now).0.len(), 2);
+        incoming.weigh();
+        assert!(packets() < Some(LARGE as u64));
+        insert(incoming, 5, LARGE);
+        incoming.weigh();
+        assert!(packets() >= Some(LARGE as u64));
+        receiving.learn(13, &json!({"user_id": "7"}));
+        assert!(packets() < Some(LARGE as u64), "they left");
+    }
+
+    /// A camera's frame counts in the memory table from when it's whole
+    /// until it's decoded or dropped, the queue to the decoder full.
+    #[test]
+    fn a_cameras_frame_counts_until_its_gone() {
+        const LARGE: usize = 16 << 20;
+        let waiting = || crate::held::CAMERA_FRAMES.row("Call", "Frames").bytes;
+        let frame = |room| {
+            VideoFrame {
+                user: 7,
+                codec: Codec::H264,
+                data: Vec::with_capacity(room),
+                keyframe: false,
+                orientation: Orientation::default(),
+                timestamp: 0,
+                whole: std::time::Instant::now(),
+                held: None,
+            }
+            .counted()
+        };
+        let (video, frames) = video(1);
+        assert!(video.frames.try_send(frame(LARGE)).is_ok());
+        assert!(waiting() >= Some(LARGE as u64));
+        assert!(video.frames.try_send(frame(LARGE)).is_err(), "full");
+        assert!(waiting() < Some(2 * LARGE as u64), "that one's gone");
+        drop(frames.frames.recv());
+        assert!(waiting() < Some(LARGE as u64));
     }
 
     /// The decoder says once that it waits for a keyframe: said just after

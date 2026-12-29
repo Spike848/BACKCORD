@@ -227,7 +227,7 @@ pub fn key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
     }
 }
 
-/// Ctrl+Shift+L toggles the panel wherever the keys are; while it's open
+/// Ctrl+Shift+L toggles the panel wherever the keys are; while it shows
 /// and Loquendo speaks, it's drawn again four times a second.
 pub fn subscription(app: &App) -> Subscription<Message> {
     let keys = iced::event::listen_with(|event, _, _| match event {
@@ -240,7 +240,8 @@ pub fn subscription(app: &App) -> Subscription<Message> {
         }) if toggles(&key, physical_key, modifiers) => Some(message(Event::Toggle)),
         _ => None,
     });
-    if app.tts_panel.open && (tts_mic::saying() || tts_mic::waiting() > 0) {
+    let shows = app.tts_panel.open && app.window_shows();
+    if shows && (tts_mic::saying() || tts_mic::waiting() > 0) {
         Subscription::batch([
             keys,
             iced::time::every(Duration::from_millis(250)).map(|_| message(Event::Tick)),

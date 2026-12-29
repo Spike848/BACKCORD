@@ -4,12 +4,17 @@
   usage_report.py FILE...            two clients side by side, and how each grew
   usage_report.py --gate FILE        whether the new build is heavier than the
                                      base one (scripts/check-weight.ps1)
+  usage_report.py --states FILE      one build on this PC, on few slow cores and
+                                     without a card (scripts/weak-pc.ps1)
   usage_report.py --bench NEW BASE   the same of two tables scripts/bench-discord
                                      printed, by what doesn't vary between runs
 
-The gate exits with 1 when the new build is heavier, and with 2 when it can't
-tell: a sample is missing, or the base build differs from itself by more than
-the margin.
+The gate exits with 1 when the new build is heavier or slower to its first
+frame, and with 2 when it can't tell: a sample is missing, the windows weren't
+all of one size, or the base build differs from itself by more than the margin.
+--only NAMES judges those numbers alone, as when a failure is measured again.
+Runs of a third build, tagged "fixed", an older one, only warn, at twice the
+margin.
 """
 import argparse
 import json
@@ -22,12 +27,22 @@ HOUR = 3600
 # How much more the new build may take: this many, or this share of the base,
 # whichever is more; and whether more than that fails or only warns.
 MARGINS = {
-    'private': (8 * MIB, 0.03, True),
+    'private': (5 * MIB, 0.03, True),
     'gpu_memory': (4 * MIB, 0.0, True),
     'threads': (4, 0.0, True),
     'handles': (0, 0.15, False),
     'exe_bytes': (0, 0.02, False),
 }
+# The same for the milliseconds to the first frame. From eight real starts (256
+# 258 262 265 265 275 287 342): of 15 starts each, a like build fails this once in
+# two thousand, and one 30 ms slower six times in seven.
+FIRST_FRAME = (25, 0.0, True)
+# Starts of each build, without its first, under which nothing is said.
+STARTS = 9
+# The ways scripts/weak-pc.ps1 starts a build, and what a build at rest should
+# stay under: the targets of docs/measurements/README.md.
+STATES = {'free': 'this PC as it is', 'cores': 'few slow cores', 'weak': 'the same, no card'}
+CEILINGS = {'private_working': 250 * MIB, 'cpu_percent': 1.0}
 # Points a growth's slope is worked out from at most: each is compared with
 # every other.
 POINTS = 400
@@ -223,6 +238,107 @@ def verdict(new, base, margins=None):
     return failed, warned, unsure
 
 
+def sizes(rows):
+    """What's wrong with the windows' sizes over all the runs, in words: a
+    larger window takes more memory, whatever the build. Empty when all are one."""
+    told = {}
+    for row in rows:
+        if row['kind'] == 'sample':
+            window = row['window']
+            size = f"{window['width']}x{window['height']}" if window else 'no window'
+            told.setdefault(size, {})[f"{row['tag']} {row['pair']}"] = True
+    if len(told) < 2 and 'no window' not in told:
+        return []
+    return ["the windows' sizes differ: " + '; '.join(f'{size} in {", ".join(those)}' for size, those in told.items())]
+
+
+def first_frames(rows, name='first_frame'):
+    """Each build's milliseconds to its first frame, or to another step, start
+    by start, without its first start, which finds nothing warm. None where one
+    wasn't told."""
+    starts = {}
+    for row in rows:
+        if row['kind'] == 'start':
+            starts.setdefault(row['tag'], []).append((row['pair'], row[name]))
+    return {tag: [frame for _, frame in sorted(those, key=lambda one: one[0])[1:]] for tag, those in starts.items()}
+
+
+def slower(new, base, margin=FIRST_FRAME):
+    """As verdict, of the milliseconds to the first frame. By the middle start:
+    one far slower than the others is usual, and says nothing of the build."""
+    for tag, those in (('base', base), ('new', new)):
+        told = [frame for frame in those if frame is not None]
+        if len(told) < STARTS or len(told) < len(those):
+            return [], [], [f'first_frame: {len(told)} starts of the {tag} build told, {STARTS} at least and all of them']
+    was, now = median(base), median(new)
+    most = allowed(was, margin)
+    # How far from the middle half of the base's own starts are.
+    apart = median(abs(frame - was) for frame in base)
+    if apart > most - was:
+        return [], [], [f"first_frame: half of the base's own starts are over {apart:.0f} ms from its middle"]
+    if now > most:
+        return [f'first_frame: {now:.0f} ms, was {was:.0f} ms, at most {most:.0f} ms'], [], []
+    return [], [], []
+
+
+def gate(rows, only=()):
+    """As verdict, of all that check-weight.ps1 measured, or of `only` those
+    numbers. The older build decides nothing: it only warns."""
+    margins = {name: margin for name, margin in MARGINS.items() if not only or name in only}
+    found, frames = runs(rows), first_frames(rows)
+    odd = sizes(rows) if margins else []
+
+    def against(tag, times):
+        said = [], [], []
+        if margins and not odd:
+            wider = {name: (least * times, share * times, fails) for name, (least, share, fails) in margins.items()}
+            for whole, part in zip(said, verdict(list(found['new'].values()), list(found.get(tag, {}).values()), wider)):
+                whole.extend(part)
+        if 'first_frame' in only or (frames and not only):
+            least, share, fails = FIRST_FRAME
+            for whole, part in zip(said, slower(frames.get('new', []), frames.get(tag, []), (least * times, share * times, fails))):
+                whole.extend(part)
+        return said
+
+    failed, warned, unsure = against('base', 1)
+    unsure = odd + unsure
+    if 'fixed' in found or 'fixed' in frames:
+        more, little, untold = against('fixed', 2)
+        warned += [f'against the older build, {words}' for words in more + little]
+        warned += [f"against the older build, can't tell: {words}" for words in untold]
+    return failed, warned, unsure
+
+
+def weak(rows):
+    """What scripts/weak-pc.ps1 measured, in words, and what's missing of it."""
+    found, missing = runs(rows), sizes(rows)
+    timed = any(row['kind'] == 'start' for row in rows)
+    lines = [f'{"the middle of the runs":<34}' + ''.join(f'{words:>20}' for words in STATES.values())]
+    over = []
+    for name, words in (('settings', 'Settings read'), ('first_frame', 'First frame'), ('cpu_percent', 'Processor, of one core'),
+                        ('private_working', "Task Manager's memory"), ('private', 'Private memory'), ('gpu_memory', "Graphics card's memory")):
+        start = name in ('settings', 'first_frame')
+        if start and not timed:
+            continue
+        starts = first_frames(rows, name) if start else {}
+        said = []
+        for tag, state in STATES.items():
+            values = starts.get(tag, []) if start else [run.get(name) for run in found.get(tag, {}).values()]
+            if not values or None in values:
+                missing.append(f'{words}: not told in every run, {state}')
+                said.append('-')
+                continue
+            value = median(values)
+            said.append(f'{value:.0f} ms' if start else shown(name, value))
+            if value > CEILINGS.get(name, value):
+                over.append(f'OVER: {words}, {state}: {shown(name, value)}, to stay under {shown(name, CEILINGS[name])}')
+        lines.append(f'{words:<34}' + ''.join(f'{value:>20}' for value in said))
+    if not timed:
+        lines.append('First frame: not measured.')
+    lines += over + [f"CAN'T TELL: {words}" for words in missing]
+    return lines + ["On the preview alone: an account, calls and the network aren't in it, nor 8 GB of memory."], not missing
+
+
 def table(text):
     """The rows of the first table scripts/bench-discord prints, by case."""
     rows, head = {}, None
@@ -322,6 +438,8 @@ def main():
     how = parser.add_mutually_exclusive_group()
     how.add_argument('--gate', action='store_true')
     how.add_argument('--bench', action='store_true')
+    how.add_argument('--states', action='store_true')
+    parser.add_argument('--only', default='', help='the numbers the gate judges, apart by commas')
     args = parser.parse_args()
     if args.bench:
         if len(args.files) != 2:
@@ -330,23 +448,36 @@ def main():
         print('\n'.join(['HEAVIER', *failed] if failed else ['Not heavier.']))
         return 1 if failed else 0
     rows = load(args.files)
+    if args.states:
+        lines, whole = weak(rows)
+        print('\n'.join(lines))
+        return 0 if whole else 2
     if not args.gate:
         print('\n'.join(report(rows)).strip())
         return 0
-    found = runs(rows)
-    new, base = list(found['new'].values()), list(found['base'].values())
+    only = [name for name in args.only.split(',') if name]
+    unknown = set(only) - set(MARGINS) - {'first_frame'}
+    if unknown:
+        parser.error(f'--only knows no {", ".join(sorted(unknown))}')
+    found, frames = runs(rows), first_frames(rows)
     for name in ('private', 'gpu_memory', 'threads', 'handles', 'cpu_percent', 'gpu_percent', 'working', 'exe_bytes'):
-        for tag, those in (('new', new), ('base', base)):
-            print(f'{name:<12}{tag:<6}' + ''.join(f'{shown(name, run.get(name)):>10}' for run in those))
-    failed, warned, unsure = verdict(new, base)
+        for tag, those in found.items():
+            if those:
+                print(f'{name:<12}{tag:<6}' + ''.join(f'{shown(name, run.get(name)):>10}' for run in those.values()))
+    for tag, those in frames.items():
+        print(f'{"first_frame":<12}{tag:<6}' + ''.join(f'{"-" if frame is None else f"{frame:.0f}":>5}' for frame in those) + ' ms')
+    failed, warned, unsure = gate(rows, only)
     for title, words in (('HEAVIER', failed), ('Warning', warned), ("CAN'T TELL", unsure)):
         for line in words:
-            print(f'{title}: {line}')
+            print(f'{"SLOWER" if title == "HEAVIER" and line.startswith("first_frame") else title}: {line}')
+    if not frames and not only:
+        print('First frame: not measured.')
+    print("On the preview alone: calls and the network aren't in it.")
     if failed:
         return 1
     if unsure:
         return 2
-    print('Not heavier.')
+    print('Not heavier, nor slower.' if frames else 'Not heavier.')
     return 0
 
 

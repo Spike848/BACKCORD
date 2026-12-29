@@ -1518,6 +1518,9 @@ pub struct Application {
     /// member list as they were left, shown again at once on going back
     /// while the backend sends them afresh.
     shown: Vec<Shown>,
+    /// The server and readers of the member list on screen, as it came: see
+    /// [`Shown::readers`].
+    readers: Option<(String, String)>,
 }
 
 /// A message to someone, held until their DM is open and ready to send.
@@ -1542,6 +1545,10 @@ struct Shown {
     room: String,
     messages: Arc<Vec<Arc<ChatMessage>>>,
     members: Option<Result<Arc<Vec<ChatMember>>, &'static str>>,
+    /// The server and Discord's id for who can read the channel, which go
+    /// with `members`: Discord has one list for all the channels with the
+    /// same, and so do these, the last that came.
+    readers: Option<(String, String)>,
 }
 
 /// Discord channels whose last view is kept, as many as the Discord side
@@ -1550,6 +1557,9 @@ const SHOWN: usize = discord::KEPT_CHANNELS;
 /// How long after a call ended its threads and videos have gone, and the
 /// memory they left goes back to the system.
 const CALL_SETTLES: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long after the picture viewer closed its pictures have gone, and the
+/// memory they left goes back to the system.
+const VIEWER_SETTLES: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A closed channel's recent message metadata, ready to show on reopening.
 /// Preview ownership stays in the backend's shared byte-bounded cache.
@@ -1858,10 +1868,20 @@ impl Application {
         if self.state.detached || self.focusing {
             return;
         }
+        // The channels with the same readers show this list, the latest,
+        // rather than one each: 20 of them held 20 copies of everyone.
+        if let (Some(Ok(_)), Some(readers)) = (&self.state.members, &self.readers) {
+            for shown in &mut self.shown {
+                if shown.readers.as_ref() == Some(readers) {
+                    shown.members.clone_from(&self.state.members);
+                }
+            }
+        }
         self.shown.push(Shown {
             room,
             messages: Arc::new(shelved(&self.state.messages)),
             members: self.state.members.clone(),
+            readers: self.readers.clone(),
         });
         if self.shown.len() > SHOWN {
             self.shown.remove(0);

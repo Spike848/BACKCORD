@@ -1,18 +1,23 @@
-//! BACKCORD port: the layers nothing of which shows, as solid boxes drawn
-//! after them hide all of them: a wallpaper behind a call over the whole
-//! window. They're prepared as ever, so their pictures, letters and shaders
-//! are there the moment they show again, but the graphics card doesn't draw
-//! them. Stock had it fill each of their pixels, then fill it again.
+//! BACKCORD port: where what each layer draws shows, as solid boxes drawn
+//! after it hide the rest: a wallpaper behind a call over the whole window,
+//! the window under Settings' card, a card's ground under its panels'. All of
+//! it is prepared as ever, so its pictures, letters and shaders are there the
+//! moment they show again, but the graphics card draws it only there. Stock
+//! had it fill each of those pixels, then fill it again.
+//!
+//! It goes by each frame's own boxes, not by what's open: a card on its way
+//! in or out, faded or see-through hides nothing, and what's under it is
+//! drawn in that same frame.
 //!
 //! Only what's sure hides anything: a box of a colour that lets nothing
-//! through, with square corners and no shadow, and of it the pixels it
-//! covers whole.
+//! through, with no shadow, and of it the pixels it covers whole, within the
+//! arcs of its corners. The places are cut on whole pixels and have none in
+//! common, so what's drawn in them is what was.
 
 use crate::Layer;
 use crate::core::{Rectangle, Size};
 
-/// How many boxes are looked at, the topmost first: a window's panels are
-/// few.
+/// How many boxes are looked at, the largest: a window's panels are few.
 const BOXES: usize = 16;
 
 /// A box smaller than one part in this many of the window hides no layer
@@ -23,12 +28,41 @@ const SMALL: u64 = 64;
 /// without looking further.
 const PIECES: usize = 64;
 
+/// In how many places a layer is drawn at most, and the pixels each more has
+/// to save: every one goes through all that the layer has.
+const PLACES: usize = 6;
+const PLACE: u64 = 128 * 128;
+
+/// Where a layer is drawn, in the window's pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// Solid boxes over it hide all of it.
+    pub hidden: bool,
+    /// The places it's drawn in, with no pixel in common: together all of
+    /// it that may show. None for one hidden, or outside the window.
+    pub places: Vec<Rectangle<u32>>,
+    /// Its large boxes that others of its own hide in part, in their order.
+    pub grounds: Vec<Ground>,
+}
+
+/// A box drawn in less of its layer's places than the others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ground {
+    /// Its number among the layer's solid quads.
+    pub solid: usize,
+    /// Where it's drawn; nowhere, maybe.
+    pub places: Vec<Rectangle<u32>>,
+}
+
 fn area(place: &Rectangle<u32>) -> u64 {
     u64::from(place.width) * u64::from(place.height)
 }
 
 /// What both have.
-fn common(a: &Rectangle<u32>, b: &Rectangle<u32>) -> Option<Rectangle<u32>> {
+pub(crate) fn common(
+    a: &Rectangle<u32>,
+    b: &Rectangle<u32>,
+) -> Option<Rectangle<u32>> {
     let (x, y) = (a.x.max(b.x), a.y.max(b.y));
     let right = (a.x + a.width).min(b.x + b.width);
     let bottom = (a.y + a.height).min(b.y + b.height);
@@ -98,57 +132,144 @@ fn covered(place: Rectangle<u32>, boxes: &[Rectangle<u32>]) -> bool {
     false
 }
 
-/// Which of `layers`, the lowest first, show nothing in a window of `size`
+fn areas(places: &[Rectangle<u32>]) -> u64 {
+    places.iter().map(area).sum()
+}
+
+/// What's left of `places` without what `boxes`, the largest first, hide of
+/// them: in few places, so one that would leave many is left as if it hid
+/// nothing.
+fn cut(
+    mut places: Vec<Rectangle<u32>>,
+    boxes: &[Rectangle<u32>],
+) -> Vec<Rectangle<u32>> {
+    for one in boxes {
+        let mut left = Vec::new();
+        for place in &places {
+            match common(place, one) {
+                Some(hole) => left.extend(round(*place, hole)),
+                None => left.push(*place),
+            }
+        }
+        let saved = areas(&places) - areas(&left);
+        let more = left.len().saturating_sub(places.len()) as u64;
+        if saved > 0
+            && (more == 0 || left.len() <= PLACES && saved >= PLACE * more)
+        {
+            places = left;
+        }
+    }
+    places
+}
+
+/// Keeps `seen` among the largest of `boxes`, unless one has all of it.
+fn keep(boxes: &mut Vec<Rectangle<u32>>, seen: Rectangle<u32>) {
+    if boxes.iter().any(|all| common(all, &seen) == Some(seen)) {
+        return;
+    }
+    boxes.retain(|one| common(one, &seen) != Some(*one));
+    let at = boxes.partition_point(|one| area(one) >= area(&seen));
+    boxes.insert(at, seen);
+    boxes.truncate(BOXES);
+}
+
+/// Those of a layer's boxes, by their `extents` in units, that its `solids`
+/// after them hide enough of to be drawn in fewer of its `places`.
+fn grounds(
+    extents: impl Iterator<Item = (usize, Rectangle)>,
+    solids: &[(usize, Rectangle<u32>)],
+    places: &[Rectangle<u32>],
+    least: u64,
+    scale: f32,
+) -> Vec<Ground> {
+    let mut grounds = Vec::new();
+    for (solid, extent) in extents {
+        let extent = extent * scale;
+        // What of it is drawn in those places.
+        let pixels = |places: &[Rectangle<u32>]| -> f32 {
+            places
+                .iter()
+                .filter_map(|place| {
+                    Rectangle::<f32>::from(*place).intersection(&extent)
+                })
+                .map(|seen| seen.area())
+                .sum()
+        };
+        let drawn = pixels(places);
+        if drawn < least as f32 {
+            continue;
+        }
+        let mut over = Vec::new();
+        for (_, after) in solids.iter().filter(|(after, _)| *after > solid) {
+            keep(&mut over, *after);
+        }
+        let left = cut(places.to_vec(), &over);
+        if drawn - pixels(&left) >= least as f32 {
+            grounds.push(Ground {
+                solid,
+                places: left,
+            });
+        }
+    }
+    grounds
+}
+
+/// Where each of `layers`, the lowest first, is drawn in a window of `size`
 /// pixels, `scale` of them a unit.
-pub(crate) fn hidden<'a>(
+pub fn shown<'a>(
     layers: impl Iterator<Item = &'a Layer>,
     size: Size<u32>,
     scale: f32,
-) -> Vec<bool> {
+) -> Vec<Shown> {
     let window = Rectangle::with_size(size);
+    let least = area(&window).div_ceil(SMALL).max(1);
     let layers: Vec<&Layer> = layers.collect();
-    let mut hidden = vec![false; layers.len()];
-    #[cfg(test)]
-    if crate::layer::EVERYTHING.get() {
-        return hidden;
-    }
+    let mut all = vec![Shown::default(); layers.len()];
 
     let mut boxes: Vec<Rectangle<u32>> = Vec::new();
-    for (layer, hidden) in layers.iter().zip(&mut hidden).rev() {
-        let Some(shown) = Rectangle::<f32>::from(window)
+    for (layer, shown) in layers.iter().zip(&mut all).rev() {
+        let Some(at) = Rectangle::<f32>::from(window)
             .intersection(&(layer.bounds * scale))
             .and_then(Rectangle::snap)
         else {
             continue;
         };
-        // Meshes are drawn in passes of their own, counted as they are.
-        if !boxes.is_empty()
-            && layer.triangles.is_empty()
-            && covered(shown, &boxes)
-        {
-            *hidden = true;
+        shown.places = vec![at];
+        #[cfg(test)]
+        if crate::layer::EVERYTHING.get() {
             continue;
         }
-        for solid in layer.quads.borrow().opaque(scale) {
-            if boxes.len() == BOXES {
-                break;
-            }
-            let Some(seen) = common(&solid, &shown) else {
+        // Meshes are drawn in passes of their own, counted as they are.
+        let whole = !layer.triangles.is_empty();
+        if !whole && !boxes.is_empty() {
+            if covered(at, &boxes) {
+                shown.hidden = true;
+                shown.places.clear();
                 continue;
-            };
-            if area(&seen) * SMALL >= area(&window)
-                && !boxes.iter().any(|all| common(all, &seen) == Some(seen))
-            {
-                boxes.push(seen);
             }
+            shown.places = cut(vec![at], &boxes);
+        }
+        let quads = layer.quads.borrow();
+        let solids: Vec<_> = quads
+            .opaque(scale)
+            .filter_map(|(solid, seen)| Some((solid, common(&seen, &at)?)))
+            .filter(|(_, seen)| area(seen) >= least)
+            .collect();
+        if !whole && !solids.is_empty() {
+            shown.grounds =
+                grounds(quads.solids(), &solids, &shown.places, least, scale);
+        }
+        for (_, seen) in solids {
+            keep(&mut boxes, seen);
         }
     }
-    hidden
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::border::Radius;
     use crate::core::renderer::Quad;
     use crate::core::{Border, Color, Point, Shadow, Transformation, Vector};
     use crate::graphics::Layer as _;
@@ -184,9 +305,9 @@ mod tests {
             (WINDOW.height as f32 * scale) as u32,
         );
         let all = std::iter::once(&wallpaper).chain(over);
-        let hidden = hidden(all, size, scale);
-        assert_eq!(hidden.last(), Some(&false), "the topmost shows");
-        hidden[0]
+        let shown = shown(all, size, scale);
+        assert!(!shown[shown.len() - 1].hidden, "the topmost shows");
+        shown[0].hidden
     }
 
     #[test]
@@ -276,6 +397,111 @@ mod tests {
         };
         assert!(half(true));
         assert!(!half(false));
+    }
+
+    fn pixels(x: u32, y: u32, width: u32, height: u32) -> Rectangle<u32> {
+        Rectangle {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Settings: a card with round corners over the window dimmed, and its
+    /// two panels over the card's ground.
+    #[test]
+    fn a_card_leaves_the_window_only_round_it() {
+        let card = |x: f32, width: f32, [left, right]: [f32; 2]| Quad {
+            border: Border::default().rounded(Radius {
+                top_left: left,
+                bottom_left: left,
+                top_right: right,
+                bottom_right: right,
+            }),
+            ..boxed(at(x, 100.0, width, 400.0))
+        };
+        let quads = [
+            card(100.0, 800.0, [10.0, 10.0]),
+            card(100.0, 300.0, [10.0, 0.0]),
+            card(400.0, 500.0, [0.0, 10.0]),
+        ];
+        let whole = boxed(at(0.0, 0.0, 1000.0, 600.0));
+        let layers =
+            [layer(&[whole], Color::WHITE), layer(&quads, Color::BLACK)];
+        let all = shown(layers.iter(), WINDOW, 1.0);
+
+        // A third of the radius in from the edges, past the corners' arcs.
+        assert_eq!(
+            all[0].places,
+            [
+                pixels(0, 0, 1000, 103),
+                pixels(0, 497, 1000, 103),
+                pixels(0, 103, 103, 394),
+                pixels(897, 103, 103, 394),
+            ]
+        );
+        assert_eq!(all[1].places, [pixels(0, 0, 1000, 600)]);
+        let [ground] = all[1].grounds.as_slice() else {
+            panic!("the card's ground alone: {:?}", all[1].grounds);
+        };
+        assert_eq!(ground.solid, 0);
+        assert_eq!(ground.places, all[0].places, "but what shows round them");
+
+        // As it comes in or goes it's faded: all of the window is there.
+        let faded = Color {
+            a: 0.99,
+            ..Color::BLACK
+        };
+        let layers = [layer(&[whole], Color::WHITE), layer(&quads, faded)];
+        let all = shown(layers.iter(), WINDOW, 1.0);
+        assert_eq!(all[0].places, [pixels(0, 0, 1000, 600)]);
+        assert!(all[1].grounds.is_empty());
+    }
+
+    /// The places have none in common, and with the boxes all of the layer.
+    #[test]
+    fn the_places_are_apart_and_few() {
+        let mut next = 7_u64;
+        let mut up_to = |most: u32| {
+            next = next.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (next >> 33) as u32 % most
+        };
+        for _ in 0..60 {
+            let mut boxes = Vec::new();
+            for _ in 0..up_to(12) {
+                let (x, y) = (up_to(180), up_to(180));
+                let (width, height) = (1 + up_to(200 - x), 1 + up_to(200 - y));
+                // Large enough for what's cut to be worth it.
+                keep(&mut boxes, pixels(x * 9, y * 9, width * 9, height * 9));
+            }
+            let all = pixels(0, 0, 1800, 1800);
+            let places = cut(vec![all], &boxes);
+            assert!(places.len() <= PLACES, "{places:?}");
+            for x in (0..1800).step_by(9) {
+                for y in (0..1800).step_by(9) {
+                    let at = pixels(x, y, 1, 1);
+                    let has =
+                        |one: &&Rectangle<u32>| common(one, &at).is_some();
+                    let drawn = places.iter().filter(has).count();
+                    let hidden = boxes.iter().any(|one| has(&one));
+                    assert!(drawn == 1 || drawn == 0 && hidden, "{x}, {y}");
+                }
+            }
+        }
+    }
+
+    /// Many small panels over a page don't keep its card from being seen.
+    #[test]
+    fn the_largest_boxes_are_the_ones_looked_at() {
+        let mut quads = vec![boxed(at(0.0, 0.0, 1000.0, 600.0))];
+        quads.extend((0..40).map(|card| {
+            let (row, column) = (card / 5, card % 5);
+            boxed(at(200.0 * column as f32, 75.0 * row as f32, 150.0, 70.0))
+        }));
+        let (page, cards) = quads.split_at(1);
+        let over = [layer(page, Color::BLACK), layer(cards, Color::WHITE)];
+        assert!(under(&over, 1.0));
     }
 
     /// A window with nothing solid in it has every layer drawn, and one

@@ -655,11 +655,8 @@ fn export(page: &Page) -> Task<Message> {
 /// it built again.
 pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
-    if let Some(settings) = app
-        .win
-        .settings
-        .get()
-        .filter(|settings| settings.section() == Section::Security)
+    if look(app).is_some()
+        && let Some(settings) = app.win.settings.get()
     {
         subscriptions.push(
             iced::time::every(Duration::from_secs(1))
@@ -669,7 +666,10 @@ pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
     }
     // A permission for a while counts down where Settings show it, and ends.
     if let Some(ends) = hardening::grant_ends() {
-        subscriptions.push(grant_seconds(ends, app.win.settings.is_open()));
+        subscriptions.push(grant_seconds(
+            ends,
+            app.window_shows() && app.win.settings.is_open(),
+        ));
     }
     // A link refused says why at once.
     subscriptions.push(
@@ -678,16 +678,21 @@ pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
     subscriptions
 }
 
+/// A look at the logs, while Security's page and the window show.
+pub fn look(app: &App) -> Option<Message> {
+    let settings = app.win.settings.get().filter(|_| app.window_shows())?;
+    (settings.section() == Section::Security).then(|| message(Event::Tick))
+}
+
 /// The seconds of a permission for a while that `ends` then: each one wakes
-/// the window while its countdown may show (`shown`), else only the end.
+/// the window while its countdown may show (`shown`), else only the end, slept
+/// to.
 pub(crate) fn grant_seconds(ends: std::time::Instant, shown: bool) -> Subscription<Message> {
-    let seconds = iced::time::every(Duration::from_secs(1));
     if shown {
-        return seconds.map(|_| Message::Hardening(Global::Tick));
+        return iced::time::every(Duration::from_secs(1)).map(|_| Message::Hardening(Global::Tick));
     }
-    seconds.with(ends).filter_map(|(ends, _)| {
-        (std::time::Instant::now() >= ends).then_some(Message::Hardening(Global::Tick))
-    })
+    let ends = crate::moments::Moment::Counted(ends);
+    crate::moments::from_then_on(ends, Duration::ZERO).map(|()| Message::Hardening(Global::Tick))
 }
 
 /// A look at the logs, whose version `shown` shows.

@@ -217,8 +217,9 @@ pub fn rests_until(app: &App, now_ms: u64) -> u64 {
     })
 }
 
-/// Its clock: each second while a song plays or a status is to give back,
-/// in the main window, which it wakes only for the next line or the end.
+/// Its clock, in the main window, while a song plays or a status is to give
+/// back: slept to the next line or the end, and a second at least from what
+/// was last done, so Discord hears of no more lines than one a second.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     if !crate::inspect_tools::on(&app.layout.prefs, InspectTools::LyricStatus)
         || crate::chatwin::is_child()
@@ -231,12 +232,9 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         || app.inspect_tools.lyrics.song.is_some()
         || kept_before(app).is_some())
     .then(|| {
-        iced::time::every(Duration::from_secs(1))
-            .with(rests_until(app, backcord_core::clock::now_ms()))
-            .filter_map(|(until, _)| {
-                (backcord_core::clock::now_ms() >= until)
-                    .then_some(Message::InspectTools(Event::LyricsTick))
-            })
+        let until = rests_until(app, backcord_core::clock::now_ms());
+        crate::moments::from_then_on(crate::moments::Moment::Clock(until), Duration::from_secs(1))
+            .map(|()| Message::InspectTools(Event::LyricsTick))
     })
 }
 

@@ -1040,7 +1040,7 @@ pub fn picker_room(app: &App) -> f32 {
 pub fn view<'a>(picker: &'a Picker, cx: Ctx<'a>) -> Element<'a, Message> {
     let start = std::time::Instant::now();
     let view = View { s: picker, cx }.view();
-    crate::perf::handled(Some("the picker's view".into()), start.elapsed());
+    crate::perf::picker_viewed(start.elapsed());
     view
 }
 

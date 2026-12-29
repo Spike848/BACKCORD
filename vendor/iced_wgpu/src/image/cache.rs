@@ -393,6 +393,17 @@ impl Cache {
         self.pages.trim(now);
     }
 
+    /// BACKCORD port: until when the last of what no frame draws any more is
+    /// kept, if a frame ends by then ([`crate::settle`]); none when nothing
+    /// worth one is. Asked once the frame's uploads are recalled.
+    pub fn waits(&self) -> Option<std::time::Instant> {
+        let waits = self.pages.waits().max(self.belt.waits());
+        #[cfg(feature = "image")]
+        let waits =
+            waits.max(self.raster.cache.waits()).max(self.frames.waits());
+        waits
+    }
+
     /// BACKCORD port: whether a video's texture went, as it was drawn no more,
     /// since this was last asked.
     #[cfg(feature = "image")]

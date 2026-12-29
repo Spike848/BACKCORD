@@ -179,7 +179,8 @@ pub enum Message {
     /// Shift, Ctrl, Alt or the logo key went down or up.
     Modifiers(keyboard::Modifiers),
     /// Fallback fonts the shaper wanted are in (`fonts::load_wanted`), or a
-    /// frame left letters for the next (`fonts::unfinished`): the view is
+    /// frame left letters for the next (`fonts::unfinished`), or a still
+    /// window keeps what it draws no more (`fonts::settled`): the view is
     /// built and its text laid out again.
     FontsLoaded,
     /// Nothing to do: a click a backdrop takes.

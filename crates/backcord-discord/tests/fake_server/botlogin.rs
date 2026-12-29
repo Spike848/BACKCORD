@@ -105,9 +105,9 @@ async fn a_bot_signs_in_with_its_token() {
     let mut live = discord.live();
     discord.view(&guild, Some(&general));
     let listed = live_where(&mut live, |live| match live {
-        Live::Members { channel, members } if channel == general && members.len() > 1 => {
-            Some(members)
-        }
+        Live::Members {
+            channel, members, ..
+        } if channel == general && members.len() > 1 => Some(members),
         _ => None,
     })
     .await;

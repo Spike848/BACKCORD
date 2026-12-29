@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    hash::Hasher as _,
     time::{Duration, Instant},
 };
 
@@ -247,7 +248,13 @@ fn a_window_behind_others_isnt_looked_at() {
 
 fn wakes(app: &mut App, window: Duration) -> Wakes {
     let subscriptions = into_recipes(app.subscription()).len();
-    let redraws = redraws(app);
+    // In the tray there's no window: iced asks for no view, and nothing is
+    // drawn (`App::view_of`).
+    let redraws = if app.shell.window.is_some() {
+        redraws(app)
+    } else {
+        0
+    };
     let (ticks, cpu) = ticks(app, window);
     Wakes {
         subscriptions,
@@ -370,6 +377,17 @@ fn wakes_at_rest() {
     app.layout.prefs.perf_bar = Some(true);
     app.layout.prefs.island = Some(true);
     let on = wakes(&mut app, window);
+    // Minimized with things open in it.
+    let _ = app.update(Message::Settings(Event::Open(
+        crate::settings::Section::Performance,
+    )));
+    app.devtools.open = true;
+    let open = wakes(&mut app, window);
+    app.shell.minimized = true;
+    let minimized = wakes(&mut app, window);
+    app.shell.minimized = false;
+    app.devtools.open = false;
+    let _ = app.update(Message::Settings(Event::Close));
     // The window closed to the tray: nothing shows.
     app.shell.window = None;
     let hidden = wakes(&mut app, window);
@@ -377,6 +395,8 @@ fn wakes_at_rest() {
         ("as installed", &default),
         ("all off", &off),
         ("all on", &on),
+        ("all on, Settings and DevTools open", &open),
+        ("all on, both open, minimized", &minimized),
         ("all on, in the tray", &hidden),
     ] {
         println!(
@@ -555,6 +575,158 @@ fn a_voice_automation_wakes_the_window_once_at_its_moment() {
     );
 }
 
+/// Every `iced::time::every` of the window, by file, how many each has, and
+/// what for. Looks that find nothing send no message, so `ticks` doesn't see
+/// them, yet each wakes the processor. What tells of itself needs none
+/// (`moments::news`), nor does a known moment (`moments::sleep_until`).
+const LOOKS: &[(&str, usize, &str)] = &[
+    (
+        "app/subscription.rs",
+        13,
+        "updates and an update waiting for a call, Fake Typing, themes and seasons by \
+         the clock, plug-ins listed in Settings, the microphone's and sounds' pages, \
+         the call's controls, events and reminders ahead",
+    ),
+    (
+        "app_lock.rs",
+        1,
+        "how long BACKCORD went unused, which only the system knows",
+    ),
+    ("auto_purge.rs", 1, "a run ahead, or the clock put back"),
+    (
+        "automation_extras.rs",
+        1,
+        "a rewrite's count, while one goes",
+    ),
+    ("backy.rs", 1, "the trail, while its page shows"),
+    ("bookmark_shelf.rs", 1, "another try, after one that failed"),
+    ("call/details.rs", 1, "the link's figures, while they show"),
+    (
+        "call_rules.rs",
+        1,
+        "Sleep Timer and the input mode, in a call",
+    ),
+    ("call_summary.rs", 1, "the card's time, while it shows"),
+    (
+        "call_tools.rs",
+        2,
+        "Quiet Call in Settings; a file another program writes",
+    ),
+    ("chat_extras.rs", 1, "an animated message's steps"),
+    ("compose_extras.rs", 1, "a buzz's short shake"),
+    ("composing.rs", 1, "a scheduled message ahead"),
+    (
+        "developer_tools.rs",
+        1,
+        "Bot Manager and the portal, while busy or shown",
+    ),
+    ("devtools.rs", 1, "its figures, while it shows"),
+    ("fun_extras.rs", 1, "Idle Games, while its panel shows"),
+    (
+        "hardening.rs",
+        2,
+        "Security's logs and a permission's countdown, while they show",
+    ),
+    ("inbox_to_do.rs", 1, "another try, after one that failed"),
+    ("inspect_tools.rs", 1, "Bot Stats, while its dialog shows"),
+    (
+        "look_extras.rs",
+        1,
+        "the wallpaper, which another program changes",
+    ),
+    (
+        "memory_table.rs",
+        2,
+        "the log's debug lines; Settings' Performance, while it shows",
+    ),
+    ("message_log.rs", 1, "the log, while its window is open"),
+    ("outside_services.rs", 1, "the end of the preview playing"),
+    (
+        "outside_window.rs",
+        1,
+        "the bridge and the mirror, while their dialog shows",
+    ),
+    (
+        "questify.rs",
+        2,
+        "quests asked for again, as often as chosen; its own look",
+    ),
+    ("risky_tick.rs", 1, "a mass action's count, while one goes"),
+    (
+        "settings/pages/tool_plugins.rs",
+        2,
+        "the calendar's events; an export's count, while one goes",
+    ),
+    (
+        "small_tools.rs",
+        2,
+        "Discord's status, asked for; World Clock's minute",
+    ),
+    ("status_cycler.rs", 1, "the next status, minutes apart"),
+    (
+        "status_plugins.rs",
+        1,
+        "games, Steam and the time spent, asked for",
+    ),
+    (
+        "system_tools.rs",
+        2,
+        "Authenticator's codes, while they show; the memory's ceiling",
+    ),
+    (
+        "tts_panel.rs",
+        1,
+        "what's being said, while its panel shows",
+    ),
+    ("uploads.rs", 1, "while files are dragged over the window"),
+    ("voice_note.rs", 1, "while a voice message records"),
+];
+
+#[test]
+fn a_new_timer_has_a_reason() {
+    let sources = super::frame_guard::sources();
+    let mut wrong = Vec::new();
+    for (name, text) in &sources {
+        let found = text.matches("time::every(").count();
+        let known = LOOKS.iter().find(|(known, ..)| known == name);
+        let known = known.map_or(0, |known| known.1);
+        if found != known {
+            wrong.push(format!("{name}: {found} timers, {known} in LOOKS"));
+        }
+    }
+    for (known, ..) in LOOKS {
+        if !sources.iter().any(|(name, _)| name == known) {
+            wrong.push(format!("{known}: no such file"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A slowmode's end was looked for each second, and found up to one late.
+#[test]
+fn a_slowmodes_end_wakes_the_window_at_its_moment() {
+    use crate::app::slowmode_over;
+    let after = |ms| Instant::now() + Duration::from_millis(ms);
+    let window = Duration::from_millis(1200);
+    assert_eq!(ticks_of(slowmode_over(after(60_000)), window), 0);
+    let window = Duration::from_millis(900);
+    assert_eq!(ticks_of(slowmode_over(after(200)), window), 1);
+}
+
+/// Stalking listens for its notices only while it's on and stalks someone;
+/// how it's woken is the core's test and `moments`'.
+#[test]
+fn stalking_listens_only_while_it_stalks_someone() {
+    let (mut app, _folder) = preview();
+    let listens = |app: &App| crate::backy::stalking_subscription(app).is_some();
+    app.layout.prefs.stalking = Some(true);
+    assert!(!listens(&app), "nobody");
+    app.layout.prefs.stalking_targets = Some("6".into());
+    assert!(listens(&app));
+    app.layout.prefs.stalking = Some(false);
+    assert!(!listens(&app), "off");
+}
+
 /// The window's second tick runs for the Dynamic Island while the window
 /// shows, and not in the tray; Date Viewer's clock and the performance
 /// readout redraw themselves with no tick.
@@ -615,4 +787,234 @@ fn world_clock_ticks_only_while_the_window_shows() {
         crate::small_tools::subscriptions(&app).is_empty(),
         "nothing in the tray"
     );
+}
+
+/// What tells the subscriptions apart, as iced does: one with another way to
+/// tick is another.
+fn told_apart(subscriptions: impl IntoIterator<Item = iced::Subscription<Message>>) -> Vec<u64> {
+    into_recipes(iced::Subscription::batch(subscriptions))
+        .iter()
+        .map(|recipe| {
+            let mut hasher = iced::advanced::subscription::Hasher::default();
+            recipe.hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect()
+}
+
+/// Settings with the dialog of `extra` open.
+fn open_dialog(app: &mut App, extra: crate::settings::Extra) {
+    let _ = app.update(Message::Settings(Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let _ = app.update(Message::Settings(Event::Extra(Some(extra))));
+}
+
+/// Settings, dialogs and panels left open in a minimized window built it again
+/// for nobody, up to twice a second. Their clocks stop with it, and in the
+/// tray.
+#[test]
+fn what_only_shows_ticks_only_while_the_window_shows() {
+    use crate::settings::{
+        Extra, Section, developer_tools_page::DeveloperTools, fun_extras_page::FunExtras,
+        inspect_tools_page::InspectTools, outside_window_page::OutsideWindow,
+        system_tools_page::SystemTools,
+    };
+    type Clocks = fn(&App) -> Vec<iced::Subscription<Message>>;
+    let page = |app: &mut App, section| {
+        let _ = app.update(Message::Settings(Event::Open(section)));
+    };
+    type Shown<'a> = (&'a str, &'a dyn Fn(&mut App), Clocks);
+    let rows: [Shown<'_>; 9] = [
+        (
+            "Backy's page",
+            &|app| page(app, Section::BackyScanner),
+            |app| crate::backy::subscription(app).into_iter().collect(),
+        ),
+        (
+            "Performance",
+            &|app| page(app, Section::Performance),
+            |app| {
+                crate::memory_table::page_subscription(app)
+                    .into_iter()
+                    .collect()
+            },
+        ),
+        (
+            "Idle Games",
+            &|app| {
+                turn_on(app, FunExtras::IdleGames.name());
+                let _ = app.update(Message::FunExtras(crate::fun_extras::Event::Open(
+                    crate::fun_extras::Panel::Idle,
+                )));
+            },
+            crate::fun_extras::subscriptions,
+        ),
+        (
+            "Authenticator",
+            &|app| {
+                turn_on(app, SystemTools::Authenticator.name());
+                open_dialog(app, Extra::SystemTools(SystemTools::Authenticator));
+            },
+            crate::system_tools::subscriptions,
+        ),
+        (
+            "Bot Manager",
+            &|app| {
+                turn_on(app, DeveloperTools::BotManager.name());
+                open_dialog(app, Extra::DeveloperTools(DeveloperTools::BotManager));
+            },
+            crate::developer_tools::subscriptions,
+        ),
+        (
+            "Bot Stats",
+            &|app| {
+                turn_on(app, InspectTools::BotStats.name());
+                open_dialog(app, Extra::InspectTools(InspectTools::BotStats));
+            },
+            crate::inspect_tools::subscriptions,
+        ),
+        (
+            "System Media Controls",
+            &|app| {
+                turn_on(app, InspectTools::MediaControls.name());
+                open_dialog(app, Extra::InspectTools(InspectTools::MediaControls));
+            },
+            crate::inspect_tools::subscriptions,
+        ),
+        (
+            "IRC Bridge",
+            &|app| open_dialog(app, Extra::OutsideWindow(OutsideWindow::IrcBridge)),
+            crate::outside_window::subscriptions,
+        ),
+        (
+            "Security's page",
+            &|app| page(app, Section::Security),
+            crate::hardening::subscription,
+        ),
+    ];
+    for (name, opens, clocks) in rows {
+        let (mut app, _folder) = preview();
+        // What it has with nothing open: refused links' listener.
+        let least = told_apart(clocks(&app)).len();
+        opens(&mut app);
+        let count = |app: &App| told_apart(clocks(app)).len();
+        assert_eq!(count(&app), least + 1, "{name}, shown");
+        app.shell.minimized = true;
+        assert_eq!(count(&app), least, "{name}, minimized");
+        app.shell.minimized = false;
+        assert_eq!(count(&app), least + 1, "{name}, back");
+        app.shell.window = None;
+        assert_eq!(count(&app), least, "{name}, in the tray");
+    }
+
+    // DevTools' keys are heard all the same.
+    let (mut app, _folder) = preview();
+    app.devtools.open = true;
+    let window = Duration::from_millis(750);
+    assert!(ticks_of(crate::devtools::subscription(&app), window) >= 1);
+    app.shell.minimized = true;
+    let devtools = crate::devtools::subscription(&app);
+    assert_eq!(told_apart([devtools]).len(), 1, "the keys");
+    assert_eq!(ticks_of(crate::devtools::subscription(&app), window), 0);
+}
+
+/// What works beside showing goes on in a minimized window, as it does with
+/// Settings closed: Memory Ceiling's check and the call's rules.
+#[test]
+fn what_works_goes_on_quietly_while_the_window_is_hidden() {
+    use crate::settings::{
+        call_rules_page::CallRules,
+        system_tools_page::{self, Setting as SystemToolsSetting, SystemTools},
+    };
+    let (mut app, _folder, _) = super::calls::in_call();
+    turn_on(&mut app, SystemTools::MemoryCeiling.name());
+    let _ = app.settings_apply(Event::Pref(Pref::SystemTools(SystemToolsSetting::Text(
+        system_tools_page::MEMORY_MB,
+        "100000".into(),
+    ))));
+    app.layout
+        .prefs
+        .mp4_on
+        .insert(CallRules::SleepTimer.key().to_owned(), true);
+    let clocks = |app: &App| {
+        [
+            told_apart(crate::system_tools::subscriptions(app)),
+            told_apart(crate::call_rules::subscription(app)),
+        ]
+    };
+    let quiet = clocks(&app);
+    assert!(quiet.iter().all(|clock| clock.len() == 1), "{quiet:?}");
+    let _ = app.update(Message::Settings(Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let shown = clocks(&app);
+    for (shown, quiet) in shown.iter().zip(&quiet) {
+        assert_ne!(shown, quiet, "each second, for Settings");
+    }
+    app.shell.minimized = true;
+    assert_eq!(clocks(&app), quiet, "only for what there is to do");
+}
+
+/// With a game in front, the controller's 33 reads a second and its every
+/// button woke the window for nothing.
+#[test]
+fn a_controller_is_read_only_with_the_window_in_front() {
+    use crate::settings::look_extras_page::LookExtras;
+    let (mut app, _folder) = preview();
+    app.shell.focused = true;
+    let count = |app: &App| told_apart(crate::look_extras::subscriptions(app)).len();
+    assert_eq!(count(&app), 0, "off");
+    turn_on(&mut app, LookExtras::Controller.name());
+    assert_eq!(count(&app), 1);
+    app.shell.focused = false;
+    assert_eq!(count(&app), 0, "another program's");
+    app.shell.focused = true;
+    assert_eq!(count(&app), 1);
+}
+
+/// What's read on a clock is read in the very message that brings the window
+/// back, minimized or in the tray, so nothing old is drawn.
+#[test]
+fn a_window_that_is_back_reads_at_once_what_it_shows() {
+    use crate::settings::{
+        Extra, Section,
+        inspect_tools_page::{self, InspectTools},
+    };
+    let (mut app, _folder) = preview();
+    let resized = |app: &mut App, size| {
+        let _ = app.update(Message::Shell(crate::shell::Event::Resized(size)));
+    };
+    let shown = app.shell.frame;
+    turn_on(&mut app, InspectTools::BotStats.name());
+    open_dialog(&mut app, Extra::InspectTools(InspectTools::BotStats));
+    let forget = |app: &mut App| {
+        let texts = &mut app.layout.prefs.mq5_text;
+        texts.remove(crate::bot_tools::STATS);
+    };
+    let read = |app: &App| {
+        let text = inspect_tools_page::text_of(&app.layout.prefs, crate::bot_tools::STATS);
+        !text.is_empty()
+    };
+    forget(&mut app);
+    resized(&mut app, shown);
+    assert!(!read(&app), "it only took another size");
+    resized(&mut app, iced::Size::ZERO);
+    assert!(!read(&app), "minimized");
+    resized(&mut app, shown);
+    assert!(read(&app), "back");
+    forget(&mut app);
+    app.shell.window = None;
+    let _ = app.open_window();
+    assert!(read(&app), "from the tray");
+
+    let _ = app.update(Message::Settings(Event::Open(Section::Performance)));
+    let asked = |app: &App| {
+        let settings = app.win.settings.get();
+        settings.is_some_and(|page| page.usage.asked.is_some())
+    };
+    resized(&mut app, iced::Size::ZERO);
+    assert!(!asked(&app));
+    resized(&mut app, shown);
+    assert!(asked(&app), "Performance's table");
 }

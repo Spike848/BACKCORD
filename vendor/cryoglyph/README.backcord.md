@@ -6,7 +6,7 @@ benchmarks, examples and samples. `vendor/iced_wgpu` draws the iced client's
 text with it; the root `Cargo.toml` patches it in through
 `[patch.crates-io]`.
 
-Five changes, marked `BACKCORD port` in the source:
+Six changes, marked `BACKCORD port` in the source:
 
 1. `src/lib.rs`, `src/text_render.rs`, `src/cache.rs`, `src/shader.wgsl`:
    `TextArea::stretch` draws a text's glyphs larger or smaller than they were
@@ -30,3 +30,6 @@ Five changes, marked `BACKCORD port` in the source:
    apart, and each group of text in the window, held several.
 5. `src/text_render.rs` `TextRenderer::area`: where all its glyphs are, for a
    frame drawn again only in part to leave out the text that's elsewhere.
+6. `src/cache.rs` `Cache::make_pipeline`, `pipelines`: the pipeline can be
+   made before the first renderer asks for it, and how many were made. Stock
+   compiled its shaders in the first frame, on the window's thread.

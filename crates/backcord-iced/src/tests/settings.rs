@@ -685,7 +685,7 @@ fn storage_counts_when_asked_and_asks_before_deleting() {
     assert_eq!(read(&app), Some(kinds));
     assert!(shows(&app, "Log, crash and hang reports"));
     assert!(shows(&app, "Count again"));
-    let question = "Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.";
+    let question = "Delete the crash and hang reports and the slow frames noted? They don't come back, and they help find out why BACKCORD closed or stopped answering.";
     assert!(!shows(&app, question));
     let _ = app.update(said(Storage::Ask(Part::Logs)));
     assert!(shows(&app, question));

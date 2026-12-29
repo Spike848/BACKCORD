@@ -4,7 +4,7 @@
 //! share one device, which goes with the last of them. Here are a watched stream's and a camera's, a picture
 //! for each frame; `gpu_file.rs` has a video file's. Whole access units in; each picture
 //! is copied back to memory as I420, as the processor's decoders give
-//! theirs. Whatever it can't do is an error, on which the parent module's
+//! theirs, a live one nobody sees only once it's asked for. Whatever it can't do is an error, on which the parent module's
 //! decoder goes on with the processor's: no video decoder on the card, no
 //! H265 extension in Windows, a card that went away, or one too busy to
 //! keep up.
@@ -65,7 +65,7 @@ use windows::{
 
 #[cfg(hevcdec)]
 use super::gpu_av1::{self, Av1};
-use super::{CardPlanes, Hardware, Picture, gpu_scale::Scaler};
+use super::{Came, CardPlanes, Hardware, Picture, gpu_scale::Scaler};
 use crate::picture::Colours;
 
 /// The largest picture taken, as the processor's decoders have it.
@@ -82,6 +82,9 @@ const MOST_HELD: u32 = 8;
 /// processor decodes instead.
 const LATE: i64 = 3;
 const MOST_BEHIND: u32 = 30;
+/// While nobody wants the pictures, one is still read this often, which waits
+/// for the card: it can't fall behind unnoticed.
+const MOST_UNREAD: Duration = Duration::from_secs(2);
 /// After the card failed or fell behind while decoding, no decoder opens on
 /// it for this long, so a camera doesn't go back and forth.
 const REST: Duration = Duration::from_secs(60);
@@ -353,6 +356,15 @@ struct SystemDecoder {
     shape: Shape,
 }
 
+/// A picture copied where the processor can read it, not read yet.
+struct Copied {
+    texture: ID3D11Texture2D,
+    /// The texture's size, and the picture's in it.
+    coded: (u32, u32),
+    size: (u32, u32),
+    shape: Shape,
+}
+
 pub(super) struct GpuDecoder {
     source: Source,
     card: Arc<Card>,
@@ -360,6 +372,9 @@ pub(super) struct GpuDecoder {
     slow: Option<Duration>,
     /// The texture the processor reads pictures from, and its size and format.
     staging: Option<(ID3D11Texture2D, (u32, u32, DXGI_FORMAT))>,
+    /// The last picture, while it's only there; and when one was last read.
+    copied: Option<Copied>,
+    read_at: Instant,
     /// What makes pictures smaller on the card, and whether it failed.
     scaler: Option<Scaler>,
     unscaled: bool,
@@ -588,6 +603,8 @@ impl GpuDecoder {
             card,
             slow,
             staging: None,
+            copied: None,
+            read_at: Instant::now(),
             scaler: None,
             unscaled: false,
             planes: Vec::new(),
@@ -716,6 +733,14 @@ impl GpuDecoder {
         shape: Shape,
         shown: Option<(u32, u32)>,
     ) -> Result<()> {
+        self.copy(taken, shape, shown)?;
+        self.read_copied()
+    }
+
+    /// Has the card copy the picture `taken` where [`Self::read_copied`] finds
+    /// it, without waiting for it: the decoder may reuse its own at once.
+    fn copy(&mut self, taken: &Taken, shape: Shape, shown: Option<(u32, u32)>) -> Result<()> {
+        self.copied = None;
         let (texture, index) = taken.texture()?;
         let reduced = shown
             .and_then(|shown| reduced(shape.size, shown))
@@ -724,10 +749,10 @@ impl GpuDecoder {
         let mut layout = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: a call on a live texture.
         unsafe { texture.GetDesc(&mut layout) };
-        let (format, bytes) = if shape.deep {
-            (DXGI_FORMAT_P010, 2)
+        let format = if shape.deep {
+            DXGI_FORMAT_P010
         } else {
-            (DXGI_FORMAT_NV12, 1)
+            DXGI_FORMAT_NV12
         };
         if layout.Format != format
             || !layout.Height.is_multiple_of(2)
@@ -737,21 +762,42 @@ impl GpuDecoder {
             bail!("the graphics card gave a picture of another kind");
         }
         let staging = self.staging(&layout)?;
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: both textures are the device's, of one format and size.
-        // Map waits until the picture is decoded and copied.
         unsafe {
             self.card
                 .context
                 .CopySubresourceRegion(&staging, 0, 0, 0, 0, &texture, index, None);
+        }
+        self.copied = Some(Copied {
+            texture: staging,
+            coded: (layout.Width, layout.Height),
+            size: (width, height),
+            shape,
+        });
+        Ok(())
+    }
+
+    /// Reads the picture copied last into the decoder's planes, unless it was
+    /// already, waiting until it's decoded and copied.
+    fn read_copied(&mut self) -> Result<()> {
+        let Some(copied) = self.copied.take() else {
+            return Ok(());
+        };
+        let (staging, shape) = (copied.texture, copied.shape);
+        let (width, height) = copied.size;
+        let bytes = if shape.deep { 2 } else { 1 };
+        self.read_at = Instant::now();
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: a live texture the processor may read, mapped once.
+        unsafe {
             self.card
                 .context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .context("could not read a picture from the graphics card")?;
-        let whole = !mapped.pData.is_null() && mapped.RowPitch >= layout.Width * bytes;
+        let whole = !mapped.pData.is_null() && mapped.RowPitch >= copied.coded.0 * bytes;
         if whole {
-            let luma = mapped.RowPitch as usize * layout.Height as usize;
+            let luma = mapped.RowPitch as usize * copied.coded.1 as usize;
             // SAFETY: a mapped NV12 or P010 texture holds its rows of luma,
             // then half as many of U and V side by side, all a pitch apart.
             let data = unsafe {
@@ -993,8 +1039,9 @@ fn visible(coded: u64, area: Option<[u8; 16]>) -> Option<(u32, u32)> {
 }
 
 impl GpuDecoder {
-    /// Decodes a live frame: whether there's a picture for it.
-    fn decode_live(&mut self, frame: &[u8]) -> Result<bool> {
+    /// Decodes a live frame: whether there's a picture for it. One not
+    /// `wanted` stays on the card's side until it's read.
+    fn decode_live(&mut self, frame: &[u8], wanted: bool) -> Result<bool> {
         let started = Instant::now();
         let given = self.given;
         self.give(frame, given * FRAME)?;
@@ -1021,19 +1068,34 @@ impl GpuDecoder {
         };
         self.held = 0;
         // Whole: what a stream is shown and clipped at follows its size.
-        self.read_back(&picture, shape, None)?;
+        self.copy(&picture, shape, None)?;
+        let read = wanted || self.read_at.elapsed() >= MOST_UNREAD;
+        if read {
+            self.read_copied()?;
+        } else {
+            // Nothing waits for the card, so nothing else would send it this
+            // before the next frame, or ever, if the stream stands still.
+            // SAFETY: a call on a live context.
+            unsafe { self.card.context.Flush() };
+        }
         let shown = picture.time().map_or(given, |time| time / FRAME);
-        let slow = self.slow.is_some_and(|slow| started.elapsed() >= slow);
+        // One not read says nothing of how fast the card is.
+        let slow = read && self.slow.is_some_and(|slow| started.elapsed() >= slow);
         if given - shown >= LATE || slow {
             self.behind += 1;
             if self.behind > MOST_BEHIND {
                 bail!("the graphics card is too busy to decode in time");
             }
-        } else {
+        } else if read {
             self.behind = 0;
         }
         Ok(true)
     }
+}
+
+/// The card failed: no decoder opens on it for a while.
+fn rest() {
+    *FAILED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
 }
 
 impl Hardware for GpuDecoder {
@@ -1045,12 +1107,26 @@ impl Hardware for GpuDecoder {
         }
     }
 
-    fn decode(&mut self, frame: &[u8]) -> Result<bool> {
-        let decoded = self.decode_live(frame);
-        if decoded.is_err() {
-            *FAILED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    fn decode(&mut self, frame: &[u8], wanted: bool) -> Result<bool> {
+        self.decode_live(frame, wanted).inspect_err(|_| rest())
+    }
+
+    fn came(&self) -> Came {
+        let (size, shape) = match &self.copied {
+            Some(copied) => (copied.size, &copied.shape),
+            None => (self.made, &self.made_shape),
+        };
+        Came {
+            width: size.0,
+            height: size.1,
+            said: shape.said,
+            full_range: shape.full_range,
+            skipped: self.skipped,
         }
-        decoded
+    }
+
+    fn read(&mut self) -> Result<()> {
+        self.read_copied().inspect_err(|_| rest())
     }
 
     fn picture(&self) -> Picture<'_> {

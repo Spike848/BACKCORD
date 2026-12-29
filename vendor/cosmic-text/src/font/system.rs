@@ -259,6 +259,39 @@ impl FontSystem {
         (bytes, self.font_cache.values().flatten().count())
     }
 
+    /// BACKCORD port: lets go of the fonts whose files are these, given to
+    /// the database as [`fontdb::Source::Binary`]: their faces, however many
+    /// were pushed of each, and what's cached to shape and draw with them,
+    /// which holds the files too. Text laid out in one draws no more.
+    pub fn forget(&mut self, files: &[&[u8]]) {
+        let of_them = |data: &[u8]| files.iter().any(|file| file.as_ptr() == data.as_ptr());
+        let gone: Vec<fontdb::ID> = self
+            .db
+            .faces()
+            .filter(|face| match &face.source {
+                fontdb::Source::Binary(data) => of_them((**data).as_ref()),
+                _ => false,
+            })
+            .map(|face| face.id)
+            .collect();
+        for id in &gone {
+            self.db.remove_face(*id);
+        }
+        // Those of faces removed from the database before are here still.
+        self.font_cache.retain(|(id, _), font| match font {
+            Some(font) => !of_them(font.data()),
+            None => !gone.contains(id),
+        });
+        let db = &self.db;
+        self.font_codepoint_support_info_cache
+            .retain(|id, _| db.face(*id).is_some());
+        self.font_matches_cache.clear();
+        #[cfg(feature = "shape-run-cache")]
+        {
+            self.shape_run_cache = crate::ShapeRunCache::default();
+        }
+    }
+
     /// BACKCORD port: [`crate::ShapeRunCache::held`], nothing in a build
     /// without that cache.
     pub fn shaped(&self) -> (usize, usize) {

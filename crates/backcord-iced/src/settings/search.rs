@@ -2208,6 +2208,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Performance,
+        "Note slow frames for a week",
+        "late stutter jank fps lag cause gpu fotogrammi lenti scatti causa ritardo",
+    ),
+    entry(
+        Section::Performance,
         "WHEN IT STOPPED ANSWERING",
         "hang freeze stuck frozen slow lag blocco bloccato blocchi lento",
     ),

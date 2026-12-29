@@ -37,8 +37,6 @@ use crate::{
 
 /// The most log entries the viewer shows.
 pub const SHOWN: usize = 200;
-/// How often waiting notices are told, while someone is stalked.
-const EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 const TARGETS_FIELD: &str = "backy-stalking-targets";
 const SEARCH_FIELD: &str = "backy-stalking-search";
 
@@ -254,14 +252,16 @@ pub fn tick(stalking: &mut Stalking) {
     stalking.fresh();
 }
 
-/// Tells the notices waiting, while Stalking is on and stalks someone. It
-/// looks each second, and builds the window again only when there are any.
+/// Tells the notices waiting, while Stalking is on and stalks someone: the
+/// window is woken as some come, once a second at most.
 pub fn subscription(app: &App) -> Option<iced::Subscription<Message>> {
     let prefs = &app.layout.prefs;
-    (on(prefs) && !targets(prefs).is_empty()).then(|| {
-        iced::time::every(EVERY)
-            .filter_map(|_| stalking::notices_waiting().then_some(Message::StalkingTick))
-    })
+    (on(prefs) && !targets(prefs).is_empty())
+        .then(|| iced::Subscription::run(notices).map(|()| Message::StalkingTick))
+}
+
+fn notices() -> impl iced::futures::Stream<Item = ()> {
+    crate::moments::news(stalking::notices_waiting, stalking::notices_come)
 }
 
 /// The notices waiting go to BACKCORD's notifications, titled Stalking;

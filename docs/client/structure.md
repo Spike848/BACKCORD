@@ -190,7 +190,9 @@ what costs is kept out of the view:
   Twemoji (the app's `build.rs` makes it), the system's monospace face for
   code, and the display-name fonts on first use. The window's text asks for
   `BACKCORD Sans` (`fonts::UI`), DM Sans's faces or, in the Discord Phoenix
-  theme, Figtree's (`choose_face`, from `App::take_look`). That face, DM
+  theme, Figtree's (`choose_face`, from `App::take_look`), or Font Loader's
+  (`choose_custom_face`), of whose downloaded fonts only the one chosen and the
+  one before are kept in memory. That face, DM
   Sans, then Twemoji are the fallbacks every text tries. A script DM Sans lacks loads the system's
   font for its language (fontconfig's `:lang=`, on Windows a table of the
   fonts it ships) the first time a script is shaped. A character none of
@@ -203,7 +205,9 @@ what costs is kept out of the view:
   128 code points is used when it has it. Each character is looked up
   once, found or not. The lookups and loads run on a blocking thread
   (`wakes`), the font system's version moves so iced shapes text again,
-  and `Message::FontsLoaded` lays the window out again. Fallback faces are
+  and `Message::FontsLoaded` lays the window out again. The same message draws
+  a still window once more to let go of a closed picture's texture
+  (`fonts::settled`, over `iced_wgpu::settle`). Fallback faces are
   mapped from their files and kept upright and italic at any weight: the
   shaper takes a family's face at the weight nearest the text's (patch 2),
   so semibold names take DM Sans and Twemoji as regular text does.

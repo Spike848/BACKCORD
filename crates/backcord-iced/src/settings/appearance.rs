@@ -1621,6 +1621,8 @@ impl<'a> Page<'a> {
         parts.push(form::rule(theme));
         parts.push(self.memory_usage());
         parts.push(form::rule(theme));
+        parts.push(self.slow_frames());
+        parts.push(form::rule(theme));
         parts.push(self.hangs());
         form::page(parts)
     }

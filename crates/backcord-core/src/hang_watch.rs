@@ -14,7 +14,8 @@
 //! or id. What isn't the window's fault isn't noted: the time the computer
 //! slept or the whole process stood still, one a debugger holds, a frame of
 //! a window nobody sees, a window that's only opening, until its first frame
-//! was handed to the screen.
+//! was handed to the screen. Shorter ones are `slow_frames.rs`'s to count,
+//! while that's on.
 
 use std::{
     cell::Cell,
@@ -27,6 +28,8 @@ use std::{
     thread::{self, Thread},
     time::Duration,
 };
+
+use crate::slow_frames::{self, Cause};
 
 /// How long the window goes without answering before it's noted, in
 /// milliseconds.
@@ -109,6 +112,16 @@ struct Stretch {
     step: Step,
     /// The kind of message, or nothing.
     what: &'static str,
+}
+
+impl Stretch {
+    fn cause(self) -> Cause {
+        if self.what.is_empty() {
+            Cause::Part(self.step.name())
+        } else {
+            Cause::Message(self.what)
+        }
+    }
 }
 
 /// The work in hand, as the window's thread keeps it.
@@ -268,6 +281,8 @@ pub fn ends() {
             if let Some(watcher) = WATCHER.get() {
                 watcher.unpark();
             }
+        } else if took.ms >= slow_frames::STUCK && !UNSEEN.load(Ordering::Relaxed) {
+            slow_frames::stuck(took.ms, took.cause());
         }
     }
     BEGAN.store(0, Ordering::SeqCst);

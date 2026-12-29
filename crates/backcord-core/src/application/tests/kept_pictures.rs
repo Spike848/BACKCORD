@@ -470,6 +470,7 @@ fn views_of_channels_closed_long_ago_keep_fewer_messages() {
             room: room.to_string(),
             messages: Arc::new(messages.clone()),
             members: None,
+            readers: None,
         })
         .collect();
     age(&mut shown);

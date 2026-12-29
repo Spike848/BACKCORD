@@ -1388,6 +1388,34 @@ mod tests {
         assert_eq!(frame(2628), (true, None), "a caret's blink");
     }
 
+    /// The window's own way of drawing: a frame as it's asked for.
+    #[test]
+    fn drawings_begun_apart_all_rest_with_the_one_frame_they_ask_for() {
+        let start = Instant::now();
+        let turn = |taken: u64| Turn {
+            began: start,
+            taken: start + ms(taken),
+            due: false,
+        };
+        // The typing line's, and that of a popup opened after it.
+        let mut turns = [turn(1000), turn(1060)];
+        let mut frame = |at: Instant| {
+            let next = turns.iter_mut().filter_map(|turn| {
+                let next = turn.frame(at);
+                turn.due = false;
+                next
+            });
+            next.min()
+        };
+        // While frames follow each other one or the other always waits.
+        let mut last = start + ms(1060);
+        for _ in 0..20 {
+            last += ms(60);
+            assert_eq!(frame(last), Some(last + STILL));
+        }
+        assert_eq!(frame(last + STILL), None, "one more, and both rest");
+    }
+
     #[test]
     fn a_press_has_the_next_frame_taken_and_another_in_its_place_too() {
         let bounds = Rectangle::with_size(iced::Size::new(100.0, 50.0));

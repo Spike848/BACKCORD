@@ -40,6 +40,19 @@ pub mod ffi {
         allow_sck_system_picker: bool,
     }
 
+    /// BACKCORD: see `last_frame_notes`.
+    #[derive(Clone, Copy, Debug, Default)]
+    struct FrameNotes {
+        /// Windows.Graphics.Capture gave it, whose frames alternate between
+        /// two buffers and stay where they are while no new one comes.
+        wgc: bool,
+        /// Something in it is marked as changed: the pointer moved, or has
+        /// another shape.
+        marked: bool,
+        /// The pointer may be drawn in it.
+        cursor: bool,
+    }
+
     enum CaptureResult {
         Success,
         ErrorTemporary,
@@ -53,6 +66,9 @@ pub mod ffi {
         type DesktopFrame;
 
         fn new_desktop_capturer(options: DesktopCapturerOptions) -> UniquePtr<DesktopCapturer>;
+        /// BACKCORD: what the capturer said of the last frame handed over on
+        /// this thread; called from `on_capture_result`, of that frame.
+        fn last_frame_notes() -> FrameNotes;
         fn capture_frame(self: &DesktopCapturer);
         fn get_source_list(self: &DesktopCapturer) -> Vec<Source>;
         fn select_source(self: &DesktopCapturer, id: u64) -> bool;

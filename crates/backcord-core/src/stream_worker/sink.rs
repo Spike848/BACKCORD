@@ -191,21 +191,17 @@ impl Sink {
         smaller
     }
 
-    /// Draws the last picture taken while nobody saw the preview (`hidden`),
-    /// once somebody does or its second is over, and again as its tile grows:
-    /// with nothing moving in what's shared, no other may come. It goes once
-    /// drawn as large as it can be.
-    pub(super) fn draw_hidden(&mut self, hidden: &mut Option<I420Buffer>) {
-        let Some(picture) = hidden.as_mut() else {
-            return;
-        };
+    /// Draws the last `picture` taken while nobody saw the preview, once
+    /// somebody does or its second is over, and again as its tile grows: with
+    /// nothing moving in what's shared, no other may come. Whether it may be
+    /// needed still: not once drawn as large as it can be.
+    pub(super) fn draw_again(&mut self, picture: &mut I420Buffer) -> bool {
         // Paused, what's filmed isn't shown here either.
         if self.showing.paused() {
-            *hidden = None;
-            return;
+            return false;
         }
         if self.writer.unseen() {
-            return;
+            return true;
         }
         let size = self.preview_size(picture.width(), picture.height());
         let due = self.previewed.is_none_or(|(at, drawn)| {
@@ -217,17 +213,14 @@ impl Sink {
             } else {
                 let view = self.showing.part_drawn();
                 if !self.hidden_in(picture, view) {
-                    *hidden = None;
-                    return;
+                    return false;
                 }
                 self.showing.over.lay(picture, view, Instant::now());
                 self.draw_preview(picture);
                 self.showing.over.lift(picture);
             }
         }
-        if !self.keeps(picture) {
-            *hidden = None;
-        }
+        self.keeps(picture)
     }
 
     /// Starts or stops the stream's sound as asked. Looked at with each frame

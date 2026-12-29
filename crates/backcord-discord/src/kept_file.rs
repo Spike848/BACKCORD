@@ -232,6 +232,13 @@ pub fn replace_with(
     written
 }
 
+/// Takes the lock `file` for this BACKCORD, waiting at most `wait` for another
+/// on the folder that has it, until what it returns is dropped: for a file
+/// read, changed and written by several.
+pub fn hold(file: &Path, wait: Duration) -> Result<std::fs::File, std::fs::TryLockError> {
+    crate::cache::hold_file(file, wait)
+}
+
 /// Deletes `path` because the person asked to, read or not.
 pub fn forget(path: &Path) -> io::Result<()> {
     unread().remove(path);

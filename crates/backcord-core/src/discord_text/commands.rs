@@ -840,6 +840,7 @@ pub fn finished(
             if channels.is_open(room) {
                 let _ = events.send(Event::Members {
                     room: room.clone(),
+                    readers: None,
                     members: Err("Discord didn't send this channel's member list."),
                 });
             }
@@ -1471,11 +1472,13 @@ pub fn live(
     match event {
         Ok(Live::Members {
             channel: id,
+            readers,
             members,
         }) => {
             if id == channel.channel || id == channel.members_of {
                 let _ = events.send(Event::Members {
                     room: channel.room.clone(),
+                    readers,
                     members: Ok(members.iter().cloned().map(chat_member).collect()),
                 });
             }

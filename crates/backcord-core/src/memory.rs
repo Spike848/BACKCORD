@@ -36,6 +36,8 @@ pub fn trim() {
 /// calls and moving pictures free that much without any channel closing.
 /// On Linux the connection hands back glibc's free pages itself.
 pub fn free_unused(delay: std::time::Duration) {
+    #[cfg(test)]
+    ASKED.with(|asked| asked.set(asked.get() + 1));
     #[cfg(windows)]
     {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +57,13 @@ pub fn free_unused(delay: std::time::Duration) {
     {
         let _ = delay;
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`free_unused`] was asked for on this thread, for the
+    /// tests.
+    pub(crate) static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// How long after the free pages went back they do again, while there were

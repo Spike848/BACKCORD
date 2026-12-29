@@ -24,6 +24,8 @@ mod message;
 mod screens;
 mod settle;
 mod subscription;
+#[cfg(test)]
+pub(crate) use subscription::slowmode_over;
 pub(crate) mod unhurried;
 mod view;
 #[cfg(test)]
@@ -536,6 +538,8 @@ impl App {
         if !cfg!(test) && !crate::chatwin::is_child() {
             backcord_core::backcord_discord::changes::start(client.root());
         }
+        // Only where `run` said what keeps them.
+        backcord_core::slow_frames::set_on(layout.prefs.slow_frames.unwrap_or(false));
         backcord_core::extras::set_reverse_image_search(
             layout.prefs.reverse_image_search.unwrap_or(false),
         );
@@ -837,12 +841,12 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let (name, start) = (crate::perf::name(&message), std::time::Instant::now());
+        let (kind, start) = (message.name(), std::time::Instant::now());
         crate::hangs::takes(&message);
         let task = self.take_message(message);
         crate::call::stage::follow_chat(self);
         crate::hangs::follow(self);
-        crate::perf::handled(name, start.elapsed());
+        crate::perf::handled(kind, start.elapsed());
         task
     }
 

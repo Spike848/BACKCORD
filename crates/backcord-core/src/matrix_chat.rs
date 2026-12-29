@@ -971,6 +971,7 @@ impl Matrix {
             });
             let _ = events.send(Event::Members {
                 room: id.clone(),
+                readers: None,
                 members: Ok(vec![]),
             });
             self.invitation = Some(id);
@@ -1762,6 +1763,7 @@ async fn read_members(room: Room, events: UnboundedSender<Event>) {
         .map_err(|_| "Could not load the member list. Open the channel again to retry.");
     let _ = events.send(Event::Members {
         room: room.room_id().to_string(),
+        readers: None,
         members,
     });
 }
@@ -4062,6 +4064,7 @@ mod tests {
                     Event::Members {
                         room,
                         members: list,
+                        ..
                     } if room == encrypted.as_str() => {
                         members = Some(list);
                         Some(())

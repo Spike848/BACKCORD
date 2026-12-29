@@ -5,6 +5,7 @@ use gradient::Gradient;
 use solid::Solid;
 
 use crate::buffer::{Gathered, Kept};
+use crate::covered::Ground;
 use crate::core::{Background, Rectangle, Transformation};
 use crate::graphics;
 use crate::graphics::color;
@@ -12,6 +13,7 @@ use crate::graphics::color;
 use bytemuck::{Pod, Zeroable};
 
 use std::mem;
+use std::ops::Range;
 
 /// BACKCORD port: the quads the window's buffer has room for at first: 64 KiB,
 /// the least Direct3D 12 gives a buffer. More make it grow, and it stays so.
@@ -137,72 +139,131 @@ impl State {
         self.gradients.upload(device, encoder, belt);
     }
 
+    /// BACKCORD port: draws a layer's quads in each of `places`, which have
+    /// no pixel in common, but its `grounds` in their own
+    /// ([`crate::covered`]).
     pub fn render<'a>(
         &'a self,
         pipeline: &'a Pipeline,
         layer: usize,
-        bounds: Rectangle<u32>,
+        places: &[Rectangle<u32>],
+        grounds: &[Ground],
         quads: &Batch,
         render_pass: &mut wgpu::RenderPass<'a>,
     ) {
-        let (Some(constants), Some(&(solids, gradients))) =
-            (&self.constants, self.layers.get(layer))
-        else {
-            return;
-        };
-
-        render_pass.set_scissor_rect(
-            bounds.x,
-            bounds.y,
-            bounds.width,
-            bounds.height,
-        );
-
-        // BACKCORD port: of those that follow one another, only from the
-        // first that reaches `bounds` to the last.
-        let place = crate::layer::place(bounds, self.scale);
+        let mut grounds = grounds.iter().peekable();
         let (mut solid, mut gradient) = (0, 0);
 
         for (kind, count) in &quads.order {
             match kind {
                 Kind::Solid => {
-                    let seen = reaching(
-                        &quads.solids[solid..solid + count],
-                        |solid| solid.quad.extent().intersects(&place),
-                    );
-                    if let (Some(instances), Some(seen)) =
-                        (self.solids.slice(), seen)
-                    {
-                        let first = solids + solid;
-                        pipeline.solid.render(
+                    let end = solid + count;
+                    while solid < end {
+                        let next = grounds.peek().map_or(end, |ground| {
+                            ground.solid.clamp(solid, end)
+                        });
+                        let (until, places) = if next > solid {
+                            (next, places)
+                        } else {
+                            let ground = grounds.next();
+                            (
+                                solid + 1,
+                                ground.map_or(places, |ground| {
+                                    ground.places.as_slice()
+                                }),
+                            )
+                        };
+                        self.render_solids(
+                            pipeline,
+                            layer,
+                            places,
+                            quads,
+                            solid..until,
                             render_pass,
-                            &constants.bind_group,
-                            instances,
-                            first + seen.start..first + seen.end,
                         );
+                        solid = until;
                     }
-
-                    solid += count;
                 }
                 Kind::Gradient => {
-                    let seen = reaching(
-                        &quads.gradients[gradient..gradient + count],
-                        |gradient| gradient.quad.extent().intersects(&place),
+                    self.render_gradients(
+                        pipeline,
+                        layer,
+                        places,
+                        quads,
+                        gradient..gradient + count,
+                        render_pass,
                     );
-                    if let (Some(instances), Some(seen)) =
-                        (self.gradients.slice(), seen)
-                    {
-                        let first = gradients + gradient;
-                        pipeline.gradient.render(
-                            render_pass,
-                            &constants.bind_group,
-                            instances,
-                            first + seen.start..first + seen.end,
-                        );
-                    }
-
                     gradient += count;
                 }
+            }
+        }
+    }
+
+    /// BACKCORD port: draws those of `range`, which follow one another, in
+    /// each of `places`: only from the first that reaches it to the last.
+    fn render_solids<'a>(
+        &'a self,
+        pipeline: &'a Pipeline,
+        layer: usize,
+        places: &[Rectangle<u32>],
+        quads: &Batch,
+        range: Range<usize>,
+        render_pass: &mut wgpu::RenderPass<'a>,
+    ) {
+        let (Some(constants), Some(&(solids, _)), Some(instances)) =
+            (&self.constants, self.layers.get(layer), self.solids.slice())
+        else {
+            return;
+        };
+        let first = solids + range.start;
+        for at in places {
+            let place = crate::layer::place(*at, self.scale);
+            let seen = reaching(&quads.solids[range.clone()], |solid| {
+                solid.quad.extent().intersects(&place)
+            });
+            if let Some(seen) = seen {
+                render_pass.set_scissor_rect(at.x, at.y, at.width, at.height);
+                pipeline.solid.render(
+                    render_pass,
+                    &constants.bind_group,
+                    instances,
+                    first + seen.start..first + seen.end,
+                );
+            }
+        }
+    }
+
+    /// BACKCORD port: as [`State::render_solids`], for gradients.
+    fn render_gradients<'a>(
+        &'a self,
+        pipeline: &'a Pipeline,
+        layer: usize,
+        places: &[Rectangle<u32>],
+        quads: &Batch,
+        range: Range<usize>,
+        render_pass: &mut wgpu::RenderPass<'a>,
+    ) {
+        let (Some(constants), Some(&(_, gradients)), Some(instances)) = (
+            &self.constants,
+            self.layers.get(layer),
+            self.gradients.slice(),
+        ) else {
+            return;
+        };
+        let first = gradients + range.start;
+        for at in places {
+            let place = crate::layer::place(*at, self.scale);
+            let seen = reaching(&quads.gradients[range.clone()], |gradient| {
+                gradient.quad.extent().intersects(&place)
+            });
+            if let Some(seen) = seen {
+                render_pass.set_scissor_rect(at.x, at.y, at.width, at.height);
+                pipeline.gradient.render(
+                    render_pass,
+                    &constants.bind_group,
+                    instances,
+                    first + seen.start..first + seen.end,
+                );
             }
         }
     }
@@ -216,7 +277,7 @@ impl State {
 fn reaching<T>(
     all: &[T],
     reaches: impl Fn(&T) -> bool,
-) -> Option<std::ops::Range<usize>> {
+) -> Option<Range<usize>> {
     let first = all.iter().position(&reaches)?;
     let last = all.iter().rposition(&reaches)?;
     Some(first..last + 1)
@@ -241,9 +302,20 @@ impl Pipeline {
                 }],
             });
 
+        // BACKCORD port: both at once, as compiling their shaders is most of
+        // it.
+        let (solid, gradient) = std::thread::scope(|threads| {
+            let solid = threads.spawn(|| {
+                solid::Pipeline::new(device, format, &constant_layout)
+            });
+            let gradient =
+                gradient::Pipeline::new(device, format, &constant_layout);
+            (crate::engine::made(solid), gradient)
+        });
+
         Self {
-            solid: solid::Pipeline::new(device, format, &constant_layout),
-            gradient: gradient::Pipeline::new(device, format, &constant_layout),
+            solid,
+            gradient,
             constant_layout,
         }
     }
@@ -419,20 +491,31 @@ impl Batch {
     }
 
     /// BACKCORD port: the pixels its solid quads cover so that nothing under
-    /// them shows, `scale` of them a unit, as the shader places them. Those
-    /// with round corners, a shadow or a see-through colour aren't told.
+    /// them shows, `scale` of them a unit, as the shader places them, each
+    /// with its number among them. Of one with round corners, the box within
+    /// their arcs. Those with a shadow or a see-through colour aren't told.
     pub(crate) fn opaque(
         &self,
         scale: f32,
-    ) -> impl Iterator<Item = Rectangle<u32>> + '_ {
+    ) -> impl Iterator<Item = (usize, Rectangle<u32>)> + '_ {
         self.solids
             .iter()
-            .filter(|solid| solid.hides())
-            .filter_map(move |solid| {
+            .enumerate()
+            .filter(|(_, solid)| solid.hides())
+            .filter_map(move |(number, solid)| {
                 let ([x, y], [width, height]) =
                     (solid.quad.position, solid.quad.size);
                 let snaps = solid.quad.snap != 0;
-                let edges = |from: f32, long: f32| {
+                // How far in from both edges a corner's arc is passed: a
+                // little under a third of its radius.
+                let most = width.min(height) / 2.0;
+                let arc = |one: f32, other: f32| {
+                    let radius = one.max(other).min(most).max(0.0) * scale;
+                    (radius * (1.0 - std::f32::consts::FRAC_1_SQRT_2)).ceil()
+                };
+                let [top_left, top_right, bottom_right, bottom_left] =
+                    solid.quad.border_radius;
+                let edges = |from: f32, long: f32, before: f32, after: f32| {
                     let (from, to) = (from * scale, (from + long) * scale);
                     let (from, to) = if snaps {
                         let nearest =
@@ -442,18 +525,36 @@ impl Batch {
                         // The pixels it covers whole.
                         (from.ceil(), to.floor())
                     };
-                    let from = from.max(0.0);
+                    let (from, to) = ((from + before).max(0.0), to - after);
                     (to > from).then(|| (from as u32, (to - from) as u32))
                 };
-                let ((x, width), (y, height)) =
-                    (edges(x, width)?, edges(y, height)?);
-                Some(Rectangle {
-                    x,
-                    y,
-                    width,
-                    height,
-                })
+                let (left, right) =
+                    (arc(top_left, bottom_left), arc(top_right, bottom_right));
+                let (top, bottom) =
+                    (arc(top_left, top_right), arc(bottom_left, bottom_right));
+                let (x, width) = edges(x, width, left, right)?;
+                let (y, height) = edges(y, height, top, bottom)?;
+                Some((
+                    number,
+                    Rectangle {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                ))
             })
+    }
+
+    /// BACKCORD port: its solid quads that show, each with its number among
+    /// them, and where it's drawn, in units.
+    pub(crate) fn solids(
+        &self,
+    ) -> impl Iterator<Item = (usize, Rectangle)> + '_ {
+        let solids = self.solids.iter().enumerate();
+        solids
+            .filter(|(_, solid)| solid.shows())
+            .map(|(number, solid)| (number, solid.quad.extent()))
     }
 
     /// BACKCORD port: where each of its quads that shows is drawn, in units.

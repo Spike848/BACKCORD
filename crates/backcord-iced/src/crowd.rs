@@ -11,10 +11,7 @@
 //! (`settings/pages/channel_extras_page.rs`), the dialog also asks before any
 //! other move of several people at once ([`asks`]).
 
-use std::{
-    collections::{BTreeSet, HashMap},
-    time::Duration,
-};
+use std::collections::{BTreeSet, HashMap};
 
 use backcord_core::{
     application::{
@@ -40,6 +37,7 @@ use crate::{
     dialog::buttons,
     elide::elide,
     form,
+    moments::{Moment, sleep_until},
     settings::channel_extras_page::{ChannelExtras, is_on},
     widgets::{
         press::{Role, key_row},
@@ -910,8 +908,9 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     (!until.is_empty()).then(|| {
         Subscription::run_with((until, shown), |(until, shown)| {
             iced::futures::stream::unfold((until.clone(), *shown), |(until, shown)| async move {
-                let wait = bring_back_wait(&until, clock::now_ms(), shown);
-                tokio::time::sleep(Duration::from_millis(wait)).await;
+                let now = clock::now_ms();
+                let due = now.saturating_add(bring_back_wait(&until, now, shown));
+                sleep_until(Moment::Clock(due)).await;
                 Some(((), (until, shown)))
             })
         })

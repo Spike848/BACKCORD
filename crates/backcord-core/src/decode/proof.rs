@@ -182,7 +182,7 @@ pub(crate) fn prove() -> Result<()> {
     for (at, frame) in frames.iter().enumerate() {
         let began = Instant::now();
         ensure!(
-            card.decode(frame)?,
+            card.decode(frame, true)?,
             "the card gave no picture for frame {at}"
         );
         if at >= WARMING {

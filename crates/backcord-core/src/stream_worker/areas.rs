@@ -280,9 +280,9 @@ mod tests {
         controls.send(Control::Areas(vec![Area::WHOLE])).unwrap();
         sink.heed();
         assert!(sink.veil.is_some(), "a black one goes if no other comes");
-        let mut kept = Some(striped(640, 360));
+        let mut kept = striped(640, 360);
         sink.previewed = None;
-        sink.draw_hidden(&mut kept);
+        sink.draw_again(&mut kept);
         assert!(previewed(&frames).is_some_and(|most| most <= 6));
         // Gone, the screen is captured again without, and nothing is veiled.
         sink.veil = None;

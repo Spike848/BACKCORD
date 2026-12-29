@@ -166,7 +166,11 @@ ends first, the chat windows end too: the messages already queued are in
 `discord-auto-delete.json` for the next start, and one sent in the moment
 between isn't deleted.
 
-One thread changes `chatwin.json` at a time (`update_kept`). It also lists the windows open (`open`). A window closed by its
+Changes to `chatwin.json` wait in memory and one thread writes them
+(`chatwin::keep`), so the window never waits for the disk: a place a second
+after the window stops, the rest at once, and all of it before BACKCORD ends.
+The main window and each chat window are processes of their own, so each holds
+`chatwin.lock` from reading the file to writing it. It also lists the windows open (`open`). A window closed by its
 own close button leaves the list; one that ends with BACKCORD stays in it.
 With the gear's **Open chat windows again at startup** on, the main window
 opens those listed once the account is online; with it off, the list is

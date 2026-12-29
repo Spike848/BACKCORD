@@ -16,13 +16,12 @@ pub struct Solid {
 }
 
 impl Solid {
-    /// BACKCORD port: whether nothing under its box can be seen, all of it one
-    /// colour or two that let nothing through.
+    /// BACKCORD port: whether nothing under its box can be seen but at its
+    /// corners, all of it one colour or two that let nothing through.
     pub fn hides(&self) -> bool {
         let solid = |color: color::Packed| color.components()[3] >= 1.0;
         solid(self.color)
             && (self.quad.border_width <= 0.0 || solid(self.quad.border_color))
-            && self.quad.border_radius.iter().all(|radius| *radius <= 0.0)
             && self.quad.shadow_offset == [0.0, 0.0]
             && self.quad.shadow_blur_radius <= 0.0
     }

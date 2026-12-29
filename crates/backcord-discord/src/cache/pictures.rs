@@ -73,10 +73,8 @@ pub fn set_media_budget(bytes: u64) {
 
 /// Deletes every picture and preview kept, at once from the index and on a
 /// thread of its own from the disk. They download again as they show.
-pub fn clear_media() {
-    if let Some(media) = media() {
-        media.clear();
-    }
+pub fn clear_media() -> media::Clearing {
+    media().map(|media| media.clear()).unwrap_or_default()
 }
 
 /// Where the picture at `url` goes, if it's one BACKCORD keeps: plain when

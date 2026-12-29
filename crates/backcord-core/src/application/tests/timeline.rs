@@ -86,6 +86,7 @@ fn members_belong_to_the_selected_text_room() {
     };
     app.apply(Event::Members {
         room: "games".into(),
+        readers: None,
         members: Ok(vec![member.clone()]),
     });
     assert!(
@@ -94,12 +95,14 @@ fn members_belong_to_the_selected_text_room() {
     );
     app.apply(Event::Members {
         room: "general".into(),
+        readers: None,
         members: Ok(vec![member]),
     });
     assert!(matches!(&app.state.members, Some(Ok(members)) if members.len() == 1));
     let late = "Discord didn't send this channel's member list.";
     app.apply(Event::Members {
         room: "general".into(),
+        readers: None,
         members: Err(late),
     });
     assert!(
@@ -110,6 +113,7 @@ fn members_belong_to_the_selected_text_room() {
     assert!(app.state.members.is_none());
     app.apply(Event::Members {
         room: "games".into(),
+        readers: None,
         members: Err(late),
     });
     assert_eq!(app.state.members, Some(Err(late)), "loading ends");
@@ -1488,4 +1492,78 @@ fn who_reacted_asks_each_reactions_faces_once_per_count() {
     assert!(!app.state.faces_asked("e:$bob"));
     assert_eq!(want(&mut app).len(), 1);
     assert!(app.state.reaction_faces("e:$bob", "🎉").is_some());
+}
+
+/// Channels with the same readers held a copy of the server's people each:
+/// going back to any of them shows the list that came last, held once.
+#[test]
+#[cfg(feature = "discord")]
+fn channels_with_the_same_readers_hold_one_member_list() {
+    let mut app = discord_server();
+    let open = |app: &mut Application, id: &str, readers: Option<(&str, &str)>, names: &[&str]| {
+        let room = format!("discord:10:{id}");
+        app.dispatch(Action::SelectRoom(room.clone()));
+        // #memes mentions her, so it opens at her last read message: until
+        // the messages around it come, no timeline is taken in, and a view
+        // left meanwhile isn't kept. Here it shows its newest.
+        app.focusing = false;
+        app.apply(Event::Timeline {
+            room: room.clone(),
+            messages: timeline(vec![]),
+        });
+        assert!(app.state.room_ready && !app.focusing, "{id} shows");
+        app.apply(Event::Members {
+            room,
+            readers: readers.map(|(server, readers)| (server.to_owned(), readers.to_owned())),
+            members: Ok(names.iter().map(|name| member(name, name)).collect()),
+        });
+    };
+    let kept = |app: &Application, id: &str| {
+        let room = format!("discord:10:{id}");
+        let shown = app.shown.iter().find(|shown| shown.room == room);
+        let shown = shown.unwrap_or_else(|| panic!("no view kept of {id}"));
+        match &shown.members {
+            Some(Ok(list)) => list.clone(),
+            other => panic!("no member list kept of {id}: {other:?}"),
+        }
+    };
+    // As DevTools' memory table counts them: each list once.
+    let people = |app: &Application| {
+        let rows = app.held();
+        let row = rows.iter().find(|row| row.name == "Members listed");
+        row.and_then(|row| row.count)
+    };
+    let everyone = Some(("10", "everyone"));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    open(&mut app, "11", everyone, &["ann"]);
+    open(&mut app, "12", everyone, &["ann", "bob"]);
+    open(&mut app, "13", Some(("10", "3007946959")), &["cat"]);
+    assert!(Arc::ptr_eq(&kept(&app, "11"), &kept(&app, "12")));
+    assert_eq!(kept(&app, "11").len(), 2, "the latest");
+    assert_eq!(people(&app), Some(3), "Ann and Bob once, and Cat");
+
+    // Back in the first, its list is there in the same step; the one with
+    // other readers is left alone.
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    assert!(matches!(&app.state.members, Some(Ok(members)) if members.len() == 2));
+    assert_eq!(kept(&app, "13")[0].name, "cat");
+    assert_eq!(people(&app), Some(3));
+
+    // Another server's list with the same id, or one that says no readers,
+    // as a group's, replaces none.
+    open(&mut app, "11", Some(("20", "everyone")), &["dan"]);
+    open(&mut app, "13", None, &["eve"]);
+    assert_eq!(kept(&app, "11")[0].name, "dan");
+    assert_eq!(kept(&app, "12").len(), 2);
+
+    // One that failed doesn't either.
+    open(&mut app, "11", everyone, &["ann"]);
+    app.state.members = None;
+    app.apply(Event::Members {
+        room: "discord:10:11".into(),
+        readers: None,
+        members: Err("none came"),
+    });
+    app.dispatch(Action::SelectRoom("discord:10:13".into()));
+    assert_eq!(kept(&app, "12").len(), 2);
 }

@@ -21,6 +21,28 @@ fn stalking(changes: &[(Switch, bool)]) -> Settings {
     settings
 }
 
+/// The window looked each second whether there were any.
+#[test]
+fn a_notice_wakes_the_window_that_waits_for_it() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        push_notice(Notice {
+            user: "1".into(),
+            name: "one".into(),
+            words: "wakes".into(),
+            room: None,
+        });
+        // Kept for one that wasn't waiting yet.
+        tokio::time::timeout(std::time::Duration::from_secs(5), notices_come())
+            .await
+            .expect("woken");
+    });
+    assert!(take_notices().iter().any(|notice| notice.words == "wakes"));
+}
+
 /// An engine connected long enough for presences to tell.
 fn settled() -> Engine {
     let mut engine = Engine::default();

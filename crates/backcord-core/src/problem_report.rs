@@ -1,7 +1,8 @@
 //! The report a person copies to say what went wrong: this BACKCORD, the
 //! system, the graphics card, the settings that matter, the times the window
-//! stopped answering (`hang_watch.rs`) and the log's last warnings and errors. It's made when asked, shown before it's copied, and
-//! sent nowhere.
+//! stopped answering (`hang_watch.rs`), the week's slow frames while they're
+//! noted (`slow_frames.rs`) and the log's last warnings and errors. It's made
+//! when asked, shown before it's copied, and sent nowhere.
 //!
 //! What the log says is cleaned by what may stay, not by what must go: a word
 //! stays only if it's among those BACKCORD's own errors and the system's are
@@ -99,6 +100,12 @@ pub fn make(root: &Path, facts: &Facts) -> String {
     }
     for hang in hangs {
         let _ = writeln!(report, "{}", hang.line());
+    }
+    if crate::slow_frames::on() {
+        report.push_str("\nSlow frames of the last seven days\n");
+        for line in crate::slow_frames::summary(&crate::slow_frames::kept(root)) {
+            let _ = writeln!(report, "{line}");
+        }
     }
     report.push_str("\nLast warnings and errors\n");
     let errors = last_errors(&log_tail(&root.join("backcord.log")), &names);

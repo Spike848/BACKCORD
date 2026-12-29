@@ -189,7 +189,7 @@ pub fn switched(plugin: DeveloperTools, on: bool) {
 }
 
 /// The bots' watch while one runs or waits to start again, or while Bot
-/// Manager's dialog is open; Developer Portal's while it waits.
+/// Manager's dialog shows; Developer Portal's while it waits.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let dialog = app
@@ -199,6 +199,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         .and_then(|settings| settings.system_tools_extra());
     let bots = on(prefs, DeveloperTools::BotManager) && !crate::chatwin::is_child();
     let shown = bots
+        && app.window_shows()
         && dialog
             == Some(crate::settings::Extra::DeveloperTools(
                 DeveloperTools::BotManager,

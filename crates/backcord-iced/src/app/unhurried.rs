@@ -300,6 +300,7 @@ mod tests {
         let seen = Seen::new();
         let rows = Event::Members {
             room: "general".into(),
+            readers: None,
             members: Ok(Vec::new()),
         };
         let mut unhurried = Unhurried::default();

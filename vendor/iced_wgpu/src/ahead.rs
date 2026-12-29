@@ -22,6 +22,17 @@ enum Ahead {
     Found(Ready),
 }
 
+/// How far [`start_ahead`] has got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The adapters are found: the driver started.
+    Found,
+    /// The device is made.
+    Device,
+    /// All is done, the pipelines too.
+    Ready,
+}
+
 static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
 
 /// How long [`wait_for_card`] waits between two looks: the first, then
@@ -38,9 +49,9 @@ fn wanted() -> bool {
 /// Looks for the adapters on a thread, for the window about to open, then
 /// makes the device and compiles the pipelines there too: together most of
 /// what the window waited for once it was made. Only for a start that opens
-/// one: what's found is held until it does. `ready_then` is called on that
-/// thread once all is made.
-pub fn start_ahead(ready_then: fn()) {
+/// one: what's found is held until it does. `tell` is called on that thread
+/// after each step.
+pub fn start_ahead(tell: fn(Step)) {
     if !wanted() || !crate::enabled::enabled() {
         return;
     }
@@ -48,8 +59,9 @@ pub fn start_ahead(ready_then: fn()) {
         .name("backcord-gpu-start".to_owned())
         .spawn(move || {
             let mut ready = look();
-            ready.made = crate::window::compositor::make(&ready.adapters);
-            ready_then();
+            tell(Step::Found);
+            ready.made = crate::window::compositor::make(&ready.adapters, tell);
+            tell(Step::Ready);
             ready
         });
     *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =

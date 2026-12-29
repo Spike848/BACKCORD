@@ -522,10 +522,15 @@ impl Application {
                     profile_effects.remove(0);
                 }
             }
-            Event::Members { room, members } => {
+            Event::Members {
+                room,
+                readers,
+                members,
+            } => {
                 // A list that came stays when a later check finds none came.
                 let listed = members.is_err() && matches!(self.state.members, Some(Ok(_)));
                 if self.state.selected.as_ref() == Some(&room) && !listed {
+                    self.readers = readers;
                     self.state.members = Some(members.map(Arc::new));
                 }
             }

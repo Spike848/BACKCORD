@@ -153,6 +153,67 @@ fn battery_mode_spares_the_battery_alone() {
     backcord_iced_kit::widgets::set_sparing(false);
 }
 
+/// Performance's slow frames: off as BACKCORD starts, what was noted shows
+/// whether they're noted now or not, and Delete deletes the file.
+#[test]
+fn slow_frames_are_noted_only_if_asked_and_deleted_at_once() {
+    use crate::settings::usage::Event as Usage;
+    use backcord_core::slow_frames::{self, Cost, Day};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Performance);
+    tall(&mut app);
+    assert!(present(&app, "SLOW FRAMES"));
+    assert!(!shows(&app, "None noted when this page opened."));
+    interact(&mut app, |ui| {
+        ui.click("Note slow frames for a week").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["slow_frames"], true);
+    assert!(shows(&app, "None noted when this page opened."));
+
+    let cost = Cost {
+        times: 3,
+        total: 120,
+        worst: 60,
+    };
+    let day = Day {
+        day: "2026-12-29".into(),
+        card: slow_frames::PROCESSOR.into(),
+        rate: 60,
+        frames: 1_000,
+        late: 5,
+        worst: 60,
+        causes: [("A message: Timeline".to_owned(), cost)].into(),
+        ..Day::default()
+    };
+    let _ = app.update(Message::Settings(Event::Usage(Usage::Slow(vec![day]))));
+    for words in [
+        "Late: 0.5% of 1000 frames. Stuck: 0. The longest: 60 ms.",
+        "The processor, 60 Hz",
+        "A message (Timeline)",
+        "×3, 120 ms in all, the longest 60 ms",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Note slow frames for a week").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["slow_frames"], false);
+    assert!(shows(
+        &app,
+        "It's off. What was noted stays until you delete it."
+    ));
+    assert!(shows(&app, "A message (Timeline)"));
+
+    let file = folder.path().join(slow_frames::FILE);
+    std::fs::write(&file, "{}").expect("written");
+    let task = app.update(Message::Settings(Event::Usage(Usage::DeleteSlow)));
+    super::bring(&mut app, task, |message| {
+        matches!(message, Message::Settings(Event::Usage(Usage::Slow(_))))
+    });
+    assert!(!file.exists());
+    assert!(!shows(&app, "A message (Timeline)"));
+}
+
 /// Themes' Phoenix animations, just above the neon rings: on as they
 /// start, every kind of animation on Phoenix's timings; off, each on
 /// BACKCORD's own, kept across a restart; on again, Phoenix's back. A

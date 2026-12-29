@@ -23,6 +23,9 @@ pub static SOUNDS: Tally = Tally::new();
 /// The noise suppression networks loaded. What one takes isn't known: the
 /// count says how many there are.
 pub static NETWORKS: Tally = Tally::new();
+/// The decoders of a call's cameras. What one takes isn't known, on the
+/// graphics card above all: the count says how many there are.
+pub static CAMERA_DECODERS: Tally = Tally::new();
 
 /// Rows gathered from more than one thread: each adds its own when it gets
 /// to it, and nobody waits for another.
@@ -104,6 +107,13 @@ pub fn everywhere() -> Vec<Row> {
                 ..NETWORKS.row("Call", "Noise suppression networks")
             },
             Row::new("Call", "Replay kept for clips", replay, replayed),
+            VOICES.row("Call", "Voices with their decoders"),
+            CAMERA_PACKETS.row("Call", "Camera packets waiting for others"),
+            CAMERA_FRAMES.row("Call", "Camera frames waiting to be decoded"),
+            Row {
+                bytes: None,
+                ..CAMERA_DECODERS.row("Call", "Camera decoders")
+            },
             Row::new("Logs", "Message Logger", log, logged),
         ]);
     }
@@ -138,6 +148,33 @@ mod tests {
             Arc::new(vec![one]),
         ]);
         assert_eq!(both, alone);
+    }
+
+    /// Of what a call holds, only what's known to be bytes counts as named:
+    /// the decoders are told by their number.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn a_calls_voices_and_cameras_have_their_rows() {
+        let _decoder = CAMERA_DECODERS.hold(0);
+        let rows = everywhere();
+        let row = |name: &str| {
+            let mut found = rows.iter().filter(|row| row.name == name);
+            let row = found.next().expect(name);
+            assert!(found.next().is_none(), "{name} twice");
+            assert_eq!(row.area, "Call");
+            assert!(!row.part, "{name}");
+            row
+        };
+        for name in [
+            "Voices with their decoders",
+            "Camera packets waiting for others",
+            "Camera frames waiting to be decoded",
+        ] {
+            assert!(row(name).bytes.is_some(), "{name}");
+        }
+        let decoders = row("Camera decoders");
+        assert_eq!(decoders.bytes, None);
+        assert!(decoders.count >= Some(1));
     }
 
     #[test]

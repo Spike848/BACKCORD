@@ -240,15 +240,27 @@ About's "Install updates automatically" switch stays greyed out and off.
   starts again from the new name (`name_for_version`), so an update by a
   version that kept the old name ends up named right too.
 
-  A release also carries that program alone, compressed with zstd:
-  `BACKCORD-VERSION-windows-x64.exe.zst`, about a fifth smaller than the
-  ZIP. A copy from 1.9.9 on downloads it instead (About and Go back one version
-  show its size); earlier versions don't know its name and go on with the ZIP. It
+  A release also carries that program alone, for updates only:
+  `BACKCORD-VERSION-windows-x64.update`, over a fifth smaller than the
+  ZIP. It isn't a program to open or unpack by hand. A copy from 1.9.9 on
+  downloads it instead (About and Go back one version show its size); earlier versions don't know its name and go on with the ZIP. It
   is checked as the ZIP is, by its line in the signed `SHA256SUMS.txt`, and
-  `src/update/packed.rs` unpacks it: one frame alone, with the program's size
+  `src/update/packed.rs` unpacks it: one zstd frame alone, with the program's size
   (1 GiB at most, and exactly that many bytes) and a checksum, looking back 8 MiB
-  at most, so that unpacking takes that much memory and two small buffers. When
-  the release has no such file, GitHub answers with an error for it, its sum is
+  at most, so that unpacking takes that much memory and three small buffers.
+
+  Before compressing, `scripts/update_file.py` rewrites the numbers in the
+  program that hide what repeats. The address in a call, a jump, or a `mov` or
+  `lea` of something in the program is counted from the instruction, so it
+  differs at each caller of the same function: it's counted from the program's
+  start instead. The rows of the unwind table (`.pdata`) are written as
+  distances from the row before. The frame starts with where those are and the
+  program's SHA-256; the app puts the numbers back while it unpacks, and what
+  comes out must have that SHA-256, so the program is the same byte for byte.
+  On a build of 1.9.8's branch (226,141,696 bytes) the file is 71,127,115 bytes,
+  and with zstd alone it was 78,144,064.
+
+  When the release has no such file, GitHub answers with an error for it, its sum is
   missing or differs, or it doesn't unpack, the ZIP is downloaded instead, with
   its own checks; the log says why. A connection that drops, a full disk, GitHub
   limiting this network and Cancel end the update instead of starting a larger
@@ -474,9 +486,9 @@ draft release, the release is signed the same way: download its
 Before signing a release whose files were put together by hand, run
 `python3 scripts/pack-update.py DIR/BACKCORD-VERSION-windows-x64.exe` in the
 Windows dev shell, which has `zstd`. It writes the smaller update file beside
-the program (under a minute for the program of 1.9.8), unpacks it again within
+the program (a little over a minute for that of 1.9.8), unpacks it again within
 the app's limits, and adds its line to `SHA256SUMS.txt`; it refuses sums already
-signed. Publish the `.exe.zst` with the other files, and keep the ZIP: every
+signed. Publish the `.update` with the other files, and keep the ZIP: every
 version before 1.9.9 updates from it, and later ones fall back to it.
 `scripts/package-windows.py` makes the file by itself.
 `testing/test_update_file.py` tests both steps.

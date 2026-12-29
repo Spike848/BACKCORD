@@ -256,8 +256,8 @@ only an id reads its network with `Network::of`.
 A timer lives only while what it's for goes on. One that looks for something
 compares off the window's loop (`Subscription::with` and `filter_map`) and
 sends a message only when there's news: each message builds the whole view
-again. `tests/plugin_audit.rs` counts what the timers send, and
-`tests/frame_guard.rs` lists the quick ones.
+again. `tests/plugin_audit.rs` counts what the timers send and lists each one
+with its reason (`LOOKS`); `tests/frame_guard.rs` lists the quick ones.
 
 | Timer | Period | Runs while |
 | --- | --- | --- |
@@ -273,9 +273,11 @@ again. `tests/plugin_audit.rs` counts what the timers send, and
 | Runs of Media Only and Text Only (`auto_purge.rs`) | 15 s | a run is ahead |
 | Changed messages to disk (`discord_text.rs`) | 20 s | an open channel has some |
 | Status plug-ins (`status_plugins.rs`) | 5 s | one is on; Wellbeing's day is written every 5 min |
-| Dynamic Island, System Media Controls | 1 s | on; the Island only while the window shows |
+| Player read for the Dynamic Island and System Media Controls (`local_media.rs`, core) | 1 s | on; the Island only while the window shows, which wakes only as something else plays |
+| Controller Navigation (`controller.rs`) | 30 ms, 3 s with no controller | on, and the window is in front |
+| What only shows: DevTools, Backy's and Security's pages, Idle Games, the plug-ins' dialogs, an update's download | 200 ms to 10 s | it's open and the window shows; as the window comes back, `App::seen_again` (`shell.rs`) reads at once what goes by them |
 | Music and media presence | 20 s | a source that must be asked is chosen |
-| Permission for a while (`hardening.rs`) | 1 s | one goes on; the window wakes only for its end unless Settings are open |
+| Permission for a while (`hardening.rs`) | 1 s | one goes on, Settings are open and the window shows; else one sleep to its end |
 | Progress of an export, a mass action, a rewrite | 0.5 to 1 s | it goes on; the window wakes as the count changes |
 | Music Previews' end | 500 ms | one plays |
 | Quests' progress reports (`discord_text/quests.rs`) | 5 s | a quest has them |
@@ -284,11 +286,19 @@ again. `tests/plugin_audit.rs` counts what the timers send, and
 | Folder mirror | 2 s, 10 s when idle | on |
 | Window stops answering (`hang_watch.rs`) | 2 s | the window's thread has work; at rest its thread sleeps until woken |
 | Parts unused for an hour let go (`sleep_parts.rs`) | 30 min | someone uses BACKCORD, and until an hour after |
-| Settings' Memory (`memory_table.rs`) | 10 s | Settings' Performance shows |
+| Settings' Memory (`memory_table.rs`) | 10 s | Settings' Performance and the window show |
+
+What another thread keeps for the window wakes it by itself, once a second at
+most, with no look between: Stalking's notices, custom plug-ins' notifications
+(`moments::news`). A known moment is slept to by the clock, in steps of a
+minute at most, as Windows doesn't count the time the PC slept
+(`moments::sleep_until`): a slowmode's end, a permission's, Spotify Lyrics
+Status' next line, voice automations, the time to bring people back.
 
 A paused video's sound thread sleeps until a control comes (`rest` in
-`video_player.rs`); its picture thread still looks ten times a second, for the
-download and the job's stop.
+`video_player.rs`); its picture thread looks once a second once the decoder has
+all it may queue (`settled`), and ten times a second before, for the download
+and what may fail. A control wakes both at once.
 
 ## Native backend ownership
 

@@ -101,6 +101,75 @@ fn frame_cost() {
     }
 }
 
+/// The Friends page with 1,000 friends on that account, a few of them in
+/// voice: its view with the list's lines kept, with them made again at each
+/// (as every view made them once), and after one friend's presence.
+#[test]
+#[ignore = "measures what the Friends page costs; run it by name with --ignored --nocapture"]
+fn friends_cost() {
+    use backcord_core::{
+        application::DmScreen,
+        chat::{Friend, Presence, VoicePerson},
+    };
+    let (mut app, _folder) = crowded();
+    change(&mut app, |state| {
+        state.friends = (0..1000)
+            .map(|at| Friend {
+                id: format!("f{at}"),
+                name: format!("{} {at}", ["Ann", "bea", "Zoë", "Marlo"][at % 4]),
+                nickname: None,
+                avatar: None,
+                decoration: None,
+                presence: Some(Presence::Online),
+                activity: None,
+                activities: Default::default(),
+                since: None,
+            })
+            .collect();
+        let voice = state.rooms.iter_mut().filter(|room| room.voice);
+        for (at, room) in voice.enumerate() {
+            Arc::make_mut(room).people = (0..5)
+                .map(|person| VoicePerson {
+                    id: format!("f{}", at * 5 + person),
+                    name: "In voice".into(),
+                    ..Default::default()
+                })
+                .collect();
+        }
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let _ = app.sync();
+    assert_eq!(crate::friends::dm_screen(&app), Some(DmScreen::Friends));
+    let anew = measured(200, || {
+        app.friends.lines.forget();
+        drop(app.view());
+    });
+    let kept = measured(200, || drop(app.view()));
+    let mut around = true;
+    let presence = measured(200, || {
+        around = !around;
+        let state = &mut app.client.app.state;
+        state.friends[500].presence = Some(if around {
+            Presence::Online
+        } else {
+            Presence::Idle
+        });
+        state.friends_moved();
+        drop(app.sync());
+        drop(app.view());
+    });
+    eprintln!("Friends page, 1,000 friends (median, slowest):");
+    for (what, (median, slowest)) in [
+        ("view, list anew", anew),
+        ("view, list kept", kept),
+        ("a presence", presence),
+    ] {
+        eprintln!("  {what:<16} {median:>12?} {slowest:>12?}");
+    }
+}
+
 /// The emoji picker over the window, its grid as many emoji as show, most
 /// of them servers' own.
 #[test]

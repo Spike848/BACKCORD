@@ -148,7 +148,7 @@ pub fn choose_face(face: UiFace) {
     }
     let mut system = font_system().write().expect("font system");
     // `db_mut` also forgets the matches cosmic-text cached.
-    alias_ui(system.raw().db_mut(), face);
+    alias_ui(system.raw().db_mut(), &ui_family(face));
     // As in `load_wanted`: only `load_font` moves the version that has
     // iced shape its text again, and a one-byte stand-in loads nothing.
     system.load_font(Cow::Owned(vec![0]));
@@ -160,20 +160,85 @@ pub fn face() -> UiFace {
     *FACE.lock().expect("ui face")
 }
 
-/// Font Loader's family, while one is chosen: its faces take [`UI`]
-/// in place of the theme's face.
-static CUSTOM: Mutex<Option<String>> = Mutex::new(None);
+/// Font Loader's fonts: the one chosen, whose faces take [`UI`] in place of
+/// the theme's face, and the one before it. Locked after the font system.
+static CUSTOM: Mutex<Custom> = Mutex::new(Custom {
+    now: None,
+    before: None,
+});
 
-/// Draws the window's text in the font of `faces` (a family's files, as
-/// Font Loader downloads them) from now on, whatever face the theme takes,
-/// until [`drop_custom_face`]. Returns the family's name; none when
-/// the files hold no font.
-pub fn choose_custom_face(faces: Vec<Vec<u8>>) -> Option<String> {
-    let mut system = font_system().write().expect("font system");
-    let db = system.raw().db_mut();
+/// The fonts Font Loader loaded that the font system still has. Text laid
+/// out in the last one may be drawn once more before it's shaped again, so
+/// a font goes only as another takes its place after it.
+struct Custom {
+    now: Option<Loaded>,
+    before: Option<Loaded>,
+}
+
+/// A family Font Loader loaded, and its files.
+struct Loaded {
+    family: String,
+    files: Vec<Arc<Vec<u8>>>,
+}
+
+impl Custom {
+    fn family(&self) -> Option<&str> {
+        self.now.as_ref().map(|loaded| loaded.family.as_str())
+    }
+
+    /// The font of `files` is chosen, one still here as it is. Returns its
+    /// family; none, and nothing changes, when they hold no font.
+    fn choose(
+        &mut self,
+        system: &mut cosmic_text::FontSystem,
+        files: Vec<Vec<u8>>,
+    ) -> Option<String> {
+        let files: Vec<Arc<Vec<u8>>> = files.into_iter().map(Arc::new).collect();
+        if let Some(now) = &self.now
+            && now.files == files
+        {
+            return Some(now.family.clone());
+        }
+        let next = match self.before.take() {
+            Some(before) if before.files == files => before,
+            before => {
+                self.before = before;
+                load(system, files)?
+            }
+        };
+        let family = next.family.clone();
+        self.replace(system, Some(next));
+        Some(family)
+    }
+
+    /// The theme's face again; false when it was that already.
+    fn leave(&mut self, system: &mut cosmic_text::FontSystem) -> bool {
+        let chosen = self.now.is_some();
+        if chosen {
+            self.replace(system, None);
+        }
+        chosen
+    }
+
+    /// `next` takes the place of the one chosen, which stays as the one
+    /// before; the one before that goes.
+    fn replace(&mut self, system: &mut cosmic_text::FontSystem, next: Option<Loaded>) {
+        let last = std::mem::replace(&mut self.now, next);
+        if let Some(last) = last
+            && let Some(gone) = self.before.replace(last)
+        {
+            forget(system, &gone.files);
+        }
+    }
+}
+
+/// Loads a family's `files`; none, and nothing's loaded, when they hold no
+/// font.
+fn load(system: &mut cosmic_text::FontSystem, files: Vec<Arc<Vec<u8>>>) -> Option<Loaded> {
+    let db = system.db_mut();
     let mut family = None;
-    for bytes in faces {
-        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes))) {
+    for file in &files {
+        for id in db.load_font_source(cosmic_text::fontdb::Source::Binary(file.clone())) {
             if family.is_none() {
                 family = db
                     .face(id)
@@ -182,9 +247,38 @@ pub fn choose_custom_face(faces: Vec<Vec<u8>>) -> Option<String> {
             }
         }
     }
-    let family = family?;
-    *CUSTOM.lock().expect("custom face") = Some(family.clone());
-    alias_ui(db, face());
+    match family {
+        Some(family) => Some(Loaded { family, files }),
+        None => {
+            forget(system, &files);
+            None
+        }
+    }
+}
+
+fn forget(system: &mut cosmic_text::FontSystem, files: &[Arc<Vec<u8>>]) {
+    let files: Vec<&[u8]> = files.iter().map(|file| file.as_slice()).collect();
+    system.forget(&files);
+}
+
+/// The family whose faces take [`UI`] with `face` the theme's: Font Loader's
+/// while one is chosen.
+fn ui_family(face: UiFace) -> String {
+    let custom = CUSTOM.lock().expect("custom face");
+    custom.family().unwrap_or(face.family()).to_owned()
+}
+
+/// Draws the window's text in the font of `faces` (a family's files, as
+/// Font Loader downloads them) from now on, whatever face the theme takes,
+/// until [`drop_custom_face`]. Returns the family's name; none when
+/// the files hold no font.
+pub fn choose_custom_face(faces: Vec<Vec<u8>>) -> Option<String> {
+    let mut system = font_system().write().expect("font system");
+    let family = CUSTOM
+        .lock()
+        .expect("custom face")
+        .choose(system.raw(), faces)?;
+    alias_ui(system.raw().db_mut(), &family);
     system.load_font(Cow::Owned(vec![0]));
     tracing::info!(family, "custom ui face");
     Some(family)
@@ -192,11 +286,12 @@ pub fn choose_custom_face(faces: Vec<Vec<u8>>) -> Option<String> {
 
 /// The theme's face again, after [`choose_custom_face`].
 pub fn drop_custom_face() {
-    if CUSTOM.lock().expect("custom face").take().is_none() {
+    let mut system = font_system().write().expect("font system");
+    let chosen = CUSTOM.lock().expect("custom face").leave(system.raw());
+    if !chosen {
         return;
     }
-    let mut system = font_system().write().expect("font system");
-    alias_ui(system.raw().db_mut(), face());
+    alias_ui(system.raw().db_mut(), face().family());
     system.load_font(Cow::Owned(vec![0]));
 }
 
@@ -245,9 +340,9 @@ pub fn choose_emoji_face(face: EmojiFace<'_>) -> bool {
     true
 }
 
-/// Gives `face`'s faces in `db` the family [`UI`] as well, in place of
+/// Gives `family`'s faces in `db` the family [`UI`] as well, in place of
 /// the faces that had it; their own family stays theirs.
-fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {
+fn alias_ui(db: &mut cosmic_text::fontdb::Database, family: &str) {
     let named = |info: &cosmic_text::fontdb::FaceInfo, family: &str| {
         info.families.iter().any(|(name, _)| name == family)
     };
@@ -259,8 +354,6 @@ fn alias_ui(db: &mut cosmic_text::fontdb::Database, face: UiFace) {
     for id in old {
         db.remove_face(id);
     }
-    let custom = CUSTOM.lock().expect("custom face").clone();
-    let family = custom.as_deref().unwrap_or(face.family());
     let new: Vec<_> = db
         .faces()
         .filter(|info| named(info, family))
@@ -293,7 +386,7 @@ pub fn install(twemoji: &'static [u8]) {
     for era in ERA_FACES {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(era)));
     }
-    alias_ui(&mut db, face());
+    alias_ui(&mut db, &ui_family(face()));
     db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(BLANK)));
     if !twemoji.is_empty() {
         db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(twemoji)));
@@ -314,7 +407,7 @@ pub fn install(twemoji: &'static [u8]) {
         db.set_monospace_family(mono);
         // The Terminal theme's face, chosen before the family was known.
         if face() == UiFace::Mono {
-            alias_ui(&mut db, UiFace::Mono);
+            alias_ui(&mut db, &ui_family(UiFace::Mono));
         }
     }
     db.set_sans_serif_family(UI);
@@ -490,6 +583,31 @@ pub fn unfinished() -> impl Stream<Item = ()> {
         }
     });
     wakes
+}
+
+/// One item each time a window that stays still is to be drawn once more,
+/// for a subscription, to let go of what it keeps for frames that didn't
+/// come: a closed picture's texture. It sleeps only while there is such a
+/// thing (`iced_wgpu::settle`).
+pub fn settled() -> impl Stream<Item = ()> {
+    use iced_wgpu::settle::{self, Next};
+    static WAKE: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
+    let (wake, wakes) = mpsc::unbounded();
+    *WAKE.lock().expect("settling's wake") = Some(wake);
+    settle::on_waiting(|| {
+        if let Some(wake) = &*WAKE.lock().expect("settling's wake") {
+            let _ = wake.unbounded_send(());
+        }
+    });
+    iced::futures::stream::unfold(wakes, |mut wakes| async move {
+        loop {
+            match settle::next(std::time::Instant::now()) {
+                Next::Now => return Some(((), wakes)),
+                Next::At(due) => tokio::time::sleep_until(due.into()).await,
+                Next::Nothing => wakes.next().await?,
+            }
+        }
+    })
 }
 
 /// The language fontconfig knows a script by, for scripts DM Sans lacks.
@@ -1117,11 +1235,11 @@ mod tests {
         let (dm_sans, figtree) = (under(&db, "DM Sans"), under(&db, "Figtree"));
         assert_eq!(dm_sans.len(), 2, "upright and italic");
         assert_eq!(figtree.len(), 2, "upright and italic");
-        alias_ui(&mut db, UiFace::DmSans);
+        alias_ui(&mut db, UiFace::DmSans.family());
         assert_eq!(under(&db, UI), dm_sans);
-        alias_ui(&mut db, UiFace::Figtree);
+        alias_ui(&mut db, UiFace::Figtree.family());
         assert_eq!(under(&db, UI), figtree);
-        alias_ui(&mut db, UiFace::DmSans);
+        alias_ui(&mut db, UiFace::DmSans.family());
         assert_eq!(under(&db, UI), dm_sans);
         assert_eq!(under(&db, "Figtree"), figtree, "its own family stays");
         assert_eq!(UiFace::of_theme("discord"), UiFace::Figtree);
@@ -1131,6 +1249,76 @@ mod tests {
         assert_eq!(UiFace::of_theme("frutiger-aero"), UiFace::Aero);
         assert_eq!(UiFace::of_theme("windows-xp"), UiFace::Xp);
         assert_eq!(UiFace::of_theme("windows-7"), UiFace::Seven);
+    }
+
+    /// Font Loader's fonts: however many are chosen, one after another, off
+    /// and on again, the font system holds two at most, the last one's glyphs
+    /// still to be had, and nothing keeps the files of those before. A font
+    /// system of its own, so no other test's text changes face.
+    #[test]
+    fn font_loader_keeps_the_font_chosen_and_the_one_before() {
+        use cosmic_text::{Attrs, Buffer, Metrics, Shaping};
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(DM_SANS)));
+        let mut system = cosmic_text::FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let own = system.held().0;
+        assert_eq!(own, DM_SANS.len());
+        let mut custom = Custom {
+            now: None,
+            before: None,
+        };
+        // Its first glyph's font, once laid out in the window's family.
+        let laid = |system: &mut cosmic_text::FontSystem| {
+            let mut buffer = Buffer::new(system, Metrics::new(16.0, 20.0));
+            let attrs = Attrs::new().family(cosmic_text::Family::Name(UI));
+            buffer.set_text(system, "Ferry", &attrs, Shaping::Advanced, None);
+            let run = buffer.layout_runs().next().expect("a line");
+            (run.glyphs[0].font_id, run.glyphs[0].font_weight)
+        };
+        let choose =
+            |custom: &mut Custom, system: &mut cosmic_text::FontSystem, files: &[&[u8]]| {
+                let files = files.iter().map(|file| file.to_vec()).collect();
+                let family = custom.choose(system, files)?;
+                alias_ui(system.db_mut(), &family);
+                Some(family)
+            };
+        let figtree = [FIGTREE, FIGTREE_ITALIC];
+        let xp = [ERA_FACES[2], ERA_FACES[3]];
+        let aero = [ERA_FACES[1]];
+        let size = |files: &[&[u8]]| files.iter().map(|file| file.len()).sum::<usize>();
+
+        let chosen = choose(&mut custom, &mut system, &figtree);
+        assert_eq!(chosen.as_deref(), Some("Figtree"));
+        let (first, weight) = laid(&mut system);
+        let file = Arc::downgrade(&custom.now.as_ref().expect("chosen").files[0]);
+        choose(&mut custom, &mut system, &xp).expect("a font");
+        assert_ne!(laid(&mut system).0, first);
+        assert!(
+            system.get_font(first, weight).is_some(),
+            "text laid out before still draws"
+        );
+        assert_eq!(system.held().0, own + size(&figtree) + size(&xp));
+        // The one before again is the one that's here; the same again too.
+        for _ in 0..2 {
+            choose(&mut custom, &mut system, &figtree).expect("a font");
+            laid(&mut system);
+            assert_eq!(system.held().0, own + size(&figtree) + size(&xp));
+        }
+        // Files with no font change nothing.
+        assert!(choose(&mut custom, &mut system, &[b"no font"]).is_none());
+        assert_eq!(custom.family(), Some("Figtree"));
+        // A third, and off: the first goes, and nothing has its file.
+        choose(&mut custom, &mut system, &aero).expect("a font");
+        assert_eq!(system.held().0, own + size(&figtree) + size(&aero));
+        assert!(custom.leave(&mut system));
+        assert!(!custom.leave(&mut system), "off already");
+        alias_ui(system.db_mut(), "DM Sans");
+        assert_eq!(system.held().0, own + size(&aero));
+        assert!(file.upgrade().is_none(), "its file is held");
+        assert!(system.get_font(first, weight).is_none());
+        // On again.
+        choose(&mut custom, &mut system, &aero).expect("a font");
+        assert_eq!(system.held().0, own + size(&aero));
     }
 
     /// The shaper is told the family chosen for a character, and a

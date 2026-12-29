@@ -150,6 +150,7 @@ fn discord_text_channels_write_without_matrix_trust_and_read_once_read() {
     });
     app.apply(Event::Members {
         room: "discord:10:21".into(),
+        readers: None,
         members: Ok(vec![]),
     });
     app.dispatch(Action::SelectRoom("discord:10:22".into()));

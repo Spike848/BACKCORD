@@ -1,11 +1,16 @@
 //! Tells `backcord_core::hang_watch` what the window's thread is at, so that
 //! it notes when the window stops answering: the event loop says the steps
 //! (`iced_runtime::work`), the root the kind of each message it takes in.
-//! Settings' Performance lists what it noted (`settings/pages/usage.rs`).
+//! Settings' Performance lists what it noted (`settings/pages/usage.rs`), and
+//! what `backcord_core::slow_frames` did (`settings/pages/slow_frames_page.rs`),
+//! which `perf.rs` tells of late frames.
 
 use std::path::Path;
 
-use backcord_core::hang_watch::{self, Step};
+use backcord_core::{
+    hang_watch::{self, Step},
+    slow_frames,
+};
 use iced_runtime::work::{self, Watch};
 
 use crate::app::{App, Message};
@@ -20,6 +25,21 @@ pub fn install(root: &Path) {
             ends: hang_watch::ends,
         });
     }
+    // A chat window has the main one's data folder, whose file it would undo.
+    if !crate::chatwin::is_child() {
+        slow_frames::start(root, crate::build().summary, card);
+    }
+}
+
+/// What draws the window.
+fn card() -> String {
+    if !crate::renderer::gpu() {
+        return slow_frames::PROCESSOR.to_owned();
+    }
+    iced_wgpu::ADAPTER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 fn known(step: work::Step) -> Step {
@@ -43,7 +63,10 @@ pub fn takes(message: &Message) {
 
 /// After a message: whether a window shows.
 pub fn follow(app: &App) {
-    hang_watch::set_unseen(!app.window_shows() && !app.others_show());
+    let others = app.others_show();
+    hang_watch::set_unseen(!app.window_shows() && !others);
+    // One another covers is drawn once a second.
+    crate::perf::set_unseen((!app.window_shows() || app.shell.unseen) && !others);
 }
 
 #[cfg(test)]

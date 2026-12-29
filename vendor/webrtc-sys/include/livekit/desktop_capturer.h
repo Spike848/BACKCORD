@@ -25,6 +25,7 @@ class DesktopFrame;
 class DesktopCapturer;
 class DesktopCapturerOptions;
 class Source;
+struct FrameNotes;
 }  // namespace livekit_ffi
 
 #include "webrtc-sys/src/desktop_capturer.rs.h"
@@ -72,4 +73,8 @@ class DesktopFrame {
 };
 
 std::unique_ptr<DesktopCapturer> new_desktop_capturer(DesktopCapturerOptions options);
+
+// BACKCORD: what the capturer said of the last frame handed over on this
+// thread, which DesktopFrame doesn't carry.
+FrameNotes last_frame_notes();
 }  // namespace livekit_ffi

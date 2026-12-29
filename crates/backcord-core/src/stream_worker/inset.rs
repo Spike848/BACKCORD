@@ -12,10 +12,9 @@ pub(super) struct Filmed {
     frames: Frames,
     path: PathBuf,
     inset: Inset,
-    /// The newest picture, R, G, B, A, and its size.
-    rgba: Vec<u8>,
+    /// The newest picture, B, G, R, A as it's converted from, and its size.
+    bgra: Vec<u8>,
     size: (u32, u32),
-    scratch: Vec<u8>,
     /// It at the size it shows at and its place, for pictures of this size.
     made: Option<(I420Buffer, [u32; 4], (u32, u32))>,
     /// The bytes it was laid over, row by row.
@@ -79,15 +78,47 @@ fn rows(
     }
 }
 
+/// Copies `pixels` into `into` with red and blue swapped, in one pass.
+fn swapped(pixels: &[u8], into: &mut Vec<u8>) {
+    into.resize(pixels.len(), 0);
+    for (into, from) in into.chunks_exact_mut(4).zip(pixels.chunks_exact(4)) {
+        into.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
+    }
+}
+
+/// `bgra`, a picture of `size`, as I420 in these colours.
+fn converted(bgra: &[u8], size: (u32, u32), colours: Colours) -> I420Buffer {
+    let mut picture = I420Buffer::new(size.0, size.1);
+    if colours == Colours::Bt709 {
+        let strides = picture.strides();
+        crate::picture::argb_to_h420(
+            bgra,
+            size.0 * 4,
+            size,
+            &mut Vec::new(),
+            picture.data_mut(),
+            strides,
+            size.0,
+            size.1,
+        );
+    } else {
+        // A stream of 360 lines or fewer: libyuv's own way from R, G, B, A,
+        // which rounds as it always did.
+        let mut rgba = Vec::new();
+        swapped(bgra, &mut rgba);
+        rgba_in(&mut rgba, &mut picture, colours);
+    }
+    picture
+}
+
 impl Filmed {
     fn open(path: PathBuf, inset: Inset) -> Result<Self> {
         Ok(Self {
             frames: Frames::join(&path)?,
             path,
             inset,
-            rgba: Vec::new(),
+            bgra: Vec::new(),
             size: (0, 0),
-            scratch: Vec::new(),
             made: None,
             under: Vec::new(),
         })
@@ -99,10 +130,9 @@ impl Filmed {
 
     /// Takes the newest picture; whether one came since the last.
     pub(super) fn take(&mut self) -> bool {
-        let (rgba, size) = (&mut self.rgba, &mut self.size);
+        let (bgra, size) = (&mut self.bgra, &mut self.size);
         let came = self.frames.take(|width, height, pixels| {
-            rgba.clear();
-            rgba.extend_from_slice(pixels);
+            swapped(pixels, bgra);
             *size = (width, height);
         });
         if came.is_some() {
@@ -112,13 +142,10 @@ impl Filmed {
     }
 
     /// The newest picture as one of `size` shows it.
-    fn make(&mut self, size: (u32, u32)) -> Option<(I420Buffer, [u32; 4], (u32, u32))> {
+    fn make(&self, size: (u32, u32)) -> Option<(I420Buffer, [u32; 4], (u32, u32))> {
         let place = place(self.size, self.inset, size)?;
         let [left, top, right, bottom] = place;
-        self.scratch.clear();
-        self.scratch.extend_from_slice(&self.rgba);
-        let mut whole = I420Buffer::new(self.size.0, self.size.1);
-        rgba_in(&mut self.scratch, &mut whole, Colours::of_stream(size.1));
+        let mut whole = converted(&self.bgra, self.size, Colours::of_stream(size.1));
         let shown = whole.scale((right - left) as i32, (bottom - top) as i32);
         Some((shown, place, size))
     }
@@ -269,6 +296,26 @@ mod tests {
         assert_eq!(light(&picture, 100, 100), 16);
         filmed.lift(&mut picture);
         assert!(picture.data() == dark(1280, 720).data());
+    }
+
+    /// Kept B, G, R, A in one copy, the camera's picture is converted to the
+    /// same bytes as when it was copied twice, in either matrix.
+    #[test]
+    fn its_picture_is_the_same_with_one_copy() {
+        let size = (62, 34);
+        let rgba: Vec<u8> = (0..size.0 * size.1 * 4)
+            .map(|at: u32| (at.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let mut bgra = vec![9; 3];
+        swapped(&rgba, &mut bgra);
+        assert_eq!(bgra.len(), rgba.len());
+        assert_eq!(bgra[4..8], [rgba[6], rgba[5], rgba[4], rgba[7]]);
+        for colours in [Colours::Bt709, Colours::Bt601] {
+            let mut before = I420Buffer::new(size.0, size.1);
+            rgba_in(&mut rgba.clone(), &mut before, colours);
+            let now = converted(&bgra, size, colours);
+            assert!(now.data() == before.data(), "{colours:?}");
+        }
     }
 
     /// The red near the preview's last corner, drawn since last looked.

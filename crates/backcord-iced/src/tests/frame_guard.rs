@@ -151,10 +151,36 @@ impl Redrawn {
         } else if self.laid_out {
             Some("a redraw lays the window out".to_owned())
         } else if soon {
-            let asked = self.asked;
-            Some(format!("a widget asks for the whole window: {asked:?}"))
+            let asked = match self.asked {
+                RedrawRequest::At(at) => {
+                    let left = at.saturating_duration_since(now);
+                    format!("{} ms on", left.as_millis())
+                }
+                _ => "at the next frame".to_owned(),
+            };
+            Some(format!("a widget asks for the whole window {asked}"))
         } else {
             None
+        }
+    }
+
+    /// How long a window waits before it's drawn whole again, asked for at
+    /// `now`: until then where that's all it does, or as good as at once.
+    ///
+    /// Drawn again and again without the wait it never rests with two
+    /// drawings kept for later in it (`widgets::ghost`'s `Turn`), begun at
+    /// different times, as a popup's and the typing line's: one of them
+    /// always still waits for its turn. Drawn as asked, both take it at once.
+    fn wait(&self, now: Instant) -> Duration {
+        /// The pictures' threads have their turn.
+        const LEAST: Duration = Duration::from_millis(5);
+        match self.asked {
+            RedrawRequest::At(at)
+                if self.messages.is_empty() && !self.laid_out && at < now + SOON =>
+            {
+                at.saturating_duration_since(Instant::now()).max(LEAST)
+            }
+            _ => LEAST,
         }
     }
 }
@@ -266,11 +292,11 @@ impl Guard {
                 return Err(format!("{why}; {}", self.who()));
             }
             cache = ui.into_cache();
+            let wait = redrawn.wait(now);
             for message in redrawn.messages {
                 let _ = app.update(message);
             }
-            // The pictures' threads have their turn.
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(wait);
         }
     }
 
@@ -541,30 +567,42 @@ fn soon_timers(text: &str) -> usize {
         .count()
 }
 
-#[test]
-fn a_new_quick_timer_has_a_reason() {
-    fn walk(folder: &Path, name: &str, wrong: &mut Vec<String>) {
+/// This crate's files but its tests, by their path in `src`, and their text.
+pub(super) fn sources() -> Vec<(String, String)> {
+    fn walk(folder: &Path, name: &str, all: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
             let path = entry.path();
             let file = entry.file_name().to_string_lossy().into_owned();
             let name = format!("{name}{file}");
             if path.is_dir() {
                 if file != "tests" {
-                    walk(&path, &format!("{name}/"), wrong);
+                    walk(&path, &format!("{name}/"), all);
                 }
             } else if file.ends_with(".rs") {
                 let text = std::fs::read_to_string(&path).expect("a source");
-                let known = TIMERS.iter().find(|(known, ..)| *known == name);
-                let (found, known) = (soon_timers(&text), known.map_or(0, |known| known.1));
-                if found != known {
-                    wrong.push(format!("{name}: {found} quick timers, {known} in TIMERS"));
-                }
+                all.push((name, text));
             }
         }
     }
+    let mut all = Vec::new();
+    walk(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        "",
+        &mut all,
+    );
+    all
+}
+
+#[test]
+fn a_new_quick_timer_has_a_reason() {
     let mut wrong = Vec::new();
-    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    walk(&sources, "", &mut wrong);
+    for (name, text) in sources() {
+        let known = TIMERS.iter().find(|(known, ..)| *known == name);
+        let (found, known) = (soon_timers(&text), known.map_or(0, |known| known.1));
+        if found != known {
+            wrong.push(format!("{name}: {found} quick timers, {known} in TIMERS"));
+        }
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

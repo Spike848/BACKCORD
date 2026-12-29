@@ -17,6 +17,8 @@
 #include "livekit/desktop_capturer.h"
 
 #include "modules/desktop_capture/desktop_capture_options.h"
+#include "modules/desktop_capture/desktop_capture_types.h"
+#include "modules/desktop_capture/desktop_frame.h"
 
 #ifdef _WIN64
 #include "modules/desktop_capture/desktop_and_cursor_composer.h"
@@ -132,6 +134,14 @@ SourceList AllWindows(const SourceList& listed) {
 
 namespace livekit_ffi {
 
+// BACKCORD: see last_frame_notes. Capturers answer within CaptureFrame, on the
+// thread that called it.
+static thread_local FrameNotes last_notes{};
+
+FrameNotes last_frame_notes() {
+  return last_notes;
+}
+
 std::unique_ptr<DesktopCapturer> new_desktop_capturer(
     DesktopCapturerOptions options) {
   webrtc::DesktopCaptureOptions webrtc_options =
@@ -225,6 +235,13 @@ void DesktopCapturer::OnCaptureResult(
       break;
     default:
       break;
+  }
+  last_notes = FrameNotes{};
+  if (frame) {
+    last_notes.wgc =
+        frame->capturer_id() == webrtc::DesktopCapturerId::kWgcCapturerWin;
+    last_notes.marked = !frame->updated_region().is_empty();
+    last_notes.cursor = frame->may_contain_cursor();
   }
   if (callback) {
     (*callback)->on_capture_result(

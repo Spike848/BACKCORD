@@ -1497,6 +1497,7 @@ impl Application {
         self.state.messages = Arc::new(vec![]);
         self.visible_messages.clear();
         self.state.members = None;
+        self.readers = None;
         // A voice channel's call leaves its chat's messages for later.
         if !self.state.preview
             && !voice_room
@@ -1505,6 +1506,7 @@ impl Application {
             let shown = self.shown.remove(index);
             self.state.messages = shown.messages;
             self.state.members = shown.members;
+            self.readers = shown.readers;
             self.state.room_ready = true;
             tracing::debug!(room = %id, "a channel showed at once from memory");
             // Its commands' rows as they are now, not as they were.
@@ -1731,6 +1733,7 @@ impl Application {
         self.state.messages = Arc::new(vec![]);
         self.visible_messages.clear();
         self.state.members = None;
+        self.readers = None;
         self.state.topic = None;
         // What was open over it goes too, as when another room is selected.
         self.state.jump = None;

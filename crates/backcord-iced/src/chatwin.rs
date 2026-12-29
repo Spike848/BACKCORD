@@ -22,10 +22,11 @@ use std::{
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use backcord_core::{
@@ -68,6 +69,9 @@ pub const ROOM: &str = "BACKCORD_CHAT_WINDOW";
 const PARENT: &str = "BACKCORD_CHAT_WINDOW_PARENT";
 /// Where the windows' places and the ones open are kept, in the data folder.
 const FILE: &str = "chatwin.json";
+/// Held by the BACKCORD that's changing it, and how long the others wait.
+const LOCK: &str = "chatwin.lock";
+const HOLD_WAIT: Duration = Duration::from_secs(1);
 
 /// A chat window's first size and its least, in the app's units.
 const FIRST: Size = Size::new(760.0, 620.0);
@@ -78,6 +82,10 @@ const MOST: f32 = 16384.0;
 const RESTORED: usize = 12;
 /// How long after the window last moved its place is written.
 const KEEP_AFTER: Duration = Duration::from_secs(1);
+/// How long until what couldn't be written is tried again: twice as long after
+/// each try, up to the longest.
+const AGAIN: Duration = Duration::from_secs(5);
+const AGAIN_MOST: Duration = Duration::from_secs(60);
 
 /// What a chat window is told, and what its buttons ask.
 #[derive(Clone, Debug)]
@@ -837,7 +845,7 @@ fn close_all(root: &Path, why: &str) {
     }
     windows.into_values().for_each(let_go);
     LEFT.with(|left| said(left).lost.clear());
-    update_kept(root, |kept| kept.open.clear());
+    keep(root, Change::NoneOpen);
 }
 
 /// Lets go of a chat window, which ends: its pipe closed, it does whether or
@@ -1087,86 +1095,224 @@ fn chat_layout(layout: &mut Layout) {
     prefs.disable_all_sounds = true;
 }
 
-/// `chatwin.json` as it is; nothing for a missing or unreadable one, and a
-/// broken one is set aside.
+/// `chatwin.json` as it is, with this window's changes that wait to be
+/// written; nothing for a missing or unreadable one, and a broken one is set
+/// aside.
 pub fn read_kept(root: &Path) -> Kept {
-    kept_file::read(&root.join(FILE))
+    // Before the file is: one written in between is made twice, which does
+    // what it does once.
+    let waiting: Vec<Change> = lock(&WAITING)
+        .iter()
+        .filter(|waiting| waiting.root == root)
+        .map(|waiting| waiting.change.clone())
+        .collect();
+    let mut kept: Kept = kept_file::read(&root.join(FILE));
+    for change in &waiting {
+        change.apply(&mut kept);
+    }
+    kept
 }
 
-/// Changes `chatwin.json`, replaced whole: several windows write it. One
-/// that can't be read now stays as it is.
-fn update_kept(root: &Path, change: impl FnOnce(&mut Kept)) {
-    /// Held from the file being read until it's written: the window's thread
-    /// and the one that keeps its place change it both.
-    static CHANGING: Mutex<()> = Mutex::new(());
-    let _changing = CHANGING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let before: Kept = match kept_file::try_read(&root.join(FILE)) {
-        Ok(kept) => kept,
-        Err(error) => {
-            tracing::warn!(%error, "could not read the chat windows kept");
-            return;
+/// A change to `chatwin.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Change {
+    /// A conversation's window is there now.
+    Place(String, Place),
+    /// A conversation's window opened.
+    Opened(String),
+    /// It closed by its own button.
+    Closed(String),
+    /// None is open any more.
+    NoneOpen,
+}
+
+impl Change {
+    fn apply(&self, kept: &mut Kept) {
+        match self {
+            Self::Place(room, place) => {
+                kept.places.insert(room.clone(), *place);
+            }
+            Self::Opened(room) => {
+                if !kept.open.contains(room) {
+                    kept.open.push(room.clone());
+                }
+            }
+            Self::Closed(room) => kept.open.retain(|open| open != room),
+            Self::NoneOpen => kept.open.clear(),
         }
-    };
+    }
+}
+
+/// A change not on disk yet, to the `chatwin.json` of `root`.
+#[derive(Clone)]
+struct Waiting {
+    number: u64,
+    root: PathBuf,
+    change: Change,
+}
+
+/// The changes not on disk yet, in order.
+static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Has `change` made in `chatwin.json`, off the window's thread: a disk that's
+/// slow, or a scanner that holds the file, held the window up. A place waits a
+/// moment for the window to stop moving; the rest is written at once.
+fn keep(root: &Path, change: Change) {
+    // The tests' threads share nothing: each writes at once.
+    if cfg!(test) {
+        wait_to_write(root, change);
+        write_waiting(Some(root), true);
+    } else {
+        hand(root, change);
+    }
+}
+
+/// Puts `change` among those waiting.
+fn wait_to_write(root: &Path, change: Change) {
+    static NUMBERS: AtomicU64 = AtomicU64::new(0);
+    let mut waiting = lock(&WAITING);
+    // Of a window's places only the last counts.
+    if let Change::Place(room, _) = &change {
+        waiting.retain(|before| {
+            before.root != root
+                || !matches!(&before.change, Change::Place(moved, _) if moved == room)
+        });
+    }
+    waiting.push(Waiting {
+        number: NUMBERS.fetch_add(1, Ordering::Relaxed),
+        root: root.to_owned(),
+        change,
+    });
+}
+
+/// Hands `change` to the thread that writes them.
+fn hand(root: &Path, change: Change) {
+    /// Told whether to write at once.
+    static KEEPER: OnceLock<mpsc::Sender<bool>> = OnceLock::new();
+    let now = !matches!(change, Change::Place(..));
+    wait_to_write(root, change);
+    let keeper = KEEPER.get_or_init(|| {
+        let (sender, asked) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-chatwin-keep".into())
+            .spawn(move || write_as_asked(&asked));
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to keep the chat windows; they're written at once");
+        }
+        sender
+    });
+    if keeper.send(now).is_err() {
+        write_waiting(None, false);
+    }
+}
+
+/// Writes the changes as they come, for as long as BACKCORD runs; with none it
+/// sleeps. Those that couldn't be written are tried again.
+fn write_as_asked(asked: &mpsc::Receiver<bool>) {
+    let mut again = AGAIN;
+    let mut left = false;
+    loop {
+        let now = if left {
+            match asked.recv_timeout(again) {
+                Ok(now) => now,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    again = (again * 2).min(AGAIN_MOST);
+                    true
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            again = AGAIN;
+            match asked.recv() {
+                Ok(now) => now,
+                Err(_) => return,
+            }
+        };
+        if !now {
+            let by = Instant::now() + KEEP_AFTER;
+            // Until then, or a change that doesn't wait.
+            while let Some(rest) = by.checked_duration_since(Instant::now())
+                && let Ok(false) = asked.recv_timeout(rest)
+            {}
+        }
+        left = !write_waiting(None, false);
+    }
+}
+
+/// Writes the changes waiting for `only`, or for every folder; whether none is
+/// left. The `last` time, as BACKCORD ends, another BACKCORD that's changing
+/// the file is waited for no further.
+fn write_waiting(only: Option<&Path>, last: bool) -> bool {
+    /// Held by the one writing, so an older change never lands last.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let mut waiting = lock(&WAITING).clone();
+    waiting.retain(|waiting| only.is_none_or(|only| only == waiting.root));
+    let mut whole = true;
+    while let Some(first) = waiting.first() {
+        let root = first.root.clone();
+        let (here, others): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|waiting| waiting.root == root);
+        waiting = others;
+        if let Err(error) = change_file(&root, &here, last) {
+            tracing::warn!(%error, "could not keep the chat windows yet");
+            whole = false;
+            continue;
+        }
+        lock(&WAITING).retain(|left| here.iter().all(|done| done.number != left.number));
+    }
+    whole
+}
+
+/// Makes `changes` in `root`'s `chatwin.json`, replaced whole, with no other
+/// BACKCORD doing so between its being read and written: the main window and
+/// each chat window are one each. One that can't be read now stays as it is.
+fn change_file(root: &Path, changes: &[Waiting], last: bool) -> std::io::Result<()> {
+    if !root.is_dir() {
+        // Deleted, it isn't made again for this; on a disk pulled out, it
+        // may be back.
+        return if kept_file::disk_gone(root) {
+            Err(std::io::ErrorKind::NotFound.into())
+        } else {
+            Ok(())
+        };
+    }
+    // Until this returns. A folder that can't be locked is written all the
+    // same.
+    let held = kept_file::hold(&root.join(LOCK), HOLD_WAIT);
+    if !last && matches!(held, Err(std::fs::TryLockError::WouldBlock)) {
+        return Err(std::io::Error::other("another BACKCORD is changing them"));
+    }
+    let before: Kept = kept_file::try_read(&root.join(FILE))?;
     let mut kept = before.clone();
-    change(&mut kept);
+    for waiting in changes {
+        waiting.change.apply(&mut kept);
+    }
     if kept == before {
-        return;
+        return Ok(());
     }
     let beside = root.join(format!("{FILE}.{}.tmp", std::process::id()));
     let written = serde_json::to_vec(&kept)
         .map_err(std::io::Error::other)
         .and_then(|bytes| std::fs::write(&beside, bytes))
         .and_then(|()| std::fs::rename(&beside, root.join(FILE)));
-    if let Err(error) = written {
+    if let Err(error) = &written {
         std::fs::remove_file(&beside).ok();
-        kept_file::note(&beside, &error);
-        tracing::warn!(%error, "could not keep the chat windows");
+        kept_file::note(&beside, error);
     }
+    written
 }
 
-/// The place waiting to be written, a moment after the window last moved.
-static WAITING: Mutex<Option<(PathBuf, String, Place)>> = Mutex::new(None);
-
-fn keep_later(root: &Path, room: String, place: Place) {
-    // The tests' threads share nothing: each writes at once.
-    if cfg!(test) {
-        update_kept(root, |kept| {
-            kept.places.insert(room, place);
-        });
-        return;
-    }
-    let first = WAITING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .replace((root.to_owned(), room, place))
-        .is_none();
-    if first {
-        let spawned = std::thread::Builder::new()
-            .name("backcord-chatwin-keep".into())
-            .stack_size(64 * 1024)
-            .spawn(|| {
-                std::thread::sleep(KEEP_AFTER);
-                flush();
-            });
-        if spawned.is_err() {
-            flush();
-        }
-    }
-}
-
-/// Writes the place waiting, now: as the window ends, too.
+/// Writes what waits, now: as the window ends.
 pub fn flush() {
-    let waiting = WAITING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-    if let Some((root, room, place)) = waiting {
-        update_kept(&root, |kept| {
-            kept.places.insert(room, place);
-        });
-    }
+    write_waiting(None, true);
 }
 
 // The main window's part.
@@ -1241,11 +1387,7 @@ fn open_window(
         // Told after this message, as `layout.json` may be behind.
         HUSHED.set(None);
         PROOF.set(None);
-        update_kept(root, |kept| {
-            if !kept.open.iter().any(|open| open == room) {
-                kept.open.push(room.to_owned());
-            }
-        });
+        keep(root, Change::Opened(room.to_owned()));
         Ok(())
     })
 }
@@ -1560,7 +1702,7 @@ pub fn sync(app: &App) -> Task<Message> {
         return Task::none();
     }
     if !app.layout.prefs.chatwin_restore.unwrap_or(false) {
-        update_kept(&root, |kept| kept.open.clear());
+        keep(&root, Change::NoneOpen);
         return Task::none();
     }
     let preview = state.preview;
@@ -1719,7 +1861,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 _ => None,
             });
             if let (Some(place), Some(room)) = (changed, child_room()) {
-                keep_later(app.client.root(), room, place);
+                keep(app.client.root(), Change::Place(room, place));
             }
             match app.shell.window {
                 Some(id) => window::set_level(id, level(on_top)),
@@ -1873,7 +2015,7 @@ pub fn keeps_placement(app: &mut App) -> bool {
         on_top: OWN.with_borrow(|own| own.on_top),
     };
     if OWN.with_borrow_mut(|own| own.place.replace(place)) != Some(place) {
-        keep_later(app.client.root(), room, place);
+        keep(app.client.root(), Change::Place(room, place));
     }
     true
 }
@@ -2039,15 +2181,14 @@ pub fn hand_timed(ask: TimedAsk<'_>) -> bool {
 }
 
 /// A chat window's close button: it's no longer one of the windows open,
-/// which the main window opens again at its next start.
+/// which the main window opens again at its next start. It's on disk before
+/// this BACKCORD ends ([`flush`]), and the main window opens the conversation
+/// anew only after that, so it never takes that one off the list.
 pub fn closing(app: &App) {
     let Some(room) = child_room() else {
         return;
     };
-    flush();
-    update_kept(app.client.root(), |kept| {
-        kept.open.retain(|open| *open != room);
-    });
+    keep(app.client.root(), Change::Closed(room));
 }
 
 /// A chat window's title: its conversation's name.
@@ -2295,14 +2436,14 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let root = folder.path();
         assert_eq!(read_kept(root), Kept::default());
-        update_kept(root, |kept| kept.open.push("10".into()));
+        keep(root, Change::Opened("10".into()));
         let place = Place {
             width: 800,
             height: 600,
             position: Some([40, -20]),
             on_top: true,
         };
-        keep_later(root, "10".into(), place);
+        keep(root, Change::Place("10".into(), place));
         let kept = read_kept(root);
         assert_eq!(kept.open, ["10"]);
         assert_eq!(kept.places.get("10"), Some(&place));
@@ -2311,7 +2452,7 @@ mod tests {
         assert_eq!(read_kept(root), Kept::default());
         let aside = std::fs::read(root.join(format!("{FILE}.broken"))).expect("set aside");
         assert_eq!(aside, b"not json");
-        update_kept(root, |kept| kept.open.push("11".into()));
+        keep(root, Change::Opened("11".into()));
         assert_eq!(read_kept(root).open, ["11"]);
     }
 
@@ -2326,12 +2467,72 @@ mod tests {
             for thread in 0..4 {
                 scope.spawn(move || {
                     for number in 0..5 {
-                        update_kept(root, |kept| kept.open.push(format!("{thread}{number}")));
+                        keep(root, Change::Opened(format!("{thread}{number}")));
                     }
                 });
             }
         });
-        assert_eq!(read_kept(root).open.len(), 20);
+        let kept: Kept = kept_file::read(&root.join(FILE));
+        assert_eq!(kept.open.len(), 20, "all on disk");
+    }
+
+    /// The window's thread waited for the file while another BACKCORD, or a
+    /// scanner, had it. It waits no more, reads its own changes at once, and
+    /// they land beside what the other wrote, in order.
+    #[test]
+    fn a_change_to_the_windows_kept_waits_for_no_other_backcord() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let on_disk = || kept_file::read::<Kept>(&root.join(FILE)).open;
+        keep(root, Change::Opened("10".into()));
+        let theirs = kept_file::hold(&root.join(LOCK), Duration::ZERO).expect("nobody has it");
+        let started = Instant::now();
+        hand(root, Change::Closed("10".into()));
+        hand(root, Change::Opened("11".into()));
+        let took = started.elapsed();
+        assert!(took < HOLD_WAIT / 2, "the window waited {took:?}");
+        assert_eq!(read_kept(root).open, ["11"]);
+        assert!(!write_waiting(Some(root), false), "it's the other's now");
+        assert_eq!(on_disk(), ["10"]);
+        // What the other wrote meanwhile stays.
+        std::fs::write(root.join(FILE), br#"{"open":["10","12"]}"#).expect("written");
+        drop(theirs);
+        assert!(write_waiting(Some(root), false));
+        assert_eq!(on_disk(), ["12", "11"]);
+        assert_eq!(read_kept(root).open, ["12", "11"]);
+    }
+
+    /// Closed and opened again, in that order; and what waits as BACKCORD ends
+    /// is written though another has the file.
+    #[test]
+    fn what_waits_is_written_in_order_and_before_the_end() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let place = |width| Place {
+            width,
+            ..Place::default()
+        };
+        let _theirs = kept_file::hold(&root.join(LOCK), Duration::ZERO).expect("nobody has it");
+        wait_to_write(root, Change::Opened("10".into()));
+        wait_to_write(root, Change::Place("10".into(), place(500)));
+        wait_to_write(root, Change::Closed("10".into()));
+        wait_to_write(root, Change::Opened("10".into()));
+        wait_to_write(root, Change::Place("10".into(), place(600)));
+        assert!(write_waiting(Some(root), true));
+        let kept: Kept = kept_file::read(&root.join(FILE));
+        assert_eq!(kept.open, ["10"]);
+        assert_eq!(kept.places.get("10"), Some(&place(600)));
+        assert!(lock(&WAITING).iter().all(|waiting| waiting.root != root));
+    }
+
+    /// Its folder deleted, as by a reset, isn't made again for them.
+    #[test]
+    fn a_folder_thats_gone_isnt_made_again_for_the_windows_kept() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path().join("gone");
+        keep(&root, Change::Opened("10".into()));
+        assert!(!root.exists());
+        assert_eq!(read_kept(&root), Kept::default());
     }
 
     #[test]

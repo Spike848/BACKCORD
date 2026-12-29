@@ -165,11 +165,17 @@ struct Captured {
     failed: Option<String>,
     /// How far into itself a video file is, in milliseconds.
     place: u64,
-    /// The last picture of a screen or window, while nobody sees the preview
-    /// or its tile may still grow ([`Sink::draw_hidden`]).
-    hidden: Option<I420Buffer>,
+    /// The last picture of a screen, window or board: sent again while its
+    /// capturer gives the same frame, and what the next is converted into.
+    picture: Option<I420Buffer>,
+    /// Nobody sees the preview, or its tile may still grow: the last picture
+    /// may be drawn there again ([`Sink::draw_again`]).
+    undrawn: bool,
+    /// The frame the last picture is of, whole and with nothing hidden in
+    /// it; none where another has to be converted.
+    frame: Option<Taken>,
     /// When a camera last gave a picture, or has to by; none for the rest,
-    /// which give none while nothing moves.
+    /// which give none, or the same again, while nothing moves.
     pictured: Option<Instant>,
     /// The last frame of a screen or window, while viewers may see a part
     /// of it ([`Control::View`]).
@@ -179,10 +185,61 @@ struct Captured {
     waited: Option<I420Buffer>,
 }
 
+/// Which of its frames Windows' capturer gave. It gives the last one again as
+/// long as nothing moves, 60 times a second, and puts each new one in the
+/// other of its two buffers: the same place, with nothing marked as changed
+/// in it and the pointer in it or out of it as before, is the same picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Taken {
+    at: usize,
+    size: (u32, u32),
+    /// A pointer that leaves what's shared marks nothing.
+    cursor: bool,
+}
+
 /// How long a camera shared may give no picture, once it filmed.
 const CAMERA_STALLED: Duration = Duration::from_secs(5);
 
 impl Captured {
+    /// The picture of the frame `now`, `marked` where it changed: the last one
+    /// if the frame is the same, or `convert`'s, given the last to write over.
+    fn picture_of(
+        &mut self,
+        now: Option<Taken>,
+        marked: bool,
+        convert: impl FnOnce(Option<I420Buffer>) -> I420Buffer,
+    ) -> I420Buffer {
+        let same = !marked && now.is_some() && now == self.frame;
+        self.frame = None;
+        match self.picture.take() {
+            Some(picture) if same => {
+                // Counted beside those converted.
+                backcord_discord::timing::record("unchanged frame", Duration::ZERO);
+                picture
+            }
+            last => backcord_discord::timing::time("convert", || convert(last)),
+        }
+    }
+
+    /// Keeps `picture`, just sent. It's `frame`'s where it has all of it;
+    /// `bare` where nothing is hidden in the picture itself.
+    fn keep(&mut self, picture: I420Buffer, frame: Option<Taken>, undrawn: bool, bare: bool) {
+        self.frame = frame.filter(|_| bare);
+        self.undrawn = undrawn;
+        self.picture = Some(picture);
+    }
+
+    /// Draws the last picture in the preview if that still needs it.
+    fn draw_again(&mut self, sink: &mut Sink) {
+        if let Some(picture) = self.picture.as_mut().filter(|_| self.undrawn) {
+            self.undrawn = sink.draw_again(picture);
+            if !sink.showing.areas.is_empty() {
+                // They may be hidden in it now.
+                self.frame = None;
+            }
+        }
+    }
+
     /// A camera unplugged says nothing: its pictures stop, and the stream
     /// stayed live on the last one.
     fn look(&mut self) {
@@ -210,7 +267,8 @@ impl Captured {
                 Ok(()) => self.size = Some((picture.width(), picture.height())),
                 Err(error) => self.failed = Some(format!("{error:#}")),
             }
-            self.hidden = sink.keeps(&picture).then_some(picture);
+            let undrawn = sink.keeps(&picture);
+            self.keep(picture, None, undrawn, false);
         }
         // Let go of once they're back to the whole.
         self.kept = sink.showing.viewing(now).then_some(kept);
@@ -278,11 +336,10 @@ pub(super) fn capture_screen(
         let mut seen = capture.seen();
         seen.look();
         seen.turn(&sink);
-        if seen.hidden.is_some() {
+        if seen.undrawn {
             // In this order, as the capturer takes them.
-            sink.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .draw_hidden(&mut seen.hidden);
+            let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            seen.draw_again(&mut sink);
         }
         if let Some(failure) = &seen.failed {
             bail!(if reported.is_none() && portal_picks() {
@@ -515,14 +572,13 @@ impl Capture {
             };
             Some(found.context("That screen or window is gone.")?)
         };
-        // The scaled ARGB a BT.709 frame passes through, kept frame to frame.
-        let mut scratch = Vec::new();
+        let mut scratch = Scratch::default();
         capturer.start_capture(source, move |result| {
             let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match result {
                 // A minimized window's frame, a pixel at most a side: no
                 // encoder takes one, and what showed before stays.
-                Ok(frame) if frame.width() < 2 || frame.height() < 2 => {}
+                Ok(frame) if frame.width() < 2 || frame.height() < 2 => seen.frame = None,
                 Ok(frame) => {
                     let captured = Instant::now();
                     let view = {
@@ -533,10 +589,17 @@ impl Capture {
                     // At the whole nothing is copied, but where no other
                     // frame can be asked for.
                     let near = view.is_some_and(|view| view != View::WHOLE);
+                    let size = (frame.width() as u32, frame.height() as u32);
+                    // Said of this frame, on this thread.
+                    let notes = webrtc_sys::desktop_capturer::ffi::last_frame_notes();
+                    let given = (notes.wgc && !near).then(|| Taken {
+                        at: frame.data().as_ptr() as usize,
+                        size,
+                        cursor: notes.cursor,
+                    });
                     if !near && !portal {
                         seen.kept = None;
                     } else if view.is_some() {
-                        let size = (frame.width() as u32, frame.height() as u32);
                         let most = (max_width, max_height);
                         seen.kept.get_or_insert_default().take(
                             frame.data(),
@@ -545,27 +608,43 @@ impl Capture {
                             most,
                         );
                     }
-                    let mut picture = backcord_discord::timing::time("convert", || {
-                        let part = view.filter(|view| *view != View::WHOLE);
-                        match (part, seen.kept.as_mut()) {
-                            (Some(view), Some(kept)) => kept.picture(view),
-                            _ => picture_sent(&frame, max_width, max_height, &mut scratch),
+                    let part = view
+                        .filter(|_| near)
+                        .and_then(|view| Some((view, seen.kept.take()?)));
+                    let mut picture = match part {
+                        Some((view, mut kept)) => {
+                            let picture =
+                                backcord_discord::timing::time("convert", || kept.picture(view));
+                            seen.kept = Some(kept);
+                            picture
                         }
-                    });
-                    let (taken, kept) = {
+                        None => seen.picture_of(given, notes.marked, |last| {
+                            let most = (max_width, max_height);
+                            picture_sent(
+                                frame.data(),
+                                frame.stride(),
+                                size,
+                                most,
+                                &mut scratch,
+                                last,
+                            )
+                        }),
+                    };
+                    let (taken, undrawn, bare) = {
                         let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let taken = sink.frame(&mut picture, captured);
                         if portal && sink.showing.waits() {
                             let (width, height) = (picture.width(), picture.height());
                             seen.waited = Some(picture.scale(width as i32, height as i32));
                         }
-                        (taken, sink.keeps(&picture))
+                        let bare = sink.showing.areas.is_empty();
+                        (taken, sink.keeps(&picture), bare)
                     };
                     match taken {
                         Ok(()) => seen.size = Some((picture.width(), picture.height())),
                         Err(error) => seen.failed = Some(format!("{error:#}")),
                     }
-                    seen.hidden = kept.then_some(picture);
+                    seen.keep(picture, given, undrawn, bare);
                 }
                 // While the dialog is open, or between frames.
                 Err(CaptureError::Temporary) => {}
@@ -885,7 +964,8 @@ impl Capture {
         match sink.board_frame(*most, seen.size.is_none()) {
             Some(Ok(picture)) => {
                 seen.size = Some((picture.width(), picture.height()));
-                seen.hidden = sink.keeps(&picture).then_some(picture);
+                let undrawn = sink.keeps(&picture);
+                seen.keep(picture, None, undrawn, false);
             }
             Some(Err(error)) => seen.failed = Some(format!("{error:#}")),
             None => {}
@@ -968,32 +1048,52 @@ pub(super) fn rgba_in(rgba: &mut [u8], picture: &mut I420Buffer, colours: Colour
     );
 }
 
-/// A captured frame as it's sent: scaled down to fit `max_width` by
-/// `max_height`, in the colours of a stream of its height. BT.709 is scaled
-/// in ARGB, through `scratch`, and converted at the size sent.
+/// What a frame passes through on its way to the size it's sent at, kept
+/// frame to frame.
+#[derive(Default)]
+struct Scratch {
+    /// Scaled, still B, G, R, A, where it's sent in BT.709's colours.
+    bgra: Vec<u8>,
+    /// Converted at its own size, where it's sent smaller in BT.601's.
+    whole: Option<I420Buffer>,
+}
+
+/// `last` to write a picture of this size over, or a new buffer.
+fn buffer(last: Option<I420Buffer>, size: (u32, u32)) -> I420Buffer {
+    last.filter(|last| (last.width(), last.height()) == size)
+        .unwrap_or_else(|| I420Buffer::new(size.0, size.1))
+}
+
+/// A captured frame, B, G, R, A of `source` size with rows `stride` bytes
+/// apart, as it's sent: scaled down to fit `most`, in the colours of a stream
+/// of its height, in `last`'s buffer where that has its size. BT.709 is
+/// scaled in ARGB and converted at the size sent.
 fn picture_sent(
-    frame: &livekit::webrtc::desktop_capturer::DesktopFrame,
-    max_width: u32,
-    max_height: u32,
-    scratch: &mut Vec<u8>,
+    pixels: &[u8],
+    stride: u32,
+    source: (u32, u32),
+    most: (u32, u32),
+    scratch: &mut Scratch,
+    last: Option<I420Buffer>,
 ) -> I420Buffer {
-    let source = (frame.width().max(1) as u32, frame.height().max(1) as u32);
-    let (width, height) = fit(source.0, source.1, max_width, max_height);
+    let (width, height) = fit(source.0, source.1, most.0, most.1);
     if Colours::of_stream(height) == Colours::Bt601 {
-        let mut picture = picture_of(frame);
-        return if (width, height) == source {
-            picture
-        } else {
-            picture.scale(width as i32, height as i32)
-        };
+        if (width, height) == source {
+            return picture_in(pixels, stride, buffer(last, source));
+        }
+        let whole = picture_in(pixels, stride, buffer(scratch.whole.take(), source));
+        return scratch
+            .whole
+            .insert(whole)
+            .scale(width as i32, height as i32);
     }
-    let mut picture = I420Buffer::new(width, height);
+    let mut picture = buffer(last, (width, height));
     let strides = picture.strides();
     crate::picture::argb_to_h420(
-        frame.data(),
-        frame.stride(),
+        pixels,
+        stride,
         source,
-        scratch,
+        &mut scratch.bgra,
         picture.data_mut(),
         strides,
         width,
@@ -1005,13 +1105,18 @@ fn picture_sent(
 /// A captured frame as an I420 picture of its size, in BT.601's colours.
 pub(super) fn picture_of(frame: &livekit::webrtc::desktop_capturer::DesktopFrame) -> I420Buffer {
     let (width, height) = (frame.width().max(1) as u32, frame.height().max(1) as u32);
-    let mut picture = I420Buffer::new(width, height);
+    picture_in(frame.data(), frame.stride(), I420Buffer::new(width, height))
+}
+
+/// B, G, R, A `pixels` of `picture`'s size, in it in BT.601's colours.
+fn picture_in(pixels: &[u8], stride: u32, mut picture: I420Buffer) -> I420Buffer {
+    let (width, height) = (picture.width(), picture.height());
     let (y_stride, u_stride, v_stride) = picture.strides();
     let (y, u, v) = picture.data_mut();
     // libyuv's ARGB is B, G, R, A in memory, as the capturer's frames are.
     yuv_helper::argb_to_i420(
-        frame.data(),
-        frame.stride(),
+        pixels,
+        stride,
         y,
         y_stride,
         u,
@@ -1022,4 +1127,213 @@ pub(super) fn picture_of(frame: &livekit::webrtc::desktop_capturer::DesktopFrame
         height as i32,
     );
     picture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B, G, R, A noise of `size`, another for each `seed`, with rows some
+    /// bytes longer than the picture's.
+    fn noise(size: (u32, u32), seed: u32) -> (Vec<u8>, u32) {
+        let stride = size.0 * 4 + 64;
+        let pixels = (0..stride * size.1)
+            .map(|at| ((at ^ seed).wrapping_mul(2_654_435_761) >> 15) as u8)
+            .collect();
+        (pixels, stride)
+    }
+
+    fn grey(luma: u8) -> I420Buffer {
+        let mut picture = I420Buffer::new(640, 360);
+        let (y, u, v) = picture.data_mut();
+        y.fill(luma);
+        u.fill(128);
+        v.fill(128);
+        picture
+    }
+
+    /// A screen where nothing moves was converted again 60 times a second;
+    /// anything that may have changed in it still is.
+    #[test]
+    fn only_a_frame_that_changed_is_converted_again() {
+        let mut seen = Captured::default();
+        let first = Taken {
+            at: 0x1000,
+            size: (640, 360),
+            cursor: true,
+        };
+        // Whether this frame was converted, and what goes out.
+        let mut give = |now: Option<Taken>, marked: bool, bare: bool, luma: u8| {
+            let mut converted = false;
+            let picture = seen.picture_of(now, marked, |_| {
+                converted = true;
+                grey(luma)
+            });
+            let sent = picture.data().0[0];
+            seen.keep(picture, now, false, bare);
+            (converted, sent)
+        };
+        assert_eq!(give(Some(first), false, true, 1), (true, 1));
+        for _ in 0..60 {
+            assert_eq!(give(Some(first), false, true, 2), (false, 1), "still");
+        }
+        assert_eq!(give(Some(first), true, true, 3), (true, 3), "pointer moved");
+        assert_eq!(give(Some(first), false, true, 4), (false, 3));
+        let left = Taken {
+            cursor: false,
+            ..first
+        };
+        assert_eq!(give(Some(left), false, true, 5), (true, 5), "pointer left");
+        assert_eq!(give(Some(first), false, true, 6), (true, 6), "it's back");
+        let next = Taken {
+            at: 0x2000,
+            ..first
+        };
+        assert_eq!(give(Some(next), false, true, 7), (true, 7), "a new frame");
+        let larger = Taken {
+            size: (800, 600),
+            ..next
+        };
+        assert_eq!(give(Some(larger), false, true, 8), (true, 8));
+        // A picture with an area hidden in it is no picture of the frame.
+        assert_eq!(give(Some(larger), true, false, 9), (true, 9));
+        assert_eq!(give(Some(larger), false, true, 10), (true, 10));
+        // Nor is a part of it, and another capturer's says nothing.
+        assert_eq!(give(None, false, true, 11), (true, 11));
+        assert_eq!(give(None, false, true, 12), (true, 12));
+        assert_eq!(give(Some(larger), false, true, 13), (true, 13));
+        assert_eq!(give(Some(larger), false, true, 14), (false, 13));
+    }
+
+    /// Written over the last picture, a frame is the same to the last byte as
+    /// in a buffer of its own, at every size and in both matrices.
+    #[test]
+    fn a_picture_over_the_last_is_the_same_as_a_new_one() {
+        let source = (800, 600);
+        for most in [(800, 600), (640, 480), (480, 360), (320, 240)] {
+            let mut scratch = Scratch::default();
+            let mut last = None;
+            for seed in 0..3 {
+                let (pixels, stride) = noise(source, seed);
+                let new =
+                    picture_sent(&pixels, stride, source, most, &mut Scratch::default(), None);
+                let over = picture_sent(&pixels, stride, source, most, &mut scratch, last.take());
+                assert!(over.data() == new.data(), "{most:?}");
+                last = Some(over);
+            }
+        }
+        // The size of what's shared changed: another buffer.
+        let (pixels, stride) = noise((320, 240), 9);
+        let picture = picture_sent(
+            &pixels,
+            stride,
+            (320, 240),
+            (800, 600),
+            &mut Scratch::default(),
+            Some(grey(16)),
+        );
+        assert_eq!((picture.width(), picture.height()), (320, 240));
+    }
+
+    /// The picture sent again for a still screen is as it was filmed, however
+    /// the last one went out: blurred, or under this account's camera.
+    #[test]
+    fn a_picture_sent_leaves_as_it_was_filmed() {
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let (mut sink, controls) = super::super::showing::tests::sink(&frames);
+        let filmed = Frames::create(64, 36).unwrap();
+        let mut writer = Writer::open(&filmed.path().unwrap()).unwrap();
+        writer.write(64, 36, |pixels| pixels[..64 * 36 * 4].fill(255));
+        let inset = Inset {
+            corner: Corner::BottomRight,
+            percent: 25,
+        };
+        let shown = Control::Camera(Some((filmed.path().unwrap(), inset)));
+        let mut picture = grey(90);
+        for control in [shown, Control::Blur(true), Control::Blur(false)] {
+            controls.send(control).unwrap();
+            sink.previewed = None;
+            sink.frame(&mut picture, Instant::now()).unwrap();
+            assert!(picture.data() == grey(90).data());
+        }
+    }
+
+    /// The page faults this process took so far.
+    fn page_faults() -> u32 {
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::{
+                ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+                Threading::GetCurrentProcess,
+            };
+            let mut counters = PROCESS_MEMORY_COUNTERS::default();
+            let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            // SAFETY: this process's pseudo handle, and a struct of the size
+            // given for the function to fill.
+            let read = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+            read.map_or(0, |()| counters.PageFaultCount)
+        }
+        #[cfg(not(windows))]
+        0
+    }
+
+    /// What a 1440p screen shared at 1080p costs a frame, converted into a new
+    /// buffer each, into the last one, and not at all while nothing moves.
+    #[test]
+    #[ignore = "a measurement, on the GPU where there is one"]
+    fn measure_stream_frame() {
+        const FRAMES: u32 = 600;
+        let (source, most) = ((2560, 1440), (SHARE_WIDTH, SHARE_HEIGHT));
+        let screens = [noise(source, 1), noise(source, 2)];
+        for (what, moves, reuses) in [
+            ("moving, a new buffer each", true, false),
+            ("moving, over the last", true, true),
+            ("still", false, true),
+        ] {
+            let mut encoder = Encoder::new(
+                Codec::H264,
+                most.0,
+                most.1,
+                60,
+                9000,
+                Effort::Light,
+                true,
+                Colours::Bt709,
+            )
+            .unwrap();
+            let mut seen = Captured::default();
+            let mut scratch = Scratch::default();
+            let (mut converting, mut encoding) = (Duration::ZERO, Duration::ZERO);
+            let faults = page_faults();
+            for frame in 0..FRAMES {
+                let screen = if moves { frame as usize % 2 } else { 0 };
+                let (pixels, stride) = &screens[screen];
+                let now = Some(Taken {
+                    at: screen,
+                    size: source,
+                    cursor: false,
+                });
+                let started = Instant::now();
+                let picture = seen.picture_of(now, false, |last| {
+                    let last = last.filter(|_| reuses);
+                    picture_sent(pixels, *stride, source, most, &mut scratch, last)
+                });
+                converting += started.elapsed();
+                let started = Instant::now();
+                encoder
+                    .encode_i420(&picture, u64::from(frame) * encode::CLOCK / 60, false)
+                    .unwrap();
+                encoding += started.elapsed();
+                seen.keep(picture, now, false, true);
+            }
+            let each = |spent: Duration| spent.as_secs_f64() * 1000.0 / f64::from(FRAMES);
+            eprintln!(
+                "{what}: convert {:.2} ms, encode {:.2} ms ({}), {:.1} page faults a frame",
+                each(converting),
+                each(encoding),
+                encoder.engine(),
+                f64::from(page_faults().wrapping_sub(faults)) / f64::from(FRAMES),
+            );
+        }
+    }
 }

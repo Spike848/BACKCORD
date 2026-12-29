@@ -534,6 +534,7 @@ const SAFE: &[&str] = &[
     "trim_memory",
     "data_saver",
     "battery_mode",
+    "slow_frames",
     "settings_copies",
     "close_to_tray",
     "multiple_windows",

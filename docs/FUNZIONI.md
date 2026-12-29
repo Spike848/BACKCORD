@@ -1,4 +1,4 @@
-# Tutte le funzioni (784)
+# Tutte le funzioni (785)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -985,6 +985,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
 | **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. In fondo, quanto lavoro del processore costa ogni cosa che si muove (avatar e GIF, dirette, fiamme, neve, chi scrive), con quante volte al secondo è disegnata; che cosa occupa la memoria, con una barra per ogni parte, e le volte in cui la finestra ha smesso di rispondere: quando, per quanto e che cosa stava facendo, senza messaggi né nomi. |
 | **Resoconto dell'avvio** | In fondo alla pagina Performance: in che cosa BACKCORD ha impiegato il tempo mentre si avviava, passaggio per passaggio con una barra (impostazioni, finestra, primo disegno, collegamento a Discord, accesso, server), e quando erano pronti caratteri, scheda grafica, account salvato e chat aperta. |
+| **Fotogrammi lenti** | In fondo alla pagina Performance: conta per una settimana i fotogrammi arrivati in ritardo mentre qualcosa si muove e che cosa li ha trattenuti (vista, disegno, scheda grafica, tipo di messaggio), giorno per giorno, senza testi, nomi o ID. Resta su questo PC, si copia o si elimina con un clic. Spento di default. |
 | **Risparmio dati** | Nella pagina Performance: immagini dei messaggi più piccole, GIF ferme e video solo quando ci clicchi, niente scaricato in anticipo e videocamere ricevute al massimo a 360p. Mostra quanto hai scaricato in questa sessione e questo mese, contato solo sul tuo PC. Spegnendolo tornano le tue scelte. Spento di default. |
 | **Modalità batteria** | Nella pagina Performance, su Windows: mentre il PC va a batteria o il Risparmio energia è acceso, decorazioni (fiamme, neve, bagliori, puntini di chi scrive, piccole immagini animate…) e sfondi animati mostrano meno fotogrammi, senza mai fermarsi; video, dirette, barre di riproduzione e lo squillo di una chiamata restano come sono. Spento di default. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |

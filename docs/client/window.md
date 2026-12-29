@@ -156,6 +156,29 @@ graphics driver's start, its first view and its first frame in it; until a
 first window has shown a frame, nothing is. The system's own loops, as a
 window is moved or resized, aren't work either. The preview has no watcher.
 
+### Slow frames
+
+With Performance's Note slow frames for a week on (`slow_frames`, off unless
+turned on), `backcord_core::slow_frames` counts, for each day and build, the
+frames drawn while something moved, those late by more than half a frame of
+the screen's (as the log's late frames, `perf.rs`), the times one piece of work
+took the window from 100 ms up to the two seconds that make a hang, and what
+held it up, with how many times, how long in all and the longest. A cause is
+the longest of a frame's parts, a message's kind among them, or "Unexplained"
+when nothing was at work for longer than that. Only late frames of more than
+33 ms have one, and those a piece of work held up have that work's. It's a
+`&'static str` of the program by its type, so no text, name or id can get in;
+no time of day is kept. A window nobody sees isn't counted.
+
+`slow-frames.json` in the data folder has the last seven days, 20 causes for
+each and the rest under Others. A thread of its own writes it at the first slow
+frame ten minutes after the last write, and the end does (`save_last`): no
+timer. It's read before its first write or as Performance opens, not by the
+start. It isn't in Settings Backup or sync, whose files are made of
+`layout.json` alone. While on, the problem report has its sums; Storage's Clean
+and the page's Delete delete it. Off, a frame looks at one flag. A chat window
+of its own and the preview note nothing.
+
 On Windows a start from Explorer that can't open the window says so in a
 message box (`main::tell_failed_start`), which offers to open the folder
 of `backcord.log`; when it's that another BACKCORD has the data folder and

@@ -284,10 +284,10 @@ pub enum Entry<'a> {
 
 /// A line of the list, where it sits and how tall it is.
 #[derive(Clone, Debug)]
-pub struct Placed<'a> {
+pub struct Placed<E> {
     pub top: f32,
     pub height: f32,
-    pub entry: Entry<'a>,
+    pub entry: E,
 }
 
 /// The list's lines, top to bottom: each section's heading `head` tall,
@@ -298,7 +298,7 @@ pub fn place<'a>(
     collapsed: &BTreeSet<String>,
     head: f32,
     row: f32,
-) -> (Vec<Placed<'a>>, f32) {
+) -> (Vec<Placed<Entry<'a>>>, f32) {
     let mut lines = Vec::new();
     let mut top = 0.0;
     for section in sections {
@@ -329,10 +329,10 @@ pub fn place<'a>(
 /// The lines within `scroll`'s view and its margin. A list grown short
 /// enough to fit, as one of its sections folds, reports nothing, so one
 /// scrolled further than its lines reach is at their end.
-pub fn in_view<'a, 'b>(
-    lines: &'b [Placed<'a>],
+pub fn in_view<E>(
+    lines: &[Placed<E>],
     scroll: crate::sync::Scroll,
-) -> impl Iterator<Item = &'b Placed<'a>> {
+) -> impl Iterator<Item = &Placed<E>> {
     let end = lines.last().map_or(0.0, |line| line.top + line.height);
     let offset = scroll.offset.min((end - scroll.height).max(0.0));
     let (from, to) = (

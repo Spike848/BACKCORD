@@ -403,6 +403,14 @@ impl Pipeline {
         let atlas = cryoglyph::TextAtlas::with_color_mode(
             device, queue, &cache, format, COLOR_MODE,
         );
+        // BACKCORD port: what every `TextRenderer` here draws with. Stock
+        // made it in the first frame.
+        cache.make_pipeline(
+            device,
+            format,
+            wgpu::MultisampleState::default(),
+            None,
+        );
 
         Pipeline {
             format,
@@ -2408,6 +2416,28 @@ mod tests {
             scale,
             Color::BLACK,
         )
+    }
+
+    /// BACKCORD port: the first frame with text compiles no shader for it:
+    /// its pipeline was made with the engine, and is the one it asks for.
+    #[test]
+    #[ignore = "starts the graphics card, which the tests never do by themselves"]
+    fn the_first_text_finds_its_pipeline_made() {
+        let mut renderer = renderer();
+        let made = |renderer: &crate::Renderer| {
+            renderer.engine.text_pipeline.cache.pipelines()
+        };
+        assert_eq!(made(&renderer), 1);
+        let (first, second) = (words("First", 14.0), words("Second", 14.0));
+        let white = Color::WHITE;
+        let drawn = picture(
+            &mut renderer,
+            0.0,
+            [(&first, white), (&second, white)],
+            1.0,
+        );
+        assert!(drawn.chunks(4).any(|pixel| pixel[1] > 128), "words");
+        assert_eq!(made(&renderer), 1);
     }
 
     /// BACKCORD port: a frame that keeps its text has the same pixels as one

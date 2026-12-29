@@ -42,25 +42,6 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def pack_program(executable, destination):
-    """Compresses a Windows program alone with zstd to destination, the
-    smaller file BACKCORD updates a portable copy from
-    (src/update/packed.rs), and unpacks it again within the memory the app
-    allows, to see that the app will."""
-    if not shutil.which("zstd"):
-        raise SystemExit("zstd isn't installed; nix develop path:./nix#windows has it")
-    # Level 19's own window, 8 MiB, is the largest the app takes. The app asks
-    # for the program's size and a checksum too, which zstd writes for a file.
-    subprocess.run(["zstd", "-q", "-f", "-19", "--zstd=wlog=23", "--check", "-T1",
-                    "-o", str(destination), str(executable)], check=True, timeout=3600)
-    with subprocess.Popen(["zstd", "-q", "-d", "-c", "--memory=8MB", str(destination)],
-                          stdout=subprocess.PIPE) as unpacking:
-        unpacked = hashlib.file_digest(unpacking.stdout, "sha256").hexdigest()
-    if unpacking.returncode != 0 or unpacked != digest(executable):
-        destination.unlink(missing_ok=True)
-        raise SystemExit(f"{destination} doesn't unpack to {executable}")
-
-
 def add_sum(sums, path):
     """Puts path's line in sums, a SHA256SUMS.txt not signed yet, in place of
     an older one of the same name."""

@@ -111,6 +111,7 @@ pub(super) mod page_reset;
 pub mod picture_place;
 pub mod place_tools_page;
 pub mod reply_extras_page;
+mod slow_frames_page;
 pub mod small_tools_page;
 pub mod sound_extras_page;
 pub mod sound_maker;
@@ -243,6 +244,7 @@ pub enum Pref {
     TrimMemory(bool),
     DataSaver(bool),
     BatteryMode(bool),
+    SlowFrames(bool),
     /// Settings Backup's daily copy.
     SettingsCopies(bool),
     CustomIcon(Option<String>),
@@ -1017,6 +1019,11 @@ impl Settings {
                 prefs.battery_mode = Some(on);
                 cx.keep("battery_mode", on);
             }
+            Pref::SlowFrames(on) => {
+                prefs.slow_frames = Some(on);
+                backcord_core::slow_frames::set_on(on);
+                cx.keep("slow_frames", on);
+            }
             Pref::TrimMemory(on) => {
                 prefs.trim_memory = Some(on);
                 cx.keep("trim_memory", on);
@@ -1068,7 +1075,8 @@ impl Settings {
             // The cache keeps its size beside its files, which it reads as
             // it opens, before the window's settings.
             Pref::MediaBudget(bytes) => backcord_core::media_cache::set_budget(bytes),
-            Pref::ClearMedia => backcord_core::media_cache::clear(),
+            // Its files go on a thread of their own.
+            Pref::ClearMedia => drop(backcord_core::media_cache::clear()),
             Pref::ShowHiddenChannels(on) => {
                 prefs.show_hidden_channels = on;
                 cx.keep("show_hidden_channels", on);

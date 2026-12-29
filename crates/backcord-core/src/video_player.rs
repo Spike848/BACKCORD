@@ -45,6 +45,9 @@ const QUEUED_PICTURES: usize = 8;
 const QUEUED_SOUND_MS: u64 = 2_000;
 /// How far ahead the decoder keeps sound while the pictures' queue is full.
 const SOUND_AHEAD_MS: u64 = 500;
+/// How long a paused video sleeps once all of it rests: a control wakes it at
+/// once, and so does the job's end, which lets go of the controls' sender.
+const SETTLED: Duration = Duration::from_secs(1);
 /// How far sound may stray from the clock before it's skipped or waited for.
 const SOUND_SLACK_MS: u64 = 80;
 /// How long the clock waits for the speakers to open before the video
@@ -392,6 +395,10 @@ struct State {
     speakers_opening: Option<Instant>,
     /// A move the decoder hasn't made yet.
     seek: Option<u64>,
+    /// The decoder waits for room, or for a move: it reads nothing, asks the
+    /// download for nothing and can't fail. Whether it would read on to the
+    /// sound of the pictures it has ([`reads`]).
+    resting: Option<bool>,
     /// After a move, the next picture shows even while paused.
     show_next: bool,
     /// When the person last moved, and whether they're dragging along the
@@ -435,6 +442,7 @@ impl Shared {
                 sound_lost: false,
                 speakers_opening: None,
                 seek: None,
+                resting: None,
                 show_next: true,
                 moved: None,
                 dragging: false,
@@ -581,7 +589,11 @@ fn show(
             match state.pictures.front() {
                 // Paused, the picture moved to still shows as soon as it comes.
                 _ if !state.playing && (!state.show_next || state.ended) => {
-                    Duration::from_millis(100)
+                    if opened && settled(&state) {
+                        SETTLED
+                    } else {
+                        Duration::from_millis(100)
+                    }
                 }
                 Some(picture) => Duration::from_millis(
                     picture.time.saturating_sub(state.clock.now()).clamp(1, 20),
@@ -767,6 +779,30 @@ fn drop_passed(state: &mut State) -> bool {
     dropped
 }
 
+/// Whether the decoder has more to read, and if so sound alone: it reads on
+/// to sound that trails its pictures in the file (`sound_on`).
+fn reads(state: &State, sound_on: bool) -> Option<bool> {
+    let sound_ms = state.sound_frames as u64 * 1000 / u64::from(RATE);
+    if state.ended || sound_ms >= QUEUED_SOUND_MS {
+        return None;
+    }
+    if state.pictures.len() < QUEUED_PICTURES {
+        return Some(false);
+    }
+    (sound_on && sound_ms < SOUND_AHEAD_MS).then_some(true)
+}
+
+/// Whether a paused video has nothing left to do or to tell until a control
+/// comes: the decoder waits, and not for what it has only just been given.
+fn settled(state: &State) -> bool {
+    let waits = |sound_on| state.seek.is_none() && reads(state, sound_on).is_none();
+    state.resting.is_some_and(waits)
+        && state.failed.is_none()
+        && state.speakers_opening.is_none()
+        && state.glimpse.is_none()
+        && (!state.show_next || state.pictures.is_empty())
+}
+
 /// Whether enough is queued to play on after it ran out: all the decoder keeps
 /// ahead, or half a second of sound with a picture.
 fn refilled(state: &State) -> bool {
@@ -875,20 +911,16 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
                     state = shared.lock();
                     continue;
                 }
-                let sound_ms = state.sound_frames as u64 * 1000 / u64::from(RATE);
-                if !state.ended && sound_ms < QUEUED_SOUND_MS {
-                    if state.pictures.len() < QUEUED_PICTURES {
-                        break false;
-                    }
-                    // Sound trails its pictures in the file: read on to it.
-                    if resampler.is_some() && !held && sound_ms < SOUND_AHEAD_MS {
-                        break true;
-                    }
+                let sound_on = resampler.is_some() && !held;
+                if let Some(sound_only) = reads(&state, sound_on) {
+                    break sound_only;
                 }
+                state.resting = Some(sound_on);
                 state = shared
                     .changed
                     .wait(state)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                state.resting = None;
             };
             (state.generation, state.size, sound_only)
         };
@@ -1906,6 +1938,47 @@ mod tests {
         take(&shared, &progress, Control::Play);
         assert_eq!(wakes.recv_timeout(Duration::from_secs(5)), Ok(true));
         sleeper.join().unwrap();
+    }
+
+    /// Paused, its own thread looked ten times a second. It looks once a second
+    /// when nothing can come by itself, and as before in every other case.
+    #[test]
+    fn a_paused_video_is_settled_only_while_its_decoder_waits() {
+        let shared = Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false)));
+        let mut state = shared.lock();
+        let picture = || Picture {
+            time: 0,
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16],
+        };
+        state.playing = false;
+        state.show_next = false;
+        assert!(!settled(&state), "the decoder is still at work");
+        state.resting = Some(true);
+        assert!(!settled(&state), "it has room, and is about to go on");
+        state
+            .pictures
+            .extend(std::iter::repeat_with(picture).take(QUEUED_PICTURES));
+        assert!(!settled(&state), "their sound is still to be read");
+        state.resting = Some(false);
+        assert!(settled(&state));
+        state.seek = Some(0);
+        assert!(!settled(&state), "a move it hasn't begun");
+        state.seek = None;
+        state.failed = Some("why".into());
+        assert!(!settled(&state), "a failure to tell");
+        state.failed = None;
+        state.speakers_opening = Some(Instant::now());
+        assert!(!settled(&state), "the speakers are waited for");
+        state.speakers_opening = None;
+        state.show_next = true;
+        state.ended = true;
+        assert!(!settled(&state), "a picture to show");
+        state.pictures.clear();
+        assert!(settled(&state), "at its end, with none left");
+        state.ended = false;
+        assert!(!settled(&state), "a move back: more to read");
     }
 
     #[test]

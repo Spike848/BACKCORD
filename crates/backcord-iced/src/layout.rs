@@ -838,6 +838,9 @@ pub struct Prefs {
     pub data_saver: Option<bool>,
     pub battery_mode: Option<bool>,
     pub data_month: Option<crate::data_use::Month>,
+    /// Performance's Note slow frames for a week (`backcord_core::slow_frames`):
+    /// off unless turned on.
+    pub slow_frames: Option<bool>,
     /// Settings Backup's daily copy (`settings/backup/copies.rs`): on
     /// unless turned off.
     pub settings_copies: Option<bool>,

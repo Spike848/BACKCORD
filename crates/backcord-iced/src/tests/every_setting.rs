@@ -344,6 +344,7 @@ const ROWS: &[(&str, &[&str])] = &[
     ("OPEN LINKS IN", &["links_browser", "links_browser_path"]),
     ("Data Saver", &["data_saver", "data_month"]),
     ("Battery mode", &["battery_mode"]),
+    ("Note slow frames for a week", &["slow_frames"]),
     (
         "Backy Send Trail",
         &[

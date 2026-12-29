@@ -300,6 +300,15 @@ fn show_picture(
     (width, height)
 }
 
+/// Whether a frame come now is sooner than the limit's `fps`, if any, lets one
+/// show after that of `last_shown`.
+fn passed_over(fps: u32, last_shown: Option<Instant>) -> bool {
+    fps > 0
+        && last_shown.is_some_and(|at| {
+            at.elapsed() < Duration::from_micros(1_000_000 / u64::from(fps)) * 9 / 10
+        })
+}
+
 /// Shows someone's stream: whole frames from the connection, held until
 /// they're due ([`Playout`]), decoded, then scaled down if they don't fit,
 /// and plays its sound.
@@ -375,7 +384,7 @@ pub(super) fn watch(
                 Control::Freeze(true) => {
                     if frozen.is_none() {
                         frozen = decoder
-                            .as_ref()
+                            .as_mut()
                             .and_then(Decoder::last)
                             .map(|picture| Frozen::of(&picture.i420()));
                     }
@@ -389,11 +398,12 @@ pub(super) fn watch(
                 }
                 // What the window shows, whether or not clips are kept.
                 Control::Clip(path) if crate::clips::is_still(&path) => {
-                    let last = decoder.as_ref().and_then(Decoder::last);
-                    match (&frozen, last) {
-                        (Some(frozen), _) => sound.clips.save_still(&frozen.picture(), path),
-                        (None, Some(last)) => sound.clips.save_still(&last.i420(), path),
-                        (None, None) => sound.clips.save(path),
+                    if let Some(frozen) = &frozen {
+                        sound.clips.save_still(&frozen.picture(), path);
+                    } else if let Some(last) = decoder.as_mut().and_then(Decoder::last) {
+                        sound.clips.save_still(&last.i420(), path);
+                    } else {
+                        sound.clips.save(path);
                     }
                 }
                 Control::Clip(path) => sound.clips.save(path),
@@ -430,19 +440,24 @@ pub(super) fn watch(
         let Some((due, frame)) = due.then(|| held.pop_front()).flatten() else {
             // Seen again: a stream that stands still sends nothing more, so
             // its last picture is made now.
-            if owed.is_some()
+            if let Some(filmed) = owed
                 && frozen.is_none()
                 && !writer.unseen()
-                && let Some(filmed) = owed.take()
-                && let Some(picture) = decoder.as_ref().and_then(Decoder::last)
+                && let Some(decoder) = &mut decoder
             {
-                show_picture(
-                    &mut writer,
-                    &picture.i420(),
-                    filmed,
-                    (max_width, max_height),
-                    limit_height,
-                );
+                if let Some(picture) = decoder.last() {
+                    show_picture(
+                        &mut writer,
+                        &picture.i420(),
+                        filmed,
+                        (max_width, max_height),
+                        limit_height,
+                    );
+                    owed = None;
+                } else if decoder.waits_for_keyframe() {
+                    // The graphics card failed as it was read.
+                    receiver.request_keyframe();
+                }
             }
             continue;
         };
@@ -464,7 +479,11 @@ pub(super) fn watch(
         let bytes = frame.data.len();
         viewing.decoder(decoder.engine());
         film.decoding(frame.timestamp);
-        let picture = match decoder.decode(&frame.data) {
+        // One that won't show stays with the graphics card, unread. Should it
+        // show after all, as when the window comes back meanwhile, it's read
+        // then.
+        let wanted = frozen.is_none() && !writer.unseen() && !passed_over(limit_fps, last_shown);
+        match decoder.decode_for(&frame.data, wanted) {
             Ok(Some(picture)) => {
                 if let Some((fps, kbps)) = second.frame(bytes) {
                     report(Report::Receiving {
@@ -511,7 +530,6 @@ pub(super) fn watch(
                 ) {
                     receiver.request_keyframe();
                 }
-                picture
             }
             Ok(None) => {
                 if clip_frame(
@@ -542,15 +560,11 @@ pub(super) fn watch(
                 receiver.request_keyframe();
                 continue;
             }
-        };
+        }
         let filmed = film.shown();
         // Every frame is decoded, each building on the last, but one
         // sooner than the limit's rate isn't shown.
-        if limit_fps > 0
-            && last_shown.is_some_and(|at| {
-                at.elapsed() < Duration::from_micros(1_000_000 / u64::from(limit_fps)) * 9 / 10
-            })
-        {
+        if passed_over(limit_fps, last_shown) {
             continue;
         }
         last_shown = Some(Instant::now());
@@ -562,6 +576,13 @@ pub(super) fn watch(
             owed = Some(filmed);
             continue;
         }
+        let Some(picture) = decoder.last() else {
+            // The graphics card failed as it was read, and the processor can't
+            // go on without a keyframe.
+            owed = Some(filmed);
+            receiver.request_keyframe();
+            continue;
+        };
         let (width, height) = show_picture(
             &mut writer,
             &picture.i420(),
@@ -609,6 +630,15 @@ mod playout_tests {
             assert!(!frozen.make(&mut writer, (640, 360), 0), "nothing changed");
             assert_eq!(size(&frames), None);
         }
+    }
+
+    #[test]
+    fn a_limit_passes_over_what_comes_too_soon() {
+        let ago = |millis| Instant::now().checked_sub(Duration::from_millis(millis));
+        assert!(passed_over(1, ago(100)));
+        assert!(!passed_over(1, ago(2000)));
+        assert!(!passed_over(1, None), "the first shows");
+        assert!(!passed_over(0, ago(0)), "no limit");
     }
 
     #[test]

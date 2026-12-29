@@ -484,7 +484,10 @@ impl Application {
             }
             Action::StepImage(step) => self.step_image(step),
             Action::CloseImage => {
-                self.state.viewer = None;
+                if self.state.viewer.take().is_some() {
+                    // Its pictures, tens of MB each, went with it.
+                    crate::memory::free_unused(VIEWER_SETTLES);
+                }
                 vec![]
             }
             Action::DismissNotice => {

@@ -1162,6 +1162,93 @@ fn what_solid_panels_hide_is_not_drawn() {
     }
 }
 
+/// Settings' card, its corners round, over a window that moves and is dimmed:
+/// drawn only round the card, the window has the pixels it had, as the card
+/// comes in, is there and goes.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn round_a_card_the_window_is_as_it_was() {
+    use crate::core::border::Radius;
+    use crate::core::image::Renderer as _;
+
+    let corners = |left, right| Radius {
+        top_left: left,
+        bottom_left: left,
+        top_right: right,
+        bottom_right: right,
+    };
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut kept = renderer(false);
+        let mut random = Random(23);
+        let wallpaper = pictured(&mut random, random_wallpaper());
+        let words = letters("Behind gjpqy", 20.0);
+        let blinks = Arc::new(AtomicU32::new(200));
+        let all = Rectangle::with_size(WINDOW);
+        for (radius, alpha) in
+            [(0.0, 1.0), (4.0, 1.0), (10.0, 1.0), (24.5, 1.0), (10.0, 0.9)]
+        {
+            kept.reset(all);
+            kept.draw_image(wallpaper.clone(), all, all);
+            kept.start_layer(all);
+            kept.fill_paragraph(&words, Point::ORIGIN, Color::WHITE, all);
+            kept.draw_primitive(all, Blinks(blinks.clone()));
+            kept.end_layer();
+            kept.start_layer(all);
+            let dim = Quad {
+                bounds: all,
+                ..Quad::default()
+            };
+            kept.fill_quad(dim, Color::from_rgba(0.0, 0.0, 0.0, 0.6));
+            let card = all.shrink(12.3);
+            let half = card.width / 2.0;
+            let parts = [
+                (card, corners(radius, radius)),
+                (Rectangle { width: half, ..card }, corners(radius, 0.0)),
+                (
+                    Rectangle {
+                        x: card.x + half,
+                        width: half,
+                        ..card
+                    },
+                    corners(0.0, radius),
+                ),
+            ];
+            for (shade, (bounds, radius)) in (1_u8..).zip(parts) {
+                let quad = Quad {
+                    bounds,
+                    border: Border::default().rounded(radius),
+                    ..Quad::default()
+                };
+                let ink = Color::from_rgb8(30 * shade, 31, 34);
+                kept.fill_quad(quad, Color { a: alpha, ..ink });
+            }
+            kept.end_layer();
+            let viewport = Viewport::with_physical_size(
+                Size::new(
+                    (WINDOW.width * scale) as u32,
+                    (WINDOW.height * scale) as u32,
+                ),
+                scale,
+            );
+            let shown = crate::covered::shown(
+                kept.layers.iter(),
+                viewport.physical_size(),
+                scale,
+            );
+            assert_eq!(shown[0].places.len() > 1, alpha >= 1.0);
+
+            let drawn = presented(&mut kept, scale, Color::BLACK);
+            let anew = whole(&mut kept, scale, Color::BLACK);
+            let width = (WINDOW.width * scale) as usize;
+            assert_eq!(
+                differs(&drawn, &anew, width),
+                None,
+                "scale {scale}, corners {radius}, {alpha}"
+            );
+        }
+    }
+}
+
 fn random_wallpaper() -> Handle {
     let mut random = Random(3);
     let pixels: Vec<u8> = (0..64 * 48)

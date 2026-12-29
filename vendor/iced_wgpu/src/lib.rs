@@ -38,6 +38,8 @@ pub static ADAPTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new
 pub mod layer;
 pub mod primitive;
 pub mod settings;
+/// BACKCORD port: one more frame for a window that then stays still.
+pub mod settle;
 /// BACKCORD port: a frame that comes this soon after the last is of
 /// something that moves.
 const MOVING: std::time::Duration = std::time::Duration::from_millis(50);
@@ -76,7 +78,7 @@ pub use errors::{
 
 // BACKCORD port: the adapters looked for before the window is made.
 mod ahead;
-pub use ahead::{start_ahead, wait_for_card};
+pub use ahead::{Step, start_ahead, wait_for_card};
 
 mod memory;
 pub use memory::{GpuMemory, gpu_memory, last_gpu_memory, want_gpu_memory};
@@ -98,8 +100,8 @@ mod buffer;
 // BACKCORD port: a window kept, drawn on where it changed.
 mod canvas;
 mod color;
-// BACKCORD port: the layers hidden behind solid boxes.
-mod covered;
+// BACKCORD port: where the layers show round the solid boxes over them.
+pub mod covered;
 mod engine;
 mod quad;
 mod text;
@@ -177,6 +179,8 @@ pub struct Renderer {
     shaders: usize,
     /// BACKCORD port: the thread that has the driver give memory back.
     resting: std::sync::Arc<Resting>,
+    /// BACKCORD port: until when it keeps what it doesn't draw.
+    settling: settle::Window,
 }
 
 impl Renderer {
@@ -199,6 +203,7 @@ impl Renderer {
             canvas: canvas::wanted().then(canvas::Canvas::default),
             shaders: 0,
             resting: std::sync::Arc::default(),
+            settling: settle::Window::new(),
 
             #[cfg(any(feature = "svg", feature = "image"))]
             image: image::State::new(canvas::wanted()),
@@ -264,12 +269,12 @@ impl Renderer {
             self.render(&mut encoder, target, clear_color, viewport);
         }
         if tally::wanted() {
-            let hidden = covered::hidden(
+            let shown = covered::shown(
                 self.layers.iter(),
                 viewport.physical_size(),
                 viewport.scale_factor(),
             );
-            tally::presented(self.layers.iter(), &hidden, viewport);
+            tally::presented(self.layers.iter(), &shown, viewport);
         }
 
         // BACKCORD port: the same frame again, for the glass over it.
@@ -352,7 +357,21 @@ impl Renderer {
             }
         }
 
-        self.submit(encoder)
+        let submission = self.submit(encoder);
+        self.settle();
+        submission
+    }
+
+    /// BACKCORD port: says until when this window keeps what it draws no
+    /// more, so one more frame comes by then though it stays still. The last
+    /// of those has the driver give the memory back.
+    fn settle(&mut self) {
+        let waits = self.staging_belt.waits();
+        #[cfg(any(feature = "svg", feature = "image"))]
+        let waits = waits.max(self.image_cache.get_mut().waits());
+        if self.settling.drew(waits) {
+            self.give_back();
+        }
     }
 
     /// BACKCORD port: a drawn frame's commands to the GPU, with what they
@@ -400,6 +419,7 @@ impl Renderer {
         self.staging_belt =
             crate::belt::StagingBelt::new(buffer::MAX_WRITE_SIZE as u64);
         self.shaders = 0;
+        let _ = self.settling.drew(None);
         self.give_back();
     }
 
@@ -739,25 +759,25 @@ impl Renderer {
         let scale = Transformation::scale(scale_factor);
 
         // BACKCORD port: what solid boxes hide isn't drawn.
-        let hidden = covered::hidden(
+        let shown = covered::shown(
             self.layers.iter(),
             viewport.physical_size(),
             scale_factor,
         );
 
-        for (layer, hidden) in self.layers.iter().zip(hidden) {
+        for (layer, shown) in self.layers.iter().zip(&shown) {
             let Some(physical_bounds) =
                 physical_bounds.intersection(&(layer.bounds * scale_factor))
             else {
                 continue;
             };
 
-            let Some(scissor_rect) = physical_bounds.snap() else {
+            if physical_bounds.snap().is_none() {
                 continue;
-            };
+            }
 
             // BACKCORD port: those prepared are counted all the same.
-            if hidden {
+            if shown.hidden {
                 quad_layer += usize::from(!layer.quads.borrow().is_empty());
                 #[cfg(any(feature = "svg", feature = "image"))]
                 {
@@ -773,7 +793,8 @@ impl Renderer {
                 self.quad.render(
                     &self.engine.quad_pipeline,
                     quad_layer,
-                    scissor_rect,
+                    &shown.places,
+                    &shown.grounds,
                     &layer.quads.borrow(),
                     &mut render_pass,
                 );
@@ -847,19 +868,29 @@ impl Renderer {
                             1.0,
                         );
 
-                        render_pass.set_scissor_rect(
-                            clip_bounds.x,
-                            clip_bounds.y,
-                            clip_bounds.width,
-                            clip_bounds.height,
-                        );
+                        // BACKCORD port: in each place it shows in. One
+                        // that needs a pass of its own has it whole.
+                        for place in &shown.places {
+                            let Some(seen) =
+                                covered::common(&clip_bounds, place)
+                            else {
+                                continue;
+                            };
+                            render_pass.set_scissor_rect(
+                                seen.x,
+                                seen.y,
+                                seen.width,
+                                seen.height,
+                            );
 
-                        let drawn = instance
-                            .primitive
-                            .draw(&primitive_storage, &mut render_pass);
+                            let drawn = instance
+                                .primitive
+                                .draw(&primitive_storage, &mut render_pass);
 
-                        if !drawn {
-                            need_render.push((instance, clip_bounds));
+                            if !drawn {
+                                need_render.push((instance, clip_bounds));
+                                break;
+                            }
                         }
                     }
                 }
@@ -919,12 +950,14 @@ impl Renderer {
             #[cfg(any(feature = "svg", feature = "image"))]
             if !layer.images.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Image);
-                self.image.render(
-                    &self.engine.image_pipeline,
-                    image_layer,
-                    scissor_rect,
-                    &mut render_pass,
-                );
+                for place in &shown.places {
+                    self.image.render(
+                        &self.engine.image_pipeline,
+                        image_layer,
+                        *place,
+                        &mut render_pass,
+                    );
+                }
                 render_span.finish();
 
                 image_layer += 1;
@@ -932,14 +965,18 @@ impl Renderer {
 
             if !layer.text.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Text);
-                text_layer += self.text.render(
-                    &self.engine.text_pipeline,
-                    &self.text_viewport,
-                    text_layer,
-                    &layer.text.borrow(),
-                    scissor_rect,
-                    &mut render_pass,
-                );
+                let words = layer.text.borrow();
+                for place in &shown.places {
+                    let _ = self.text.render(
+                        &self.engine.text_pipeline,
+                        &self.text_viewport,
+                        text_layer,
+                        &words,
+                        *place,
+                        &mut render_pass,
+                    );
+                }
+                text_layer += text::groups(&words);
                 render_span.finish();
             }
         }

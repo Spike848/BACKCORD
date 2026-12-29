@@ -413,6 +413,23 @@ fn the_viewer_keeps_a_few_large_pictures() {
     assert_eq!(kept, [1, 2, 3]);
 }
 
+/// What the viewer's pictures took goes back to the system soon after it
+/// closes, not up to two minutes later; closing nothing asks for nothing.
+#[test]
+fn closing_the_viewer_hands_back_its_memory_once() {
+    let mut app = connected();
+    let asked = || crate::memory::ASKED.with(std::cell::Cell::get);
+    let before = asked();
+    app.dispatch(Action::CloseImage);
+    assert_eq!(asked(), before, "it wasn't open");
+    app.state.viewer = Some(Viewer::default());
+    app.dispatch(Action::CloseImage);
+    assert!(app.state.viewer.is_none());
+    assert_eq!(asked(), before + 1);
+    app.dispatch(Action::CloseImage);
+    assert_eq!(asked(), before + 1);
+}
+
 #[test]
 fn the_viewer_steps_through_a_messages_images() {
     let mut app = connected();

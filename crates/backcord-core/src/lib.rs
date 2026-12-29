@@ -253,6 +253,7 @@ pub mod scriptable_mode;
 pub mod search_words;
 #[cfg(feature = "matrix")]
 pub mod session;
+pub mod slow_frames;
 #[cfg(feature = "discord")]
 pub mod sound_maker;
 #[cfg(feature = "discord")]
@@ -578,10 +579,10 @@ pub fn keep_discord_files(root: &std::path::Path) {
 #[cfg(feature = "discord")]
 pub mod media_cache {
     pub use backcord_discord::cache::{
-        MEDIA_BUDGETS as BUDGETS, MediaKind as Kind, MediaKinds as Kinds,
-        MediaNotMoved as NotMoved, MediaPlace as Place, MediaUsage as Usage, clear_media as clear,
-        media_budget as budget, media_kinds as kinds, media_place as place, media_usage as usage,
-        move_media as move_to, set_media_budget as set_budget,
+        MEDIA_BUDGETS as BUDGETS, MediaClearing as Clearing, MediaKind as Kind,
+        MediaKinds as Kinds, MediaNotMoved as NotMoved, MediaPlace as Place, MediaUsage as Usage,
+        clear_media as clear, media_budget as budget, media_kinds as kinds, media_place as place,
+        media_usage as usage, move_media as move_to, set_media_budget as set_budget,
     };
 }
 

@@ -286,8 +286,8 @@ pub fn switched(cx: &mut Cx<'_>, plugin: SystemTools, on: bool) {
     }
 }
 
-/// Authenticator's clock while its dialog is open, and Memory Ceiling's
-/// check while there's a ceiling.
+/// Authenticator's clock while its dialog shows, and Memory Ceiling's check
+/// while there's a ceiling.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let mut subscriptions = Vec::new();
@@ -296,7 +296,8 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         .settings
         .get()
         .and_then(|settings| settings.system_tools_extra());
-    if on(prefs, SystemTools::Authenticator)
+    if app.window_shows()
+        && on(prefs, SystemTools::Authenticator)
         && dialog
             == Some(crate::settings::Extra::SystemTools(
                 SystemTools::Authenticator,
@@ -308,7 +309,7 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     }
     if let Some(ceiling) = ceiling_mb(prefs).filter(|_| !crate::chatwin::is_child()) {
         let checks = iced::time::every(Duration::from_secs(5));
-        subscriptions.push(if app.win.settings.is_open() {
+        subscriptions.push(if check_shown(app).is_some() {
             // Its dialog shows the memory as it is now.
             checks.map(|_| Message::SystemTools(Event::MemoryCheck))
         } else {
@@ -325,6 +326,13 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         });
     }
     subscriptions
+}
+
+/// Memory Ceiling's check, while Settings show what it says.
+pub fn check_shown(app: &App) -> Option<Message> {
+    let shows = app.window_shows() && app.win.settings.is_open();
+    let ceiling = ceiling_mb(&app.layout.prefs).filter(|_| !crate::chatwin::is_child());
+    (shows && ceiling.is_some()).then_some(Message::SystemTools(Event::MemoryCheck))
 }
 
 /// Whether Memory Ceiling's check has something to do: memory over the

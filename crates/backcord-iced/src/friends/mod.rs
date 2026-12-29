@@ -33,6 +33,7 @@ use crate::{
 };
 
 pub mod groups;
+pub mod lines;
 pub mod requests;
 pub mod sections;
 
@@ -66,6 +67,8 @@ pub struct Friends {
     pub all: bool,
     pub filter: String,
     pub scroll: Option<Scroll>,
+    /// The list's lines, until what they're made from changes.
+    pub lines: lines::Memo,
     pub spam_open: bool,
     /// The add dialog's username, and whether its last request went.
     pub add_name: String,
@@ -594,11 +597,14 @@ pub fn friends_pictures(app: &App) -> Vec<String> {
     match dm_screen(app) {
         Some(DmScreen::Friends) => {
             let ctx = app.ctx();
-            let (lines, _) = list_lines(ctx);
+            let lines = app.friends.lines.lines(ctx);
             let scroll = app.friends.scroll.unwrap_or(Scroll::new(app.window.height));
             let cosmetics = app.client.state().cosmetics;
-            for line in sections::in_view(&lines, scroll) {
-                let sections::Entry::Friend(friend) = line.entry else {
+            for line in sections::in_view(&lines.placed, scroll) {
+                let lines::Line::Friend(place, _) = line.entry else {
+                    continue;
+                };
+                let Some(friend) = app.client.state().friends.get(place) else {
                     continue;
                 };
                 urls.extend(friend.avatar.clone());
@@ -927,12 +933,8 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             )),
         );
     }
-    let (lines, total) = list_lines(ctx);
-    // A friend's line anywhere makes `all` false.
-    let nobody = lines.iter().all(|line| match &line.entry {
-        sections::Entry::Head(section, _) => section.friends.is_empty(),
-        sections::Entry::Friend(_) => false,
-    });
+    let lines = ctx.friends.lines.lines(ctx);
+    let (total, nobody) = (lines.total, lines.nobody);
     // Discord's field: a 1 px border, a magnifier, 40 px in all.
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let input =
@@ -994,27 +996,27 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .scroll
         .unwrap_or(Scroll::new(ctx.look.window.height));
     let extra = if nobody { NONE_SHOWN } else { 0.0 };
-    let spots = voice_spots(state);
     let mut rows = Rows::new(total + extra + 16.0);
-    for line in sections::in_view(&lines, scroll) {
+    for line in sections::in_view(&lines.placed, scroll) {
         match &line.entry {
-            sections::Entry::Head(section, folded) => rows.push(
-                crate::app::key(&format!("head:{}", section.key())),
+            lines::Line::Head(heading) => rows.push(
+                crate::app::key(&format!("head:{}", heading.key)),
                 line.top,
                 line.height,
-                container(section_head(ctx, section, *folded)).padding(Padding::ZERO.right(16)),
+                container(section_head(ctx, heading)).padding(Padding::ZERO.right(16)),
             ),
-            sections::Entry::Friend(friend) => rows.push(
-                crate::app::key(&friend.id),
-                line.top,
-                line.height,
-                container(friend_row(
-                    ctx,
-                    friend,
-                    spots.get(friend.id.as_str()).copied(),
-                ))
-                .padding(Padding::ZERO.right(16)),
-            ),
+            lines::Line::Friend(place, spot) => {
+                let Some(friend) = state.friends.get(*place) else {
+                    continue;
+                };
+                let spot = spot.as_ref().map(lines::Spot::parts);
+                rows.push(
+                    crate::app::key(&friend.id),
+                    line.top,
+                    line.height,
+                    container(friend_row(ctx, friend, spot)).padding(Padding::ZERO.right(16)),
+                );
+            }
         }
     }
     if nobody {
@@ -1043,53 +1045,15 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     page.push(list).into()
 }
 
-/// The list's lines, as [`sections::sections`] and [`sections::place`]
-/// make them from the friends shown, and their height in all.
-fn list_lines<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<sections::Placed<'a>>, f32) {
-    let shown = friends_shown(ctx);
-    let spots = voice_spots(ctx.state);
-    let people: std::collections::HashMap<&str, usize> = ctx
-        .state
-        .rooms
-        .iter()
-        .filter(|room| room.voice && !room.people.is_empty())
-        .map(|room| (room.id.as_str(), room.people.len()))
-        .collect();
-    let list = &ctx.layout.friends_list;
-    let around = sections::Around {
-        spots: &spots,
-        people: &people,
-        rest: if ctx.friends.all {
-            backcord_iced_kit::i18n::tr("All Friends")
-        } else {
-            backcord_iced_kit::i18n::tr("Online")
-        },
-        searching: !ctx.friends.filter.trim().is_empty(),
-        by_date: crate::settings::call_rules_page::friends_by_date(&ctx.layout.prefs),
-    };
-    let made = sections::sections(&shown, list, &around);
-    // A search shows whom it finds in folded sections too.
-    let none = std::collections::BTreeSet::new();
-    let folded = if around.searching {
-        &none
-    } else {
-        &list.collapsed
-    };
-    sections::place(made, folded, HEAD, ROW)
-}
-
 /// A section's heading, as Discord's: white, mixed case, set lower, its
 /// name, an em dash and its count; with a chevron that folds it (a click
 /// anywhere on it does), how many others share a voice channel's, and a
 /// friend group's Edit Group.
-fn section_head<'a>(
-    ctx: crate::ctx::Ctx<'a>,
-    section: &sections::Section<'a>,
-    folded: bool,
-) -> Element<'a, Message> {
+fn section_head<'a>(ctx: crate::ctx::Ctx<'a>, heading: &lines::Heading) -> Element<'a, Message> {
     use backcord_iced_kit::i18n::t;
     let theme = ctx.look.theme;
-    let key = section.key();
+    let &lines::Heading { others, folded, .. } = heading;
+    let title = &heading.title;
     let mut words = row![
         ctx.look.glyph(
             if folded {
@@ -1101,24 +1065,15 @@ fn section_head<'a>(
             theme.secondary
         ),
         // A group's long name ends in "…", its others' count after it.
-        crate::elide::elide(format!(
-            "{} \u{2014} {}",
-            section.title,
-            section.friends.len()
-        ))
-        .size(14)
-        .font(SEMIBOLD)
-        .color(theme.text)
-        .reserve(match section.kind {
-            sections::Kind::Voice { others, .. } if others > 0 => 160.0,
-            _ => 0.0,
-        }),
+        crate::elide::elide(format!("{title} \u{2014} {}", heading.count))
+            .size(14)
+            .font(SEMIBOLD)
+            .color(theme.text)
+            .reserve(if others > 0 { 160.0 } else { 0.0 }),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    if let sections::Kind::Voice { others, .. } = section.kind
-        && others > 0
-    {
+    if others > 0 {
         let others = if others == 1 {
             t(format!("{others} other in voice"))
         } else {
@@ -1127,15 +1082,15 @@ fn section_head<'a>(
         words = words.push(text(others).size(13).color(theme.muted));
     }
     let tip = if folded {
-        t(format!("Expand {}", section.title))
+        t(format!("Expand {title}"))
     } else {
-        t(format!("Collapse {}", section.title))
+        t(format!("Collapse {title}"))
     };
     let fold = iced::widget::tooltip(
         button(words)
             .padding([4, 6])
             .width(Length::Shrink)
-            .on_press(Message::Friends(Event::Fold(key)))
+            .on_press(Message::Friends(Event::Fold(heading.key.clone())))
             .style(controls::ink_style(theme.text, theme.text))
             .by_keys(tip.as_str(), theme.text),
         controls::tip(theme, tip),
@@ -1143,13 +1098,13 @@ fn section_head<'a>(
     )
     .gap(4);
     let mut head = row![fold, Space::new().width(Length::Fill)].align_y(Alignment::Center);
-    if let sections::Kind::Group(id) = section.kind {
+    if let Some(id) = &heading.group {
         head = head.push(
             ctx.look
                 .icon_button(
                     Icon::Pencil,
                     backcord_iced_kit::i18n::tr("Edit Group"),
-                    Message::Friends(Event::EditGroup(id.to_owned())),
+                    Message::Friends(Event::EditGroup(id.clone())),
                 )
                 .size(28.0, 16),
         );
@@ -1581,7 +1536,7 @@ fn friend_link<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
 fn friend_row<'a>(
     ctx: crate::ctx::Ctx<'a>,
     friend: &'a Friend,
-    spot: Option<(&'a str, &'a str, &'a str)>,
+    spot: Option<sections::Spot<'_>>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let pointed = ctx.pointed.member.as_deref() == Some(friend.id.as_str());

@@ -346,7 +346,7 @@ them, tag `vVERSION` or `vVERSION-full-preview`: `SOURCE.txt` in each package
 names that page and `BUILD.json` the snapshot's SHA-256, which the AGPL
 dependencies' source offer rests on, so a release's snapshot stays up as long
 as its packages do. `SHA256SUMS.txt` in each folder covers the snapshot, the
-ZIP, the update file (`.exe.zst`) and the installer. The notices and `THIRD-PARTY.json` list only the crates
+ZIP, the update file (`.update`) and the installer. The notices and `THIRD-PARTY.json` list only the crates
 the flavour builds. The snapshot holds only what git tracks; the full
 preview's adds the exact upstream source of the AGPL MatrixRTC crates, which
 the Discord release doesn't build. It excludes `.local`, ignored private material, account credentials, sessions,
@@ -498,7 +498,9 @@ is: nothing is copied there. Each run keeps its report and what the build and
 the tests said in a folder of its own beside it; the last 30 stay (`-Keep`).
 Nothing is sent anywhere. It exits with 0 when all passed, 1 when a test failed,
 2 when it can't tell, as after a failed build, and 3 when it didn't run for one
-of the reasons above. `-SelfTest` tries its rules on made-up results.
+of the reasons above. `-Weigh NEW.exe -Accepted FILE` then also compares that
+build's weight and first frame with the last accepted one's
+([measurements](measurements/README.md)); heavier or slower exits with 1 too. `-SelfTest` tries its rules on made-up results.
 
 The script makes no scheduled task. To have one, make it in Windows' Task
 Scheduler: a daily trigger, and as the action the program `powershell.exe` with

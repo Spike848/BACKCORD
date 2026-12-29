@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Package the Windows executable, build inputs and dependency notices, as a
-portable ZIP and an Inno Setup installer, and the executable alone in zstd,
-which portable copies update from.
+portable ZIP and an Inno Setup installer, and the smaller update file, which
+portable copies update from.
 
 The Discord flavour is the release; the full one, with Matrix, goes out as a
 separate preview. They install as the same app, so one replaces the other."""
@@ -14,7 +14,8 @@ import struct
 import subprocess
 import tempfile
 
-from release_package import FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, pack_program, source_snapshot, zip_directory
+from release_package import FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
+from update_file import pack_program
 
 TARGET = "x86_64-pc-windows-msvc"
 # Inno Setup's compiler, run under Wine; installed once into its own prefix.
@@ -181,7 +182,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     base = f"BACKCORD-{version}{flavour['suffix']}"
     archive_path = output / f"{base}-windows-x64.zip"
-    update_path = output / f"{base}-windows-x64.exe.zst"
+    update_path = output / f"{base}-windows-x64.update"
     source_path = output / f"{base}-source.zip"
     with tempfile.TemporaryDirectory(prefix="backcord-windows-package-") as temporary:
         temporary = Path(temporary)

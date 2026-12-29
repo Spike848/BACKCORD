@@ -29,6 +29,7 @@
 //! tier past its budget loses the least lately shown files until it takes
 //! three quarters of it, while BACKCORD runs, not only at a start; a file
 //! not shown for [`IDLE`] goes at the next start, however much room is left.
+//! Clearing it all empties the index at once and the disk on another thread.
 //!
 //! `discord-media/` may be a folder on another disk instead: see [`place`].
 //!
@@ -68,6 +69,8 @@ pub const LEGACY_GRACE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const TOUCH_EVERY: u32 = 60 * 60;
 /// A file serves a size in the class below down to this fraction of its own.
 const REUSE: u32 = 4;
+/// In the pictures' folder while a clear deletes them one by one.
+const CLEARING: &str = "clearing";
 /// The smallest class's largest size.
 const FIRST_CLASS: u32 = 64;
 
@@ -266,6 +269,19 @@ pub(crate) struct Found {
     address: Address,
 }
 
+/// What a clear still has to delete, on a thread of its own.
+#[derive(Default)]
+pub struct Clearing(Option<std::thread::JoinHandle<()>>);
+
+impl Clearing {
+    /// Waits until the files are gone: never on the window's thread.
+    pub fn wait(self) {
+        if self.0.is_some_and(|thread| thread.join().is_err()) {
+            tracing::warn!("clearing the pictures stopped halfway");
+        }
+    }
+}
+
 /// The pictures kept under one folder.
 pub(crate) struct Media {
     root: PathBuf,
@@ -276,6 +292,8 @@ pub(crate) struct Media {
     budget: AtomicU64,
     index: Mutex<Index>,
     pruning: AtomicBool,
+    /// Held while a clear deletes from the disk.
+    clearing: Mutex<()>,
     /// Legacy pictures found, in bytes, as the last read of them counted.
     legacy_bytes: AtomicU64,
 }
@@ -321,6 +339,7 @@ impl Media {
             budget: AtomicU64::new(budget),
             index: Mutex::new(Index::default()),
             pruning: AtomicBool::new(false),
+            clearing: Mutex::new(()),
             legacy_bytes: AtomicU64::new(0),
         })
     }
@@ -374,6 +393,7 @@ impl Media {
     pub(crate) fn scan(self: &Arc<Self>) {
         let started = std::time::Instant::now();
         self.delete_wiped();
+        self.finish_clear();
         let mut found = Vec::new();
         for tier in Tier::ALL {
             read_tier(&self.root.join(tier.folder()), tier, false, &mut found);
@@ -687,34 +707,105 @@ impl Media {
         };
     }
 
-    /// Deletes every picture kept, those kept before too. The folder is
-    /// moved aside at once and deleted on a thread of its own, so a large
-    /// cache doesn't hold up the window.
-    pub(crate) fn clear(&self) {
+    /// Deletes every picture kept, those kept before too: at once from the
+    /// index, and from the disk on a thread of its own, as it's the window's
+    /// that clears. A picture kept meanwhile stays.
+    pub(crate) fn clear(self: &Arc<Self>) -> Clearing {
+        let before = SystemTime::now();
         self.empty_index();
-        let aside = self.root.with_extension(format!("wiped-{}", now()));
-        let moved = std::fs::rename(&self.root, &aside).is_ok();
-        if !moved {
-            // Windows moves no folder a file is open in: the rest go here,
-            // before another picture is kept.
-            for folder in ["small", "large", "accounts"] {
-                delete_within(&self.root.join(folder));
+        self.legacy_bytes.store(0, Ordering::Relaxed);
+        let media = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-picture-clear".into())
+            .spawn(move || media.clear_disk(before));
+        match spawned {
+            Ok(thread) => Clearing(Some(thread)),
+            Err(error) => {
+                tracing::warn!(%error, "no thread to clear the pictures on");
+                self.clear_disk(before);
+                Clearing(None)
             }
         }
+    }
+
+    /// Deletes the files kept until `before`: the folder moved aside whole
+    /// where it can be, else one by one.
+    fn clear_disk(&self, before: SystemTime) {
+        let _clearing = lock(&self.clearing);
+        let aside = self.root.with_extension(format!("wiped-{}", now()));
+        let moved = std::fs::rename(&self.root, &aside).is_ok();
+        if !moved && self.root.is_dir() {
+            // Windows moves no folder a file is open in. Stopped halfway, the
+            // next start goes on: the pictures left would be back.
+            let halfway = self.root.join(CLEARING);
+            if let Err(error) = std::fs::write(&halfway, b"") {
+                tracing::warn!(%error, "could not note that the pictures are being cleared");
+            }
+            self.delete_kept(before);
+            let _ = std::fs::remove_file(halfway);
+        }
+        self.forget_missing();
         // The budget stays chosen.
         self.keep_budget();
-        let legacy = self.legacy.clone();
-        self.legacy_bytes.store(0, Ordering::Relaxed);
-        let _ = std::thread::Builder::new()
-            .name("backcord-picture-clear".into())
-            .spawn(move || {
-                if moved {
-                    let _ = std::fs::remove_dir_all(&aside);
-                }
-                for folder in legacy {
-                    let _ = std::fs::remove_dir_all(folder);
-                }
-            });
+        if moved {
+            let _ = std::fs::remove_dir_all(&aside);
+        }
+        for folder in &self.legacy {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    /// Goes on with a clear that BACKCORD's end cut short.
+    fn finish_clear(&self) {
+        let halfway = self.root.join(CLEARING);
+        let begun = std::fs::metadata(&halfway).and_then(|metadata| metadata.modified());
+        if let Ok(begun) = begun {
+            self.delete_kept(begun);
+            let _ = std::fs::remove_file(halfway);
+        }
+    }
+
+    /// Deletes every picture's file written until `before`.
+    fn delete_kept(&self, before: SystemTime) {
+        for folder in ["small", "large", "accounts"] {
+            delete_within(&self.root.join(folder), before);
+        }
+    }
+
+    /// Takes out of the index the pictures whose file went with a clear: they
+    /// were kept as it began, and download again.
+    fn forget_missing(&self) {
+        let kept: Vec<(u64, Kept)> = lock(&self.index)
+            .kept
+            .iter()
+            .map(|(&key, &kept)| (key, kept))
+            .collect();
+        for (key, kept) in kept {
+            let address = Address {
+                key,
+                above: None,
+                below: None,
+                size: kept.size,
+                sealed: kept.sealed,
+            };
+            let gone = || {
+                self.file(address, kept.tier)
+                    .is_some_and(|file| !file.exists())
+            };
+            if !gone() {
+                continue;
+            }
+            // Looked at again with the index held: it may have just been
+            // kept once more.
+            let mut index = lock(&self.index);
+            let same = index
+                .kept
+                .get(&key)
+                .is_some_and(|now| now.size == kept.size && now.tier == kept.tier);
+            if same && gone() {
+                index.remove(key);
+            }
+        }
     }
 
     /// Deletes every picture kept, at once, as unlinking does; the budget
@@ -734,9 +825,12 @@ impl Media {
     /// Writes a budget other than the default back after its folder went.
     fn keep_budget(&self) {
         place::mark(&self.root);
-        let budget = self.budget();
-        if budget != DEFAULT_BUDGET {
-            let _ = super::write_bytes(&self.root.join("budget"), format!("{budget}\n").as_bytes());
+        let mut written = DEFAULT_BUDGET;
+        // Again if another was chosen meanwhile, which this would undo.
+        while self.budget() != written {
+            written = self.budget();
+            let _ =
+                super::write_bytes(&self.root.join("budget"), format!("{written}\n").as_bytes());
         }
     }
 
@@ -801,18 +895,24 @@ impl Media {
     }
 }
 
-/// Deletes what `folder` holds, one by one: a file that can't go, open in
-/// another place, leaves the others going.
-fn delete_within(folder: &Path) {
+/// Deletes what `folder` holds that was written until `before`, one by one: a
+/// file that can't go, open in another place, leaves the others going.
+fn delete_within(folder: &Path, before: SystemTime) {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return;
     };
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            delete_within(&path);
+            delete_within(&path, before);
+            // Only an empty one goes.
             let _ = std::fs::remove_dir(&path);
-        } else {
+        } else if !entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            // One from the future is from before the clock was put back.
+            .is_ok_and(|at| at > before && at <= SystemTime::now())
+        {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -1037,17 +1137,11 @@ mod tests {
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         std::fs::write(&legacy, b"old").unwrap();
         let file = keep(&media, &format!("{CDN}/emojis/1.webp?size=48"), 10);
-        media.clear();
+        let clearing = media.clear();
         assert_eq!(media.usage(), Usage::default());
-        assert!(!file.exists());
         assert_eq!(find(&media, &format!("{CDN}/emojis/1.webp?size=48")), None);
-        // Its leftovers go on a thread of their own.
-        for _ in 0..200 {
-            if !legacy.exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        clearing.wait();
+        assert!(!file.exists());
         assert!(!legacy.exists());
         assert_eq!(super::tests::media(folder.path()).budget(), BUDGETS[2]);
     }
@@ -1066,16 +1160,97 @@ mod tests {
             .join("b");
         std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
         std::fs::write(&preview, b"preview").unwrap();
-        // Where it would move to is taken, whichever second it is.
+        cannot_move(&media);
+        media.clear().wait();
+        assert!(media.root.exists(), "it didn't move");
+        assert!(!file.exists() && !preview.exists());
+        assert!(!media.root.join(CLEARING).exists());
+        assert_eq!(super::tests::media(folder.path()).budget(), BUDGETS[2]);
+    }
+
+    /// Takes the names a clear would move the folder to, whichever second it
+    /// is, as Windows moves none that a file is open in.
+    fn cannot_move(media: &Media) {
         let start = now();
         for second in start..start + 30 {
             let taken = media.root.with_extension(format!("wiped-{second}"));
             std::fs::create_dir_all(taken.join("inside")).unwrap();
         }
-        media.clear();
-        assert!(media.root.exists(), "it didn't move");
-        assert!(!file.exists() && !preview.exists());
-        assert_eq!(super::tests::media(folder.path()).budget(), BUDGETS[2]);
+    }
+
+    /// Where the folder couldn't move, the window's thread deleted every file
+    /// itself: it deletes none, however long the disk takes.
+    #[test]
+    fn clearing_leaves_the_disk_to_another_thread() {
+        const FILES: u32 = 200;
+        let folder = tempfile::tempdir().unwrap();
+        let media = media(folder.path());
+        let url = |n: u32| format!("{CDN}/emojis/{n}.webp?size=48");
+        let files: Vec<PathBuf> = (0..FILES).map(|n| keep(&media, &url(n), 10)).collect();
+        cannot_move(&media);
+        // The disk takes its time.
+        let busy = lock(&media.clearing);
+        let clearing = media.clear();
+        assert_eq!(media.usage(), Usage::default(), "gone for the window");
+        assert!((0..FILES).all(|n| find(&media, &url(n)).is_none()));
+        let left = files.iter().filter(|file| file.exists()).count();
+        assert_eq!(left, FILES as usize, "none deleted by who cleared");
+        drop(busy);
+        clearing.wait();
+        assert!(files.iter().all(|file| !file.exists()));
+    }
+
+    #[test]
+    fn a_picture_kept_while_the_others_are_cleared_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let media = media(folder.path());
+        let url = |n: u32| format!("{CDN}/emojis/{n}.webp?size=48");
+        let old = keep(&media, &url(1), 10);
+        let lost = keep(&media, &url(2), 10);
+        cannot_move(&media);
+        let busy = lock(&media.clearing);
+        let clearing = media.clear();
+        let fresh = keep(&media, &url(3), 10);
+        let later = SystemTime::now() + Duration::from_secs(1);
+        // Kept again, but its file went: it downloads again.
+        media.kept(Address::of(&url(2), false), 10);
+        // A disk's clock is coarser than this one's.
+        while SystemTime::now() < later {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&fresh)
+            .unwrap()
+            .set_modified(later - Duration::from_millis(500))
+            .unwrap();
+        drop(busy);
+        clearing.wait();
+        assert!(!old.exists() && !lost.exists());
+        assert_eq!(find(&media, &url(2)), None);
+        assert_eq!(find(&media, &url(3)), Some(fresh.clone()));
+        assert!(fresh.exists());
+        assert_eq!(media.usage().files, 1);
+    }
+
+    /// A clear cut short by BACKCORD's end goes on at the next start.
+    #[test]
+    fn a_clear_cut_short_ends_at_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let media = media(folder.path());
+        let url = format!("{CDN}/emojis/1.webp?size=48");
+        let file = keep(&media, &url, 10);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let halfway = media.root.join(CLEARING);
+        std::fs::write(&halfway, b"").unwrap();
+        let again = super::tests::media(folder.path());
+        assert!(!file.exists() && !halfway.exists());
+        assert_eq!(find(&again, &url), None);
     }
 
     #[test]

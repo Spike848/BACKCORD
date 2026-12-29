@@ -134,6 +134,8 @@ unsafe extern "C" {
     ) -> c_long;
     fn backcord_hwenc_set_bitrate(encoder: *mut Raw, kbps: c_uint) -> c_int;
     fn backcord_hwenc_free(encoder: *mut Raw);
+    #[cfg(test)]
+    fn backcord_hwenc_copies(encoder: *mut Raw) -> c_int;
 }
 
 /// RTP's video clock.
@@ -545,7 +547,9 @@ impl Encoder {
         let mut is_key: c_int = 0;
         // SAFETY: the planes hold a picture of this encoder's size at these
         // strides, and the output buffer is sized for its frames; all stay
-        // put during the call.
+        // put during the call. NVENC reads the planes where they are, and
+        // native/hwenc.c sees that FFmpeg refers to none of them after: an
+        // encoder that still did fails, and only lets go of them.
         let written = unsafe {
             (self.encode)(
                 self.raw,
@@ -1066,6 +1070,83 @@ mod tests {
     fn encodes_h264_on_the_gpu_or_falls_back() {
         let engine = check_h264(Effort::Light, (320, 180), true);
         eprintln!("encoded with {engine}");
+    }
+
+    /// NVENC takes a picture's planes where they are, with no copy before its
+    /// own: the stream is the same to the last byte as when they were copied,
+    /// whatever their strides, through a new bitrate and a forced keyframe,
+    /// and the planes may change or go as soon as each call returns.
+    #[cfg(hwenc)]
+    #[test]
+    fn planes_lent_to_the_gpu_give_the_same_stream_as_copied() {
+        const SIZE: (u32, u32) = (640, 360);
+        let sources: Vec<Vec<u8>> = (0..12).map(|frame| camera_scene(frame, SIZE)).collect();
+        for (codec, effort) in [
+            (Codec::H264, Effort::Light),
+            (Codec::H264, Effort::Camera),
+            (Codec::H265, Effort::Light),
+            (Codec::Av1, Effort::Light),
+        ] {
+            // The stream with rows `wider` bytes longer than the picture's.
+            let stream = |copied: bool, wider: usize| -> Option<Vec<(bool, Vec<u8>)>> {
+                let (width, height) = SIZE;
+                let colours = Colours::Bt709;
+                let mut encoder =
+                    Encoder::new(codec, width, height, 30, 1500, effort, true, colours).ok()?;
+                if !encoder.engine().contains("nvenc") {
+                    return None;
+                }
+                if copied {
+                    // SAFETY: the engine says raw came from backcord_hwenc_new,
+                    // and it hasn't encoded yet.
+                    assert_eq!(unsafe { backcord_hwenc_copies(encoder.raw) }, 0);
+                }
+                let mut planes = [(); 3].map(|()| Vec::new());
+                let frames = sources.iter().enumerate().map(|(at, source)| {
+                    let (w, h) = (width as usize, height as usize);
+                    let (y, chroma) = source.split_at(w * h);
+                    let (u, v) = chroma.split_at(w * h / 4);
+                    let widths = [w, w / 2, w / 2];
+                    for ((into, from), across) in planes.iter_mut().zip([y, u, v]).zip(widths) {
+                        into.clear();
+                        for row in from.chunks_exact(across) {
+                            into.extend_from_slice(row);
+                            into.resize(into.len() + wider, 0xee);
+                        }
+                    }
+                    if at == 4 {
+                        encoder.set_bitrate(700).unwrap();
+                    }
+                    let [y, u, v] = planes.each_ref().map(Vec::as_slice);
+                    let strides = widths.map(|across| (across + wider) as u32);
+                    let (size, keyframe) = encoder
+                        .encode_planes(
+                            [(y, strides[0]), (u, strides[1]), (v, strides[2])],
+                            at as u64 * 3000,
+                            at == 8,
+                        )
+                        .unwrap()
+                        .expect("a frame for each");
+                    // Nothing may read them any more.
+                    planes.iter_mut().for_each(|plane| plane.fill(0));
+                    (keyframe, encoder.out[..size].to_vec())
+                });
+                let frames = frames.collect();
+                assert!(encoder.engine().contains("nvenc"), "none failed");
+                Some(frames)
+            };
+            let Some(copied) = stream(true, 0) else {
+                eprintln!("no NVENC for {codec:?} here");
+                continue;
+            };
+            assert!(copied[0].0 && copied[8].0, "keyframes");
+            for wider in [0, 48] {
+                assert!(
+                    stream(false, wider).as_ref() == Some(&copied),
+                    "{codec:?} {effort:?}, rows {wider} longer"
+                );
+            }
+        }
     }
 
     /// A camera-like 720p picture: a textured wall panning a pixel a frame,

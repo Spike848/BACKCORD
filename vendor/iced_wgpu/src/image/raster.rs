@@ -90,6 +90,12 @@ impl Memory {
         }
     }
 
+    /// BACKCORD port: whether the app holds its texture, drawn or not.
+    fn allocated(&self) -> bool {
+        matches!(self, Memory::Device { allocation: Some(allocation), .. }
+            if allocation.strong_count() > 0)
+    }
+
     pub fn host(&self) -> Option<Image> {
         match self {
             Memory::Host(image) => Some(image.clone()),
@@ -105,6 +111,8 @@ pub struct Cache {
     should_trim: bool,
     /// BACKCORD port: when it was last looked through.
     trimmed: Option<Instant>,
+    /// BACKCORD port: see [`Cache::waits`].
+    waits: Option<Instant>,
 }
 
 impl Cache {
@@ -119,6 +127,12 @@ impl Cache {
         let _ = self.hits.insert(handle.id());
 
         self.should_trim = true;
+    }
+
+    /// BACKCORD port: when the textures the last frame didn't draw go, if a
+    /// frame ends by then; none when it left none worth one.
+    pub fn waits(&self) -> Option<Instant> {
+        self.waits
     }
 
     /// BACKCORD port: its texture is another picture's now.
@@ -178,20 +192,30 @@ impl Cache {
             now.saturating_duration_since(trimmed) >= SWEEP
         });
         if !self.should_trim && !waited {
+            let undrawn = self
+                .map
+                .iter()
+                .filter(|(id, memory)| {
+                    !self.hits.contains(id) && !memory.allocated()
+                })
+                .map(|(_, memory)| {
+                    let size = memory.dimensions();
+                    (u64::from(size.width) * u64::from(size.height) * 4, now)
+                });
+            self.waits = crate::settle::until(undrawn, Duration::ZERO)
+                .and(self.trimmed)
+                .map(|trimmed| trimmed + SWEEP);
             self.hits.clear();
             return;
         }
         self.trimmed = Some(now);
+        self.waits = None;
 
         let hits = &self.hits;
 
         self.map.retain(|id, memory| {
             // Retain active allocations
-            if let Memory::Device { allocation, .. } = memory
-                && allocation
-                    .as_ref()
-                    .is_some_and(|allocation| allocation.strong_count() > 0)
-            {
+            if memory.allocated() {
                 return true;
             }
 
@@ -271,6 +295,38 @@ mod tests {
             assert!(cache.contains(&still));
             last = next;
         }
+    }
+
+    /// A large picture closed is said to wait until the next look, and
+    /// nothing is once that came; small ones, and those drawn, never are.
+    #[test]
+    fn a_large_picture_drawn_no_more_says_until_when_it_waits() {
+        let picture = |side: u32| {
+            let pixels = vec![0_u8; (side * side * 4) as usize];
+            image::Handle::from_rgba(side, side, pixels)
+        };
+        let (shown, small, large) = (picture(600), picture(32), picture(600));
+        let mut cache = Cache::default();
+        let start = Instant::now();
+        for handle in [&shown, &small, &large] {
+            cache.insert(handle, Memory::load(handle));
+        }
+        cache.trim(start, |_, _, _, _| {});
+        assert_eq!(cache.waits(), None);
+        let mut frame = |drawn: &[&image::Handle], now: Instant| {
+            for handle in drawn {
+                assert!(cache.get_mut(handle).is_some());
+            }
+            cache.trim(now, |_, _, _, _| {});
+            cache.waits()
+        };
+        assert_eq!(frame(&[&shown, &small, &large], start), None);
+        assert_eq!(frame(&[&shown, &large], start), None, "not worth one");
+        let due = start + SWEEP;
+        assert_eq!(frame(&[&shown], start + SWEEP / 2), Some(due));
+        assert_eq!(frame(&[&shown], due), None, "gone");
+        assert_eq!(frame(&[&shown], due + SWEEP / 2), None);
+        assert!(!cache.contains(&large) && cache.contains(&shown));
     }
 
     /// A picture closed over a still window goes, though no other comes;

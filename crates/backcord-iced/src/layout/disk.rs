@@ -1546,12 +1546,16 @@ mod writing {
         store(root, "zoom", 1.25);
         forget(root, "compact");
         flush(root);
+        // The writer, every test's, mustn't look between the two: with no
+        // file at all it rightly begins a new one.
+        let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         std::fs::remove_dir(root.join(LAYOUT)).expect("out of the way");
         std::fs::write(
             root.join(LAYOUT),
             r#"{"theme": "sakura", "compact": true, "zoom": 2.0}"#,
         )
         .expect("the layout");
+        drop(writing);
         let layout = Layout::read(root);
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "not erased");
         assert_eq!(layout.zoom, Some(1.25));
