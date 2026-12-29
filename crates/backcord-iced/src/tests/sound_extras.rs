@@ -123,6 +123,56 @@ fn camera_image_hands_its_sliders_to_the_camera() {
     set(&mut app, Setting::On(SoundExtras::CameraImage, false));
 }
 
+/// Camera Image's sliders are for the camera in use: another keeps its own,
+/// which is back once it's chosen, and Reset leaves it.
+#[test]
+fn camera_image_keeps_each_cameras_own() {
+    use backcord_core::{camera_image::Look, voice::Device};
+    use sound_extras_page::{look_of, own_looks};
+    let (mut app, folder) = preview();
+    let camera = |id: &str| Device {
+        id: id.into(),
+        name: format!("Camera {id}"),
+    };
+    set(&mut app, Setting::On(SoundExtras::CameraImage, true));
+    // What the sliders said before each camera had its own.
+    set(
+        &mut app,
+        Setting::Text(sound_extras_page::EXPOSURE.into(), "120".into()),
+    );
+    super::change(&mut app, |state| {
+        state.voice.cameras = vec![camera("one"), camera("two")];
+        state.voice.camera = Some("two".into());
+    });
+    assert_eq!(look_of(&app.layout.prefs, Some("two")).exposure, 20);
+    dialog(&mut app, SoundExtras::CameraImage);
+    assert!(shows(&app, "Camera two"));
+    assert!(shows(&app, "Crop"));
+    assert!(!shows(&app, "Left to right"), "nothing is cropped");
+    let near = Look {
+        zoom: 150,
+        across: 0,
+        ..Look::default()
+    };
+    set(&mut app, Setting::Text("camera:two".into(), near.written()));
+    assert!(shows(&app, "Left to right"));
+    assert!(shows(&app, "150%"));
+    assert_eq!(stored(&folder)["mq7_text"]["camera:two"], near.written());
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(look_of(&kept, Some("two")), near, "after a restart");
+    // The other camera is as it was; reset, this one's stays.
+    super::change(&mut app, |state| state.voice.camera = Some("one".into()));
+    assert!(shows(&app, "Camera one"));
+    assert!(!shows(&app, "150%"));
+    let _ = app.update(Message::SoundExtras(SoundExtrasEvent::CameraReset));
+    let prefs = &app.layout.prefs;
+    assert!(look_of(prefs, Some("one")).at_rest());
+    assert_eq!(look_of(prefs, Some("two")), near);
+    assert_eq!(own_looks(prefs).len(), 2);
+    set(&mut app, Setting::On(SoundExtras::CameraImage, false));
+    assert!(own_looks(&app.layout.prefs).is_empty(), "off");
+}
+
 /// A preset's sound chosen, then the preset deleted, leaves the file of a
 /// place's own sound, which is in the same folder.
 #[test]

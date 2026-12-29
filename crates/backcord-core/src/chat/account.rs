@@ -235,6 +235,20 @@ pub struct ServerBoosts {
     /// When it was read, in Unix milliseconds: an older one arriving late
     /// doesn't take its place.
     pub read: u64,
+    /// The power-ups Discord gives an end for, the soonest first.
+    pub power_ups: Vec<PowerUp>,
+}
+
+/// A power-up a server's boosts pay for, valid until `ends`, in Unix
+/// milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PowerUp {
+    pub id: String,
+    /// The server that has it, by BACKCORD's id for it.
+    pub server: String,
+    /// What it is, when Discord says.
+    pub name: Option<String>,
+    pub ends: u64,
 }
 
 /// A line of Server Boosts' Recent Activity.
@@ -258,6 +272,20 @@ pub enum BoostWhat {
     Expiring,
 }
 
+/// Until when a boost lasts, in Unix milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoostTerm {
+    /// Discord doesn't say.
+    #[default]
+    Unknown,
+    /// Paid again then, and it goes on.
+    Renews(u64),
+    /// Canceled: it ends then.
+    Ends(u64),
+    /// Paid for until then, with no payment method to renew it.
+    Paid(u64),
+}
+
 /// One of the account's Server Boosts, as Server Boost shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoostSlot {
@@ -269,8 +297,8 @@ pub struct BoostSlot {
     pub since: Option<u64>,
     /// Canceled: it goes at the end of the billing period.
     pub canceled: bool,
-    /// When it ends, in Unix milliseconds, when Discord says.
-    pub ends: Option<u64>,
+    /// Until when it lasts.
+    pub term: BoostTerm,
     /// Until when it can't move, in Unix milliseconds.
     pub cooldown: Option<u64>,
 }

@@ -418,6 +418,52 @@ impl Batch {
         });
     }
 
+    /// BACKCORD port: the pixels its solid quads cover so that nothing under
+    /// them shows, `scale` of them a unit, as the shader places them. Those
+    /// with round corners, a shadow or a see-through colour aren't told.
+    pub(crate) fn opaque(
+        &self,
+        scale: f32,
+    ) -> impl Iterator<Item = Rectangle<u32>> + '_ {
+        self.solids
+            .iter()
+            .filter(|solid| solid.hides())
+            .filter_map(move |solid| {
+                let ([x, y], [width, height]) =
+                    (solid.quad.position, solid.quad.size);
+                let snaps = solid.quad.snap != 0;
+                let edges = |from: f32, long: f32| {
+                    let (from, to) = (from * scale, (from + long) * scale);
+                    let (from, to) = if snaps {
+                        let nearest =
+                            |edge: f32| (edge + 0.001).round_ties_even();
+                        (nearest(from), nearest(to))
+                    } else {
+                        // The pixels it covers whole.
+                        (from.ceil(), to.floor())
+                    };
+                    let from = from.max(0.0);
+                    (to > from).then(|| (from as u32, (to - from) as u32))
+                };
+                let ((x, width), (y, height)) =
+                    (edges(x, width)?, edges(y, height)?);
+                Some(Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+            })
+    }
+
+    /// BACKCORD port: where each of its quads that shows is drawn, in units.
+    pub(crate) fn extents(&self) -> impl Iterator<Item = Rectangle> + '_ {
+        let solids = self.solids.iter().filter(|solid| solid.shows());
+        solids
+            .map(|solid| solid.quad.extent())
+            .chain(self.gradients.iter().map(|one| one.quad.extent()))
+    }
+
     pub fn append(&mut self, batch: &mut Batch) {
         self.solids.append(&mut batch.solids);
         self.gradients.append(&mut batch.gradients);

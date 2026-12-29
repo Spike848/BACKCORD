@@ -707,7 +707,8 @@ impl Application {
         vec![]
     }
 
-    /// Encrypted Archives: the file of packing `job` replaced by its ZIP,
+    /// Encrypted Archives: the file of packing `job` replaced by its ZIP (or,
+    /// for Modify Attachment's size and format, by the picture made of it),
     /// unless it was taken out meanwhile. One larger than the room takes, or
     /// that couldn't be made, leaves the file as it was, saying why.
     pub(super) fn staged_zipped(&mut self, job: u64, made: Result<PathBuf, String>) {
@@ -728,9 +729,17 @@ impl Application {
             .map_or(u64::MAX, |listed| listed.upload_limit);
         match made.and_then(|archive| chat::Staged::read(archive, limit)) {
             Ok(archive) => {
+                // A picture written again (Size and Format) is still what
+                // was described; a ZIP isn't.
+                let description = if archive.image {
+                    std::mem::take(&mut file.description)
+                } else {
+                    String::new()
+                };
                 *file = chat::Staged {
                     spoiler: file.spoiler,
                     number: file.number,
+                    description,
                     ..archive
                 };
             }
@@ -954,6 +963,10 @@ impl Application {
             }
             None => text,
         };
+        // Where it's to be cut in parts, marked in it from here on: what
+        // follows changes the text.
+        let cut = self.with_chosen_cuts(&id, text);
+        let text = cut.as_deref().unwrap_or(text);
         // Word Guard, in Plugins: the words it watches for starred out, or
         // nothing sent.
         let guarded;
@@ -972,6 +985,10 @@ impl Application {
         let dressed = crate::compose_plus::dress(text);
         let text = dressed.as_str();
         let body = self.outgoing_body(&id, text);
+        let (body, cuts) = match &cut {
+            Some(_) => crate::split::unmarked(&body),
+            None => (body, Vec::new()),
+        };
         // `@silent` alone, or a text its rules left nothing of, is no
         // message without files: Discord refuses an empty one.
         if body.trim().is_empty() && self.state.staged.get(&id).is_none_or(Vec::is_empty) {
@@ -1004,6 +1021,8 @@ impl Application {
         if !silent
             && !tts
             && compose.is_none()
+            // One cut by hand goes in its own parts.
+            && cuts.is_empty()
             && let Some(effects) = self.burst(&id, text)
         {
             return effects;
@@ -1062,6 +1081,7 @@ impl Application {
         // Discord takes 2,000 characters, 4,000 with Nitro: a longer
         // message goes in parts with Split Long Messages, else not at all.
         let parts = match limit {
+            Some(limit) if !cuts.is_empty() => crate::split::split_chosen(&body, &cuts, limit),
             Some(limit) if body.chars().count() > limit => {
                 if !crate::extras::split_long() {
                     self.state.notice = Some(format!(
@@ -1139,6 +1159,32 @@ impl Application {
         }
         self.burst_from = Some((id, std::time::Instant::now()));
         effects
+    }
+
+    /// Where the person chose `text`, written in `room`, is cut; none once
+    /// it changed.
+    pub fn chosen_cuts(&self, room: &str, text: &str) -> Option<&[usize]> {
+        let (of, chosen, cuts) = self.chosen_cuts.as_ref()?;
+        (of == room && chosen == text).then_some(cuts.as_slice())
+    }
+
+    /// `text`, what a message of `room` says, with the cuts chosen for it
+    /// marked: none were, it changed since, or Split Long Messages is off.
+    /// It's all that was written, or all after an `@silent`.
+    fn with_chosen_cuts(&self, room: &str, text: &str) -> Option<String> {
+        let (of, chosen, cuts) = self.chosen_cuts.as_ref()?;
+        if of != room || cuts.is_empty() || text.is_empty() || !crate::extras::split_long() {
+            return None;
+        }
+        let before = chosen.strip_suffix(text)?;
+        if !matches!(before.trim_end(), "" | "@silent") {
+            return None;
+        }
+        let cuts: Vec<usize> = cuts
+            .iter()
+            .filter_map(|cut| cut.checked_sub(before.len()))
+            .collect();
+        Some(crate::split::marked(text, &cuts))
     }
 
     /// The draft of `room` let go, as a message sent lets it go.
@@ -1404,7 +1450,7 @@ impl Application {
 
     /// How many characters of `body` a message in `room` holds: fewer than
     /// [`Self::message_limit`] where it goes encrypted.
-    fn limit_for(&self, room: &str, body: &str) -> Option<usize> {
+    pub fn limit_for(&self, room: &str, body: &str) -> Option<usize> {
         let limit = self.message_limit(room)?;
         #[cfg(feature = "discord")]
         if crate::security::Sealing::of(room).is_some() {

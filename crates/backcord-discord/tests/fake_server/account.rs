@@ -1428,6 +1428,7 @@ async fn links_a_parent_and_a_teen_in_family_center() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn moves_and_cancels_boosts_and_makes_gift_links() {
+    use backcord_discord::inventory::Term;
     const SERVER: &str = "1400000000000000100";
     let fixture = Fixture::start("moves_and_cancels_boosts_and_makes_gift_links").await;
     let (discord, server) = (&fixture.discord, fixture.server);
@@ -1437,19 +1438,21 @@ async fn moves_and_cancels_boosts_and_makes_gift_links() {
     assert!(slots[0].since.is_some());
     assert!(slots[1].guild.is_none(), "unused");
     assert!(slots[2].cooldown.is_some(), "on cooldown");
+    // The subscription that pays for them says when they renew.
+    assert!(
+        slots
+            .iter()
+            .all(|slot| matches!(slot.term, Term::Renews(at) if at > 0)),
+        "{slots:?}"
+    );
     discord.apply_boost(SERVER, &slots[1].id).await.unwrap();
     assert!(discord.apply_boost(SERVER, &slots[2].id).await.is_err());
     assert!(
         discord.apply_boost("1", &slots[0].id).await.is_err(),
         "not her server"
     );
-    assert!(
-        discord
-            .cancel_boost(&slots[0].id, true)
-            .await
-            .unwrap()
-            .canceled
-    );
+    let canceled = discord.cancel_boost(&slots[0].id, true).await.unwrap();
+    assert!(canceled.canceled && matches!(canceled.term, Term::Ends(_)));
     assert!(
         !discord
             .cancel_boost(&slots[0].id, false)
@@ -1473,6 +1476,7 @@ async fn moves_and_cancels_boosts_and_makes_gift_links() {
     assert_eq!(boosts.given.iter().filter(|one| one.ended).count(), 9);
     assert!(boosts.given[0].ends.is_some() && boosts.given[0].name.is_some());
     assert_eq!(boosts.spent, Some(5));
+    assert_eq!(boosts.ending.len(), 1, "one power-up has an end");
 
     let gifts = discord.gifts().await.unwrap();
     assert_eq!(gifts.len(), 2, "a month of Nitro and a year of it");

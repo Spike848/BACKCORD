@@ -194,6 +194,89 @@ fn stream_proof_reaches_the_chat_windows() {
     chatwin::set_child(None);
 }
 
+/// A share started in a chat window hides the main window's chats too, which
+/// says so once they are, and come back once it's over or the window is gone.
+#[test]
+fn a_chat_window_that_shares_has_the_main_one_hide_first() {
+    use crate::stream_proof::Event as Proof;
+    use backcord_core::{stream_worker::Source, voice::Command};
+    const SETTLED: std::time::Duration = std::time::Duration::from_millis(110);
+    let look = |app: &mut App| {
+        let _ = app.update(Message::StreamProof(Proof::Look));
+    };
+    let shown = |app: &mut App| {
+        let window = app.shell.window.expect("its window");
+        iced_runtime::work::presented(window, std::time::Instant::now());
+        look(app);
+        std::thread::sleep(SETTLED);
+        look(app);
+    };
+    let (mut main, _folder) = preview();
+    let (mut chat, _other) = preview();
+    main.layout.prefs.chatwin = Some(true);
+    let [(room, _), _] = channels(&main);
+    let _ = main.update(Message::ChatWin(Event::Open(room.clone())));
+    let hears = |main: &mut App| {
+        chatwin::set_child(None);
+        chatwin::hear_asked();
+        let _ = main.update(Message::ChatWin(Event::SaidLeft));
+    };
+    let shares = |chat: &mut App| {
+        chatwin::set_child(Some(&room));
+        chat.stream_proof.above = true;
+        let _ = chat.share_hidden(Command::SwitchLive, Some(Source::Screen));
+        shown(chat);
+    };
+    shares(&mut chat);
+    assert!(
+        chat.share_waits().is_some(),
+        "the main window didn't answer"
+    );
+    hears(&mut main);
+    assert!(main.stream_hidden() && !main.stream_proof.active);
+
+    // It answers once its own and its chat windows' are hidden.
+    let answer = || {
+        let told = chatwin::TOLD.take();
+        told.into_iter().rfind(|line| line.starts_with("hidden "))
+    };
+    shown(&mut main);
+    assert_eq!(answer(), None, "a chat window didn't hide them yet");
+    chatwin::set_child(Some(&room));
+    chatwin::say_covered(main.proof_told().turn);
+    hears(&mut main);
+    shown(&mut main);
+    let answer = answer().expect("all are hidden");
+    chatwin::set_child(Some(&room));
+    let _ = chat.update(Message::ChatWin(chatwin::heard("hidden 1").expect("read")));
+    shown(&mut chat);
+    assert!(chat.share_waits().is_some(), "an earlier time");
+    let _ = chat.update(Message::ChatWin(chatwin::heard(&answer).expect("read")));
+    look(&mut chat);
+    std::thread::sleep(SETTLED);
+    look(&mut chat);
+    assert!(chat.share_waits().is_none());
+    look(&mut chat);
+    hears(&mut main);
+    assert!(!main.stream_hidden(), "nothing is shared any more");
+
+    // Turned off by hand in the main window, they stay readable.
+    shares(&mut chat);
+    hears(&mut main);
+    assert!(main.stream_hidden());
+    let _ = main.update(Message::StreamProof(Proof::Toggle));
+    assert!(!main.stream_hidden());
+    hears(&mut main);
+    assert!(!main.stream_hidden(), "the same share");
+    shares(&mut chat);
+    hears(&mut main);
+    assert!(main.stream_hidden(), "another one");
+    chatwin::end_by_hand(&room);
+    let _ = main.update(Message::Nothing);
+    assert!(!main.stream_hidden(), "its window is gone");
+    chatwin::set_child(None);
+}
+
 /// A chat window kept App Lock as it was when it opened: it refused the new
 /// password, and went on locking once App Lock was turned off.
 #[test]
@@ -843,7 +926,7 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     app.shell.maximized = false;
     let _ = app.update(Message::ChatWin(Event::OnTop(false)));
     assert_eq!(app.layout.placement, None);
-    crate::layout::store(folder.path(), "focus_view", true);
+    crate::layout::store(folder.path(), "members_hidden", true);
     crate::layout::flush(folder.path());
     assert_eq!(
         std::fs::read(folder.path().join("layout.json")).expect("the layout"),

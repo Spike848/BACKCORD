@@ -27,12 +27,14 @@ impl App {
                 text,
                 repeat,
                 ..
-            } if !(repeat && modifies(&key)) => Some(Message::Pressed(
-                key,
-                modifiers,
-                physical_key,
-                text.map(|text| text.to_string()),
-            )),
+            } if !(repeat && (modifies(&key) || crate::shortcuts::once(&key))) => {
+                Some(Message::Pressed(
+                    key,
+                    modifiers,
+                    physical_key,
+                    text.map(|text| text.to_string()),
+                ))
+            }
             keyboard::Event::ModifiersChanged(modifiers) => Some(Message::Modifiers(modifiers)),
             _ => None,
         });
@@ -184,11 +186,30 @@ impl App {
                     }),
             );
         }
+        // Its seasonal looks: only with one on, and the window is woken only
+        // once another day has begun.
+        if let Some(seen) = crate::seasons::waits(&self.layout.prefs) {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(600))
+                    .with(seen)
+                    .filter_map(|(seen, _)| {
+                        crate::seasons::turned(seen).then_some(Message::AutoTheme)
+                    }),
+            );
+        }
         // An era theme's wallpaper being made: the window again once it's
         // there.
         if crate::theme_kits::waiting(self) {
             subscriptions
                 .push(Subscription::run(crate::theme_kits::made).map(|()| Message::Nothing));
+        }
+        // Animated Background's Follow the music: drawn again as music begins.
+        let music = crate::shader_background::listens(self);
+        backcord_core::music_level::set_on(music);
+        if music {
+            subscriptions.push(
+                Subscription::run(crate::shader_background::began).map(|()| Message::Nothing),
+            );
         }
         // A camera opening for its preview: the window again once it films
         // or says why it can't.
@@ -220,6 +241,10 @@ impl App {
         // The voice plug-ins' clock, while a call needs it.
         if let Some(tick) = crate::call_rules::subscription(self) {
             subscriptions.push(tick);
+        }
+        // Call Summary's card, while it shows.
+        if let Some(over) = crate::call_summary::subscription(self) {
+            subscriptions.push(over);
         }
         // Custom plug-ins' notifications, while one runs: a look each
         // second, which builds the window again only for one waiting, or
@@ -465,6 +490,7 @@ impl App {
         subscriptions.extend(crate::status_cycler::subscription(self));
         subscriptions.extend(crate::risky_tick::subscription(self));
         subscriptions.extend(crate::birthdays::subscription(self));
+        subscriptions.extend(crate::boost_ends::subscription(self));
         subscriptions.extend(crate::bookmark_shelf::subscription(self));
         subscriptions.extend(crate::inbox_to_do::subscription(self));
         subscriptions.extend(crate::place_tools::subscription(self));

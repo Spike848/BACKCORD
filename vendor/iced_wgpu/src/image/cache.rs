@@ -27,6 +27,9 @@ pub struct Cache {
     /// BACKCORD port: large pictures' own textures, a video's frames.
     #[cfg(feature = "image")]
     frames: crate::image::frames::Frames,
+    /// BACKCORD port: a video's texture went since it was last asked.
+    #[cfg(feature = "image")]
+    video_ended: bool,
     #[cfg(feature = "svg")]
     vector: crate::image::vector::Cache,
     #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
@@ -48,6 +51,8 @@ impl Cache {
         Self {
             #[cfg(feature = "image")]
             frames: crate::image::frames::Frames::new(backend, layout.clone()),
+            #[cfg(feature = "image")]
+            video_ended: false,
             pages: Pages::new(backend, layout),
             belt: crate::belt::StagingBelt::new(CHUNK_SIZE),
             #[cfg(feature = "image")]
@@ -360,6 +365,7 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
+            self.video_ended |= self.frames.ended();
             self.forget_written_over();
             self.raster.cache.trim(now, |id, page, entry, _bind_group| {
                 if let Some(page) = page {
@@ -385,6 +391,13 @@ impl Cache {
         self.vector.trim(&mut self.pages, now); // TODO: Concurrency
 
         self.pages.trim(now);
+    }
+
+    /// BACKCORD port: whether a video's texture went, as it was drawn no more,
+    /// since this was last asked.
+    #[cfg(feature = "image")]
+    pub fn video_ended(&mut self) -> bool {
+        std::mem::take(&mut self.video_ended)
     }
 
     /// BACKCORD port: a video's last frame, whose texture its next one took,

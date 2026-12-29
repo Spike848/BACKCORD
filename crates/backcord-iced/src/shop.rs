@@ -67,6 +67,10 @@ const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
 /// The least time between the views a profile effect's layers ask for.
 const TICK: Duration = Duration::from_millis(16);
+/// How long a card's still may take to come before it's late, and another
+/// of its product's pictures shows: longer than a download takes, so none
+/// shows for a moment before the right one.
+const LATE: Duration = Duration::from_secs(4);
 const DETAILS: f32 = 520.0;
 const CHECKOUT: f32 = 480.0;
 const LEAST: f32 = 280.0;
@@ -101,6 +105,8 @@ pub enum Event {
     /// A layer of a profile effect's preview shows or goes now, by the
     /// generation of the [`EffectClock`] it was asked in.
     EffectTick(u64),
+    /// The stills waited for longest may be late ([`late`]).
+    Late,
 }
 
 impl Event {
@@ -250,6 +256,12 @@ fn retick(clock: &mut EffectClock, state: &AppState, plays: bool, changed: bool)
 #[derive(Debug, Default)]
 pub struct Shelf {
     scroll: Option<Scroll>,
+    /// The stills of the cards in view and near that haven't come, and since
+    /// when each is waited for; not those already said to be late.
+    missing: HashMap<String, Instant>,
+    /// An [`Event::Late`] is on its way: one at a time, none once every
+    /// still came or was said to be late.
+    waiting: bool,
 }
 
 impl Shelf {
@@ -282,16 +294,17 @@ pub fn follow(app: &mut App) -> Task<Message> {
     let shop = &app.client.state().shop;
     let shown = app.client.state().shop_screen();
     if !shown && shop.in_view.is_empty() && app.pointed.shop_effect.cards.is_empty() {
+        app.pointed.shop.missing.clear();
         return Task::none();
     }
     let mut cards = Vec::new();
     let mut near = Vec::new();
+    let mut away = Vec::new();
     if shown {
         let ctx = app.ctx();
         let (lines, total) = lines(ctx);
         let scroll = list_place(ctx, total);
         let end = scroll.offset + scroll.height;
-        let mut later = Vec::new();
         for line in &lines {
             let (products, banner): (&[&ShopProduct], Option<String>) = match &line.line {
                 Line::Heading(category) => (&[], category.banner.clone()),
@@ -307,16 +320,15 @@ pub fn follow(app: &mut App) -> Task<Message> {
                 cards.extend(products.iter().map(|product| product.sku.clone()));
                 near.extend(stills);
             } else if bottom > scroll.offset - scroll.height && line.top < end + scroll.height {
-                later.extend(stills);
+                away.extend(stills);
             }
         }
-        near.extend(later);
     }
     let mut ask = Task::none();
-    if !shop.shows(&cards, &near) {
+    if !shop.shows(&cards, &near, &away) {
         app.client
             .dispatch(backcord_core::application::Action::Shop(
-                ShopInput::InView { cards, near },
+                ShopInput::InView { cards, near, away },
             ));
         // Asked here: this runs last, and a still pointer brings no other
         // message to ask after it.
@@ -325,11 +337,57 @@ pub fn follow(app: &mut App) -> Task<Message> {
     let plays = crate::pictures::plays(app);
     Task::batch([
         ask,
+        wait_for_stills(&mut app.pointed.shop, app.client.state(), Instant::now()),
         // The details open by themselves too, as a catalog that has the
         // product they wait for comes (`ShopInput::Open`).
         sync_dialog(&mut app.pointed.shop_effect, app.client.state(), plays),
         sync_cards(&mut app.pointed.shop_effect, app.client.state(), plays),
     ])
+}
+
+/// Notes since when each still in view or near is waited for, at `now`, and
+/// has [`late`] look at them once the first may be late. A still is late
+/// once at most while the Shop is open, so nothing falls due at rest.
+fn wait_for_stills(shelf: &mut Shelf, state: &AppState, now: Instant) -> Task<Message> {
+    let shop = &state.shop;
+    let near: Vec<&String> = if state.shop_screen() {
+        shop.stills().collect()
+    } else {
+        Vec::new()
+    };
+    let waited = |url: &String| !state.pictures.contains_key(url) && !shop.is_late(url);
+    shelf
+        .missing
+        .retain(|url, _| waited(url) && near.contains(&url));
+    for url in near {
+        if waited(url) {
+            shelf.missing.entry(url.clone()).or_insert(now);
+        }
+    }
+    if shelf.missing.is_empty() || shelf.waiting {
+        return Task::none();
+    }
+    shelf.waiting = true;
+    crate::after(LATE, Message::Shop(Event::Late))
+}
+
+/// Tells the core which stills are late at `now`: it asks for them again,
+/// and for what shows on their cards meanwhile.
+pub fn late(app: &mut App, now: Instant) {
+    let shelf = &mut app.pointed.shop;
+    shelf.waiting = false;
+    let late: Vec<String> = shelf
+        .missing
+        .iter()
+        .filter(|(_, since)| now.saturating_duration_since(**since) >= LATE)
+        .map(|(url, _)| url.clone())
+        .collect();
+    if !late.is_empty() {
+        app.client
+            .dispatch(backcord_core::application::Action::Shop(ShopInput::Late(
+                late,
+            )));
+    }
 }
 
 /// The details or the checkout opened, closed or shows another product: an
@@ -425,7 +483,7 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         Event::Copy(text) => iced::clipboard::write(text),
         // The window keeps where the list is and the effects' clocks, and
         // opens the profile (`app/mod.rs`).
-        Event::Scrolled(_) | Event::EffectTick(_) | Event::Wishlist => Task::none(),
+        Event::Scrolled(_) | Event::EffectTick(_) | Event::Late | Event::Wishlist => Task::none(),
         Event::WearLocally(sku) => {
             let prefs = &mut cx.layout.prefs;
             prefs.local_decoration.clone_from(&sku);
@@ -694,7 +752,8 @@ fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
 
 /// A product shown on this account: a decoration round its avatar, a
 /// nameplate behind its name, anything else its picture; until that comes,
-/// the Shop's glyph, in the same room. With `play`, its moving version
+/// the Shop's glyph, in the same room, or once it's late another picture of
+/// what the product gives ([`ShopProduct::stand_ins`]). With `play`, its moving version
 /// plays over its still, on the cards in view and in the open details, while pictures play at all (`pictures::plays`: not with
 /// the window in the background or minimized) and once it has come.
 fn preview<'a>(
@@ -716,6 +775,17 @@ fn preview<'a>(
                 theme.faint,
             )
             .into()
+    };
+    let instead = |url: &str| -> Element<'a, Message> {
+        let other = state
+            .shop
+            .is_late(url)
+            .then(|| product.stand_ins().find_map(|url| still(ctx, url, side)))
+            .flatten();
+        match other {
+            Some((handle, size)) => Pic::new(handle, size).into(),
+            None => glyph(),
+        }
     };
     let shown: Element<'a, Message> = match (product.kind, product.preview_picture()) {
         (ShopKind::Decoration, Some(decoration)) => ctx.face(Face {
@@ -747,7 +817,7 @@ fn preview<'a>(
                     .flatten();
                 effect_preview(ctx, product, handle, size, since)
             }
-            None => glyph(),
+            None => instead(url),
         },
         (_, Some(url)) => match still(ctx, url, side) {
             Some((handle, size)) => {
@@ -762,7 +832,7 @@ fn preview<'a>(
                     None => Pic::new(handle, size).into(),
                 }
             }
-            None => glyph(),
+            None => instead(url),
         },
         (_, None) => glyph(),
     };

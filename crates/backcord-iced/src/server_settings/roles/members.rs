@@ -13,7 +13,7 @@ use iced::{
 
 use super::{
     ADD_HEIGHT, ADD_ROOM, AVATAR, CANDIDATES, DIALOG, Event, MEMBER, MEMBER_SEARCH, banner, empty,
-    input, link, local, search,
+    input, link, local, many, search,
 };
 use crate::server_settings::View;
 use crate::{
@@ -69,6 +69,14 @@ impl<'a> View<'a> {
             .align_y(Alignment::Center)
         ]
         .spacing(form::GAP);
+        if may_add {
+            parts = parts.push(link(
+                theme,
+                tr("Give or take it from a list of people"),
+                theme.link,
+                ready.then(many::open),
+            ));
+        }
         // Whether Discord still searches those past the ones listed.
         let searching = page.searching();
         match &searching {

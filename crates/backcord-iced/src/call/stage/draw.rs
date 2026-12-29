@@ -127,6 +127,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.video.zoom_to(OWN_SCREEN, 1.0, (0.0, 0.0));
             app.call.focus = Some(Focus::OwnScreen);
             super::place_videos(app);
+            // The boxes would take the pointer.
+            app.call.areas.on = false;
             if app.call.drawing.on {
                 return app.sync();
             }

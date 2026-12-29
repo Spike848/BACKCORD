@@ -148,7 +148,9 @@ pub fn voice_all(app: &mut App, which: VoiceAll, room: &str) -> Task<Message> {
                 user,
             })
             .collect();
-        crate::picks::send(app, &people, &here);
+        if !crate::crowd::asks(app, &people, &here, crate::crowd::Then::Nothing) {
+            crate::picks::send(app, &people, &here);
+        }
         return app.sync();
     }
     // One at a time, paced, so Discord takes every one.

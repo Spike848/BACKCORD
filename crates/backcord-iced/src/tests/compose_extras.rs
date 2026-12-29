@@ -541,3 +541,215 @@ fn a_converted_gif_goes_where_its_file_dialog_was_opened() {
     let made = made.expect("a GIF");
     std::fs::remove_dir_all(made.parent().expect("its folder")).ok();
 }
+
+fn pasted(app: &mut App, which: Writing, text: &str) {
+    let _ = app.update(Message::Write(Write::Pasted(
+        which,
+        Some(text.to_owned()),
+        false,
+    )));
+}
+
+const CELLS: &str = "Name\tQty\r\nTea\t2\r\nCoffee\t12\r\n";
+const OFFER: &str = "This looks like a table";
+
+/// Paste Tables: cells go in as ever, then a click makes them a table; what's
+/// typed after ends the offer.
+#[test]
+fn cells_pasted_are_offered_as_a_table() {
+    let (mut app, _folder) = preview();
+    pasted(&mut app, Writing::Draft, CELLS);
+    assert!(app.composer.table.is_none(), "off");
+    let plain = app.composer.draft.text();
+    assert!(plain.contains("Coffee"));
+    app.composer.draft.reset("");
+
+    set(&mut app, Setting::On(ComposeExtras::PasteTables, true));
+    pasted(
+        &mut app,
+        Writing::Draft,
+        "See you at eight,\nbring the cards.",
+    );
+    assert!(!shows(&app, OFFER), "no table");
+    compose_text(&mut app, "");
+    pasted(&mut app, Writing::Draft, CELLS);
+    assert_eq!(app.composer.draft.text(), plain, "pasted as ever");
+    assert!(shows(&app, OFFER) && shows(&app, "Markdown Table"));
+    interact(&mut app, |ui| {
+        ui.click("Code Block").expect("Code Block");
+    });
+    let written = app.composer.draft.text();
+    assert!(
+        written.starts_with("```\nName    Qty\n------  ---\nTea       2\nCoffee   12\n```"),
+        "{written:?}"
+    );
+    assert_eq!(app.client.state().draft(), written, "the core's too");
+    assert!(!shows(&app, OFFER));
+
+    // The X leaves the cells, and so does typing on.
+    compose_text(&mut app, "");
+    pasted(&mut app, Writing::Draft, CELLS);
+    let _ = app.update(Message::ComposeExtras(ComposeExtrasEvent::Table(
+        crate::table_paste::Event::Keep,
+    )));
+    assert_eq!(app.composer.draft.text(), plain);
+    assert!(!shows(&app, OFFER));
+    compose_text(&mut app, "");
+    pasted(&mut app, Writing::Draft, CELLS);
+    compose_text(&mut app, "something else");
+    assert!(app.composer.table.is_none());
+
+    // Without Markdown Tables this window would draw none.
+    app.layout.prefs.markdown_tables = Some(false);
+    compose_text(&mut app, "");
+    pasted(&mut app, Writing::Draft, CELLS);
+    assert!(shows(&app, "Code Block") && !shows(&app, "Markdown Table"));
+}
+
+fn compose_text(app: &mut App, text: &str) {
+    crate::composer::replace_text(app, Writing::Draft, text.to_owned(), text.len());
+}
+
+fn answers(app: &mut App, event: crate::answer_tray::Event) {
+    let _ = app.update(Message::ComposeExtras(ComposeExtrasEvent::Answers(event)));
+}
+
+fn gather(app: &mut App, item: &str) {
+    let _ = compose_extras::menu_act(
+        app,
+        crate::answer_tray::ROW,
+        Some(item.to_owned()),
+        iced::Task::none(),
+    );
+}
+
+/// Whether `item`'s menu has Answer Tray's row, and what it says.
+fn answer_row(app: &App, item: &str) -> Option<String> {
+    let said = app.client.state().message(item).expect("the message");
+    crate::answer_tray::message_row(app, said).map(|row| row.label.to_string())
+}
+
+/// Two messages of others in #general, to answer.
+fn two_asked() -> (App, tempfile::TempDir) {
+    let (mut app, folder) = in_general();
+    change(&mut app, |state| {
+        let asked = |item: &str, author: &str, body: &str| {
+            Arc::new(backcord_core::chat::ChatMessage {
+                id: item.into(),
+                item: item.into(),
+                author: author.into(),
+                sender: "discord:61".into(),
+                body: body.into(),
+                timestamp: 1,
+                can_reply: true,
+                ..Default::default()
+            })
+        };
+        state.messages = Arc::new(vec![
+            asked("a", "Riley", "Tonight?"),
+            asked("b", "Sam", "Who asked @everyone?"),
+        ]);
+    });
+    (app, folder)
+}
+
+const GENERAL: &str = "discord:10:11";
+
+/// Answer Tray: messages gathered, answered and put in another order go as
+/// one message, within the limit.
+#[test]
+fn messages_gathered_are_answered_in_one() {
+    use crate::answer_tray::Event as Answers;
+    let (mut app, _folder) = two_asked();
+    assert_eq!(answer_row(&app, "a"), None, "off");
+    set(&mut app, Setting::On(ComposeExtras::AnswerTray, true));
+    assert_eq!(answer_row(&app, "a").as_deref(), Some("Add to Answer Tray"));
+    gather(&mut app, "a");
+    gather(&mut app, "b");
+    assert_eq!(
+        answer_row(&app, "a").as_deref(),
+        Some("Remove from Answer Tray")
+    );
+    assert!(shows(&app, "Riley: Tonight?") && shows(&app, "Sam: Who asked @everyone?"));
+    assert!(shows(&app, "Remove All"));
+
+    // Nothing answered yet: nothing goes.
+    answers(&mut app, Answers::Send(Writing::Draft));
+    assert!(shows(&app, "Riley: Tonight?"));
+
+    let typed = |item: &str, text: String| Answers::Typed(GENERAL.into(), item.into(), text);
+    answers(&mut app, Answers::Moved(GENERAL.into(), 1, 0));
+    answers(&mut app, typed("b", "x".repeat(2001)));
+    answers(&mut app, Answers::Send(Writing::Draft));
+    assert!(shows(&app, "Riley: Tonight?"), "too long to go");
+
+    answers(&mut app, typed("b", "Not me".into()));
+    answers(&mut app, typed("a", "At eight".into()));
+    // What Send makes of it, the composer's own text last: a question
+    // before sending would leave it there.
+    compose_text(&mut app, "Bye");
+    answers(&mut app, Answers::Send(Writing::Draft));
+    // The message sent quotes "Riley: Tonight?" too: the tray is known by
+    // its button, and by what the message's menu offers again.
+    assert!(!shows(&app, "Remove All"), "the tray went");
+    assert_eq!(answer_row(&app, "a").as_deref(), Some("Add to Answer Tray"));
+    let state = app.client.state();
+    let sent = state.messages.last().map(|last| last.body.clone());
+    let expected = "> **Sam:** Who asked everyone?\nNot me\n> **Riley:** Tonight?\nAt eight\nBye";
+    assert!(
+        state.draft() == expected || sent.as_deref() == Some(expected),
+        "{:?} {sent:?}",
+        state.draft()
+    );
+}
+
+/// What the chat covers isn't gathered, and one taken out again leaves no
+/// tray.
+#[test]
+fn covered_messages_arent_gathered() {
+    let (mut app, _folder) = two_asked();
+    set(&mut app, Setting::On(ComposeExtras::AnswerTray, true));
+    gather(&mut app, "a");
+    assert!(shows(&app, "Riley: Tonight?"));
+    gather(&mut app, "a");
+    assert!(!shows(&app, "Riley: Tonight?"));
+    change(&mut app, |state| {
+        for message in Arc::make_mut(&mut state.messages) {
+            Arc::make_mut(message).blocked = true;
+        }
+    });
+    assert_eq!(answer_row(&app, "a"), None);
+    gather(&mut app, "a");
+    assert!(!shows(&app, "Riley: Tonight?"));
+}
+
+/// Beside the conversation, at its narrowest and in Italian, both bars keep
+/// their words inside.
+#[test]
+fn the_bars_beside_the_chat_hold_their_italian_words() {
+    use backcord_iced_kit::i18n;
+    super::install_fonts();
+    let (mut app, _folder) = super::threads::thread_beside();
+    app.layout.aside_width = Some(320.0);
+    set(&mut app, Setting::On(ComposeExtras::PasteTables, true));
+    set(&mut app, Setting::On(ComposeExtras::AnswerTray, true));
+    gather(&mut app, "t0");
+    pasted(&mut app, Writing::Aside, CELLS);
+    let _italian = i18n::italian_here();
+    for words in ["Tabella Markdown", "Blocco di codice", "Rimuovi tutto"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let window = app.shell.frame;
+    let panel = iced::Rectangle::new(
+        iced::Point::new(window.width - 320.0, 0.0),
+        iced::Size::new(320.0, window.height),
+    );
+    let mut spilt = Vec::new();
+    interact(&mut app, |ui| spilt = super::shop::spilling(ui, panel));
+    spilt.retain(|words| {
+        ["Tabella", "Blocco", "Rimuovi tutto", "Sembra", "Sam: "]
+            .iter()
+            .any(|ours| words.contains(ours))
+    });
+    assert!(spilt.is_empty(), "{spilt:#?}");
+}

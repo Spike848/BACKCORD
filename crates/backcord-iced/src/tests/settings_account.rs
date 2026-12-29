@@ -345,6 +345,23 @@ fn server_boost_and_gift_inventory_show_what_was_bought() {
     assert!(shows(&app, "You have 1 unused Boost"));
     assert!(shows(&app, "Looks like this Boost could use a new home!"));
     assert!(shows(&app, "Cooldown! Boost cannot be moved for 4 days."));
+    // Each says until when it lasts, and from when it can move.
+    let day = |days: u64| {
+        let at = backcord_core::clock::now_ms() + days * 86_400_000;
+        backcord_core::clock::profile_day(at / 1000)
+    };
+    for words in [
+        format!("Renews on {} (in 12 days)", day(12)),
+        format!("Ends on {} (in 12 days)", day(12)),
+        format!(
+            "Paid until {} (26 days left). No payment method renews it.",
+            day(26)
+        ),
+        format!("Free to move from {} (in 4 days)", day(4)),
+        "Free to move now".to_owned(),
+    ] {
+        assert!(shows(&app, words.as_str()), "{words}");
+    }
     assert!(present(&app, "Transfer Boost"));
     interact(&mut app, |ui| {
         ui.click("Select a Server")

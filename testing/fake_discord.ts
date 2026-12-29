@@ -60,7 +60,7 @@
 // resume with op 7, or with ?code=4006 gives her session up: it neither
 // resumes nor identifies again until op 4 asks for a voice server, or with
 // ?away=6 refuses every voice connection for 6 seconds, as an outage does,
-// and keeps the session. POST /_control/voice-discovery?off makes the voice
+// and keeps the session; ?maybe=1 says it's fine when no call is up. POST /_control/voice-discovery?off makes the voice
 // server ignore UDP address discovery, so that joining fails as a blocked
 // network makes it, and without ?off answer again. Each call connection gets an RTCP receiver report about
 // its audio every 50 packets, as Discord's voice server sends; POST
@@ -88,8 +88,12 @@
 // without a channel, ?named=refused names a server that refuses her while the
 // old one still would take her. POST /_control/voice-kick
 // disconnects her from voice, and with ?crossed a mute of hers that crossed it
-// joins her again. GET /_control/voice-identifies lists the tokens voice
-// connections identified with. POST /_control/elsewhere has Alice join the
+// joins her again. GET /_control/voice-asks lists the voice states her client
+// asked for (op 4). &opening closes a call still connecting as well, and
+// &late=MS names the new server that long after rather than 40 ms.
+// GET /_control/voice-identifies lists the tokens voice
+// connections identified with, and GET /_control/voice-open what those open
+// now are for and how many times each came up. POST /_control/elsewhere has Alice join the
 // Lounge on another client, whose session her voice state then names, and
 // ends her calls here; ?leave leaves it there. Op 4 with no channel takes
 // her out of voice whichever session sent it, as Discord may, so a client
@@ -4982,10 +4986,11 @@ function appliedBoost(guild: string) {
   appliedBoosts += 1;
   return { id: `15100000000000000${String(appliedBoosts).padStart(2, "0")}`, guild_id: guild, user_id: ALICE, ended: false, pause_ends_at: null };
 }
+// The subscription at "Billing" below pays for them.
 const boostSlots: BoostSlot[] = [
-  { id: "1500000000000000001", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: null, premium_guild_subscription: appliedBoost(GUILD) },
-  { id: "1500000000000000002", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: null, premium_guild_subscription: null },
-  { id: "1500000000000000003", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: new Date(Date.now() + BOOST_COOLDOWN).toISOString(), premium_guild_subscription: appliedBoost(GUILD) },
+  { id: "1500000000000000001", subscription_id: "1670000000000000001", canceled: false, cooldown_ends_at: null, premium_guild_subscription: appliedBoost(GUILD) },
+  { id: "1500000000000000002", subscription_id: "1670000000000000001", canceled: false, cooldown_ends_at: null, premium_guild_subscription: null },
+  { id: "1500000000000000003", subscription_id: "1670000000000000001", canceled: false, cooldown_ends_at: new Date(Date.now() + BOOST_COOLDOWN).toISOString(), premium_guild_subscription: appliedBoost(GUILD) },
 ];
 // Each boost of "Server", by turns of those in it, a day apart, and what
 // they're spent on: a level at 2 boosts and a perk at 3.
@@ -4997,11 +5002,12 @@ const guildBoosts = Array.from({ length: 40 }, (_, index) => {
   const ends = ended ? new Date(at + DAY / 2) : index === 0 ? new Date(Date.now() + 2 * DAY) : null;
   return { id: boostId(at, index), guild_id: GUILD, user_id: user.id, user, ended, pause_ends_at: null, ...(ends && { ends_at: ends.toISOString() }) };
 });
-const powerup = (id: string, category_type: string, boost_price: number) => ({
+const powerup = (id: string, category_type: string, boost_price: number, days?: number) => ({
   id, type: 13, sku_id: `9${id}`, guild_id: GUILD, deleted: false,
+  ends_at: days === undefined ? null : new Date(Date.now() + days * DAY).toISOString(),
   sku: { id: `9${id}`, product_line: 13, powerup_metadata: { boost_price, purchase_limit: 1, category_type } },
 });
-const powerups = [powerup("1530000000000000001", "level", 2), powerup("1530000000000000002", "perk", 3)];
+const powerups = [powerup("1530000000000000001", "level", 2), powerup("1530000000000000002", "perk", 3, 5)];
 const giftable = (id: string, plan: string, interval: number) => ({
   id, type: 6, sku_id: NITRO_SKU, application_id: "521842831262875670", user_id: ALICE, deleted: false, consumed: false,
   starts_at: null, ends_at: null, promotion_id: null, gift_code_flags: 0,
@@ -6153,6 +6159,7 @@ function gatewayMessage(ws: Socket, text: string) {
       // Voice state: Alice shows in the channel or DM call, and gets its voice server.
       const channel: string | null = d.channel_id ?? null;
       const guild: string | null = d.guild_id ?? null;
+      voiceAsks.push({ channel, self_mute: !!d.self_mute, self_deaf: !!d.self_deaf });
       const before = voice.get(ALICE);
       if (before && before.channel !== channel) endStream(streamKey(before.guild, before.channel, ALICE), "user_requested");
       if (channel) {
@@ -6524,6 +6531,9 @@ const STALE_VOICE_TOKEN = "fake-voice-token-stale";
 /** The token each voice connection identified with, in order, for GET
  *  /_control/voice-identifies. */
 const voiceIdentifies: string[] = [];
+/** Every voice state the client asked for (op 4), in order, for GET
+ *  /_control/voice-asks. */
+const voiceAsks: { channel: string | null; self_mute: boolean; self_deaf: boolean }[] = [];
 /** Voice connections, open until they close. */
 const voiceSockets = new Set<Socket>();
 /** The token Alice's voice session holds now: a connection identifying
@@ -6980,6 +6990,10 @@ type Watcher = {
   resend?: (sequence: number) => void;
 };
 const watchers = new Map<number, Watcher>();
+/** How far each video sent got, by the viewer's SSRC and the video's; and
+ *  those whose viewer resumed, which go on from there, as Discord's do. */
+const sentVideo = new Map<string, { frame: number; sequence: number; soundSequence: number; rtxSequence: number; counter: number; picture: number; sound: number }>();
+const resumedVideo = new Set<string>();
 /** Each viewer's transport key, by its SSRC, to read its RTCP. */
 const viewerKeys = new Map<number, Buffer>();
 /** What viewers' connections went through: a packet lost on the way and
@@ -7004,12 +7018,11 @@ function sealRtp(packet: Buffer, key: Buffer, counter: number, clear = 16): Buff
 /** Streams the recording to a viewer at 10 frames a second until it
  *  disconnects, or a camera's to a call: `camera`'s frames at 30 a second. */
 function streamTo(ws: Socket, key: Buffer, ssrc: number, watcher = watchers.get(ws.data.ssrc!)!, camera?: { units: Buffer[] }[]) {
-  let frame = 0;
-  let sequence = 1000;
-  let soundSequence = 7000;
-  let rtxSequence = 3000;
-  let counter = 1;
-  let picture = 0;
+  const id = `${ws.data.ssrc}:${ssrc}`;
+  // Which 100 ms of sound comes next: one each tick at 10 frames a second.
+  let { frame, sequence, soundSequence, rtxSequence, counter, picture, sound } =
+    (resumedVideo.delete(id) && sentVideo.get(id)) ||
+    { frame: 0, sequence: 1000, soundSequence: 7000, rtxSequence: 3000, counter: 1, picture: 0, sound: 0 };
   const packet = (payload: Buffer, marker: boolean, timestamp: number, payloadType: number, from: number, number: number) => {
     const header = Buffer.alloc(12);
     header[0] = 0x90;
@@ -7060,8 +7073,6 @@ function streamTo(ws: Socket, key: Buffer, ssrc: number, watcher = watchers.get(
   // testing/fixtures' recording goes at 10 frames a second, as tests
   // expect; a camera at 30, and an env's video at the rate it was made at.
   const fps = camera ? 30 : (watcher.recording?.fps ?? 10);
-  // Which 100 ms of sound comes next: one each tick at 10 frames a second.
-  let sound = 0;
   watcher.timer = setInterval(() => {
     const timestamp = frame * (90000 / fps);
     const recorded = watcher.recording ?? recordings;
@@ -7131,6 +7142,8 @@ function streamTo(ws: Socket, key: Buffer, ssrc: number, watcher = watchers.get(
       }
     }
     frame++;
+    // Room for what's resent until the next.
+    sentVideo.set(id, { frame, sequence, soundSequence, rtxSequence: rtxSequence + 100, counter: counter + 100, picture, sound });
   }, 1000 / fps);
 }
 
@@ -7701,6 +7714,14 @@ const udp = await Bun.udpSocket({
   },
 });
 
+/** How many times a connection to a call ("call") or to a stream (its key)
+ *  came up, opened or resumed, for GET /_control/voice-open. */
+const cameUpTimes = new Map<string, number>();
+function cameUp(ws: Socket) {
+  const what = ws.data.stream ?? "call";
+  cameUpTimes.set(what, (cameUpTimes.get(what) ?? 0) + 1);
+}
+
 function voiceMessage(ws: Socket, text: string) {
   let payload: { op?: number; d?: any };
   try {
@@ -7801,6 +7822,7 @@ function voiceMessage(ws: Socket, text: string) {
         ws.data.waiting = { key, ssrc: bob + 1 };
       }
       if (ws.data.callKey) for (const name of filmingFor(ws)) offerCamera(ws, name, true);
+      cameUp(ws);
       break;
     }
     case 15: { // Media sink wants: Discord forwards video only to those who ask.
@@ -7833,6 +7855,12 @@ function voiceMessage(ws: Socket, text: string) {
         streaming.socket = ws;
         streaming.resumed++;
         reply(9, null);
+        cameUp(ws);
+        // A stream she watches goes on once she asks for its video again.
+        if (watchers.has(streamSsrc)) {
+          resumedVideo.add(`${streamSsrc}:5001`);
+          ws.data.waiting = { key: streaming.key, ssrc: 5001 };
+        }
         break;
       }
       const ssrc = callSessions.get(String(d.session_id));
@@ -7847,8 +7875,12 @@ function voiceMessage(ws: Socket, text: string) {
       ws.data.callKey = old?.data.callKey ?? [...voiceSockets].find((other) => other.data.callKey && other.data.ssrc === ssrc)?.data.callKey ?? resumedKeys.get(ssrc);
       call.resumed++;
       reply(9, null);
+      cameUp(ws);
       // The session still has the cameras on, sent again once asked for.
-      for (const name of filmingFor(ws)) offerCamera(ws, name, false);
+      for (const name of filmingFor(ws)) {
+        resumedVideo.add(`${ssrc}:${filmers[name]!.ssrc + 1}`);
+        offerCamera(ws, name, false);
+      }
       break;
     }
     case 14: { // Session update: the codecs a streamer offers now
@@ -13279,7 +13311,7 @@ const ENV_IDS = 1_450_000_000_000_000_000n;
  *  and channels. */
 const GENERIC_CONTROLS = new Set([
   "media-requests", "history", "forwards", "gif-selects", "nitro", "profile", "profile-reset", "server-profile", "health", "presence", "logouts",
-  "voice-identifies", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
+  "voice-identifies", "voice-asks", "voice-open", "voice-changes", "call-audio", "call-video", "voice-link", "voice-drop", "voice-move", "voice-kick",
   "stream-move", "stream-drop", "sessions", "other-session", "cookies", "list-requests", "audit-log", "slow", "gateway-reconnect", "gateway-close", "qr-scan",
   "qr-confirm", "qr-captcha", "qr-exchanges", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
@@ -14144,6 +14176,13 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/data-state") return Response.json({ ...dataState, consented: consents, categories: emailCategories });
     if (path === "/_control/account-state") return Response.json({ ...accountState, keys: securityKeys.map((found) => found.id) });
     if (path === "/_control/totp-code") return new Response(totpCode(url.searchParams.get("secret") ?? "") ?? "");
+    if (path === "/_control/voice-open") {
+      return Response.json({
+        open: [...voiceSockets].map((ws) => ws.data.stream ?? "call").sort(),
+        cameUp: Object.fromEntries(cameUpTimes),
+      });
+    }
+    if (path === "/_control/voice-asks") return Response.json(voiceAsks);
     if (path === "/_control/voice-identifies") return Response.json(voiceIdentifies);
     if (path === "/_control/voice-changes") return Response.json(voiceChanges);
     if (path === "/_control/channel-info") return Response.json(channelInfoRequests);
@@ -14290,7 +14329,9 @@ const server = Bun.serve<SocketData>({
       } else {
         for (const ws of calls) ws.close(4015, "Voice server crashed.");
       }
-      return new Response(`dropped ${calls.length} call connection(s)\n`, { status: calls.length ? 200 : 409 });
+      // With ?maybe=1 it's fine that no call is up.
+      const fine = calls.length > 0 || url.searchParams.has("maybe");
+      return new Response(`dropped ${calls.length} call connection(s)\n`, { status: fine ? 200 : 409 });
     }
     if (req.method === "POST" && path === "/_control/voice-move") {
       // Discord moves Alice's call in the server to another voice server: it
@@ -14335,7 +14376,9 @@ const server = Bun.serve<SocketData>({
       // terminated, after which the old session neither resumes nor
       // identifies again (4006).
       const code = Number(url.searchParams.get("code") ?? 4014);
-      const closing = [...voiceSockets].filter((ws) => !ws.data.stream && ws.data.callKey);
+      // ?opening closes a call still connecting too.
+      const opening = url.searchParams.has("opening");
+      const closing = [...voiceSockets].filter((ws) => !ws.data.stream && (ws.data.callKey || opening));
       if (code === 4022) {
         voiceToken = MOVED_VOICE_TOKEN;
         for (const ws of closing) {
@@ -14349,7 +14392,7 @@ const server = Bun.serve<SocketData>({
         setTimeout(() => {
           const now = voice.get(ALICE);
           if (now?.session === state.session && now.channel === to) name();
-        }, 40);
+        }, Number(url.searchParams.get("late") ?? 40));
       }
       // ?crossed: her client said something of herself, such as a mute,
       // before it heard of the move. Discord takes that for going back.

@@ -352,7 +352,7 @@ impl<'a> Page<'a> {
                     theme,
                     prefs,
                     MATERIAL_SOLID,
-                    &["Clearest", "Clear", "Balanced", "Nearly solid"],
+                    &["Clearest", "Clear##see-through", "Balanced", "Nearly solid"],
                     &SOLIDS,
                     2,
                 ));

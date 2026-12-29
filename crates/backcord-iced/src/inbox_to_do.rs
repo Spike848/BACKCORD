@@ -1,6 +1,6 @@
-//! The inbox's To do, there while one of its four plug-ins is on
-//! (`settings/pages/inbox_to_do_page.rs`), each a list of its own: the
-//! chats to read later, the tasks made from messages or typed, the drafts,
+//! The inbox's To do, there while one of its five plug-ins is on
+//! (`settings/pages/inbox_to_do_page.rs`), each a list of its own: what
+//! today has (`today.rs`), the chats to read later, the tasks made from messages or typed, the drafts,
 //! and the conversations that wait for an answer. The core keeps them
 //! (`application/to_do.rs`) and nothing here is ever sent. A ticked task
 //! slides down among those done as a line grows over its words. While Stream
@@ -44,6 +44,8 @@ use crate::{
     window_bar::{self, Inbox, Tab},
 };
 
+mod today;
+
 /// The new task's field, and the one a task is written anew in.
 const NEW_FIELD: &str = "to-do-new";
 const EDIT_FIELD: &str = "to-do-edit";
@@ -66,6 +68,8 @@ const UNMAKE: &str = "unmake";
 pub enum Event {
     /// Show one of the lists.
     Show(InboxToDo),
+    /// Open what a row of Today stands for.
+    Today(today::Opens),
     /// Put a chat among those to read later, or take it out.
     Later(String, bool),
     Continue(String),
@@ -282,6 +286,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 iced::widget::scrollable::RelativeOffset::START,
             );
         }
+        Event::Today(opens) => return today::open(app, opens),
         Event::Later(room, later) => {
             let there = |app: &App| app.client.state().bookmarks.to_do.is_later(&room);
             let before = there(app);
@@ -493,6 +498,7 @@ pub fn pictures(app: &App, inbox: &Inbox) -> Vec<String> {
     let see = See::of(app);
     let of = |room: &str| see.place(room).picture;
     match shown(&app.layout.prefs, inbox) {
+        Some(InboxToDo::Today) => today::pictures(&see, inbox),
         Some(InboxToDo::ReadLater) => near(inbox, &see.later())
             .filter_map(|(_, later)| of(&later.room))
             .collect(),
@@ -713,6 +719,7 @@ pub fn head<'a>(app: &'a App, inbox: &'a Inbox) -> Option<Element<'a, Message>> 
 /// A list's name in the inbox.
 fn label(list: InboxToDo) -> &'static str {
     match list {
+        InboxToDo::Today => tr("Today"),
         InboxToDo::ReadLater => tr("Read later"),
         InboxToDo::Tasks => tr("Tasks"),
         InboxToDo::Drafts => tr("Drafts"),
@@ -738,14 +745,21 @@ pub fn body<'a>(
         top: 0.0,
     };
     let rows = match list {
+        InboxToDo::Today => today::list(&see, inbox, slots),
         InboxToDo::ReadLater => later(&see, inbox, slots),
         InboxToDo::Tasks => tasks(&see, inbox, slots),
         InboxToDo::Drafts => drafts(&see, inbox, slots),
         InboxToDo::Waiting => waiting(&see, inbox, slots),
     };
-    // The drafts are the composer's own, read apart.
+    // The drafts are the composer's own, read apart; today has the tasks.
     let to_do = &app.client.state().bookmarks.to_do;
-    let failed = to_do.failed() && list != InboxToDo::Drafts;
+    let tasks = is_on(&app.layout.prefs, InboxToDo::Tasks);
+    let kept = match list {
+        InboxToDo::Drafts => false,
+        InboxToDo::Today => tasks,
+        InboxToDo::ReadLater | InboxToDo::Tasks | InboxToDo::Waiting => true,
+    };
+    let failed = to_do.failed() && kept;
     let unread = "What's kept here couldn't be read, so some may be missing. BACKCORD tries again every minute.";
     let undo = (list == InboxToDo::Drafts)
         .then(|| see.deleted())
@@ -755,6 +769,10 @@ pub fn body<'a>(
     if rows.is_none() && undo.is_none() {
         return Err(match list {
             _ if failed => tr(unread),
+            InboxToDo::Today if tasks && to_do.coming() => tr("Loading…"),
+            InboxToDo::Today => tr(
+                "Nothing for today. Your servers' events, reminders, scheduled messages, birthdays and tasks show up here on their day.",
+            ),
             InboxToDo::ReadLater | InboxToDo::Tasks if to_do.coming() => tr("Loading…"),
             InboxToDo::ReadLater => tr(
                 "Right-click a chat and pick Read later. It waits here until you're done with it.",

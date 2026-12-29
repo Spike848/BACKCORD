@@ -100,6 +100,7 @@ fn look(app: &mut App, now: Instant) -> Task<Message> {
     let Some(settings) = app.win.settings.get_mut() else {
         return Task::none();
     };
+    settings.usage.count_moves(now, EVERY);
     if let Some(rows) = made {
         settings.usage.rows = rows;
         return Task::none();

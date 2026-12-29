@@ -189,6 +189,7 @@ impl Filming {
                 std::sync::atomic::Ordering::Relaxed,
             );
             backcord_discord::timing::time("camera: preview", || view(picture));
+            crate::stream_camera::film(picture);
             // The encoder takes even sizes, and starts again at a new one.
             let filmed = (picture.width & !1, picture.height & !1);
             let network = sender.network_kbps();

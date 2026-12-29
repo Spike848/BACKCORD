@@ -68,6 +68,8 @@ pub enum Layer {
     FirstSteps,
     /// Modify Attachment, for a file waiting to go.
     ModifyAttachment,
+    /// Where a message too long is cut (`split_cuts.rs`).
+    SplitCuts,
     /// Link Check's report on a message's links.
     LinkCheck,
     /// Move People (`crowd.rs`).
@@ -156,7 +158,8 @@ pub enum Layer {
     RoleCard,
     Selection,
     TagsMenu,
-    /// Then in Discord's order: the search, an edit, a reply.
+    /// Then in Discord's order: the search (or a web page beside the chat,
+    /// in its place), an edit, a reply.
     Search,
     Editing,
     Compose,
@@ -169,7 +172,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 86] = [
+const LAYERS: [Layer; 87] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -203,6 +206,7 @@ const LAYERS: [Layer; 86] = [
     Layer::Combos,
     Layer::FirstSteps,
     Layer::ModifyAttachment,
+    Layer::SplitCuts,
     Layer::LinkCheck,
     Layer::Crowd,
     Layer::MetadataScan,
@@ -413,6 +417,7 @@ impl Layer {
                 | Layer::Combos
                 | Layer::FirstSteps
                 | Layer::ModifyAttachment
+                | Layer::SplitCuts
                 | Layer::LinkCheck
                 | Layer::Crowd
                 | Layer::MetadataScan
@@ -594,6 +599,7 @@ impl Layer {
                 | Layer::FolderColour
                 | Layer::MessageLog
                 | Layer::ModifyAttachment
+                | Layer::SplitCuts
                 | Layer::LinkCheck
                 | Layer::Crowd
                 | Layer::MetadataScan
@@ -654,6 +660,7 @@ impl App {
                     || self.image_extras.markup.is_some()
                     || self.file_view.is_some()
             }
+            Layer::SplitCuts => self.split_cuts.is_some(),
             Layer::LinkCheck => self.link_check.is_some(),
             Layer::Crowd => self.crowd.shown.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
@@ -710,7 +717,11 @@ impl App {
             Layer::RoleCard => state.role.is_some(),
             Layer::Selection => self.timeline.selection.is_some(),
             Layer::TagsMenu => self.forum_post.tags_menu || self.forum_post.sort_menu,
-            Layer::Search => crate::search::beside(self),
+            Layer::Search => {
+                crate::search::beside(self)
+                    || crate::web_extras::beside(self)
+                    || crate::reply_chain::beside(self)
+            }
             Layer::Editing => self.composer.editing.is_some(),
             Layer::Compose => state.compose().is_some(),
             Layer::AsideForm => crate::thread::aside_shown(self) && state.new_thread().is_some(),
@@ -1255,6 +1266,9 @@ impl App {
         {
             return task;
         }
+        if !floats && let Some(task) = crate::timeline::vim::key(self, &key, modifiers, text) {
+            return task;
+        }
         if self.keyed.is_some()
             && let Some(task) = crate::timeline::keys::browse_key(self, &key, modifiers)
         {
@@ -1603,6 +1617,7 @@ impl App {
             Layer::ModifyAttachment => {
                 crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
             }
+            Layer::SplitCuts => crate::split_cuts::update(self, crate::split_cuts::Event::Close),
             Layer::LinkCheck => crate::link_check::update(self, crate::link_check::Event::Close),
             Layer::Crowd => crate::crowd::escape(self),
             Layer::MetadataScan => {
@@ -1762,6 +1777,13 @@ impl App {
             Layer::TagsMenu => {
                 self.forum_post.sort_menu = false;
                 crate::forum::update(self, crate::forum::Event::TagsMenu(false))
+            }
+            // A web page beside the chat lies over the results.
+            Layer::Search if crate::web_extras::beside(self) => {
+                crate::web_extras::update(self, crate::web_extras::Event::CloseBeside)
+            }
+            Layer::Search if crate::reply_chain::beside(self) => {
+                crate::reply_chain::update(self, crate::reply_chain::Event::Close)
             }
             Layer::Search => {
                 let mut cx = crate::ctx::cx!(self);

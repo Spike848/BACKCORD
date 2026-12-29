@@ -5,7 +5,8 @@
 //! (`backcord_iced_kit::icons::Custom`). Animated ones move while shown, each
 //! frame drawn alone (`widgets::Pic`), with no timer. A preset draws every icon at once
 //! (`icons::Pack`): the default ones or 8-bit pixel art; one's own pictures
-//! go over it, and Reset all takes only them away, back to the preset.
+//! go over it, and Reset all takes only them away, back to the preset. Icon
+//! weight draws the window's own thinner or bolder (`icons::Weight`).
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-use backcord_iced_kit::icons::{CUSTOM_SIDE, Custom, Icon, Pack};
+use backcord_iced_kit::icons::{CUSTOM_SIDE, Custom, Icon, Pack, Weight};
 use iced::{
     Alignment, Element, Length, Task,
     widget::{column, row, text},
@@ -46,6 +47,8 @@ pub enum Event {
     ResetAll,
     /// Drawing every icon from the preset of this key.
     Pack(String),
+    /// Drawing every icon at the weight of this key.
+    Weight(String),
     /// Listing every icon, or only the first.
     ShowAll(bool),
     /// The pictures kept were read, and show.
@@ -77,10 +80,17 @@ pub fn pack(prefs: &crate::layout::Prefs) -> Pack {
     Pack::from_key(prefs.icon_pack.as_deref().unwrap_or_default())
 }
 
-/// Draws every icon from the preset `prefs` keeps, as BACKCORD starts.
+/// The weight `prefs` keeps.
+pub fn weight(prefs: &crate::layout::Prefs) -> Weight {
+    Weight::from_key(prefs.icon_weight.as_deref().unwrap_or_default())
+}
+
+/// Draws every icon from the preset and at the weight `prefs` keeps, as
+/// BACKCORD starts.
 /// A preset chosen here wins; with none, the Terminal and era themes draw
 /// them all from their own pack, as emoji sets go.
 pub fn apply_pack(prefs: &crate::layout::Prefs) {
+    backcord_iced_kit::icons::set_weight(weight(prefs));
     let chosen = pack(prefs);
     backcord_iced_kit::icons::set_pack(if chosen == Pack::Default {
         crate::theme_kits::icon_pack_now().unwrap_or(chosen)
@@ -324,6 +334,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             apply_pack(&app.layout.prefs);
             crate::layout::store(app.client.root(), "icon_pack", &app.layout.prefs.icon_pack);
         }
+        Event::Weight(key) => {
+            let chosen = Weight::from_key(&key);
+            let prefs = &mut app.layout.prefs;
+            prefs.icon_weight = (chosen != Weight::Normal).then(|| chosen.key().to_owned());
+            apply_pack(prefs);
+            crate::layout::store(
+                app.client.root(),
+                "icon_weight",
+                &app.layout.prefs.icon_weight,
+            );
+        }
         Event::ShowAll(all) => SHOW_ALL.set(all),
         Event::Search(query) => {
             SEARCH.set(query);
@@ -442,7 +463,28 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             .small(),
         );
     }
-    parts.insert(0, presets.into());
+    parts.insert(0, presets.wrap().vertical_spacing(8).into());
+    let mut weights = row![text(tr("Icon weight")).size(14).color(theme.text)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    // The 8-bit icons' pixels stay whole.
+    let weighs = backcord_iced_kit::icons::pack() != Pack::Pixel;
+    for each in Weight::ALL {
+        weights = weights.push(
+            action(
+                theme,
+                tr(each.name()),
+                if each == weight(&ctx.layout.prefs) {
+                    Kind::Primary
+                } else {
+                    Kind::Plain
+                },
+                weighs.then(|| message(Event::Weight(each.key().to_owned()))),
+            )
+            .small(),
+        );
+    }
+    parts.insert(1, weights.wrap().vertical_spacing(8).into());
     if chosen == Pack::Pixel {
         parts.push(
             text(tr("8-bit icons from Pixelarticons by Gerrit Halfmann (MIT licence); those it lacks are BACKCORD's own, drawn on a 16 pixel grid."))

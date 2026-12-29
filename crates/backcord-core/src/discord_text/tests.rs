@@ -1171,6 +1171,30 @@ fn closed_channels_follow_live_events_and_open_again() {
     );
 }
 
+/// With its first page on its way and nothing kept on disk, a channel shows
+/// neither as empty nor with the one message that came live meanwhile.
+#[test]
+fn a_channel_whose_first_page_is_on_its_way_shows_none_of_it() {
+    let opened = || {
+        let mut open = OpenChannel::new("discord:10:11").unwrap();
+        open.awaited = true;
+        open
+    };
+    let came = |id: &str| Live::Created(Arc::new(message(id, None)));
+    let mut open = opened();
+    assert!(open.holds_back(), "its start would show");
+    assert!(open.live(&came("5")));
+    assert!(open.holds_back(), "a message alone would");
+    open.loaded(Load::Latest, shown(page(1..=5)));
+    assert!(!open.holds_back(), "all of it is there");
+    // Refused, what comes live shows, but no start that isn't known.
+    let mut open = opened();
+    open.awaited = false;
+    assert!(open.holds_back());
+    assert!(open.live(&came("5")));
+    assert!(!open.holds_back());
+}
+
 #[test]
 fn a_busy_closed_channel_keeps_only_its_newest_messages() {
     let mut channels = Channels::default();

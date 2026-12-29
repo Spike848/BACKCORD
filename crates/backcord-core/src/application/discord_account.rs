@@ -1492,6 +1492,7 @@ impl Application {
         self.state.bookmarks = Bookmarks::default();
         // The next account's inbox would open on the old one's mentions.
         self.state.inbox = Inbox::default();
+        self.state.peek = None;
         self.state.for_you = Loaded::default();
         self.state.friends.clear();
         self.state.friend_requests.clear();
@@ -1597,6 +1598,7 @@ impl Application {
         state.app_purchase_unsure.clear();
         // The inbox, and the channels shown lately, were the old account's.
         state.inbox = Inbox::default();
+        state.peek = None;
         state.keyword_hits.retain(|hit| other(&hit.room));
         self.shown.retain(|shown| other(&shown.room));
         self.known_channels = None;

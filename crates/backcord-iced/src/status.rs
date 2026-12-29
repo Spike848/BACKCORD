@@ -1652,5 +1652,8 @@ pub(crate) fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<(
     if let Err(error) = &started {
         tracing::warn!(%error, "could not open the account in another window");
     }
+    if started.is_ok() {
+        crate::account_lock::opened();
+    }
     started.map(drop)
 }

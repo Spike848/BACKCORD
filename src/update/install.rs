@@ -1108,6 +1108,17 @@ fn old_programs(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Removes what [`put_in_place`] put aside beside `program`, where the system
+/// lets go of a program that runs.
+#[cfg(not(windows))]
+pub fn remove_aside(program: &Path) {
+    if let Some(folder) = program.parent() {
+        for old in old_programs(folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+}
+
 /// Removes the program a portable update put aside, once the old BACKCORD
 /// that ran from it has ended: tried for a few seconds, in the background,
 /// as what older updates left ([`remove_leftovers`]) is.

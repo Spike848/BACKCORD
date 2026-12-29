@@ -110,6 +110,14 @@ fn the_animated_background_shows_through_the_grounds() {
         Setting::Text(fun_extras_page::FX_SHOW, "10".into()),
     );
     assert!((app.theme.chat.a - 0.9).abs() < 0.01);
+    // Wholly hidden, it stands still.
+    assert!(crate::shader_background::seen(&app.layout.prefs));
+    set(
+        &mut app,
+        Setting::Text(fun_extras_page::FX_SHOW, "0".into()),
+    );
+    assert_eq!(app.theme.chat.a, 1.0);
+    assert!(!crate::shader_background::seen(&app.layout.prefs));
     set(
         &mut app,
         Setting::Text(fun_extras_page::FX_PACK, "starfield".into()),
@@ -121,6 +129,40 @@ fn the_animated_background_shows_through_the_grounds() {
     set(&mut app, Setting::On(FunExtras::Background, false));
     assert_eq!(app.theme.chat.a, 1.0);
     assert!(crate::shader_background::backdrop(&app).is_none());
+}
+
+/// Follow the music is off by itself, and listens only while a background
+/// that may move shows.
+#[test]
+fn the_background_listens_to_the_music_only_when_asked_and_shown() {
+    use crate::shader_background::listens;
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Extras);
+    app.shell.window = Some(iced::window::Id::unique());
+    app.shell.focused = true;
+    set(&mut app, Setting::On(FunExtras::Background, true));
+    // Drawn on the processor it moves only when asked to.
+    set(
+        &mut app,
+        Setting::Text(fun_extras_page::FX_CPU, "slow".into()),
+    );
+    assert!(!listens(&app), "off unless turned on");
+    let music = |on: &str| Setting::Text(fun_extras_page::FX_MUSIC, on.into());
+    set(&mut app, music("on"));
+    app.layout.prefs.reduce_motion = Some(false);
+    assert!(listens(&app));
+    let shows = |much: &str| Setting::Text(fun_extras_page::FX_SHOW, much.into());
+    set(&mut app, shows("0"));
+    assert!(!listens(&app), "nothing of it shows");
+    set(&mut app, shows("40"));
+    app.shell.minimized = true;
+    assert!(!listens(&app), "minimized");
+    app.shell.minimized = false;
+    app.layout.prefs.reduce_motion = Some(true);
+    assert!(!listens(&app), "moving pictures stand still");
+    app.layout.prefs.reduce_motion = Some(false);
+    set(&mut app, Setting::On(FunExtras::Background, false));
+    assert!(!listens(&app));
 }
 
 /// Retro Discord adds its theme once and chooses it with its shapes;

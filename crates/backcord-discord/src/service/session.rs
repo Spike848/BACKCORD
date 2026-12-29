@@ -913,6 +913,8 @@ impl Session<'_> {
             Request::Join {
                 guild,
                 channel,
+                mute,
+                deaf,
                 reply,
             } => {
                 // Asked now, it would join once the session resumes, long
@@ -924,14 +926,15 @@ impl Session<'_> {
                     return Ok(());
                 }
                 crate::voice_regions::refresh();
+                let (mute, deaf) = crate::client::shown_voice(mute, deaf);
                 let sent = gateway
-                    .update_voice_state(server(&guild), Some(&channel), true, false, false)
+                    .update_voice_state(server(&guild), Some(&channel), mute, deaf, false)
                     .await;
                 self.said.voice(Voice {
                     guild: guild.clone(),
                     channel: Some(channel.clone()),
-                    mute: true,
-                    deaf: false,
+                    mute,
+                    deaf,
                     video: false,
                 });
                 self.join.start(guild, channel, reply);
@@ -967,13 +970,22 @@ impl Session<'_> {
                 let Some(channel) = self.join.place(&self.tracker, &guild, channel) else {
                     return Ok(());
                 };
-                self.said.voice(Voice {
+                let voice = Voice {
                     guild: guild.clone(),
                     channel: Some(channel.clone()),
                     mute,
                     deaf,
                     video,
-                });
+                };
+                // Said already: once more changes nothing, but names a
+                // channel a bot may be moving this account out of right now.
+                if self
+                    .said
+                    .already(&voice, &self.tracker, self.join.asks_in(&guild))
+                {
+                    return Ok(());
+                }
+                self.said.voice(voice);
                 gateway
                     .update_voice_state(server(&guild), Some(&channel), mute, deaf, video)
                     .await
@@ -1157,6 +1169,10 @@ impl Session<'_> {
             }
             Request::UnlistedReads(reply) => {
                 let _ = reply.send(self.tracker.unlisted_reads());
+                Ok(())
+            }
+            Request::NewestMessages { guild, reply } => {
+                let _ = reply.send(self.tracker.newest_messages(&guild));
                 Ok(())
             }
             Request::Session(reply) => {

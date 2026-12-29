@@ -135,6 +135,31 @@ fn a_lost_gpu_makes_the_windows_again_and_the_call_goes_on() {
     assert_eq!(app.client.state().voice.active(), in_call);
 }
 
+/// The words being written outlive the graphics card's driver, once and when
+/// it's lost so often that BACKCORD starts again on the CPU.
+#[test]
+fn a_lost_gpu_keeps_the_words_being_written() {
+    use backcord_core::application::Action;
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    app.client
+        .dispatch(Action::SetDraft("half a thought".into()));
+    for loss in 1..=3 {
+        heard(&mut app, Heard::GpuLost);
+        assert_eq!(app.client.state().draft(), "half a thought", "loss {loss}");
+        if loss == 3 {
+            assert!(app.shell.tray.is_none(), "it quits, to start again");
+            break;
+        }
+        let _ = app.update(Message::Shell(Event::CloseLost));
+        assert!(app.shell.window.is_none());
+        let _ = app.update(Message::Shell(Event::OpenLost));
+        let id = app.shell.window.expect("a window");
+        let _ = app.update(Message::Shell(Event::Opened(id)));
+        assert_eq!(app.client.state().draft(), "half a thought", "back {loss}");
+    }
+}
+
 #[test]
 fn a_gpu_lost_in_the_tray_opens_no_window() {
     let (mut app, _folder) = preview();
@@ -326,6 +351,29 @@ fn the_taskbar_badge_counts_mentions_and_unread_dms_unless_turned_off() {
         ui.click("Enable Taskbar Flashing").expect("the switch");
     });
     assert_eq!(app.layout.prefs.taskbar_flashing, Some(false));
+}
+
+/// The taskbar said how many wait to whoever sat at a locked BACKCORD.
+#[test]
+fn app_lock_takes_the_taskbars_count_away_until_its_opened() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+    });
+    unread(&mut app, "games", 2);
+    assert_eq!(app.shell.badge, Some(2));
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = app.update(Message::AppLock(crate::app_lock::Event::LockNow));
+    assert!(app.lock.locked);
+    assert_eq!(app.shell.badge, Some(0), "locked");
+    unread(&mut app, "games", 5);
+    assert_eq!(app.shell.badge, Some(0), "nor what comes meanwhile");
+    let _ = crate::app_lock::open(&mut app);
+    assert_eq!(app.shell.badge, Some(5), "back once it's open");
 }
 
 #[test]
@@ -1539,6 +1587,88 @@ fn channel_tabs_open_follow_and_close_in_the_title_bar() {
         layout["channel_tabs"]["open"].as_array().map(Vec::len),
         Some(2)
     );
+}
+
+/// A tab dragged over another takes its place, the one in front staying so;
+/// pinned tabs keep before the others; `layout.json` has the order.
+#[test]
+fn channel_tabs_go_in_the_order_they_are_dragged_to() {
+    use crate::tabs::Event as Tabs;
+    use iced_test::selector::Candidate;
+    let (mut app, folder) = preview();
+    own_bar(&mut app);
+    let texts: Vec<(String, String)> = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| room.has_text() && !room.direct)
+        .map(|room| (room.id.clone(), room.name.clone()))
+        .take(3)
+        .collect();
+    let tabs = |event| Message::Bar(window_bar::Event::Tabs(event));
+    app.client
+        .dispatch(backcord_core::application::Action::SwitchTo(
+            texts[0].0.clone(),
+        ));
+    let _ = app.sync();
+    for (room, _) in &texts[1..] {
+        let _ = app.update(tabs(Tabs::OpenNew(room.clone())));
+    }
+    let order = |app: &App| -> Vec<String> {
+        let open = &app.layout.channel_tabs.open;
+        open.iter().map(|tab| tab.room.clone()).collect()
+    };
+    let ids: Vec<String> = texts.iter().map(|(room, _)| room.clone()).collect();
+    assert_eq!(order(&app), ids);
+    // The first dragged past the last, in the bar.
+    interact(&mut app, |ui| {
+        let mut place = |name: &str| {
+            ui.find(|candidate: Candidate<'_>| match &candidate {
+                Candidate::Text { content, .. } if *content == name => candidate
+                    .visible_bounds()
+                    .filter(|bounds| bounds.y < window_bar::HEIGHT)
+                    .map(|bounds| bounds.center()),
+                _ => None,
+            })
+            .expect("a tab")
+        };
+        let (from, to) = (place(&texts[0].1), place(&texts[2].1));
+        let position = Point::new(to.x + 20.0, to.y);
+        ui.point_at(from);
+        ui.simulate([iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+            iced::mouse::Button::Left,
+        ))]);
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )),
+        ]);
+    });
+    let dragged = [ids[1].clone(), ids[2].clone(), ids[0].clone()];
+    assert_eq!(order(&app), dragged);
+    let front = |app: &App| app.layout.channel_tabs.active_room().map(str::to_owned);
+    assert_eq!(front(&app), Some(ids[2].clone()), "still in front");
+    crate::layout::flush(folder.path());
+    let kept: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+    )
+    .expect("JSON");
+    assert_eq!(kept["channel_tabs"]["open"][2]["room"], ids[0].as_str());
+    // One pinned stays first, whatever is dragged where.
+    let _ = app.update(tabs(Tabs::TogglePin(2)));
+    let pinned = [ids[0].clone(), ids[1].clone(), ids[2].clone()];
+    assert_eq!(order(&app), pinned);
+    let _ = app.update(tabs(Tabs::Move(2, 0)));
+    assert_eq!(
+        order(&app),
+        [ids[0].clone(), ids[2].clone(), ids[1].clone()]
+    );
+    let _ = app.update(tabs(Tabs::Move(0, 2)));
+    assert_eq!(order(&app)[0], ids[0]);
+    assert_eq!(front(&app), Some(ids[2].clone()));
 }
 
 /// Stream Proof's button is on the own title bar, before the Inbox, unless

@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// How tall the camera is over this account's stream unless chosen, in
+/// percent of the picture.
+pub const CAMERA_SIZE: u8 = 25;
+
 /// [`Voice::stream_shares`], its counts read from the text a JSON key is:
 /// serde hands the keys of a flattened struct ([`Layout`]'s) on as text alone,
 /// which doesn't read as a number, so the setting was lost at each start.
@@ -53,6 +57,15 @@ pub struct Voice {
     pub stream_pause_picture: Option<String>,
     /// Pausing the stream leaves its sound going; it stops too unless set.
     pub stream_pause_heard: bool,
+    /// This account's stream pauses while the PC is locked, and goes on
+    /// after; it doesn't unless set.
+    pub stream_pause_locked: bool,
+    /// The camera, while it's on, shows over this account's stream; it
+    /// doesn't unless set. Its corner, the bottom right unless set, and how
+    /// tall it is, in percent of the picture.
+    pub stream_camera: bool,
+    pub stream_camera_corner: Option<backcord_core::on_air::Corner>,
+    pub stream_camera_size: Option<u8>,
     /// What this account last drew over its stream with, but the eraser: the
     /// tool, its colour (0xRRGGBB) and its width, in thousandths of the
     /// picture's height. What's drawn fades by itself unless it `stays`.
@@ -482,6 +495,14 @@ impl Voice {
         backcord_core::volume::set_microphone_wide(self.microphone_wide());
     }
 
+    /// Where the camera shows over this account's stream, if it's to.
+    pub fn stream_inset(&self) -> Option<backcord_core::on_air::Inset> {
+        self.stream_camera.then(|| backcord_core::on_air::Inset {
+            corner: self.stream_camera_corner.unwrap_or_default(),
+            percent: self.stream_camera_size.unwrap_or(CAMERA_SIZE).clamp(5, 50),
+        })
+    }
+
     /// The limit on the video received, as kept.
     pub fn receive_limit(&self) -> backcord_core::voice::ReceiveLimit {
         backcord_core::voice::ReceiveLimit {
@@ -525,6 +546,7 @@ impl Voice {
         backcord_core::volume::set_microphone_wide(self.microphone_wide());
         backcord_core::volume::set_share_stream_sound(!self.stream_without_sound);
         backcord_core::volume::set_stream_app(self.stream_app.clone());
+        backcord_core::stream_camera::choose(self.stream_inset());
         backcord_core::volume::set_microphone_pitch(f32::from(self.microphone_pitch.unwrap_or(0)));
         backcord_core::volume::set_microphone_width(
             f32::from(

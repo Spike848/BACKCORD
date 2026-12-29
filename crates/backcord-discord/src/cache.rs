@@ -37,7 +37,8 @@
 //!   which only this computer knows; see [`KeptBirthdays`]. Beside it,
 //!   `.lock` too.
 //! - `discord-saved-places.json`: who sat in which voice channel, saved with
-//!   Move People, by ids alone; see [`SavedSeats`]. Beside it, `.lock` too.
+//!   Move People, by ids alone, and the plans made of them; see
+//!   [`SavedSeats`]. Beside it, `.lock` too.
 //! - `discord-to-do.json`: the saved searches and the inbox's To do, which
 //!   only this computer knows; see [`KeptToDo`]. Beside it, `.lock` too.
 //! - `discord-unfinished.json`: beside the drafts, the message each room's
@@ -160,6 +161,10 @@ pub use logins::{forget, let_go};
 pub use media::{
     BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Kind as MediaKind,
     Kinds as MediaKinds, Usage as MediaUsage,
+    place::{
+        NotMoved as MediaNotMoved, Standing as MediaPlace, forget as forget_media_place,
+        move_to as move_media, standing as media_place,
+    },
 };
 pub use pickers::{
     GIF_HOME_FRESH, KeptFrames, KeptGif, KeptHome, KeptHomeGif, KeptShopCatalog, KeptStickerPacks,
@@ -176,7 +181,8 @@ pub use pictures::{
     picture_is_kept, set_media_budget,
 };
 pub use seats::{
-    SEATS_KEPT, SEATS_NAME, SavedSeats, SeatsChange, change_saved_seats_soon, read_saved_seats,
+    PLAN_STEPS, SEATS_KEPT, SEATS_NAME, SavedSeats, SeatsChange, change_saved_seats_soon,
+    read_saved_seats,
 };
 pub use shelf::{
     BookmarkShelf, KeptBirthdays, change_birthdays_soon, change_bookmark_shelf_soon,
@@ -196,7 +202,7 @@ pub use tool_logs::{
     keep_logged_file, keep_message_log, keep_message_log_latest, keep_scheduled_soon, keeps_files,
     logged_file, message_log, message_log_latest, message_log_written, mutual_scanner,
     mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest, read_badge_farm,
-    read_scheduled_messages, retain_logged_files, scheduled_messages, send_trail,
+    read_scheduled_messages, reads_scheduled, retain_logged_files, scheduled_messages, send_trail,
     send_trail_latest, stalking_folder,
 };
 
@@ -335,14 +341,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Keeps the account in `file` from now on, and the rest beside it.
 pub fn keep_in(file: PathBuf) {
-    let media = media::Media::open(
-        file.with_file_name("discord-media"),
-        [
-            file.with_file_name("discord-pictures"),
-            file.with_file_name("discord-previews"),
-        ],
-    );
-    *lock(&MEDIA) = Some(media.clone());
+    let data = file.parent().map(Path::to_owned).unwrap_or_default();
+    // Held until it's there: a disk that answers late comes after it.
+    let mut kept = lock(&MEDIA);
+    let media = media::place::open(&data);
+    *kept = Some(media.clone());
+    drop(kept);
     *lock(&FILE) = Some(file);
     if let (Some(gifs), Some(messages), Some(profiles), Some(videos)) =
         (gifs(), messages_directory(), profiles_directory(), videos())
@@ -360,6 +364,7 @@ pub fn keep_in(file: PathBuf) {
             }
             unsealed(text.into_iter().flatten(), [&messages, &profiles]);
             media.scan();
+            media::place::tidy(&data, &media);
             // Downloads BACKCORD didn't finish before it last closed.
             for_each_file(&gifs, |file| {
                 if is_gif_download(file) {
@@ -1053,6 +1058,7 @@ mod tests {
             name: "Raid night".into(),
             at: 1,
             seats: vec![("4".into(), "12".into())],
+            steps: None,
         };
         assert!(change_saved_seats_soon(SeatsChange::Save(raid.clone())));
         assert_eq!(names(), ["Raid night"], "read before it's written");

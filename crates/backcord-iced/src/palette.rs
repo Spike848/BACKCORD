@@ -1,15 +1,23 @@
 //! The command palette, as VS Code's and Raycast's: the quick switcher
-//! with a search starting with `>`, which Ctrl+Shift+K opens. It lists
-//! what the app can do, found by a fuzzy search, and runs the one chosen:
-//! the app's own actions ([`ACTS`], a table to add to), the statuses,
-//! each page of Settings, each plugin's switch with whether it's on, the
-//! custom plugins, the themes and the accounts saved. The switcher keeps
+//! with a search starting with `>`, which Ctrl+Shift+K or a keybind opens.
+//! It lists what the app can do, found by a fuzzy search, and runs the one
+//! chosen: the app's own actions ([`ACTS`], a table to add to, and
+//! [`KEYS`], the keybinds'), what the menus of the server and conversation
+//! open offer ([`of_place`]), the statuses, each page of Settings, each
+//! plugin's switch with whether it's on, the custom plugins, the themes and
+//! the accounts saved. What's typed finds each setting too, as Settings'
+//! search does ([`add_settings`]): a plain switch flips, any other opens
+//! where it is. The switcher keeps
 //! the commands while the palette is open (`Quick::commands`), made once
 //! as it opens, and its places are those the search finds among them.
 
 use std::cmp::Reverse;
 
-use backcord_core::application::{Action, DmScreen, Navigation};
+use backcord_core::{
+    application::{Action, DmScreen, MenuChoice, Navigation},
+    keybinds::Action as KeyAction,
+    name_search::fold,
+};
 use backcord_iced_kit::i18n::tr;
 use iced::Task;
 
@@ -25,6 +33,9 @@ use crate::{
 pub struct Command {
     pub found: Found,
     pub run: Run,
+    /// Its name in the language that doesn't show, which finds it too:
+    /// taken in as something is typed ([`gather`]).
+    also: Vec<&'static str>,
 }
 
 /// What a command does.
@@ -32,8 +43,16 @@ pub struct Command {
 pub enum Run {
     /// One of the app's own actions.
     Do(Act),
+    /// A keybind's action.
+    Key(KeyAction),
+    /// A row of the menu of a place, by the place's id.
+    Place(String, MenuChoice),
     /// Opens a page of Settings.
     Settings(Section),
+    /// Opens Settings at a setting, by its page and name.
+    Setting(Section, String),
+    /// Flips a setting's switch, as on its page.
+    Flip(Pref),
     /// Flips a plugin's switch, as its card on Plugins does.
     Plugin(Pref),
     /// Turns a custom plugin on or off, by its id.
@@ -79,6 +98,10 @@ enum When {
     Always,
     /// In a call.
     InCall,
+    /// While this account shares its screen.
+    Sharing,
+    /// With more than one account saved.
+    Accounts,
     /// With a conversation open.
     Open,
     /// While the Random Voice plugin is on.
@@ -257,6 +280,118 @@ const ACTS: &[Entry] = &[
     },
 ];
 
+/// The keybinds' actions that [`ACTS`] hasn't, by the names Keybinds gives
+/// them: their group, their icon and when they're offered.
+const KEYS: &[(KeyAction, &str, Icon, When)] = &[
+    (KeyAction::ToggleVoiceMode, "Voice", Icon::Mic, When::Always),
+    (
+        KeyAction::ToggleVoiceChannelChat,
+        "Voice",
+        Icon::MessageCircle,
+        When::InCall,
+    ),
+    (
+        KeyAction::ToggleGoLive,
+        "Voice",
+        Icon::ScreenShare,
+        When::InCall,
+    ),
+    (
+        KeyAction::ToggleStreamPause,
+        "Voice",
+        Icon::Pause,
+        When::Sharing,
+    ),
+    (
+        KeyAction::ToggleStreamDraw,
+        "Voice",
+        Icon::Pen,
+        When::Sharing,
+    ),
+    (KeyAction::PauseAll, "Voice", Icon::Pause, When::InCall),
+    (
+        KeyAction::Soundboard,
+        "Voice",
+        Icon::Soundboard,
+        When::InCall,
+    ),
+    (KeyAction::SaveClip, "Voice", Icon::Clips, When::InCall),
+    (KeyAction::MarkMoment, "Voice", Icon::Flag, When::Sharing),
+    (
+        KeyAction::SaveScreenshot,
+        "Voice",
+        Icon::Camera,
+        When::InCall,
+    ),
+    (
+        KeyAction::ToggleTtsPanel,
+        "Voice",
+        Icon::Volume,
+        When::Always,
+    ),
+    (KeyAction::ToggleOverlay, "App", Icon::Gamepad, When::Always),
+    (
+        KeyAction::ToggleOverlayLock,
+        "App",
+        Icon::Lock,
+        When::Always,
+    ),
+    (
+        KeyAction::NextAccount,
+        "Account",
+        Icon::User,
+        When::Accounts,
+    ),
+    (
+        KeyAction::PreviousAccount,
+        "Account",
+        Icon::User,
+        When::Accounts,
+    ),
+];
+
+/// The rows of a server's or a conversation's menu the palette offers:
+/// those that need no place on the screen to open at, each as the menu's
+/// click does it, the question that asks first with it.
+fn of_place(choice: MenuChoice) -> bool {
+    matches!(
+        choice,
+        MenuChoice::Invite
+            | MenuChoice::MarkRead
+            | MenuChoice::ServerSettings
+            | MenuChoice::ServerNotifications
+            | MenuChoice::EditServerProfile
+            | MenuChoice::ChannelsRoles
+            | MenuChoice::CreateChannel
+            | MenuChoice::CreateCategory
+            | MenuChoice::CollapseAllCategories
+            | MenuChoice::LeaveServer
+            | MenuChoice::MyPermissions
+            | MenuChoice::EditChannel
+            | MenuChoice::DuplicateChannel
+            | MenuChoice::DeleteChannel
+            | MenuChoice::PinChannel
+            | MenuChoice::UnpinChannel
+            | MenuChoice::JoinThread
+            | MenuChoice::LeaveThread
+            | MenuChoice::JumpToDate
+            | MenuChoice::JumpToFirst
+            | MenuChoice::Gallery
+            | MenuChoice::ExportChat
+            | MenuChoice::DeleteAll
+            | MenuChoice::StopDeleteAll
+            | MenuChoice::Pin
+            | MenuChoice::Unpin
+            | MenuChoice::EditGroup
+            | MenuChoice::LeaveGroup
+            | MenuChoice::CloseDm
+            | MenuChoice::CopyLink
+    )
+}
+
+/// The most settings a search lists.
+const SETTINGS: usize = 12;
+
 /// Discord's statuses: their keys and names, as the account's popover
 /// offers them.
 const STATUSES: [(&str, &str); 4] = [
@@ -297,9 +432,62 @@ pub fn sync(app: &mut App) -> bool {
         return true;
     }
     let search = search.to_owned();
-    let fresh = stale.then(|| commands(app));
+    let fresh = stale.then(|| {
+        let mut commands = commands(app);
+        if app.quick.finder.begun() {
+            name_both_ways(&mut commands);
+        }
+        commands
+    });
     app.quick.show_commands(&search, fresh);
     true
+}
+
+/// Gives each command its name in the other language too.
+fn name_both_ways(commands: &mut [Command]) {
+    let others = backcord_iced_kit::i18n::others();
+    for command in commands {
+        command.also = others(&command.found.name);
+    }
+}
+
+/// Has the next page of Settings laid out a moment later for what's typed
+/// in the palette ([`gather`]), unless the search has them all, one is on
+/// its way or nothing is typed. It stops as the palette closes.
+pub fn gathers(app: &mut App) -> Task<Message> {
+    let state = app.client.state();
+    let typed = state
+        .switcher
+        .as_deref()
+        .and_then(query)
+        .is_some_and(|query| !query.trim().is_empty());
+    if !typed || app.quick.gathering.is_some() || app.quick.finder.is_whole(state) {
+        return Task::none();
+    }
+    let (task, handle) = crate::after(
+        std::time::Duration::from_millis(30),
+        Message::Switcher(crate::switcher::Event::Gather),
+    )
+    .abortable();
+    app.quick.gathering = Some(handle.abort_on_drop());
+    task
+}
+
+/// Lays out the next page of Settings for the palette's search, one a
+/// message, and finds again what's typed.
+pub fn gather(app: &mut App) -> Task<Message> {
+    app.quick.gathering = None;
+    let state = app.client.state();
+    if state.switcher.as_deref().and_then(query).is_none() {
+        return Task::none();
+    }
+    if !app.quick.finder.begun() {
+        name_both_ways(&mut app.quick.commands);
+    }
+    let brought = app.quick.finder.next_page(app.ctx());
+    app.quick.finder.take(brought, app.client.state());
+    app.quick.find_commands_again();
+    gathers(app)
 }
 
 /// Every command the palette offers now, in the order it lists them
@@ -331,20 +519,23 @@ pub fn commands(app: &App) -> Vec<Command> {
                 run: None,
             },
             run,
+            also: Vec::new(),
         });
     };
     let on_off = |on: bool| tr(if on { "On" } else { "Off" }).to_owned();
     // As the account's card shows them: out of a call, how the next starts.
     let silenced = crate::account::silenced(app);
+    let offered = |when: When| match when {
+        When::Always => true,
+        When::InCall => in_call,
+        When::Sharing => state.voice.sharing.is_some(),
+        When::Accounts => state.saved_accounts.len() > 1,
+        When::Open => open,
+        When::RandomVoice => app.layout.prefs.random_voice.unwrap_or(false),
+        When::RecordMic => app.layout.prefs.record_mic.unwrap_or(false),
+    };
     for entry in ACTS {
-        let offered = match entry.when {
-            When::Always => true,
-            When::InCall => in_call,
-            When::Open => open,
-            When::RandomVoice => app.layout.prefs.random_voice.unwrap_or(false),
-            When::RecordMic => app.layout.prefs.record_mic.unwrap_or(false),
-        };
-        if !offered {
+        if !offered(entry.when) {
             continue;
         }
         let detail = match entry.act {
@@ -365,6 +556,57 @@ pub fn commands(app: &App) -> Vec<Command> {
             detail,
             Run::Do(entry.act),
         );
+    }
+    for &(action, group, icon, when) in KEYS {
+        if offered(when) {
+            let name = tr(action.label()).to_owned();
+            add(
+                "Actions",
+                name,
+                group,
+                icon,
+                String::new(),
+                Run::Key(action),
+            );
+        }
+    }
+    let server = match &state.navigation {
+        Navigation::Server(id) => Some(id.as_str()),
+        _ => None,
+    };
+    for (id, group) in [
+        (server, "Server"),
+        (state.selected.as_deref(), "Conversation"),
+    ] {
+        let Some(id) = id else {
+            continue;
+        };
+        let is_server = group == "Server";
+        for choice in crate::place_menus::place_choices(app, id, false) {
+            // The server's own do for its channels.
+            let twice = !is_server
+                && server.is_some()
+                && matches!(
+                    choice,
+                    MenuChoice::Invite | MenuChoice::CreateChannel | MenuChoice::CreateCategory
+                );
+            if !of_place(choice) || twice {
+                continue;
+            }
+            let name = match choice {
+                MenuChoice::Invite if is_server => tr("Invite to server"),
+                MenuChoice::CreateChannel if is_server => tr("Create channel"),
+                choice => crate::place_menus::label(choice),
+            };
+            add(
+                group,
+                name.to_owned(),
+                group,
+                crate::place_menus::icon(choice),
+                String::new(),
+                Run::Place(id.to_owned(), choice),
+            );
+        }
     }
     let status = state.discord_presence.as_deref().unwrap_or("online");
     for (key, name) in STATUSES {
@@ -468,7 +710,8 @@ pub fn commands(app: &App) -> Vec<Command> {
 }
 
 /// The rows the palette shows for `query`: every command, headed, for
-/// none; else those the fuzzy search finds, the best first.
+/// none; else those the fuzzy search finds, those that have its words
+/// whole first and the best first.
 pub fn found(commands: &[Command], query: &str) -> Vec<Found> {
     let query = query.trim();
     if query.is_empty() {
@@ -477,26 +720,160 @@ pub fn found(commands: &[Command], query: &str) -> Vec<Found> {
             .map(|command| command.found.clone())
             .collect();
     }
-    let mut scored: Vec<(u32, &Command)> = commands
+    let words = fold(query);
+    let mut scored: Vec<(bool, u32, &Command)> = commands
         .iter()
-        .filter_map(|command| score(query, &command.found).map(|score| (score, command)))
+        .filter_map(|command| {
+            let whole = has_words(&words, command);
+            // An accent left out is found by its words alone.
+            let score = score(query, command).or_else(|| whole.then_some(1))?;
+            Some((whole, score, command))
+        })
         .collect();
-    scored.sort_by_key(|(score, _)| Reverse(*score));
+    scored.sort_by_key(|(whole, score, _)| Reverse((*whole, *score)));
     scored
         .into_iter()
-        .map(|(_, command)| Found {
+        .map(|(_, _, command)| Found {
             heading: None,
             ..command.found.clone()
         })
         .collect()
 }
 
-/// How well `query` finds a command: by its name, or less well by its
-/// group and name together ("plugin silent").
-fn score(query: &str, found: &Found) -> Option<u32> {
-    let by_name = fuzzy(query, found.name.chars()).map(|score| score * 2);
+/// Whether a command's name, in either language, with its group has each of
+/// the `words`, folded.
+fn has_words(words: &str, command: &Command) -> bool {
+    let Found { name, place, .. } = &command.found;
+    let mut text = fold(&format!("{place} {name}"));
+    for also in &command.also {
+        text.push(' ');
+        text.push_str(&fold(also));
+    }
+    let mut words = words.split_whitespace().peekable();
+    words.peek().is_some() && words.all(|word| text.contains(word))
+}
+
+/// How well `query` finds a command: by its name, in either language, or
+/// less well by its group and name together ("plugin silent").
+fn score(query: &str, command: &Command) -> Option<u32> {
+    let found = &command.found;
+    let by_name = std::iter::once(found.name.as_str())
+        .chain(command.also.iter().copied())
+        .filter_map(|name| fuzzy(query, name.chars()))
+        .max()
+        .map(|score| score * 2);
     let together = found.place.chars().chain([' ']).chain(found.name.chars());
     by_name.max(fuzzy(query, together))
+}
+
+/// The place among the `commands` of the plugin that shows as `name`.
+fn plugin_at(commands: &[Command], name: &str) -> Option<usize> {
+    commands
+        .iter()
+        .position(|command| matches!(command.run, Run::Plugin(_)) && command.found.name == name)
+}
+
+/// Whether `places` list the command `at`.
+fn listed(places: &[Found], at: usize) -> bool {
+    places.iter().any(|place| place.run == Some(at))
+}
+
+/// Adds what Settings' search finds for `query` to the `places` found among
+/// the `commands`: after those that have its words whole and before those
+/// that only have its letters, or last when only a slip forgiven finds it.
+/// A setting becomes a command too: a plain switch flips, with whether it's
+/// on, and any other opens where it is on its page.
+pub fn add_settings(
+    commands: &mut Vec<Command>,
+    places: &mut Vec<Found>,
+    query: &str,
+    finder: &crate::settings::Finder,
+) {
+    let query = query.trim();
+    if query.is_empty() {
+        return;
+    }
+    let hits = finder.find(query);
+    let words = fold(query);
+    let first = if hits.slips {
+        places.len()
+    } else {
+        places
+            .iter()
+            .take_while(|place| {
+                place
+                    .run
+                    .and_then(|run| commands.get(run))
+                    .is_some_and(|command| has_words(&words, command))
+            })
+            .count()
+    };
+    // The pages and the plugins are commands already: found here by the
+    // other words for them.
+    let mut found: Vec<(u32, usize)> = Vec::new();
+    for (score, page) in &hits.pages {
+        let at = commands
+            .iter()
+            .position(|command| matches!(&command.run, Run::Settings(own) if own == page));
+        found.extend(at.map(|at| (*score, at)));
+    }
+    for (score, card) in &hits.cards {
+        found.extend(plugin_at(commands, &card.name).map(|at| (*score, at)));
+    }
+    for (score, row) in hits.rows {
+        if plugin_at(commands, &row.label).is_some() {
+            continue;
+        }
+        let switch = finder.switch(&row);
+        let (_, title, icon) = crate::settings::pages()
+            .find(|(section, ..)| *section == row.section)
+            .unwrap_or((row.section, "Settings", Icon::Settings));
+        found.push((score, commands.len()));
+        commands.push(Command {
+            found: Found {
+                id: String::new(),
+                name: crate::settings::quiet_label(&row.label),
+                place: tr(title).to_owned(),
+                unread: false,
+                mentions: 0,
+                face: Face::Icon(icon),
+                detail: switch
+                    .as_ref()
+                    .map(|(on, _)| tr(if *on { "On" } else { "Off" }).to_owned())
+                    .unwrap_or_default(),
+                tag: None,
+                heading: None,
+                marks: Vec::new(),
+                join: None,
+                run: None,
+            },
+            run: match switch {
+                Some((_, flip)) => Run::Flip(flip),
+                None => Run::Setting(row.section, row.label),
+            },
+            also: Vec::new(),
+        });
+    }
+    found.sort_by_key(|(score, _)| Reverse(*score));
+    let rest = places.split_off(first);
+    let full = places.len() + SETTINGS;
+    for (_, at) in found {
+        if places.len() == full {
+            break;
+        }
+        if !listed(places, at) {
+            places.push(Found {
+                heading: None,
+                run: Some(at),
+                ..commands[at].found.clone()
+            });
+        }
+    }
+    for place in rest {
+        if place.run.is_none_or(|at| !listed(places, at)) {
+            places.push(place);
+        }
+    }
 }
 
 /// How well `query` finds `text`, as VS Code's palette does: its letters
@@ -540,8 +917,27 @@ pub fn run(app: &mut App, run: Run) -> Task<Message> {
     use crate::settings::Event;
     match run {
         Run::Do(chosen) => act(app, chosen),
+        // The share window first, as its button: the keybind may go live
+        // at once with what was shared last.
+        Run::Key(KeyAction::ToggleGoLive) => {
+            use crate::call::{Event, Popup};
+            let sharing = app.client.state().voice.sharing.is_some();
+            let event = if sharing {
+                Event::StopSharing
+            } else {
+                Event::Open(Popup::Share)
+            };
+            crate::call::update(app, event)
+        }
+        Run::Key(action) => crate::keybinds::run_action(app, action),
+        Run::Place(id, choice) => crate::place_menus::choose_place(app, id, choice),
         Run::Settings(section) => app.open_settings(section),
-        Run::Plugin(flip) => app.settings_apply(Event::Pref(flip)),
+        Run::Setting(section, label) => {
+            let opened = app.open_settings(section);
+            let shown = app.settings_event(Event::Find(section, label));
+            Task::batch([opened, shown])
+        }
+        Run::Flip(flip) | Run::Plugin(flip) => app.settings_apply(Event::Pref(flip)),
         Run::CustomPlugin(id, on) => app.settings_apply(Event::PluginEnable(id, on)),
         Run::Theme(id) => {
             crate::server_themes::say_usual(app);

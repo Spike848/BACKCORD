@@ -736,11 +736,14 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Hold(_)
         | Control::View(_)
         | Control::Board(_)
+        | Control::Areas(_)
+        | Control::Camera(_)
         | Control::Ink(_)
         | Control::Sound(_)
         | Control::Eyes(_)
         | Control::Limit { .. }
         | Control::Lower(_)
+        | Control::Freeze(_)
         | Control::ClipLength(_)
         | Control::ClipWith { .. }
         | Control::Clip(_) => {}
@@ -1143,6 +1146,7 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
         if let Some(media) = media.filter(|_| chunk.iter().any(|&sample| sample != 0.0)) {
             media.push(Lane::Video, chunk.iter().copied());
         }
+        crate::music_level::hear(chunk.iter().copied());
         output.write(&chunk);
     }
 }

@@ -294,8 +294,9 @@ pub fn open(app: &mut App, panel: Panel) -> Task<Message> {
     let (size, at) = kept.map_or((panel.first(), None), |(size, at)| (size, Some(at)));
     settings.size = size;
     settings.min_size = Some(LEAST);
-    // With a place it shows once it's there.
-    settings.visible = at.is_none();
+    // With a place it shows once it's there, and softly once its place is
+    // covered.
+    settings.visible = video_windows::made_visible(at);
     settings.decorations = true;
     settings.transparent = false;
     settings.position = window::Position::Centered;
@@ -308,15 +309,14 @@ pub fn open(app: &mut App, panel: Panel) -> Task<Message> {
         pressed: Default::default(),
         own: Default::default(),
     });
-    let opened = app.hide_opened(opened);
-    let opened = match at {
-        Some(at) => opened.chain(video_windows::put(id, at)),
-        None => opened,
-    };
+    let opened = app
+        .hide_opened(opened)
+        .chain(video_windows::shows(id, at))
+        .chain(App::read_scale(id));
     let moved = moved(app, panel, size.height);
     Task::batch([
         shows,
-        opened.chain(App::read_scale(id)).chain(moved),
+        opened.chain(moved).chain(video_windows::settles(id, false)),
         app.sync(),
         app.ask(),
     ])
@@ -350,7 +350,7 @@ pub fn close(app: &mut App, panel: Panel) -> Task<Message> {
         return Task::none();
     };
     let back = closed(app, id);
-    Task::batch([window::close(id), back])
+    Task::batch([video_windows::goes(id), back])
 }
 
 /// The window `id` is gone, closed here or by the desktop.

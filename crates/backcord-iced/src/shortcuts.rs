@@ -94,6 +94,10 @@ pub enum Shortcut {
     /// Send Timestamps' key, while it's on: Alt+T turns the times written
     /// in the draft into timestamps (`quick_tools::convert_times`).
     ConvertTimes,
+    /// Ctrl+Alt+D: Dim Around the Chat, on or off (`view_extras::turn_dim`).
+    ChatDim,
+    /// F9: Reading mode, in and out (`reading.rs`).
+    ReadingMode,
     /// Recent Ban's keys, while it's on: Alt+Z voice-bans whoever joined
     /// last, Alt+S (`true`) kicks them (`vc_tools::punish_recent`).
     RecentBan(bool),
@@ -126,6 +130,7 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
             Some(Shortcut::QuickDelete)
         }
         Key::Named(Named::Enter) if ctrl && !alt && !shift => Some(Shortcut::AnswerCall),
+        Key::Named(Named::F9) if !ctrl && !alt && !shift => Some(Shortcut::ReadingMode),
         Key::Named(Named::PageDown) if shift && !ctrl && !alt => Some(Shortcut::MarkChannelRead),
         Key::Named(Named::PageUp) if shift && !ctrl && !alt => Some(Shortcut::JumpToFirstUnread),
         Key::Character(typed) => {
@@ -145,6 +150,7 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
                 ("n", true, true, true) => Some(Shortcut::CreateThread),
                 ("t", true, false, true) => Some(Shortcut::CreateGroup),
                 ("n", true, false, true) => Some(Shortcut::CreateServer),
+                ("d", true, true, false) => Some(Shortcut::ChatDim),
                 ("t", true, true, back) if backcord_core::tweaks::Tweak::ThemeSwitcher.on() => {
                     Some(Shortcut::NextTheme(back))
                 }
@@ -161,6 +167,12 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         }
         _ => None,
     }
+}
+
+/// Whether `key` held down is one press: again and again it would turn
+/// Reading mode on and off.
+pub fn once(key: &Key) -> bool {
+    matches!(key, Key::Named(Named::F9))
 }
 
 /// The shortcut Ctrl and `letter` are, with `shift` or without, of those
@@ -243,6 +255,8 @@ impl App {
             Shortcut::QuickReply { down, edit } => crate::composing::quick_step(self, down, edit),
             Shortcut::QuickDelete => crate::quick_tools::quick_delete(self),
             Shortcut::ConvertTimes => crate::quick_tools::convert_times(self),
+            Shortcut::ChatDim => crate::view_extras::turn_dim(self),
+            Shortcut::ReadingMode => crate::reading::toggle(self),
             Shortcut::RecentBan(kick) => crate::vc_tools::punish_recent(kick),
             Shortcut::Unread(down) => self.step_marked(down, false),
             Shortcut::Mention(down) => self.step_marked(down, true),
@@ -625,7 +639,7 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
     if backcord_core::quick_tools::convert_times() {
         messages.push(("Turn written times into timestamps", &["Alt", "T"]));
     }
-    vec![
+    let mut sections: Vec<(&'static str, Vec<Combo>)> = vec![
         (
             "NAVIGATION",
             vec![
@@ -681,6 +695,7 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
                 ("Upload a file", &["Ctrl", "Shift", "U"]),
                 ("Record a voice message", &["Alt", "R"]),
                 ("Create a thread", &["Ctrl", "Shift", "Alt", "N"]),
+                ("Dim everything around the chat", &["Ctrl", "Alt", "D"]),
             ],
         ),
         ("SELECTED MESSAGE", messages),
@@ -688,11 +703,16 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
             "WINDOW",
             vec![
                 ("Keyboard Combos", &["Ctrl", "/"]),
+                ("Turn reading mode on or off", &["F9"]),
                 ("Open context menu", &["Shift", "F10"]),
                 ("Get Help", &["Ctrl", "Shift", "H"]),
             ],
         ),
-    ]
+    ];
+    if crate::timeline::vim::on() {
+        sections.push(("VIM KEYS", crate::timeline::vim::ROWS.to_vec()));
+    }
+    sections
 }
 
 /// The keys the window's subscription hears itself (`app/subscription.rs`)
@@ -743,6 +763,8 @@ fn named(shortcut: Shortcut) -> &'static str {
         Shortcut::QuickReply { edit: true, .. } => "Pick a message of yours to edit",
         Shortcut::QuickDelete => "Delete your last message",
         Shortcut::ConvertTimes => "Turn written times into timestamps",
+        Shortcut::ChatDim => "Dim everything around the chat",
+        Shortcut::ReadingMode => "Turn reading mode on or off",
         Shortcut::RecentBan(false) => "Voice-ban whoever joined the call last",
         Shortcut::RecentBan(true) => "Kick whoever joined the call last",
     }
@@ -750,7 +772,7 @@ fn named(shortcut: Shortcut) -> &'static str {
 
 /// A key's name on its cap, and the key as the window hears it.
 fn every_key() -> impl Iterator<Item = (&'static str, Key)> {
-    const NAMED: [(&str, Named); 13] = [
+    const NAMED: [(&str, Named); 14] = [
         ("↑", Named::ArrowUp),
         ("↓", Named::ArrowDown),
         ("←", Named::ArrowLeft),
@@ -764,6 +786,7 @@ fn every_key() -> impl Iterator<Item = (&'static str, Key)> {
         ("End", Named::End),
         ("Insert", Named::Insert),
         ("Tab", Named::Tab),
+        ("F9", Named::F9),
     ];
     const TYPED: [&str; 47] = [
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",

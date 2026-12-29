@@ -358,11 +358,16 @@ pub enum MenuAct {
     /// Image Compare: this picture is the first, or is compared with it.
     ImageComparePick,
     ImageCompareWith,
+    /// Image Markup: the picture is drawn on, for a reply to its message
+    /// (`image_markup.rs`).
+    DrawAndReply,
     /// GIF Collections: a GIF's collection, ticked, or a new one for it, by
     /// the row's `key` (`picker/gif_tags.rs`).
     GifTag,
     /// Show Changes, or a message picked to compare or compared.
     MessageWords(crate::message_changes::Act),
+    /// Show Reply Chain (`reply_chain.rs`).
+    ReplyChain,
     /// Save All Attachments: every file of the message, in a folder.
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
@@ -396,6 +401,8 @@ pub enum MenuAct {
     /// copied or opened.
     CopyTextLink,
     OpenTextLink,
+    /// Page Preview: the link's page, beside the chat (`web_extras.rs`).
+    PreviewPage,
     /// Video Download: the link in the row's `key` saved by yt-dlp.
     DownloadVideo,
     /// Words on a profile, selected or its whole bio, in the row's `key`:
@@ -414,6 +421,10 @@ pub enum MenuAct {
     /// streamer), and mute its sound (the key is whose volume it is).
     StopWatchingStream,
     MuteStream,
+    /// A watched stream frozen on its picture, or live again, and that picture
+    /// saved, by its streamer.
+    FreezeStream,
+    StillOfStream,
     /// The streams watched side by side, ticked or not.
     SideBySide,
     /// View Icons' picture: saved where the system's dialog says.
@@ -459,6 +470,9 @@ pub enum MenuAct {
     /// A theme of a server's "Theme here", by the row's `key`
     /// (`server_themes::menu_act`).
     ServerTheme,
+    /// A row of a server's "Wallpaper here", by its `key`
+    /// (`server_wallpapers::menu_act`).
+    ServerWallpaper,
     /// Solo media's and Solo testo's rows, by their `key`
     /// (`auto_purge::menu_act`).
     AutoPurge,
@@ -1175,8 +1189,10 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         ));
     }
     rows.extend(crate::message_changes::message_rows(app, &message));
+    rows.extend(crate::reply_chain::message_rows(app, &message, index));
     rows.extend(crate::writing_extras::message_rows(app, &message));
     rows.extend(crate::reply_extras::message_rows(app, &message));
+    rows.extend(crate::answer_tray::message_row(app, &message));
     rows.extend(crate::mute_topics::message_rows(app, &message));
     rows.extend(crate::automation_extras::message_rows(app, &message));
     rows.extend(hench_rows(app, &message));
@@ -1583,6 +1599,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         | MenuAct::OutsideServicesReadText
         | MenuAct::ImageComparePick
         | MenuAct::ImageCompareWith
+        | MenuAct::DrawAndReply
         | MenuAct::SearchImage(_) => {
             let item = menu.item.clone().unwrap_or_default();
             let index = row.key.parse().unwrap_or_default();
@@ -1629,6 +1646,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::PlaceTools => crate::place_tools::menu_act(app, &row.key, focus),
         MenuAct::MuteTopics => crate::mute_topics::menu_act(app, &row.key, focus),
         MenuAct::ServerTheme => crate::server_themes::menu_act(app, &row.key, focus),
+        MenuAct::ServerWallpaper => crate::server_wallpapers::menu_act(app, &row.key, focus),
         MenuAct::AutoPurge => crate::auto_purge::menu_act(app, &row.key, focus),
         MenuAct::HenchReact | MenuAct::HenchUnreact => {
             let Some(item) = menu.item.clone() else {
@@ -1690,6 +1708,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus,
             crate::links::use_link(app, &row.key, backcord_core::chat::LinkUse::Open),
         ]),
+        MenuAct::PreviewPage => Task::batch([
+            focus,
+            crate::web_extras::update(app, crate::web_extras::Event::Beside(row.key.clone())),
+        ]),
         MenuAct::DownloadVideo => {
             app.client
                 .dispatch(Action::Notice(backcord_iced_kit::i18n::t(format!(
@@ -1717,6 +1739,11 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             crate::call::mute_stream(app, &row.key, muted);
             focus
         }
+        MenuAct::FreezeStream => {
+            let freeze = crate::call::Event::Freeze(row.key.clone());
+            Task::batch([focus, crate::call::update(app, freeze)])
+        }
+        MenuAct::StillOfStream => Task::batch([focus, crate::clips::still(app, row.key.clone())]),
         MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
         MenuAct::PanelWindow(panel, true) => crate::panel_windows::open(app, panel),
         MenuAct::PanelWindow(panel, false) => crate::panel_windows::close(app, panel),
@@ -1825,8 +1852,9 @@ pub fn web_address(link: &str) -> Option<&str> {
         .then_some(link)
 }
 
-/// Adds Copy Link and Open Link to the message's menu just opened, for the
-/// link in its text the pointer was on, before Delete and Copy Message ID.
+/// Adds Copy Link and Open Link, and Preview Page with pages beside the chat,
+/// to the message's menu just opened, for the link in its text the pointer
+/// was on, before Delete and Copy Message ID.
 pub fn add_link_rows(app: &mut App, link: &str) {
     let (Some(address), Some(menu)) = (web_address(link), &mut app.win.menu) else {
         return;
@@ -1859,7 +1887,17 @@ pub fn add_link_rows(app: &mut App, link: &str) {
             Icon::Download,
         )
     });
-    menu.rows.splice(at..at, rows.into_iter().chain(video));
+    let page = (crate::web_extras::beside_on(&app.layout.prefs)
+        && backcord_core::page_preview::previewable(address))
+    .then(|| {
+        row(
+            MenuAct::PreviewPage,
+            backcord_iced_kit::i18n::tr("Preview Page"),
+            Icon::Globe,
+        )
+    });
+    menu.rows
+        .splice(at..at, rows.into_iter().chain(page).chain(video));
     crate::menu_folds::refold(app);
 }
 
@@ -1927,6 +1965,10 @@ pub fn act(
         MenuAct::MessageWords(act) => {
             Task::batch([focus, crate::message_changes::act(app, act, &item)])
         }
+        MenuAct::ReplyChain => Task::batch([
+            focus,
+            crate::reply_chain::update(app, crate::reply_chain::Event::Open(item)),
+        ]),
         MenuAct::TextTool(tool) => Task::batch([
             focus,
             crate::text_tools::update(app, crate::text_tools::Event::Open(tool, item)),
@@ -2173,6 +2215,8 @@ pub fn act(
         | MenuAct::Quest
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
+        | MenuAct::FreezeStream
+        | MenuAct::StillOfStream
         | MenuAct::SideBySide
         | MenuAct::Upscale
         | MenuAct::AiUpscale
@@ -2209,9 +2253,11 @@ pub fn act(
         | MenuAct::OutsideServicesReadText
         | MenuAct::ImageComparePick
         | MenuAct::ImageCompareWith
+        | MenuAct::DrawAndReply
         | MenuAct::GifTag
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
+        | MenuAct::PreviewPage
         | MenuAct::DownloadVideo
         | MenuAct::CopyWords
         | MenuAct::VoiceAll(_)
@@ -2230,6 +2276,7 @@ pub fn act(
         | MenuAct::PlaceTools
         | MenuAct::MuteTopics
         | MenuAct::ServerTheme
+        | MenuAct::ServerWallpaper
         | MenuAct::AutoPurge
         | MenuAct::HenchReact
         | MenuAct::HenchUnreact

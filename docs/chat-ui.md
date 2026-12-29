@@ -620,8 +620,8 @@ bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)), in
 folders with Bookmark Folders on, and
 Reminders, those given a reminder with Remind Me, with Snooze Reminder and
 Mark Complete ([Reminders](discord/messages.md#reminders)). While one of its
-four plug-ins is on it has To do too: chats to read later, tasks, drafts and
-the conversations that wait for an answer ([To do](discord/messages.md#to-do)).
+five plug-ins is on it has To do too: what today has, chats to read later,
+tasks, drafts and the conversations that wait for an answer ([To do](discord/messages.md#to-do)).
 Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
 and Mark As Read, Escape or a click outside cancelling; the title bar's own
 check, BACKCORD's, marks at once. Mentions has Discord's Filter button,
@@ -653,7 +653,11 @@ or a tab already showing it comes forward, and a pinned tab keeps its room,
 a new tab opening after it. A tab's x, a middle click on it or its menu's
 Close Tab closes it, Ctrl+W the one in front; its menu's Pin Tab or Unpin
 Tab, or Ctrl+Shift+P, pins it, pinned tabs standing first. Ctrl+Tab and
-Ctrl+Shift+Tab go round them. At most 10 open, as Discord's "You can have up
+Ctrl+Shift+Tab go round them. Dragging a tab puts it in another place, the
+others sliding aside on the server rail's springs (`widgets/sorted.rs`): a
+pinned one among the pinned, another after them (`Tabs::move_to`). The tabs
+are all as wide, 180px at most, and share what the bar's middle leaves; under
+72px only the one in front keeps its x. At most 10 open, as Discord's "You can have up
 to 10 tabs open. Close one to open another." says; closing down to one
 unpinned tab leaves none. The + after them opens Recently Closed, the last
 10 tabs closed, a click opening one again; a click outside, Escape or

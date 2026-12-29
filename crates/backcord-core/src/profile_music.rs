@@ -144,6 +144,7 @@ fn play(
         if filled == 0 {
             break;
         }
+        crate::music_level::hear_i16(&chunk[..filled * 2]);
         output
             .write(&chunk[..filled * 2])
             .context("could not play")?;

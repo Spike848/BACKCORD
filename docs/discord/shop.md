@@ -92,17 +92,43 @@ Another search, filter or order starts from the top.
 
 After each message `shop::follow` tells the core which cards are in view
 and which are up to a screen away (`ShopInput::InView`). Only their
-preview pictures (`ShopProduct::preview_picture`: a product's first item's
-still, else a bundle's own) are asked for into memory, those in view first,
-and kept past the core's usual trim of pictures off screen. The rest of
-the catalog's go to the disk cache through the background prefetch, so
-what's scrolled to, a filter, a search or another order finds them there.
+preview pictures (`ShopProduct::preview_picture`: a bundle's own art, else
+the still of a product's first item that has one) are asked for into memory, those in view first,
+then what plays there, then those a screen away (`Shop::pictures`),
+and kept past the core's usual trim of pictures off screen. The stills of
+the 48 cards after (`PRECACHED_STILLS`) go to the disk cache through the
+background prefetch, so what's scrolled to finds them there; not the whole
+catalog's, some 270 MB, which left no room for what was looked at. What a
+filter or a search finds further on downloads as it shows.
+
+Of the eight pictures downloading at once (`discord::Turns`), moving ones
+and those fetched ahead hold four at most, those ahead two
+(`HEAVY_DOWNLOADS`, `AHEAD_DOWNLOADS`): the rest are for stills on screen,
+the Shop's or a chat's, which never wait for a megabyte's animation to
+end. One fetched ahead that comes into view goes at once if a turn is free
+for it. A bundle's art, 1024 by 512, is asked for at 512 by 256
+(`?width=512&height=256`, a PNG too), twice what it's decoded at and a
+third of the bytes; one kept whole before serves too, and the plain address
+does if the CDN refuses. The CDN needs both sides and stretches to them, and
+ignores `size`, so effects' and frames' stills, of several shapes, come
+whole, as decorations' and nameplates' do, which are small. Only the
+download and the file on the disk go by the longer address.
 All of them go as the Shop closes (`let_go_of_shop_pictures`). The window
 fits each to its room once, at the screen's pixels, and keeps the copy with
 the picture (`keep_stills`). Each preview has a fixed room on its card, in
 the details and in the checkout, the picture's shape kept in it; until the
 picture comes the Shop's glyph shows in the same room, so nothing round it
 moves.
+
+A still of a card in view or near that hasn't come after 4 seconds is late
+(`shop::late`, `ShopInput::Late`): it's asked for once more, which moves
+one still on its way ahead and starts one that was lost again, under the
+same waits as every download; and the pictures of what the product gives
+(`ShopProduct::stand_ins`) are asked for too, the first that came showing
+on the card until its own does. Each is late once at most while the Shop
+is open, so no timer runs once all came or were asked for again; the log
+says how many were. Only a product with no picture at all, such as Nitro
+credit, keeps the glyph.
 
 ### Moving previews
 
@@ -129,7 +155,7 @@ are decoded into memory, and they stay past the trim of pictures off
 screen while it plays (`Shop::pictures`); a
 catalog's would be hundreds of large pictures. Those of the 24 cards after
 the ones in view, in the Shop's order (`PRECACHED_MOVING`), go to the disk
-cache ahead, through the background prefetch's few workers, behind every
+cache ahead after the stills, none asked for during a call, through the background prefetch's few workers, behind every
 picture shown and each once a session, so a card scrolled to plays at
 once rather than after a download. They play only while pictures play at all
 (`pictures::plays`: not while the window is in the background or

@@ -45,6 +45,7 @@ impl App {
             compose_extras,
             reply_extras,
             inspect_tools,
+            ways,
             channel_extras,
             alert_extras,
             server_dialogs,
@@ -58,6 +59,7 @@ impl App {
             stamp,
             last_server,
             modify_attachment,
+            split_cuts,
             file_view,
             secret_chat,
             anonli_uploading,
@@ -170,6 +172,7 @@ impl App {
             theme_over: _,
             theme_moved: _,
             theme_veil: _,
+            reading: _,
             themes: _,
             sign_in: _,
             backend_events: _,
@@ -211,11 +214,14 @@ impl App {
         let crate::inspect_tools::State {
             compare,
             words,
+            chain,
             api_busy: _,
             lyrics: _,
         } = inspect_tools;
         *compare = Default::default();
         *words = Default::default();
+        *chain = Default::default();
+        ways.account_left();
         channel_extras.account_left();
         alert_extras.account_left();
         *server_dialogs = Default::default();
@@ -229,6 +235,7 @@ impl App {
         *stamp = None;
         *last_server = None;
         *modify_attachment = None;
+        *split_cuts = None;
         *file_view = None;
         *secret_chat = None;
         // Still on their way, their links are of no conversation here: they're

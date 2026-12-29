@@ -337,8 +337,12 @@ pub fn move_picked(app: &mut App, to: &str) -> Task<Message> {
 }
 
 /// `people` moved to the voice channel `to`, wherever each is now; a notice
-/// names those who may not go. Then the picking ends.
+/// names those who may not go. Then the picking ends. With Preview Group Moves
+/// on, it's asked first.
 pub fn move_people(app: &mut App, people: &[Picked], to: &str) -> Task<Message> {
+    if crate::crowd::asks(app, people, to, crate::crowd::Then::ClearPicks) {
+        return app.sync();
+    }
     send(app, people, to);
     app.client.dispatch(Action::ClearPicks);
     app.sync()

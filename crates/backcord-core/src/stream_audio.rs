@@ -260,6 +260,7 @@ impl Capture {
                         &mut frame,
                     );
                     if heard {
+                        crate::music_level::hear(frame.iter().copied());
                         match encoder.encode_float(&frame, &mut opus) {
                             Ok(size) => {
                                 if let Some(clips) = &clips {
@@ -530,6 +531,7 @@ fn play(
                         played = volume.get();
                         let lowered = lowered.stream(volume.lowered(), length);
                         fade(pcm, from, played * lowered);
+                        crate::music_level::hear_i16(pcm);
                         output.write(pcm);
                     }
                     Err(error) => tracing::debug!(%error, "a stream sound frame didn't decode"),

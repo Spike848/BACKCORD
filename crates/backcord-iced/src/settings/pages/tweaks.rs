@@ -163,7 +163,7 @@ impl Tweak {
                 "The composer shows only its + and the field until you click in it or start writing; then its buttons come back."
             }
             Self::AutoTheme => {
-                "Switches between a day theme and a night theme of your choice at the times you choose."
+                "Switches between a day theme and a night theme of your choice at the times you choose, and gives the window a seasonal look on the days you choose."
             }
         }
     }
@@ -222,6 +222,9 @@ pub enum Setting {
     ThemeFor(bool),
     /// When the day (true) or the night starts, as written.
     ThemeFrom(bool, String),
+    /// Its season at this place in `seasons::SEASONS`: a part of it as
+    /// written.
+    Season(usize, crate::seasons::Part, String),
 }
 
 /// The most of Voice Alerts' people its dialog names.
@@ -233,7 +236,8 @@ const NIGHT_FROM: &str = "19:00";
 
 /// The theme Auto Theme Switcher shows `now`, minutes into the local day:
 /// the day's from its start to the night's, else the night's; none while
-/// it's off, either theme isn't chosen or a time isn't one.
+/// it's off, either theme isn't chosen or a time isn't one, and while a
+/// season's theme shows (`seasons.rs`).
 pub fn auto_theme(prefs: &Prefs, now: u16) -> Option<&str> {
     use super::notify_plugins::within;
     let (from, to) = day_hours(prefs)?;
@@ -245,7 +249,7 @@ pub fn auto_theme(prefs: &Prefs, now: u16) -> Option<&str> {
 /// while it's on.
 fn day_hours(prefs: &Prefs) -> Option<(u16, u16)> {
     use super::notify_plugins::minutes;
-    Tweak::AutoTheme.on(prefs).then_some(())?;
+    (Tweak::AutoTheme.on(prefs) && !crate::seasons::holds(prefs)).then_some(())?;
     Some((
         minutes(prefs.day_from.as_deref().unwrap_or(DAY_FROM))?,
         minutes(prefs.night_from.as_deref().unwrap_or(NIGHT_FROM))?,
@@ -333,6 +337,8 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
                 Tweak::NoRoleHeaders | Tweak::MemberCount => {
                     cx.request(Request::Changed(Shown::Roster));
                 }
+                // A season's theme comes or goes with it.
+                Tweak::AutoTheme => *cx.dirty = true,
                 _ => {}
             }
             (key, on.into())
@@ -390,6 +396,12 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
                 prefs.night_from = Some(text.clone());
                 ("night_from", text.into())
             }
+        }
+        Setting::Season(index, part, text) => {
+            crate::seasons::keep(prefs, index, part, text);
+            // The window takes it on at its next sync.
+            *cx.dirty = true;
+            ("seasons", serde_json::json!(prefs.seasons))
         }
     };
     cx.keep(key, value);
@@ -562,6 +574,17 @@ impl<'a> Page<'a> {
                         form::error(theme, tr("Write each time as HH:MM, such as 23:00.")).into(),
                     );
                 }
+                use crate::settings::{Drop, Event};
+                let open = match self.s.open {
+                    Some(Drop::Season(index)) => Some(index),
+                    _ => None,
+                };
+                options.extend(crate::seasons::options(
+                    self.cx,
+                    open,
+                    |index| Message::Settings(Event::Drop(Drop::Season(index))),
+                    move |index, part, text| set(Setting::Season(index, part, text)),
+                ));
                 options
             }
             _ => vec![

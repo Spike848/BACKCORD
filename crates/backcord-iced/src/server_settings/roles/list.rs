@@ -138,11 +138,21 @@ impl<'a> View<'a> {
                     "Members use the color of the highest role they have on this list. Drag roles to reorder them.",
                 ),
             ),
+            self.role_reports(),
         ]
         .spacing(form::TIGHT);
         column![
             column![
-                form::headline(theme, tr("Roles")),
+                form::beside(
+                    form::headline(theme, tr("Roles")),
+                    action(
+                        theme,
+                        tr("Compare Roles"),
+                        Kind::Plain,
+                        super::compare::open(page),
+                    )
+                    .small(),
+                ),
                 form::note(
                     theme,
                     tr("Use roles to group your server members and assign permissions."),

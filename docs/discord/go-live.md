@@ -116,7 +116,7 @@ goes straight to the dialog. The worker films the camera through the same
 capture module (`camera::Camera::open_at`), asking for the stream's
 resolution and frame rate rather than the call camera's 720p at 30, and
 copies each picture into one buffer it keeps for the next before the encoder
-takes it. The Virtual Camera's file, Camera Image and Hide My Eyes reach the
+takes it. The Virtual Camera's file, Camera Image (each camera's own) and Hide My Eyes reach the
 worker in its environment as it starts. A change of the first two shows from
 the next share; Hide My Eyes' switch and picture are told to the one going on
 at once (`Control::Eyes`); Hardening's camera switch refuses a camera shared
@@ -403,6 +403,22 @@ Something else shared starts with none of it (`Over::anew`,
 sharing stops. `its_sound_reaches_a_shared_screen` and
 `mixes_backcords_media_but_not_the_call` check it.
 
+The areas this account hides (`Control::Areas`, `stream_worker/areas.rs`) are
+smeared in each picture on its way to the preview, the browser's picture, a clip
+and the encoder, the processor's and the graphics card's alike, as all of them
+get it from `Sink::put_inked`: each is averaged into 8 by 8 cells at most,
+none smaller than an eighteenth of the picture's height, which run into each
+other. A picture they can't be laid on isn't sent. They're places in the source,
+so they follow the part viewers see, and stay as something else is shared; more
+than 8 hide it whole. A new one drops the preview kept, and the source is
+captured again (not through the portal): if that takes over 700 ms, a black
+picture goes.
+
+The camera over the stream (`Control::Camera`, `stream_worker/inset.rs`) is
+handed to the worker through a file of frames only while it films, is chosen and
+a stream goes out (`stream_camera.rs`), and laid on after the strokes, never
+over a pause or a blur.
+
 Each video packet carries the one-byte extensions a Discord client sends: a
 transport-wide sequence number (id 5), screen content type (7) and the
 stream id `100` (11); Discord's clients also send playout delay (6), which
@@ -514,8 +530,8 @@ looks into as soon as the system tells of the change, it identifies again
 rather than resumes, and three heartbeats unanswered count
 as a drop, as in a call ([Voice](voice.md)). Capture and encoding go on meanwhile: frames
 that can't go out are dropped, and the first after is a keyframe. The
-stream ends only when 30 s from the first drop pass without it coming back
-(a connection that held a minute counts its next drop afresh), or when
+stream ends only when 30 s pass without a connection that carries it for 2 s
+or more (one that held a minute starts the waits over too), or when
 Discord closes it with a code that says not to come back (4014, 4021, 4022)
 or refuses it (4004 and the like). The voice panel then says "Lost the
 stream connection: Discord's server stopped answering" ("Lost the stream:

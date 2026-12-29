@@ -95,6 +95,12 @@ pub(super) fn command(
             });
             None
         }
+        Command::Discord(DiscordCommand::KeptScheduled(number)) => {
+            read_kept(events, crate::application::kept_scheduled, move |kept| {
+                Event::KeptScheduled { number, kept }
+            });
+            None
+        }
         command => Some(command),
     }
 }

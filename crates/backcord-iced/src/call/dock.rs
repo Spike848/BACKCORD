@@ -19,6 +19,7 @@ use crate::{
     controls::{self, Kind, lights},
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
+    settings::call_rules_page::{self, CallRules},
     style::faded,
     widgets::press::key_button,
 };
@@ -316,13 +317,15 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     // soundboard.
     let can_clip = crate::clips::can_clip(ctx);
     let activities_offered = crate::call::activities::offered(voice.room.as_deref());
+    let pauses_all = call_rules_page::is_on(&ctx.layout.prefs, CallRules::PauseAllButton);
     if active
         && (voice.can_film
             || can_share
             || sharing
             || voice.soundboard.is_some()
             || can_clip
-            || activities_offered)
+            || activities_offered
+            || pauses_all)
     {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
@@ -419,6 +422,23 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 flame(Tone::Rest, 4),
             )));
         }
+        // Pause Everything Button: lit while something is off by it, which
+        // a press puts back.
+        if pauses_all {
+            let on = ctx.call.paused_all.is_some();
+            buttons = buttons.push(ctx.spot(controls::dock_button(
+                face(if on { Icon::Play } else { Icon::Pause }, on),
+                backcord_iced_kit::i18n::tr(if on {
+                    "Go on as before"
+                } else {
+                    "Pause camera, mic and stream"
+                }),
+                on,
+                theme,
+                Some(Message::Call(Event::PauseAll)),
+                flame(tone(on), 7),
+            )));
+        }
         // Save Clip, while clipping is on and a stream is shared or
         // watched, its keybind in its tooltip as Discord's.
         if can_clip {
@@ -512,6 +532,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         ));
     }
     if let Some(notice) = super::microphone_notice::view(ctx) {
+        dock = dock.push(container(notice).padding(Padding {
+            left: LEAD,
+            ..Padding::ZERO
+        }));
+    }
+    if let Some(notice) = super::headset_notice::view(ctx) {
         dock = dock.push(container(notice).padding(Padding {
             left: LEAD,
             ..Padding::ZERO

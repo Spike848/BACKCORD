@@ -72,6 +72,11 @@ pub use backcord_discord::insights::{
 
 pub use backcord_discord::role_check::{Changed as RoleChanged, RoleCheck, RoleCheckAsk};
 
+mod room_template;
+mod server_backup;
+pub use room_template::*;
+pub use server_backup::*;
+
 pub use backcord_discord::app_store::{AppSku, Kind as AppSkuKind, Price as AppSkuPrice};
 
 /// What buying from an app's store, through a premium button, asks
@@ -950,6 +955,12 @@ pub enum DiscordCommand {
         rooms: Vec<(String, Option<String>)>,
         filter: MentionFilter,
     },
+    /// Reads a room's newest messages for Channel Peek, as the inbox reads its
+    /// rooms': nothing opens and nothing is marked read; [`Event::Peeked`]
+    /// follows.
+    Peek {
+        room: String,
+    },
     /// Takes a message, by its Discord id, off the account's recent
     /// mentions, as the inbox's Mentions marks its top one read.
     DeleteRecentMention {
@@ -972,6 +983,9 @@ pub enum DiscordCommand {
     /// Reads the saved searches and the inbox's To do from it;
     /// [`Event::KeptToDo`] follows, with the same number.
     KeptToDo(u64),
+    /// Reads the scheduled messages' queue from it;
+    /// [`Event::KeptScheduled`] follows, with the same number.
+    KeptScheduled(u64),
     /// Bookmarks the message `item` of `room`, or with `due_at` (Unix
     /// milliseconds) sets its reminder, or takes either away;
     /// [`Event::Bookmarked`] follows.
@@ -1630,7 +1644,8 @@ pub enum DiscordCommand {
         body: Option<serde_json::Value>,
     },
     /// A read for the "channel_extras" plug-ins (Summaries, Server Hub): `path`'s
-    /// JSON, which [`Event::ChannelExtrasRead`] brings back under `key`.
+    /// JSON, which [`Event::ChannelExtrasRead`] brings back under `key`; or
+    /// with a key of [`crate::discord::NEWEST_MESSAGES`], what BACKCORD knows.
     ChannelExtrasRead {
         key: String,
         path: String,
@@ -1979,6 +1994,21 @@ pub enum DiscordCommand {
         server: String,
         query: AuditQuery,
     },
+    /// Makes a template's channels in a Discord server, one at a time, each
+    /// category before its own; [`Event::RoomsMade`] follows after each.
+    MakeRooms {
+        server: String,
+        rooms: Vec<PlannedRoom>,
+    },
+    /// Makes no more of them; those made stay.
+    StopMakingRooms,
+    /// Reads a Discord server and saves it to a file, or holds a file
+    /// against it; [`Event::ServerBackupDone`] follows. Nothing of the
+    /// server's changes.
+    ServerBackup {
+        server: String,
+        work: BackupWork,
+    },
     /// A chunk of a Discord server's members, as Members searches them;
     /// [`Event::MembersFound`] follows, after [`Event::MembersIndexing`]
     /// while Discord indexes the server.
@@ -2122,6 +2152,12 @@ pub enum SettingsSection {
     Official,
     /// Server Insights, read-only, for those with View Server Insights.
     Insights,
+    /// BACKCORD's Moderator Board: who joined and left, and what moderators
+    /// and AutoMod did.
+    ModBoard,
+    /// BACKCORD's Server Backup: the server saved to a file, and what
+    /// changed since.
+    Backup,
 }
 
 /// Who carries out a command.

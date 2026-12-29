@@ -58,6 +58,9 @@ pub struct Ctx<'a> {
     pub settings_notice: Option<crate::layout::Recovered>,
     /// The last start's crash report, until its banner is dismissed.
     pub crash_report: Option<&'a std::path::Path>,
+    /// That a new version kept failing, so this one is back, in English,
+    /// until dismissed.
+    pub went_back: Option<&'a str>,
     /// Safe Mode and the culprit finder's search (`sysplus_safe.rs`).
     pub sysplus: &'a crate::sysplus_safe::State,
     /// Linking Discord's form, which the sign-in screen and Settings'

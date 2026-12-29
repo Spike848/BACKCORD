@@ -31,7 +31,7 @@ order:
   Channel Chat (the chat beside the call's voice channel, which shows),
   Navigate to Current Call (the call shown, the window brought to the
   front from any app; unbound until given keys, as the window's own
-  Ctrl+Shift+Alt+V does the same while it's in front), Toggle Camera, Toggle Screen Share, Toggle Stream Pause (this account's stream on a still picture, or going on), Toggle Drawing on the Stream (its pen taken out, or put away), Disconnect From Voice Channel, Open
+  Ctrl+Shift+Alt+V does the same while it's in front), Toggle Camera, Toggle Screen Share, Toggle Stream Pause (this account's stream on a still picture, or going on), Pause Camera, Mic and Stream (all three off at once, and only what that changed back on; see [calls](client/calls.md)), Toggle Drawing on the Stream (its pen taken out, or put away), Mark a Moment (of this account's stream, for the [Clips page](client/calls.md#clips)), Disconnect From Voice Channel, Open
   Soundboard (pressed again, it closes) and Open Soundboard (Hold), open
   while its keys are down. Toggle Screen Share stops a stream; else it goes
   live again with what the share window last shared in this run, at the
@@ -55,8 +55,11 @@ Discord's Jump to Current Call, and Alt+R records a voice message, as
 Discord's Record Voice Message ([writing](client/writing.md#voice-messages)).
 Ctrl+Shift+K opens the command palette, or closes it: the quick switcher
 (Ctrl+K) at `>`, which lists the app's actions, Settings' pages, the
-plugins' switches, the statuses, the themes and the accounts, and runs
-the one chosen ([dialogs](client/dialogs.md)). It isn't VS Code's
+plugins' switches, the statuses, the themes and the accounts, finds any
+setting typed, and runs the one chosen ([dialogs](client/dialogs.md)).
+Toggle Command Palette is the same as a keybind, unbound until given
+keys: from any app, with the window brought to the front. On the same
+keys as the window's own, one press toggles it once. It isn't VS Code's
 Ctrl+Shift+P, which pins the channel tab in front. Keyboard Combos lists
 it.
 

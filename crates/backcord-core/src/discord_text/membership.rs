@@ -7,7 +7,7 @@ use backcord_discord::membership as gate;
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
     BoostEvent, BoostWhat, MemberAnswer, MemberField, MemberFieldKind, MemberOption,
-    MemberQuestion, Membership, ServerBoosts,
+    MemberQuestion, Membership, PowerUp, ServerBoosts,
 };
 
 /// Carries out a command about a server's gate, or gives back any other.
@@ -139,7 +139,7 @@ pub(super) fn command(
                 let result = discord
                     .guild_boosts(&guild)
                     .await
-                    .map(|found| boosts(found, crate::clock::now_ms()))
+                    .map(|found| boosts(found, &server, crate::clock::now_ms()))
                     .map_err(|error| {
                         tracing::warn!(
                             error = format!("{error:#}"),
@@ -229,8 +229,9 @@ pub(super) fn command(
 /// The most lines Recent Activity has.
 const ACTIVITY: usize = 100;
 
-/// A server's boosts as its page shows them at `now`, in Unix milliseconds.
-fn boosts(found: backcord_discord::boosts::GuildBoosts, now: u64) -> ServerBoosts {
+/// The boosts of the server `server` as its page shows them at `now`, in
+/// Unix milliseconds.
+fn boosts(found: backcord_discord::boosts::GuildBoosts, server: &str, now: u64) -> ServerBoosts {
     let mut activity = Vec::new();
     for boost in found.given {
         let line = |what, at: u64| BoostEvent {
@@ -256,7 +257,20 @@ fn boosts(found: backcord_discord::boosts::GuildBoosts, now: u64) -> ServerBoost
         BoostWhat::Gave | BoostWhat::Expired => (true, u64::MAX - line.at),
     });
     activity.truncate(ACTIVITY);
+    let mut power_ups: Vec<PowerUp> = found
+        .ending
+        .into_iter()
+        .filter(|one| one.ends > now)
+        .map(|one| PowerUp {
+            id: one.id,
+            server: server.to_owned(),
+            name: one.name,
+            ends: one.ends,
+        })
+        .collect();
+    power_ups.sort_by_key(|one| one.ends);
     ServerBoosts {
+        power_ups,
         read: now,
         refused: found
             .refused

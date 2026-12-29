@@ -324,6 +324,8 @@ pub struct AuditLogPage {
     /// The id of the oldest entry Discord sent, shown or not: older ones
     /// come before it.
     oldest: Option<String>,
+    /// The id of the newest entry, from Discord's answer or told of live.
+    newest: u64,
 }
 
 impl AuditLogPage {
@@ -335,6 +337,20 @@ impl AuditLogPage {
         }
     }
 
+    /// With only one action's entries.
+    pub(super) fn only(action: u16) -> Self {
+        Self {
+            action: Some(action),
+            ..Self::default()
+        }
+    }
+
+    /// When the oldest entry Discord sent was made, shown or not, in Unix
+    /// seconds.
+    pub(super) fn oldest_at(&self) -> u64 {
+        self.oldest.as_deref().map_or(0, seconds)
+    }
+
     /// Waiting for Discord.
     pub fn fetching(&self) -> bool {
         self.asking.is_some()
@@ -342,6 +358,17 @@ impl AuditLogPage {
 
     /// Discord sent `log`, for `query`: the first page, or older entries.
     pub(super) fn take(&mut self, query: &AuditQuery, log: AuditLog, known: &Known<'_>) {
+        self.take_only(query, log, known, |_| true);
+    }
+
+    /// [`Self::take`], showing only the entries `keep` lets through.
+    pub(super) fn take_only(
+        &mut self,
+        query: &AuditQuery,
+        mut log: AuditLog,
+        known: &Known<'_>,
+        keep: impl Fn(&AuditEntry) -> bool,
+    ) {
         self.asking = None;
         self.failed = false;
         self.older_failed = false;
@@ -354,6 +381,30 @@ impl AuditLogPage {
         if let Some(last) = log.entries.last() {
             self.oldest = Some(last.id.clone());
         }
+        self.see(&log);
+        log.entries.retain(keep);
+        let rows = self.words(log, known);
+        self.rows.extend(rows);
+    }
+
+    /// Entries just made, which Discord told of: over the others.
+    /// One the last answer had already isn't added again.
+    pub(super) fn added(&mut self, mut log: AuditLog, known: &Known<'_>) {
+        let newest = self.newest;
+        log.entries
+            .retain(|entry| entry.id.parse::<u64>().is_ok_and(|id| id > newest));
+        self.see(&log);
+        let rows = self.words(log, known);
+        self.rows.splice(0..0, rows);
+    }
+
+    fn see(&mut self, log: &AuditLog) {
+        let ids = log.entries.iter().filter_map(|entry| entry.id.parse().ok());
+        self.newest = ids.max().unwrap_or(0).max(self.newest);
+    }
+
+    /// A log's entries put into rows, newest first.
+    fn words(&mut self, log: AuditLog, known: &Known<'_>) -> Vec<AuditRow> {
         let AuditLog {
             entries,
             users,
@@ -380,12 +431,11 @@ impl AuditLogPage {
             deleted: &self.deleted,
             known,
         };
-        let rows: Vec<AuditRow> = group(entries)
+        group(entries)
             .iter()
             .rev()
             .filter_map(|group| render.row(group))
-            .collect();
-        self.rows.extend(rows);
+            .collect()
     }
 
     /// Whether a filter narrows the entries.
@@ -440,6 +490,12 @@ impl AuditLogPage {
         // Not the last row's: entries with nothing to name have none.
         let before = self.oldest.clone()?;
         self.ask(Some(before))
+    }
+
+    /// What to ask Discord for next: the newest entries at first, then
+    /// those before the oldest it sent.
+    pub(super) fn ask_on(&mut self) -> Option<AuditQuery> {
+        self.ask(self.oldest.clone())
     }
 
     pub(super) fn ask(&mut self, before: Option<String>) -> Option<AuditQuery> {

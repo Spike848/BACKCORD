@@ -92,7 +92,6 @@ impl<'a> Page<'a> {
             Extra::Husk => self.husk_dialog(),
             Extra::PunishmentCommands => self.punishment_commands_dialog(),
             Extra::BetterBanReasons => self.better_ban_reasons_dialog(),
-            Extra::CollapsibleUi => self.collapsible_ui_dialog(),
             Extra::Timezones => self.timezones_dialog(),
             Extra::CustomUserColors => self.custom_user_colors_dialog(),
             Extra::StickerBlocker => self.sticker_blocker_dialog(),

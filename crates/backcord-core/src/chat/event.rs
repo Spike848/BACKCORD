@@ -250,6 +250,9 @@ pub enum Event {
         server: String,
         result: Result<ServerBoosts, String>,
     },
+    /// This account's boosts changed, or with a server's id what that
+    /// server's boosts are spent on.
+    BoostsChanged(Option<String>),
     /// A server's Server Guide, none when it has none.
     ServerGuide {
         server: String,
@@ -369,6 +372,12 @@ pub enum Event {
         filter: MentionFilter,
         result: Result<Vec<InboxMessage>, String>,
     },
+    /// [`DiscordCommand::Peek`]'s messages, the oldest first, or why they
+    /// didn't come.
+    Peeked {
+        room: String,
+        result: Result<Vec<InboxMessage>, String>,
+    },
     /// [`DiscordCommand::ForYou`]'s items, the newest first, or why they
     /// didn't come.
     ForYou(Result<Vec<ForYou>, String>),
@@ -395,6 +404,13 @@ pub enum Event {
     KeptToDo {
         number: u64,
         kept: Option<crate::application::ToDo>,
+    },
+    /// [`DiscordCommand::KeptScheduled`]'s queue; none when it can't be read
+    /// now.
+    #[cfg(feature = "discord")]
+    KeptScheduled {
+        number: u64,
+        kept: Option<Vec<crate::application::ScheduledMessage>>,
     },
     /// Whether [`DiscordCommand::Bookmark`] bookmarked `item` (or took its
     /// bookmark away, as `saved` says), or why not.
@@ -917,6 +933,34 @@ pub enum Event {
     MemberLeft {
         server: String,
         user: String,
+    },
+    /// Someone but this account joined a server, as GUILD_MEMBER_ADD says:
+    /// their name, and when, in Unix milliseconds.
+    MemberJoined {
+        server: String,
+        user: String,
+        name: String,
+        joined: u64,
+    },
+    /// A kick, a ban, a timeout or something AutoMod did was just written
+    /// in a server's audit log.
+    Moderated {
+        server: String,
+        log: Box<AuditLog>,
+    },
+    /// How far [`DiscordCommand::MakeRooms`] is: how many channels were
+    /// made, those that weren't, and whether it ended, stopped or not.
+    RoomsMade {
+        server: String,
+        done: usize,
+        failed: Vec<RoomNotMade>,
+        ended: bool,
+    },
+    /// How [`DiscordCommand::ServerBackup`] went, or why it didn't.
+    ServerBackupDone {
+        server: String,
+        work: BackupWork,
+        result: Result<BackupDone, String>,
     },
     /// An application to join a server was made, reviewed or taken back
     /// anywhere, as GUILD_JOIN_REQUEST_* say, for an open Member

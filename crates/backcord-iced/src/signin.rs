@@ -70,6 +70,9 @@ pub struct SignIn {
     /// A saved session can be tried again: worked out while the screen
     /// shows, as finding out reads the disk or the credential store.
     pub restore_available: bool,
+    /// Whether a portable BACKCORD's folder has an account whose login isn't
+    /// on this PC: looked up once, as the screen first shows.
+    pub elsewhere: Option<bool>,
     /// The QR code shown, the address it carries, and its side in pixels.
     pub code: Option<(String, iced::advanced::image::Handle, f32)>,
     /// The window opened on a saved account that's being restored: until
@@ -121,6 +124,7 @@ impl Default for SignIn {
             review_sent: false,
             recovery: String::new(),
             restore_available: false,
+            elsewhere: None,
             code: None,
             starting: false,
             tip: 0,
@@ -746,6 +750,13 @@ impl SignIn {
         if !state.busy {
             self.starting = false;
         }
+        // Signed out of here later, its login was on this PC.
+        if state.account.is_some() {
+            self.elsewhere = Some(false);
+        } else if !state.preview && !state.busy {
+            self.elsewhere
+                .get_or_insert_with(|| signed_in_elsewhere(root, is_portable(root)));
+        }
         if state.preview || state.account.is_some() {
             self.code = None;
             self.starting = false;
@@ -800,6 +811,16 @@ impl SignIn {
             self.restore_available = backcord_core::chat::can_restore(root);
         }
     }
+}
+
+fn is_portable(root: &std::path::Path) -> bool {
+    backcord_core::portable_directory().is_some_and(|portable| portable == root)
+}
+
+/// Whether the `portable` data folder `root` came with an account, signed in
+/// on another PC: its login stayed there.
+pub(crate) fn signed_in_elsewhere(root: &std::path::Path, portable: bool) -> bool {
+    portable && root.join("discord-account.json").is_file()
 }
 
 /// The sign-in screen: the wordmark, then the card, centred, on the
@@ -897,6 +918,7 @@ fn screen<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .push(crate::banners::gpu_banner(cx))
         .push(crate::banners::settings_banner(cx))
         .push(crate::banners::crash_banner(cx))
+        .push(crate::banners::went_back_banner(cx))
         .push(card)
         .spacing(16)
         .max_width(760);
@@ -1090,6 +1112,7 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             crate::banners::gpu_banner(cx),
             crate::banners::settings_banner(cx),
             crate::banners::crash_banner(cx),
+            crate::banners::went_back_banner(cx),
             top
         ]
     ])
@@ -1177,6 +1200,9 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
     if backcord_core::chat::PASSKEYS {
         form += 30.0;
     }
+    if cx.sign_in.elsewhere == Some(true) {
+        form += 80.0;
+    }
     if state.notice.is_some() || matches!(state.discord_link, Some(DiscordLink::Failed(_))) {
         form += 60.0;
     }
@@ -1211,6 +1237,17 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(8)
     .width(Length::Fill);
+    if form.elsewhere == Some(true) {
+        side = side.push(
+            text(backcord_iced_kit::i18n::tr(
+                "This portable BACKCORD has your settings, but a login can't move to another PC: it stays protected on the one where you signed in. Sign in again here.",
+            ))
+            .size(14)
+            .color(theme.text)
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        );
+    }
     if !state.saved_accounts.is_empty() || !state.signed_out_accounts.is_empty() {
         side = side.push(Space::new().height(12));
         side = side.push(saved_accounts(cx, open));

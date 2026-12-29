@@ -645,3 +645,105 @@ fn editing_a_picture_keeps_the_zip_password_typed() {
     assert!(staged[1].packing.is_some());
     assert!(staged[0].packing.is_none());
 }
+
+/// A message of #general with a picture, as Discord has it.
+fn with_a_picture(item: &str, name: &str) -> ChatMessage {
+    ChatMessage {
+        can_reply: true,
+        attachments: vec![backcord_core::chat::Attachment {
+            name: name.into(),
+            image: true,
+            dimensions: Some((200, 100)),
+            url: Some("https://cdn.example.com/shot.png".into()),
+            ..Default::default()
+        }],
+        ..said(item, "sam", "look")
+    }
+}
+
+/// Draw and Reply is in the menu of a still picture of the chat with Image
+/// Markup on; the drawn picture waits in the composer as a reply to its
+/// message, covered as that was, and nothing is sent.
+#[test]
+fn a_chats_picture_is_drawn_on_and_answers_its_message() {
+    use crate::menus::MenuAct;
+    let mut covered = with_a_picture("i1", "shot.png");
+    covered.attachments[0].spoiler = true;
+    let mut moving = with_a_picture("i2", "cat.gif");
+    moving.attachments[0].gif = Some(Default::default());
+    let (mut app, folder) = in_general(vec![covered, moving]);
+    let acts = |app: &App, item: &str| {
+        let mut rows = Vec::new();
+        crate::image_markup::media_row(app, &mut rows, item, 0);
+        rows.into_iter().map(|row| row.act).collect::<Vec<_>>()
+    };
+    assert!(acts(&app, "i1").is_empty(), "off");
+    set(&mut app, Setting::On(ImageExtras::ImageMarkup, true));
+    assert_eq!(acts(&app, "i1"), [MenuAct::DrawAndReply]);
+    assert!(acts(&app, "i2").is_empty(), "a GIF would stop");
+    app.client.sent.clear();
+    // Its picture is asked for only as the task runs, which here it doesn't.
+    let _ = crate::image_viewer::media_act(&mut app, MenuAct::DrawAndReply, "i1".into(), 0);
+    assert!(shows(&app, "Draw and Reply"));
+    let source = app.image_extras.markup.as_ref().expect("open").path.clone();
+    std::fs::create_dir_all(source.parent().expect("a folder")).expect("made");
+    std::fs::write(&source, b"fetched").expect("written");
+    let markup = |app: &mut App, event: Markup| {
+        let _ = app.update(Message::ImageExtras(ImageExtrasEvent::Markup(event)));
+    };
+    let copy = Some(Arc::new(Sheet::blank(200, 100)));
+    markup(&mut app, Markup::Opened(source.clone(), copy));
+    markup(&mut app, Markup::Drawn((0.1, 0.1), (0.9, 0.9)));
+    // One that can't go stays in the dialog, with what was drawn.
+    let missing = folder.path().join("missing.png");
+    markup(&mut app, Markup::Saved(source.clone(), Some(missing)));
+    let shown = app.image_extras.markup.as_ref().expect("still open");
+    assert_eq!(shown.marks.len(), 1);
+    assert!(shown.note.is_some());
+    assert!(app.client.state().compose().is_none(), "no reply yet");
+    let written = Sheet::blank(200, 100)
+        .save(&folder.path().join("out"), "shot.png")
+        .expect("written");
+    markup(
+        &mut app,
+        Markup::Saved(source.clone(), Some(written.clone())),
+    );
+    assert!(app.image_extras.markup.is_none());
+    assert!(!source.exists(), "what was fetched is gone");
+    let state = app.client.state();
+    assert_eq!(state.staged().len(), 1);
+    assert_eq!(state.staged()[0].path, written);
+    assert!(state.staged()[0].spoiler, "covered as the first");
+    assert!(matches!(
+        state.compose(),
+        Some(backcord_core::application::Compose::Reply { item, .. }) if item == "i1"
+    ));
+    assert!(
+        !app.client
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::Send { .. })),
+        "it waits for Enter"
+    );
+}
+
+/// Closed, or closed before its picture came, nothing fetched stays.
+#[test]
+fn a_picture_not_drawn_on_leaves_nothing_behind() {
+    let (mut app, _folder) = in_general(vec![with_a_picture("i1", "shot.png")]);
+    set(&mut app, Setting::On(ImageExtras::ImageMarkup, true));
+    let fetched = |path: &std::path::Path| {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+        std::fs::write(path, b"fetched").expect("written");
+    };
+    let _ = crate::image_markup::update(&mut app, Markup::Draw("i1".into(), 0));
+    let early = app.image_extras.markup.as_ref().expect("open").path.clone();
+    fetched(&early);
+    let _ = crate::image_markup::update(&mut app, Markup::Close);
+    assert!(!early.exists());
+    fetched(&early);
+    let _ = crate::image_markup::update(&mut app, Markup::Opened(early.clone(), None));
+    assert!(!early.exists(), "it came late");
+    assert!(app.client.state().compose().is_none());
+    assert!(app.client.state().staged().is_empty());
+}

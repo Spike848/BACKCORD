@@ -90,6 +90,14 @@ fn title(bit: u32) -> &'static str {
         .map_or("", |info| tr(info.title))
 }
 
+/// A permission's name, or its number when it's one BACKCORD doesn't know.
+pub(in crate::server_settings) fn name(bit: u32) -> String {
+    match title(bit) {
+        "" => tf("Permission {}", &[bit.to_string()]),
+        title => title.to_owned(),
+    }
+}
+
 impl<'a> View<'a> {
     /// The panel, over the page's other dialogs, which wait under it.
     pub(in crate::server_settings) fn role_check(

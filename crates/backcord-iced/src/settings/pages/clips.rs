@@ -53,6 +53,8 @@ pub enum ClipsEvent {
     /// Clip Quality in percent, and whether the slider let go, to keep it.
     Quality(u32, bool),
     Reminders(bool),
+    /// Screenshots of a stream watched go in the Pictures folder.
+    Pictures(bool),
     /// Edit Location: a folder dialog, and the folder chosen.
     EditLocation,
     Located(Option<PathBuf>),
@@ -67,6 +69,11 @@ pub enum ClipsEvent {
     /// Asks before this clip is deleted; none stops asking.
     AskDelete(Option<PathBuf>),
     Delete(PathBuf),
+    /// Set up the Mark a Moment keybind on the Keybinds page.
+    EditMarkKeybind,
+    /// The moment marked then, in Unix milliseconds, goes from the list; its
+    /// clip stays.
+    ForgetMoment(u64),
     Refresh,
     /// The clips in their folder, for the asking with this number, and why
     /// the clip it was to delete first couldn't be.
@@ -169,6 +176,7 @@ impl Settings {
                 }
             }
             ClipsEvent::Reminders(on) => prefs.reminders = on,
+            ClipsEvent::Pictures(on) => prefs.pictures = on,
             ClipsEvent::EditLocation => {
                 return Task::perform(
                     async {
@@ -222,6 +230,15 @@ impl Settings {
                 // Only a clip the gallery lists, in the clips' folder.
                 let gone = self.clip_list.iter().any(|clip| clip.path == path);
                 return self.list_clips(cx, gone.then_some(path));
+            }
+            ClipsEvent::EditMarkKeybind => {
+                ensure_keybind(cx, keybinds::Action::MarkMoment, None);
+                return self.show(Section::Keybinds, cx);
+            }
+            ClipsEvent::ForgetMoment(at) => {
+                cx.layout.stream_moments.retain(|moment| moment.at != at);
+                cx.keep("stream_moments", &cx.layout.stream_moments);
+                return Task::none();
             }
             ClipsEvent::Refresh => return self.list_clips(cx, None),
             ClipsEvent::Listed(asked, clips, undeleted) => {
@@ -287,6 +304,69 @@ fn size(bytes: u64) -> String {
 }
 
 impl<'a> Page<'a> {
+    /// The moments of this account's streams marked, the last first, each
+    /// with its clip where there's one.
+    fn moments(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let layout = self.cx.layout;
+        let mut list = column![
+            form::beside(
+                form::heading(theme, tr("Marked Moments")),
+                action(
+                    theme,
+                    tr("Edit Keybind"),
+                    Kind::Ghost,
+                    Some(clips_message(ClipsEvent::EditMarkKeybind)),
+                )
+                .small(),
+            ),
+            form::note(
+                theme,
+                tr("While you're live, the flag in the call or the Mark a Moment keybind keeps the moment here. With clipping on, it saves a clip of your stream too."),
+            ),
+        ]
+        .spacing(8)
+        .width(Length::Fill);
+        let now = backcord_core::clock::now_ms();
+        for moment in layout.stream_moments.iter().rev() {
+            let saved = moment
+                .clip
+                .as_ref()
+                .filter(|path| self.s.clip_list.iter().any(|clip| clip.path == **path));
+            let mut buttons = row![].spacing(8);
+            if let Some(path) = saved {
+                buttons = buttons.push(
+                    action(
+                        theme,
+                        tr("Show clip in folder"),
+                        Kind::Plain,
+                        Some(clips_message(ClipsEvent::Show(path.clone()))),
+                    )
+                    .small(),
+                );
+            }
+            buttons = buttons.push(
+                action(
+                    theme,
+                    tr("Remove"),
+                    Kind::Plain,
+                    Some(clips_message(ClipsEvent::ForgetMoment(moment.at))),
+                )
+                .small(),
+            );
+            list = list.push(column![
+                text(moment.when(now, layout.prefs.twelve_hour_clock))
+                    .size(14)
+                    .color(theme.text),
+                text(moment.since_live()).size(12).color(theme.muted),
+                Space::new().height(6),
+                buttons.wrap().vertical_spacing(8),
+            ]);
+        }
+        list.into()
+    }
+
     pub(in crate::settings) fn clips_page(self) -> Element<'a, Message> {
         let settings = self.s;
         if let Some(editor) = &settings.clip_editor {
@@ -486,7 +566,17 @@ impl<'a> Page<'a> {
             )
             .description(tr("After a clip is captured, show a reminder for new clips"))
             .view(self.cx.look),
+            switch(
+                tr("Screenshots in the Pictures Folder"),
+                prefs.pictures,
+                Some(clips_message(ClipsEvent::Pictures(!prefs.pictures))),
+            )
+            .description(tr(
+                "Screenshots of a stream you watch go in BACKCORD Screenshots, in your Pictures folder, rather than among your clips. With clips off, they always do.",
+            ))
+            .view(self.cx.look),
         ];
+        parts.push(self.moments());
         let mut gallery = column![form::beside(
             form::heading(theme, tr("Clips Gallery")),
             action(

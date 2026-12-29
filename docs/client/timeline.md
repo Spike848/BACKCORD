@@ -109,7 +109,12 @@ start, or Discord's welcome at a server channel's start. Until a
 conversation's first messages come, rows the shape of messages hold its
 place, a soft light passing over them
 (`timeline::view::messages_skeleton`), as they do in the
-thread beside the channel; when they're refused, the retry shows there and
+thread beside the channel. A conversation kept on the disk takes only a
+frame or two: until then, and for 120 ms at most, the messages before stay
+as they were drawn, as the member list does (`widgets::hold`), so neither
+shows empty between two conversations (`tests/switching.rs` draws those
+frames). A message that comes live before the first page waits for it
+(`OpenChannel::holds_back`); when they're refused, the retry shows there and
 asks for the conversation anew. A short history
 is held down over the composer. Earlier messages being read stay where they
 are as others come, go or change height, in the channel and in the thread
@@ -463,9 +468,28 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
 - With `collapse_long` in `layout.json`, a long message folds to its first
   lines with Show more, a table after a whole row. Show less, at its foot,
   brings its start back into view when it was above it.
+- With `fold_blocks` in `layout.json` (Messages' "Fold long code and
+  quotes", off by default), each code block and each quote of a message's
+  own text more than three lines past twelve is cut to twelve, with Show
+  more under it, by itself: the rest of the message shows, and code inside
+  a quote folds with it. It opens and folds over a moment
+  (`widgets::Fold::smooth`), what's under it going along. While one folds
+  its message is held by its foot, so Show less stays under the pointer and
+  the block's start comes down to it. Opening one opens its message too,
+  where that folds by `collapse_long`.
 - A selection that runs over a message shown as a line in its place (a
   blocked person's, or one Stream Proof, Content Warning or Mass Mention
   Shield covers) copies nothing of it until it's shown.
+- Several messages picked with Ctrl and a click have Save as Picture and Save
+  as PDF in their menu (`message_page.rs`): each with its author's picture and
+  name, its time, its text in every script and with its emoji, the pictures
+  already loaded and the other files' names, without the chat's buttons; a
+  covered picture is named, not drawn, and a blocked person's messages stay
+  out. The system's dialog asks where, in Downloads at first; the pages are
+  drawn off the window's thread and nothing is asked of Discord. The picture
+  is a PNG on the dark ground, and past 8000 pixels another starts beside it
+  ("name (2).png"); the PDF has white A4 pages (`backcord-core`'s
+  `page_pdf.rs`), whose text is drawn, not to select.
 - What changed, word by word (`message_changes.rs`, the words by
   `word_diff.rs`): Show Changes, in the menu of a message Message Logger kept
   earlier versions of, lists its edits, the newest first, what went struck
@@ -532,6 +556,19 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   the core finds, and friends with no DM yet that the search finds; a
   place that can't take the message greyed with Discord's reason; an
   optional message, the slowmode warning, Send.
+- Reply Chain, in Plugins (off at first; `reply_chain.rs`, the core's
+  `application/reply_chain.rs`): Show Reply Chain, in the menu of a message
+  that answers one or is answered, puts the chain in order beside the chat,
+  in the member list's place: what it answers back to the first, then it and
+  the loaded answers to it. One not loaded is asked of Discord as a message
+  link's card is, each once the last came, 50 at most; Load More goes on.
+  The first line says when the one before was deleted or didn't come (Try
+  Again). A click on one goes to it in the chat. It goes by its X, Escape,
+  with its conversation, and as a search or a thread opens.
+- Vim Keys, in Plugins (off at first; `timeline/vim.rs`), steps with
+  letters while the messages show and no field has the keys: J and K, G and
+  Shift+G, N and Shift+N (search results, or else unread conversations), R, E
+  and I. The arrows go on working.
 - The keyboard steps through messages (`timeline/keys.rs`): Shift+Tab from the
   composer lands on the newest, lit with its hover bar and a 3 px
   marigold edge down its left (`Lanes::keyed`); the arrows, Page

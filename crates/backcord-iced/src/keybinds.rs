@@ -5,6 +5,8 @@
 //! a keybind is, and how it's kept, is the core's
 //! (`backcord_core::keybinds`).
 
+use std::time::{Duration, Instant};
+
 use backcord_core::keybinds::{Action, Status, TALK_SHORTCUT, Watched};
 use iced::{
     Task,
@@ -30,9 +32,28 @@ pub struct Keybinds {
     pub paused: bool,
     /// The programs run as administrator already warned of.
     pub warned: Vec<String>,
+    /// The command palette's last toggle, and whether a keybind did it.
+    palette: Option<(bool, Instant)>,
 }
 
+/// A keybind on the same keys as Ctrl+Shift+K toggles the palette once.
+const TWICE: Duration = Duration::from_millis(300);
+
 impl Keybinds {
+    /// Whether the command palette was just toggled by the other of the
+    /// window's own keys and a `keybind`, with the same press.
+    pub fn palette_twice(&mut self, keybind: bool) -> bool {
+        let now = Instant::now();
+        if self
+            .palette
+            .is_some_and(|(by_keybind, at)| by_keybind != keybind && now.duration_since(at) < TWICE)
+        {
+            return true;
+        }
+        self.palette = Some((keybind, now));
+        false
+    }
+
     /// What Voice says under push to talk's key, while it's watched.
     pub fn talk_note(&self) -> String {
         self.status
@@ -208,6 +229,8 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
     tracing::debug!(?action, "keybind toggled");
     if app.lock.locked
         && !crate::app_lock::keybind(action, app.client.state().voice.sharing.is_some())
+        // Turning everything off, but not on again.
+        && (action != Action::PauseAll || app.call.paused_all.is_some())
     {
         return Task::none();
     }
@@ -258,6 +281,7 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             let event = crate::call::on_air::Event::Pause(!paused);
             crate::call::on_air::update(app, event)
         }
+        Action::PauseAll if in_call(app) => crate::call::update(app, crate::call::Event::PauseAll),
         // Nor with one that can't be drawn on now.
         Action::ToggleStreamDraw => {
             use crate::call::stage::draw;
@@ -284,15 +308,19 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             open_soundboard(app)
         }
         Action::SaveClip if in_call(app) => crate::clips::save(app),
+        // With no stream of this account's, nothing.
+        Action::MarkMoment => crate::call::update(app, crate::call::Event::Mark),
         Action::SaveScreenshot if in_call(app) => crate::clips::screenshot(app),
         Action::ToggleOverlay => crate::overlay::update(app, crate::overlay::Event::Toggle),
         Action::ToggleOverlayLock => crate::overlay::update(app, crate::overlay::Event::ToggleLock),
         // In a call or not: out of one it speaks here only.
         Action::ToggleTtsPanel => crate::tts_panel::update(app, crate::tts_panel::Event::Keybind),
         Action::ShowWindow => to_front(app),
+        Action::ToggleCommandPalette => command_palette(app),
         Action::NextAccount => crate::account_keys::switch_account(app, true),
         Action::PreviousAccount => crate::account_keys::switch_account(app, false),
         Action::ToggleCamera
+        | Action::PauseAll
         | Action::SaveClip
         | Action::SaveScreenshot
         | Action::DisconnectVoice
@@ -391,6 +419,30 @@ fn open_soundboard(app: &mut App) -> Task<Message> {
         crate::call::Event::Open(crate::call::Popup::Soundboard),
     );
     Task::batch([front, open])
+}
+
+/// The command palette over the window, which comes to the front with it;
+/// pressed again in front, it closes, as with Ctrl+Shift+K.
+fn command_palette(app: &mut App) -> Task<Message> {
+    if !crate::signin::workspace(app) || app.keybinds.palette_twice(true) {
+        return Task::none();
+    }
+    let showing = app
+        .client
+        .state()
+        .switcher
+        .as_deref()
+        .is_some_and(|search| crate::palette::query(search).is_some());
+    let in_front = app.shell.window.is_some() && app.shell.focused;
+    let front = to_front(app);
+    if showing && !in_front {
+        return front;
+    }
+    // As the window's own keys, which this press isn't.
+    app.keybinds.palette = None;
+    let toggled = app.update(Message::Switcher(crate::switcher::Event::Commands));
+    app.keybinds.palette = Some((true, Instant::now()));
+    Task::batch([front, toggled])
 }
 
 /// The window, if it isn't in front, comes to the front, opened from the

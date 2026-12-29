@@ -575,8 +575,8 @@ impl<M> Hooks<M> for Join {
 
 /// An emoji sent in a call, rising from the foot of its sender's tile
 /// to its top over `lasts` since `since`, swaying a little, as Discord's
-/// voice channel effects do; gone once it has risen. `emoji` is laid out
-/// at the foot of the room it's given.
+/// voice channel effects do; it fades in as it starts and out as it ends.
+/// `emoji` is laid out at the foot of the room it's given.
 pub fn rise<'a, M: 'a>(
     emoji: impl Into<Element<'a, M>>,
     since: Instant,
@@ -595,6 +595,11 @@ pub fn risen(along: f32, height: f32, sway: f32) -> Vector {
         (along * std::f32::consts::TAU).sin() * sway,
         -up * height * 0.8,
     )
+}
+
+/// How much of a rising emoji shows at `along` of its way, from 0 to 1.
+fn risen_shows(along: f32) -> f32 {
+    (along * 12.0).min((1.0 - along) * 6.0).clamp(0.0, 1.0)
 }
 
 struct Rise {
@@ -653,12 +658,14 @@ impl<M> Hooks<M> for Rise {
         if along >= 1.0 {
             return;
         }
-        let off = if super::motion::reduce_motion() {
-            Vector::ZERO
-        } else {
-            risen(along, at.bounds.height, self.sway)
-        };
-        renderer.with_translation(off, |renderer| child(renderer));
+        if super::motion::reduce_motion() {
+            child(renderer);
+            return;
+        }
+        let off = risen(along, at.bounds.height, self.sway);
+        faded(risen_shows(along), || {
+            renderer.with_translation(off, |renderer| child(renderer));
+        });
     }
 }
 

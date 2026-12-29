@@ -34,6 +34,7 @@ use crate::{
 };
 
 mod aim;
+pub mod areas;
 mod buttons;
 pub mod draw;
 mod layout;
@@ -337,6 +338,7 @@ pub fn keep_focus(app: &mut App) {
 pub fn place_videos(app: &mut App) {
     // Whatever made another tile large, the pen goes with this account's.
     draw::follow(app);
+    areas::follow(app);
     if super::flight::holds(app) {
         return;
     }
@@ -1437,6 +1439,10 @@ fn stage_tile(
             if large && draw::shown(app) {
                 framed = framed.map(|framed| draw::over(app, framed, size.width, away));
             }
+            // Or the boxes over what nobody watching can read.
+            if large && areas::shown(app) {
+                framed = framed.map(|framed| areas::over(app, framed, size.width, away));
+            }
             let note = (!live && framed.is_some()).then_some(status);
             viewers = sharing.and_then(|sharing| stream_viewers(app, &sharing.viewers, None));
             let content =
@@ -1491,7 +1497,8 @@ fn stage_tile(
                     vec![(Icon::ScreenShare, tile::MARK, None)],
                     name,
                     font,
-                    true,
+                    // Frozen, its picture isn't live.
+                    !super::frozen(app, &person.id),
                     None,
                     tile_color(app, person),
                 ))
@@ -1659,7 +1666,7 @@ fn stage_tile(
     let tools = slot == Slot::OwnScreen
         && large
         && !away
-        && (super::board::tools_shown(app) || draw::shown(app));
+        && (super::board::tools_shown(app) || draw::shown(app) || areas::shown(app));
     let corner = if large || size.width >= NOTES_ROOM {
         let said = on_air
             .into_iter()
@@ -1706,6 +1713,25 @@ fn stage_tile(
                 },
                 Message::Call(Event::MuteStream(user.clone())),
             ));
+            // Its menu has these too, where there's no room for them.
+            if size.width >= STILL_ROOM {
+                corner_buttons.push(tile::glass_button(
+                    glass,
+                    if super::frozen(app, user) {
+                        Icon::Play
+                    } else {
+                        Icon::Pause
+                    },
+                    super::freeze_label(app, user),
+                    Message::Call(Event::Freeze(user.clone())),
+                ));
+                corner_buttons.push(tile::glass_button(
+                    glass,
+                    Icon::Camera,
+                    backcord_iced_kit::i18n::tr("Save Screenshot"),
+                    Message::Call(Event::Still(user.clone())),
+                ));
+            }
             corner_buttons.push(tile::glass_button(
                 glass,
                 Icon::Ellipsis,
@@ -2357,6 +2383,27 @@ pub const OWN_SCREEN: &str = "share:own";
 /// LIVE and its viewers.
 const QUALITY_ROOM: f32 = 340.0;
 
+/// How wide a watched stream's tile is before freezing it and saving its
+/// picture have buttons beside its sound's and its menu's.
+const STILL_ROOM: f32 = 260.0;
+
+/// What a frozen stream's tile has in LIVE's place: the click back to live,
+/// in words where they fit.
+fn back_to_live<'a>(app: &'a App, user: &str, narrow: bool) -> Element<'a, Message> {
+    let label = super::freeze_label(app, user);
+    let back = Message::Call(Event::Freeze(user.to_owned()));
+    if narrow {
+        let glass = crate::pictures::neon_look(app);
+        return tile::glass_button(glass, Icon::Play, label, back);
+    }
+    let words = tile::pill(label, GLASS, Color::WHITE);
+    let face = button(words)
+        .padding(0)
+        .on_press(back.clone())
+        .style(|_, _| iced::widget::button::Style::default());
+    key_button(label, Color::WHITE, 13.0, Some(back), face)
+}
+
 /// Who watches a stream, over its top right: an eye and how many, the first
 /// three's avatars overlapping and how many more; their names in a tooltip.
 pub fn viewers<'a>(
@@ -2543,6 +2590,9 @@ fn watch_style(
 fn quality_badge<'a>(app: &'a App, user: &str, narrow: bool) -> Option<Element<'a, Message>> {
     let theme = &app.theme;
     let [red, ..] = crate::theme::faces(theme.danger, theme.danger_hover, theme.on_danger);
+    if super::frozen(app, user) {
+        return Some(back_to_live(app, user, narrow));
+    }
     let live = || tile::pill(backcord_iced_kit::i18n::tr("LIVE"), red, theme.on_danger);
     if narrow {
         return Some(live());

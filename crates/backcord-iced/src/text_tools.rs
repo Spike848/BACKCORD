@@ -80,7 +80,7 @@ pub fn shown(tool: Tool, message: &backcord_core::chat::ChatMessage) -> Shown {
                     tr("Sent (Unix time)").to_owned(),
                     message.timestamp.to_string(),
                 ),
-                (tr("Flags").to_owned(), message.flags.to_string()),
+                (tr("Flags##message").to_owned(), message.flags.to_string()),
                 (tr("Text").to_owned(), message.body.clone()),
             ];
             Shown {

@@ -26,6 +26,8 @@ const SAMPLES: &[(&str, &str)] = &[
         "placement",
         r#"{"width": 1000, "height": 700, "maximized": false}"#,
     ),
+    ("call_summaries", r#"[{"name": "Lounge", "seconds": 90}]"#),
+    ("stream_moments", r#"[{"at": 5, "into": 90}]"#),
     ("sticker_uses", r#"[{"id": "1"}]"#),
     ("command_uses", r#"{"1": [["2", 3]]}"#),
     ("sticker_favorites", r#"[{"id": "1"}]"#),
@@ -43,6 +45,7 @@ const SAMPLES: &[(&str, &str)] = &[
     ("sound_presets", r#"[{"name": "Mine"}]"#),
     ("stream_shares", r#"{"2": [0.75, 0.25]}"#),
     ("stream_ink_tool", r#""arrow""#),
+    ("stream_camera_corner", r#""top_left""#),
     ("each_sound", r#"{"join": 50}"#),
     ("room_places", r#"{"1": [0.5, 0.5]}"#),
     ("modes", r#"[{"label": "Work"}]"#),
@@ -76,6 +79,8 @@ const SAMPLES: &[(&str, &str)] = &[
     ),
     ("data_month", r#"{"month": "2026-12", "bytes": 5}"#),
     ("compared_programs", r#"[{"path": "x"}]"#),
+    ("boost_warned", r#"{"1": {"ends": 5, "days": 1}}"#),
+    ("shape_own", "[20, 2, 2]"),
 ];
 
 /// Values of the shapes most settings have.

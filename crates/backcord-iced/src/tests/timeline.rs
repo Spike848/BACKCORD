@@ -38,6 +38,28 @@ fn a_messages_menu_replies_to_it() {
     assert!(shows(&app, &format!("Replying to Riley: {text}")));
 }
 
+/// Two messages picked together can be saved as a picture or a PDF.
+#[test]
+fn messages_picked_together_have_save_as_picture_and_pdf() {
+    let (mut app, _folder) = preview();
+    let text = "Nice, let's get a game going.";
+    let picked: Vec<Arc<str>> = app
+        .timeline
+        .messages
+        .iter()
+        .filter(|message| {
+            [text, "Yep. I should be free after dinner."].contains(&message.body.as_str())
+        })
+        .map(|message| Arc::from(message.item.as_str()))
+        .collect();
+    assert_eq!(picked.len(), 2);
+    for item in picked {
+        crate::timeline::picks::toggle(&mut app, item);
+    }
+    interact(&mut app, |ui| right_click(ui, text));
+    assert!(shows(&app, "Save as Picture") && shows(&app, "Save as PDF"));
+}
+
 #[test]
 fn deleting_ones_own_message_asks_first() {
     let (mut app, _folder) = preview();

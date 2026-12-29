@@ -264,3 +264,98 @@ fn the_main_window_tells_the_accounts_windows_of_its_lock() {
     let told = TOLD.take();
     assert!(matches!(told[..], [Told::Set(_)]) && is(&told, false, &second));
 }
+
+/// A share started in an account's window hides the main window's chats, which
+/// answers once they are; they come back once it's over, or the window that
+/// shared is gone.
+#[test]
+fn an_accounts_window_that_shares_has_the_main_one_hide_first() {
+    use crate::stream_proof::Event as Proof;
+    use backcord_core::{stream_worker::Source, voice::Command};
+    const SETTLED: std::time::Duration = std::time::Duration::from_millis(110);
+    let tells = |app: &mut App, event: Proof| {
+        let _ = app.update(Message::StreamProof(event));
+    };
+    let shown = |app: &mut App| {
+        let window = app.shell.window.expect("its window");
+        iced_runtime::work::presented(window, std::time::Instant::now());
+        tells(app, Proof::Look);
+        std::thread::sleep(SETTLED);
+        tells(app, Proof::Look);
+    };
+    let (main_folder, folder) = folders();
+    let mut main = start(&main_folder, true);
+    let mut account = start(&folder, true);
+    // Where each listens.
+    for folder in [&main_folder, &folder] {
+        std::fs::write(folder.path().join("app-lock.a.link"), "there").expect("written");
+    }
+    let shares = |account: &mut App| {
+        let _ = account.share_hidden(Command::SwitchLive, Some(Source::Screen));
+        shown(account);
+    };
+    TOLD.take();
+    shares(&mut account);
+    assert!(account.share_waits().is_some(), "the main window's show");
+    assert!(TOLD.take().contains(&Told::Asks));
+    tell(&mut main, Told::Asks);
+    assert!(main.stream_hidden() && !main.stream_proof.active);
+    shown(&mut main);
+    shown(&mut account);
+    assert!(account.share_waits().is_some(), "its own didn't answer yet");
+    account_lock::say_covered(folder.path(), main.proof_lent().turn);
+    shown(&mut main);
+    shown(&mut account);
+    assert!(account.share_waits().is_none());
+    tells(&mut account, Proof::Look);
+    tell(&mut main, Told::Asks);
+    assert!(!main.stream_hidden(), "nothing is shared any more");
+
+    // It crashed: nothing listens there any more.
+    shares(&mut account);
+    tell(&mut main, Told::Asks);
+    assert!(main.stream_hidden());
+    tells(&mut main, Proof::Check);
+    assert!(main.stream_hidden(), "it's there");
+    std::fs::remove_file(folder.path().join("app-lock.a.link")).expect("removed");
+    tells(&mut main, Proof::Check);
+    tells(&mut main, Proof::Check);
+    assert!(!main.stream_hidden());
+
+    // What an account's window is told of App Lock means nothing here.
+    tell(&mut main, Told::Lock(set(true, &hash(MAIN))));
+    tell(&mut main, Told::Lost);
+    assert!(!main.lock.locked && !account_lock::borrows());
+}
+
+/// With the main window closed, an account's window that shares tells the
+/// others itself, and waits for them.
+#[test]
+fn an_accounts_window_that_shares_tells_the_others_with_the_main_one_closed() {
+    use backcord_core::{stream_worker::Source, voice::Command};
+    let (main_folder, folder) = folders();
+    let other = main_folder.path().join("windows").join("8");
+    std::fs::create_dir_all(&other).expect("its folder");
+    std::fs::write(other.join("app-lock.b.link"), "there").expect("written");
+    let mut account = start(&folder, true);
+    TOLD.take();
+    let _ = account.share_hidden(Command::SwitchLive, Some(Source::Screen));
+    let _ = account.update(Message::Nothing);
+    let told = TOLD.take();
+    let turn = account.proof_asks().turn;
+    assert!(
+        matches!(told[..], [Told::Proof(proof)] if proof.active && proof.blur && proof.turn == turn),
+        "{told:?}"
+    );
+    assert!(!account_lock::above_covered(folder.path(), turn));
+    account_lock::say_covered(&other, turn);
+    assert!(account_lock::above_covered(folder.path(), turn));
+    // It's called off: theirs come back.
+    let _ = account.call_off_share().expect("it waited");
+    let _ = account.update(Message::Nothing);
+    let told = TOLD.take();
+    assert!(
+        matches!(told[..], [Told::Proof(proof)] if !proof.active),
+        "{told:?}"
+    );
+}

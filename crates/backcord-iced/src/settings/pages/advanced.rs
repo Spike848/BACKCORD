@@ -81,6 +81,7 @@ impl<'a> Page<'a> {
                     Pref::SettingsCopies,
                 ),
             ),
+            self.settings_sync(),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
                 .color(theme.muted)
@@ -126,7 +127,7 @@ impl<'a> Page<'a> {
                 .then_some(Message::Settings(Event::Pref(Pref::ClearMedia))),
         )
         .small();
-        form::group([
+        let mut parts = vec![
             form::heading(theme, backcord_iced_kit::i18n::tr("PICTURE CACHE")),
             form::note(
                 theme,
@@ -136,13 +137,17 @@ impl<'a> Page<'a> {
             ),
             form::buttons(sizes),
             form::beside(text(taken).size(14).color(theme.text), clear),
+        ];
+        parts.extend(self.picture_place());
+        parts.push(
             self.flip(
                 backcord_iced_kit::i18n::tr("Smaller pictures on disk"),
                 backcord_iced_kit::i18n::tr("Previews of PNG pictures in chats come compressed like the others, so they take less space and download sooner; the text in a screenshot gets a little softer. Opened, a picture is as sharp as before. It counts for messages loaded from now on."),
                 self.cx.layout.prefs.smaller_previews.unwrap_or(false),
                 Pref::SmallerPreviews,
             ),
-        ])
+        );
+        form::group(parts)
     }
 
     /// Folders: BACKCORD's data, cache and (on Windows) logs, each opened in
@@ -511,7 +516,7 @@ pub(super) fn size_text(bytes: u64) -> String {
 fn portable_mode(made: bool, running: bool, usual: bool) -> (&'static str, bool) {
     let about = if running {
         backcord_iced_kit::i18n::tr(
-            "BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.",
+            "BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData. A login can't move to another PC: it stays in the credential store of the one where you signed in, as do the keys that open the passwords and texts BACKCORD encrypts. On another PC, sign in and type those again.",
         )
     } else if !usual {
         backcord_iced_kit::i18n::tr(

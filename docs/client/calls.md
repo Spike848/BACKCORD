@@ -171,7 +171,10 @@ The call's views and what they do are in `call/`.
   window goes and comes back softly; going there, the window's own place is
   cut out of it first. It covers the window before that leaves the top, or the
   taskbar would show over it. Where it fades, the 140 ms from black above are
-  left out (`Flight::uncovered`). The wait before
+  left out (`Flight::uncovered`). While Stream Proof hides the chats captures
+  leave the picture out, also as it fades, or it goes (`full_screen::hide`):
+  it may show them as they were. App Lock takes it away at once, and there's
+  none until it's opened (`full_screen::shut`). The wait before
   it moves: one frame that keeps the drawing, then none where the window's size
   stays, one frame at the new size from the corner, two from elsewhere. A
   desktop that tells nothing of the screen is given three frames, a size that
@@ -305,6 +308,25 @@ The call's views and what they do are in `call/`.
   something else shared starts with nothing on it, the pen still out. While
   the stream is paused or blurred nothing can be drawn and none of it shows;
   a stream that starts has none.
+  "Hide parts of the stream" in the stream's menu (`call/stage/areas.rs`,
+  `Command::StreamAreas`) makes this account's tile large and has a drag over
+  it draw boxes, 8 at most, over what nobody should see: a drag inside one
+  moves it, one on its sides or corners sizes it, a right click removes it,
+  and the bar over it removes the last or all. What's in them goes out
+  blurred, in the preview, the stream and its clips, as the tile shows. They
+  hide until removed, also once done drawing them, with another tile large or
+  something else shared, and end with the stream; the menu says how many there
+  are. The pen and the boxes are never out together.
+  "Show over my stream" in the camera's menu (`stream_camera`, off by default)
+  has this account's camera, while it's on, in a corner of the stream it
+  shares, at the corner and size picked there (`stream_camera_corner`,
+  `stream_camera_size`, in percent of the picture's height). It never turns the
+  camera on, and doesn't show while the stream is paused or blurred.
+  "Pause while the PC is locked" in the stream's menu
+  (`stream_pause_locked`, off by default; Windows, `Heard::Locked`) pauses a
+  stream as the PC locks and has it go on once it's unlocked; one paused by
+  hand, before or meanwhile, stays paused.
+  The flag, "Mark this moment", is under Clips.
   Going on while another window or screen is still taking over waits for it:
   what was shared before doesn't show again.
   "Whiteboard" in the share menu's Devices (`call/board.rs`) shares a page
@@ -380,6 +402,14 @@ The call's views and what they do are in `call/`.
   (the portal picks and no camera is connected), Switch screen or window
   opens the dialog with no menu. A stream that ended while it was open goes
   live anew.
+- Two fields in Go Live's window take a title and a note for the stream
+  (`call/stream_words.rs`), which Discord's streams don't have. Nothing sends
+  them by itself: while live, the stream's menu has "Post title and note in
+  chat", which posts them once as one message, the title in bold, in the call's
+  own chat, as a notification's reply is sent (`Action::ReplyFromNotification`),
+  Secret Guard's look included. Where this account can't write there the line
+  says so. They're in memory alone and go as the stream ends; in a window too
+  low for them the fields scroll with the choices.
 - Show cursor, in the gear, in the live menu and in Settings › Voice &
   video › Screen share, draws the pointer into what's shared, or leaves it
   out; it's on until turned off and remembered with the stream's quality
@@ -487,6 +517,30 @@ The call's views and what they do are in `call/`.
   the voice sent distorts (`call/microphone_notice.rs`, see
   [Voice](../voice.md#microphone-test)). Unmuting while a server mutes or
   deafens this account says so in the window's notice.
+- The dock says once for each Bluetooth headset, as a call that uses its
+  microphone is joined, that it then plays everything in call quality
+  (`call/headset_notice.rs`), with Another Microphone, which opens the
+  microphone's menu, while there's one that isn't such a headset's, and Keep
+  It. No sound, no pop-up; the headsets told of are kept by id in
+  `layout.json` as `headsets_told`. It goes with the call, or as another
+  microphone is chosen.
+- Pause Camera, Mic and Stream (`call/pause_all.rs`), a keybind, and a
+  button in the dock's row with the Pause Everything Button plug-in: the
+  camera and the microphone off and the stream paused as its own button
+  pauses it, with no sound of muting or unmuting, off or back
+  (`Action::MuteQuietly`). Pressed again, only what it
+  changed goes back; what was off before, or was turned on by hand since,
+  is left alone, and nothing is remembered past the call. The camera comes
+  back without its preview. Deafened since, the microphone stays off.
+- Call Summary (`call_summary.rs`), a plug-in off unless turned on, in the
+  main window: as a call ends, a card at the top of the account's says its
+  length, its line (good, fair with a tenth of the time under good, poor with
+  a tenth of it bad, by the call's own grades), the average ping and the
+  packets lost as last measured, and how often it dropped and came back; one
+  Anti-Disconnect joins again is the same call. It folds away after 12
+  seconds. The last 30 are in `layout.json` as `call_summaries`, never in a
+  settings backup, listed in the plug-in's settings with Clear the List. It
+  has no clock during a call.
 - A new audio device (`call/new_device.rs`): over the dock, at the top
   of the account's card, Discord Phoenix's suggestion as a headset or a
   microphone is plugged in while BACKCORD runs: "Switch audio to
@@ -967,6 +1021,33 @@ the stream's picture and sound, and, when Allow my voice is on, this
 account's own voice as a second audio track (Speaker); never the other
 voices in the call.
 
+While this account is live, the flag among the call's controls, with how many
+were marked, and the Mark a Moment keybind (no keys until set) mark the moment
+(`call/moments.rs`): when it was and how far into the stream, and with
+clipping on a clip of this account's own stream (`Command::ClipOwn`). Marked
+Moments on the Clips page lists the last 100, with Show clip in folder while
+the clip is there and Remove, which leaves the clip. They're in `layout.json`
+as `stream_moments`, never in a settings backup.
+
+A stream you watch can be frozen on the picture it shows, here alone and with
+its sound going on, to read something: Freeze Picture on its tile (or, over the
+whole window, in the call's bar) and in its menu. Back to Live takes LIVE's
+place on the tile meanwhile, one click away. The stream's worker holds it
+(`Command::Freeze`, `Control::Freeze`, `playout.rs`): it keeps the whole picture
+decoded, makes it again only when its tile or its zoom asks for another size,
+and goes on decoding what comes without making it, so going back is at once.
+`voice::Watching::frozen` says so; a stream asked for again (Discord moved it,
+the gateway came back) shows live. Neither Discord nor the streamer is told.
+
+Save Screenshot on the same tile, bar and menu (`clips::still`,
+`Command::Still`) saves what that stream shows, the frozen picture while it's
+frozen, at the stream's own size, from the picture already decoded: it needs no
+clipping. It goes in `BACKCORD Screenshots` in the Pictures folder with clipping
+off; with it on, among the clips, unless Screenshots in the Pictures Folder
+(Settings → Clips, `ClipsPrefs::pictures`, off) is on. The Save Screenshot
+keybind, whenever screenshots go in the Pictures folder, saves the stream shown
+large, else the first watched; otherwise it does as the dock's button, below.
+
 Save Screenshot, beside Save Clip in the dock (its keybind in its tooltip),
 does the same for one picture: a PNG named `Screenshot ....png` in the clips'
 folder, with the same notes (Saving screenshot, Screenshot saved with Share
@@ -1089,7 +1170,14 @@ where logind doesn't answer.
 - Camera Image: exposure and saturation are tables applied to each camera
   picture's planes before it's shown and sent
   (`backcord_core::camera_image::adjusting`, wrapped round the sink in
-  `Camera::open_at`); at rest a picture passes through with no copy.
+  `Camera::open_at`); at rest a picture passes through with no copy. Its crop
+  takes a part of the picture, up to three times larger, and libyuv scales it
+  back to the picture's size, so the size sent never changes. Each camera keeps
+  its own five numbers (`mq7_text`'s `camera:` and the camera's id, which
+  Settings Backup leaves on this PC); the dialog's sliders are for the camera
+  that films (`camera::filming`), by its name, and Reset is for it alone. A
+  camera with none has the `exposure` and `saturation` kept before each had its
+  own, which the sliders still write while no camera is known.
 - Taskbar Call Buttons: on Windows, Mute, Deafen, Camera and Disconnect
   under the taskbar's preview while in a call (`src/taskbar_call_buttons.rs`,
   told by `sound_extras::thumbar` through `Desktop::thumbar`); a click comes back
@@ -1152,4 +1240,9 @@ the core their switches at the start and after each change.
   links and HTML files; the page is fetched with `plugin_fetch` (HTTPS, no
   cookies, only from the internet, 1 MB at most) and read by `backcord_core::page_preview` as text
   alone: title, site, description, first paragraphs and the picture,
-  never running anything of it.
+  never running anything of it. With Show pages beside the chat, in its
+  settings (off at first), the button and Preview Page in the link's menu
+  open the page in a panel in the thread's place and at its width
+  (`web_extras::beside_view`), with up to 40 paragraphs. It lies over a
+  search or a thread already open; Escape or its X closes it, and it goes
+  with its room, or as a search or a thread opens (`web_extras::settle`).

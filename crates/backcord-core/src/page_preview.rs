@@ -9,10 +9,14 @@
 /// The largest page and picture fetched.
 pub const PAGE_BYTES: usize = 1024 * 1024;
 pub const PICTURE_BYTES: usize = 2 * 1024 * 1024;
-/// The most paragraphs kept, the most letters of each, and the fewest a
-/// paragraph needs to count (shorter lines are mostly menus and buttons).
-const PARAGRAPHS: usize = 4;
+/// The most paragraphs kept and the most letters of each, for the panel
+/// beside the chat; the first of them, cut shorter, for a message's card.
+const PARAGRAPHS: usize = 40;
+const LONGEST: usize = 1500;
+const IN_CARD: usize = 4;
 const LETTERS: usize = 420;
+/// The fewest letters a paragraph needs to count: shorter lines are mostly
+/// menus and buttons.
 const FEWEST: usize = 50;
 /// The picture's largest side once made smaller, and the largest read.
 const PICTURE_WIDTH: u32 = 400;
@@ -28,6 +32,16 @@ pub struct PagePreview {
     pub paragraphs: Vec<String>,
     /// The page's picture's address, over HTTPS.
     pub picture: Option<String>,
+}
+
+impl PagePreview {
+    /// The first paragraphs, as long as a card under a message takes.
+    pub fn in_card(&self) -> impl Iterator<Item = String> + '_ {
+        self.paragraphs
+            .iter()
+            .take(IN_CARD)
+            .map(|paragraph| cut(paragraph, LETTERS))
+    }
 }
 
 /// Reads the page at `address` out of `html`.
@@ -157,7 +171,7 @@ fn paragraphs(html: &str, lower: &str) -> Vec<String> {
         let paragraph = clean(words);
         words.clear();
         if paragraph.chars().count() >= FEWEST && !found.contains(&paragraph) {
-            found.push(cut(&paragraph, LETTERS));
+            found.push(cut(&paragraph, LONGEST));
         }
     };
     while at < html.len() && found.len() < PARAGRAPHS + 1 {
@@ -395,6 +409,21 @@ mod tests {
             "no script's text"
         );
         assert!(!format!("{preview:?}").contains("comment"));
+    }
+
+    /// The panel beside the chat has more to read than a message's card.
+    #[test]
+    fn a_long_page_is_kept_longer_than_its_card_shows() {
+        // Each its own: a paragraph said twice is kept once.
+        let words = "word ".repeat(200);
+        let html: Vec<String> = (0..60).map(|n| format!("<p>{n} {words}</p>")).collect();
+        let html = html.concat();
+        let preview = read(&html, "https://a.io/");
+        assert_eq!(preview.paragraphs.len(), PARAGRAPHS);
+        assert!(preview.paragraphs[0].chars().count() > LETTERS);
+        let card: Vec<String> = preview.in_card().collect();
+        assert_eq!(card.len(), IN_CARD);
+        assert!(card.iter().all(|cut| cut.chars().count() == LETTERS + 1));
     }
 
     #[test]

@@ -973,6 +973,11 @@ pub enum Live {
     /// QUESTS_USER_COMPLETION_UPDATE: when this account may accept quests
     /// again, as Discord sends it; none when it may now.
     QuestsBlocked(Option<String>),
+    /// This account's boosts, or a subscription that pays for them, changed.
+    BoostsChanged,
+    /// GUILD_POWERUP_ENTITLEMENTS_CREATE and _DELETE: what this server's
+    /// boosts are spent on changed, by guild id.
+    PowerUpsChanged(String),
     /// A stream this account shared or watched ended, with Discord's reason
     /// such as "user_requested" or "stream_full".
     StreamEnded {
@@ -1069,6 +1074,21 @@ pub enum Live {
     ServerMemberLeft {
         guild: String,
         user: String,
+    },
+    /// Someone but this account joined a server, as GUILD_MEMBER_ADD says:
+    /// their name, and when, in Unix milliseconds.
+    ServerMemberJoined {
+        guild: String,
+        user: String,
+        name: String,
+        joined: u64,
+    },
+    /// A kick, a ban, a timeout or something AutoMod did, as
+    /// GUILD_AUDIT_LOG_ENTRY_CREATE gives its entry, for Moderator Board
+    /// while it's open.
+    ServerModerated {
+        guild: String,
+        entry: Box<Value>,
     },
     /// A server's stickers, as GUILD_STICKERS_UPDATE gives them all, for
     /// Stickers while it's open.
@@ -1170,6 +1190,8 @@ enum Request {
     Join {
         guild: String,
         channel: String,
+        mute: bool,
+        deaf: bool,
         reply: oneshot::Sender<Result<VoiceServer>>,
     },
     Leave {
@@ -1271,6 +1293,12 @@ enum Request {
     /// The channels read that aren't listed; see
     /// [`Discord::unlisted_reads`].
     UnlistedReads(oneshot::Sender<Vec<String>>),
+    /// A server's channels with their newest messages; see
+    /// [`Discord::newest_messages`].
+    NewestMessages {
+        guild: String,
+        reply: oneshot::Sender<Vec<(String, u64)>>,
+    },
     /// Asks for these servers' soundboard sounds.
     Soundboard {
         guilds: Vec<String>,

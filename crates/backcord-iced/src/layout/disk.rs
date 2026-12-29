@@ -1149,13 +1149,21 @@ mod writing {
 
     #[test]
     fn changes_together_write_once_and_reading_writes_them_first() {
-        let folder = tempfile::tempdir().expect("a folder");
+        const OLD: &str = r#"{"theme": "sakura"}"#;
+        // The writer is every test's: one whose own changes waited long
+        // enough has it write these at once too, so not each try counts.
+        let folder = (0..20)
+            .find_map(|_| {
+                let folder = tempfile::tempdir().expect("a folder");
+                let root = folder.path();
+                std::fs::write(root.join(LAYOUT), OLD).expect("the layout");
+                store(root, "members_hidden", true);
+                store(root, "zoom", 1.25);
+                let on_disk = std::fs::read_to_string(root.join(LAYOUT)).expect("the file");
+                (on_disk == OLD).then_some(folder)
+            })
+            .expect("changes wait before they're written");
         let root = folder.path();
-        std::fs::write(root.join(LAYOUT), r#"{"theme": "sakura"}"#).expect("the layout");
-        store(root, "members_hidden", true);
-        store(root, "zoom", 1.25);
-        let on_disk = std::fs::read_to_string(root.join(LAYOUT)).expect("the file");
-        assert_eq!(on_disk, r#"{"theme": "sakura"}"#, "not yet written");
         let layout = Layout::read(root);
         assert!(layout.members_hidden);
         assert_eq!(layout.zoom, Some(1.25));
@@ -1591,6 +1599,55 @@ mod writing {
         // Gone with the write that failed.
         std::fs::remove_file(&beside).ok();
         assert!(flush(root));
+        let layout = Layout::read(root);
+        assert_eq!(layout.zoom, Some(1.5));
+        assert_eq!(layout.theme.as_deref(), Some("sakura"));
+    }
+
+    /// A disk that takes seconds over a write, here a pipe nobody empties:
+    /// settings go on changing without waiting for it, the file there stays
+    /// whole, and the last change is written once the disk is back.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_very_slow_disk_holds_up_no_change() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const O_NONBLOCK: i32 = 0o4000;
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let old = r#"{"theme":"sakura"}"#;
+        std::fs::write(root.join(LAYOUT), old).expect("the layout");
+        let beside = root.join("layout.json.tmp");
+        let made = std::process::Command::new("mkfifo").arg(&beside).status();
+        assert!(made.expect("mkfifo runs").success());
+        store(root, "zoom", 1.25);
+        let theirs = root.to_owned();
+        let writing = std::thread::spawn(move || flush(&theirs));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!writing.is_finished(), "the disk holds the write");
+
+        let (done, waited) = std::sync::mpsc::channel();
+        let theirs = root.to_owned();
+        std::thread::spawn(move || {
+            for zoom in [1.0, 1.1, 1.25, 1.5] {
+                store(&theirs, "zoom", zoom);
+            }
+            done.send(()).ok();
+        });
+        let changed = waited.recv_timeout(Duration::from_secs(10));
+        assert!(changed.is_ok(), "a change waited for the disk");
+        let on_disk = std::fs::read_to_string(root.join(LAYOUT)).expect("the layout");
+        assert_eq!(on_disk, old);
+
+        // The disk is back; the write it held fails, its file moved away.
+        let pipe = root.join("pipe");
+        std::fs::rename(&beside, &pipe).expect("the pipe");
+        let _emptied = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&pipe)
+            .expect("the pipe");
+        writing.join().expect("the write ends");
+        assert!(flush(root) || !pending().contains_key(root));
         let layout = Layout::read(root);
         assert_eq!(layout.zoom, Some(1.5));
         assert_eq!(layout.theme.as_deref(), Some("sakura"));

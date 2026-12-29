@@ -11,10 +11,29 @@
 //! and revoked with `DELETE .../gift-codes/{code}`. See
 //! https://docs.discord.food/resources/subscription and
 //! https://docs.discord.food/resources/entitlement.
+//!
+//! A slot seldom says itself until when its boost lasts: the subscription
+//! that pays for it does (`subscription_id`, [`date`]).
 
 use serde_json::Value;
 
+use crate::billing::{Status, Subscription};
 use crate::message::{iso_ms, snowflake_ms};
+
+/// Until when a boost lasts, in Unix milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Term {
+    /// Discord doesn't say.
+    #[default]
+    Unknown,
+    /// Paid again then, and it goes on.
+    Renews(u64),
+    /// It ends then: canceled, or its subscription is.
+    Ends(u64),
+    /// Paid for until then, by a subscription with no payment method to
+    /// renew it.
+    Paid(u64),
+}
 
 /// A Server Boost, as `GET /users/@me/guilds/premium/subscription-slots`
 /// lists it.
@@ -28,10 +47,35 @@ pub struct BoostSlot {
     pub since: Option<u64>,
     /// Canceled: it goes at the end of the billing period.
     pub canceled: bool,
-    /// When it ends, in Unix milliseconds, when Discord says.
-    pub ends: Option<u64>,
+    /// Until when it lasts; see [`date`].
+    pub term: Term,
     /// Until when it can't be moved, in Unix milliseconds.
     pub cooldown: Option<u64>,
+    /// The subscription that pays for it.
+    pub subscription: Option<String>,
+}
+
+/// Dates each boost by the subscription that pays for it, but one whose end
+/// Discord gave with it. Behind on its payment or paused, no date is sure:
+/// none is given.
+pub fn date(slots: &mut [BoostSlot], subscriptions: &[Subscription]) {
+    for slot in slots {
+        if slot.term != Term::Unknown {
+            continue;
+        }
+        let paying = subscriptions
+            .iter()
+            .find(|each| Some(&each.id) == slot.subscription.as_ref());
+        let Some((paying, until)) = paying.and_then(|each| Some((each, each.ends?))) else {
+            continue;
+        };
+        slot.term = match paying.status {
+            _ if slot.canceled || paying.status == Status::Canceled => Term::Ends(until),
+            Status::Active if paying.elsewhere || paying.source.is_some() => Term::Renews(until),
+            Status::Active => Term::Paid(until),
+            _ => Term::Unknown,
+        };
+    }
 }
 
 /// The boosts in `GET /users/@me/guilds/premium/subscription-slots`'s
@@ -58,10 +102,16 @@ pub fn boost_slot(found: &Value) -> Option<BoostSlot> {
             .and(applied["id"].as_str())
             .map(snowflake_ms)
             .filter(|at| *at > 0),
+        // One taken off its server ended there, not in its slot.
+        term: guild
+            .as_ref()
+            .and(applied["ends_at"].as_str())
+            .and_then(iso_ms)
+            .map_or(Term::Unknown, Term::Ends),
         guild,
         canceled: found["canceled"].as_bool().unwrap_or(false),
-        ends: applied["ends_at"].as_str().and_then(iso_ms),
         cooldown: found["cooldown_ends_at"].as_str().and_then(iso_ms),
+        subscription: found["subscription_id"].as_str().map(str::to_owned),
     })
 }
 
@@ -237,6 +287,58 @@ mod tests {
         assert_eq!(found[0].cooldown, iso_ms("2026-12-09T10:00:00+00:00"));
         assert!(found[1].canceled && found[1].guild.is_none());
         assert_eq!(found[2].guild, None, "an ended boost is unused");
+    }
+
+    #[test]
+    fn a_boost_ends_renews_or_is_paid_until_as_its_subscription_says() {
+        const END: &str = "2027-01-20T10:00:00+00:00";
+        let slot = |id: &str, subscription: &str, canceled: bool| {
+            json!({"id": id, "subscription_id": subscription, "canceled": canceled,
+                   "cooldown_ends_at": null, "premium_guild_subscription": null})
+        };
+        let mut given = slot("6", "1", false);
+        given["premium_guild_subscription"] = json!({"id": "9", "guild_id": "42", "ended": false, "ends_at": "2027-01-02T10:00:00+00:00"});
+        let mut left = slot("7", "none", false);
+        left["premium_guild_subscription"] = json!({"id": "9", "guild_id": "42", "ended": true, "ends_at": "2026-01-02T10:00:00+00:00"});
+        let mut slots = boost_slots(&json!([
+            slot("1", "1", false),
+            slot("2", "1", true),
+            slot("3", "2", false),
+            slot("4", "3", false),
+            slot("5", "4", false),
+            given,
+            left,
+        ]));
+        let paying = |id: &str, status: u64, source: Value| {
+            json!({"id": id, "type": 1, "status": status, "payment_gateway": 1,
+                   "payment_source_id": source, "current_period_end": END, "items": []})
+        };
+        let subscriptions = crate::billing::subscriptions(&json!([
+            paying("1", 1, json!("5")),
+            paying("2", 3, json!("5")),
+            paying("3", 1, Value::Null),
+            paying("4", 2, json!("5")),
+        ]));
+        date(&mut slots, &subscriptions);
+        let end = iso_ms(END).expect("a date");
+        let terms: Vec<Term> = slots.iter().map(|slot| slot.term).collect();
+        assert_eq!(
+            terms,
+            [
+                Term::Renews(end),
+                Term::Ends(end),
+                Term::Ends(end),
+                Term::Paid(end),
+                Term::Unknown,
+                Term::Ends(iso_ms("2027-01-02T10:00:00+00:00").expect("a date")),
+                Term::Unknown,
+            ],
+            "renewed; canceled; its subscription canceled; nothing to pay with; \
+             behind on its payment; its own end; no longer on its server"
+        );
+        let mut alone = boost_slots(&json!([slot("1", "1", true)]));
+        date(&mut alone, &[]);
+        assert_eq!(alone[0].term, Term::Unknown, "no date is made up");
     }
 
     #[test]

@@ -10,7 +10,10 @@
 //! ([`Settings::gathers`]), and kept while they're open. [`ENTRIES`] adds
 //! other words for a setting, and those a page shows only at times.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use backcord_core::{
     application::AppState,
@@ -26,7 +29,7 @@ use iced::{
     },
 };
 
-use super::{Page, Platform, Section, Settings, pages::PluginSwitch};
+use super::{Event, Page, Platform, Pref, Section, Settings, pages::PluginSwitch};
 use crate::{
     app::Message,
     ctx::Ctx,
@@ -422,6 +425,9 @@ pub struct Found {
     pub pages: Vec<(u32, Section)>,
     pub rows: Vec<(u32, Row)>,
     pub cards: Vec<(u32, Card)>,
+    /// Nothing went by the words as typed: this is with their slips
+    /// forgiven.
+    pub slips: bool,
 }
 
 impl Found {
@@ -475,9 +481,45 @@ enum Part {
 pub struct Brought {
     part: Part,
     names: Vec<Named>,
+    switches: Vec<Switched>,
     cards: Vec<PluginSwitch>,
     /// What its page had [`unfolded`].
     unfolded: u32,
+}
+
+/// A setting's switch that only sets a preference: its page and label,
+/// whether it was on as its page was laid out, and what flips it.
+struct Switched {
+    section: Section,
+    label: String,
+    on: bool,
+    flip: Pref,
+}
+
+/// The switches of `section` among `flips` that only set a preference: the
+/// others ask first, or do something with Discord, on their page alone. One
+/// whose label another of the page has too is left to its page.
+fn switched(section: Section, flips: Vec<form::Flip>) -> Vec<Switched> {
+    let mut met: HashMap<String, usize> = HashMap::new();
+    for flip in &flips {
+        *met.entry(flip.words.clone()).or_default() += 1;
+    }
+    flips
+        .into_iter()
+        .filter(|flip| met.get(&flip.words) == Some(&1))
+        .filter_map(|flip| {
+            let message = *flip.message.downcast::<Message>().ok()?;
+            let Message::Settings(Event::Pref(pref)) = message else {
+                return None;
+            };
+            Some(Switched {
+                section,
+                label: flip.words,
+                on: flip.on,
+                flip: pref,
+            })
+        })
+        .collect()
 }
 
 /// A label's words in the other language ([`i18n::others`]).
@@ -542,6 +584,8 @@ fn unfolded(section: Section, state: &AppState, layout: &Layout, themes: &Themes
 /// part by part, and kept while Settings are open.
 pub struct Index {
     known: Vec<Known>,
+    /// The switches the command palette flips by their names.
+    switches: Vec<Switched>,
     language: Language,
     /// The pages it looks among, those listed as it was begun.
     pages: Vec<Section>,
@@ -639,6 +683,7 @@ impl Index {
         }
         Self {
             known,
+            switches: Vec::new(),
             language: i18n::language(),
             pages,
             left,
@@ -661,6 +706,8 @@ impl Index {
             .unwrap_or_else(|| Box::new(i18n::others()));
         match brought.part {
             Part::Page(section) => {
+                self.switches.retain(|one| one.section != section);
+                self.switches.extend(brought.switches);
                 let before = self.laid.len();
                 self.laid.retain(|(page, _)| *page != section);
                 let again = self.laid.len() < before;
@@ -676,6 +723,9 @@ impl Index {
                 }
             }
             Part::Advanced(section) => {
+                // With them come the page's own again.
+                self.switches.retain(|one| one.section != section);
+                self.switches.extend(brought.switches);
                 self.take_names(section, brought.names, true, &others);
                 // They may come again, after the pages past theirs.
                 self.put_in_order();
@@ -827,15 +877,20 @@ impl Index {
         let Some(wanted) = Query::new(query, false) else {
             return Found::default();
         };
+        let mut slips = false;
         let mut hits = self.hits(|known| known.score(&wanted));
         if hits.is_empty()
             && let Some(loose) = Query::new(query, true)
         {
             hits = self.hits(|known| known.near(&loose));
+            slips = true;
         }
         // Those as good stay in the pages' order.
         hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        let mut found = Found::default();
+        let mut found = Found {
+            slips,
+            ..Found::default()
+        };
         for (score, known) in hits {
             match &known.thing {
                 Thing::Page(page) => found.pages.push((score, *page)),
@@ -994,22 +1049,24 @@ fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
             platform,
             ..Settings::default()
         };
-        form::listing(all, || {
+        let (names, flips) = form::listing_switches(all, || {
             let _ = Page { s: &scratch, cx }.page_of(section);
-        })
+        });
+        (names, switched(section, flips))
     };
-    let names = match part {
+    let (names, switches) = match part {
         Part::Page(section) => names(section, false),
         Part::Advanced(section) => names(section, true),
         Part::Cards => {
             // Their names come with their switches.
             form::listing(false, || cards = super::plugin_switches(cx));
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
     Brought {
         part,
         names,
+        switches,
         cards,
         unfolded,
     }
@@ -1034,6 +1091,69 @@ pub fn index(platform: Platform, cx: Ctx<'_>) -> Index {
         index.take(lay_out(part, platform, cx));
     }
     index
+}
+
+/// Settings' search for the command palette, with Settings closed: what it
+/// finds, made a page at a time once something is typed there, and the
+/// switches it flips itself.
+#[derive(Default)]
+pub struct Finder {
+    index: Option<Index>,
+}
+
+impl Finder {
+    /// Whether it looks among all there is.
+    pub fn is_whole(&self, state: &AppState) -> bool {
+        self.index
+            .as_ref()
+            .is_some_and(|index| index.left.is_empty() && index.is_of(&listed_pages(state)))
+    }
+
+    /// Whether it looks among anything yet.
+    pub fn begun(&self) -> bool {
+        self.index.is_some()
+    }
+
+    /// The next page it needs, laid out; none when it has all, or begins.
+    pub fn next_page(&self, cx: Ctx<'_>) -> Option<Brought> {
+        let index = self.index.as_ref()?;
+        let part = *index.left.last()?;
+        index
+            .is_of(&listed_pages(cx.state))
+            .then(|| lay_out(part, Platform::default(), cx))
+    }
+
+    /// Takes in what [`Self::next_page`] brought, or begins: with the
+    /// pages and [`ENTRIES`].
+    pub fn take(&mut self, brought: Option<Brought>, state: &AppState) {
+        let pages = listed_pages(state);
+        match self.index.as_mut().filter(|index| index.is_of(&pages)) {
+            Some(index) => {
+                if let Some(brought) = brought {
+                    index.take(brought);
+                }
+            }
+            None => self.index = Some(Index::new(pages)),
+        }
+    }
+
+    /// What `query` finds among what there is so far.
+    pub fn find(&self, query: &str) -> Found {
+        self.index
+            .as_ref()
+            .map(|index| index.find(query))
+            .unwrap_or_default()
+    }
+
+    /// The switch of the setting `row`: whether it's on and what flips it;
+    /// none for a setting that's no plain switch.
+    pub fn switch(&self, row: &Row) -> Option<(bool, Pref)> {
+        let switches = &self.index.as_ref()?.switches;
+        switches
+            .iter()
+            .find(|one| one.section == row.section && one.label == row.label)
+            .map(|one| (one.on, one.flip.clone()))
+    }
 }
 
 impl Settings {
@@ -1649,6 +1769,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Notifications,
+        "Warn before a Boost ends",
+        "server boost expires expiring nitro renew potenziamento scadenza scade avviso",
+    ),
+    entry(
+        Section::Notifications,
         "Someone reacts to my messages",
         "reaction notifications reazioni notifiche",
     ),
@@ -2068,6 +2193,16 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Performance,
+        "THIS START",
+        "startup slow launch time report boot avvio lento tempo apertura resoconto",
+    ),
+    entry(
+        Section::Performance,
+        "WHAT MOVES",
+        "animations cost cpu processor frames animazioni costo processore fotogrammi",
+    ),
+    entry(
+        Section::Performance,
         "MEMORY",
         "ram usage parts pictures memoria consumo uso parti immagini",
     ),
@@ -2084,7 +2219,7 @@ const ENTRIES: &[Entry] = &[
     entry(
         Section::Advanced,
         "PICTURE CACHE",
-        "clear storage disk space svuota spazio disco",
+        "clear storage disk space move another drive svuota spazio disco sposta altro disco",
     ),
     entry(
         Section::Advanced,
@@ -2111,6 +2246,16 @@ const ENTRIES: &[Entry] = &[
         Section::Advanced,
         "SETTINGS BACKUP",
         "export import restore undo copy copies check esporta importa ripristina annulla copia copie controlla",
+    ),
+    entry(
+        Section::Advanced,
+        "SETTINGS SYNC",
+        "share other pc computer folder cloud syncthing sincronizza impostazioni condividi cartella altro computer",
+    ),
+    entry(
+        Section::Advanced,
+        "Share the settings with your other PCs",
+        "sync folder cloud sincronizza impostazioni cartella",
     ),
     entry(
         Section::Advanced,
@@ -2173,6 +2318,11 @@ const ENTRIES: &[Entry] = &[
         "auto update aggiornamento automatico",
     ),
     entry(Section::About, "Update nightlies", "beta preview anteprima"),
+    sometimes(
+        Section::About,
+        "Go back if a new version doesn't start",
+        "rollback automatic crash precedente automatico",
+    ),
     sometimes(
         Section::About,
         "Go back one version",
@@ -2335,6 +2485,7 @@ mod tests {
         let brought = |part: Part, names: &[&str]| Brought {
             part,
             names: names.iter().map(|words| named(words)).collect(),
+            switches: Vec::new(),
             cards: Vec::new(),
             unfolded: 0,
         };
@@ -2376,6 +2527,7 @@ mod tests {
                         button: false,
                     })
                     .collect(),
+                switches: Vec::new(),
                 cards: Vec::new(),
                 unfolded: 0,
             });

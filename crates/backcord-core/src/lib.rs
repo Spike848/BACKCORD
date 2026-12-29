@@ -203,11 +203,13 @@ pub mod memory_ceiling;
 #[cfg(feature = "discord")]
 pub mod microphone_vst;
 pub mod mpris;
+pub mod music_level;
 #[cfg(feature = "discord")]
 pub mod music_preview;
 pub mod narrator;
 pub mod nat_check;
 pub mod outside_window_prefs;
+pub mod page_pdf;
 pub mod page_preview;
 pub mod people_plus;
 pub mod perf;
@@ -264,6 +266,8 @@ pub mod startup_integrity;
 pub mod still;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
+#[cfg(feature = "discord")]
+pub mod stream_camera;
 pub mod stream_limit;
 #[cfg(feature = "discord")]
 pub mod stream_media;
@@ -358,6 +362,9 @@ pub fn reset_if_asked(root: &std::path::Path) -> Option<Reset> {
     if !root.join(RESET_ASKED).is_file() {
         return None;
     }
+    // The pictures moved to another disk go with the folder that names it.
+    #[cfg(feature = "discord")]
+    backcord_discord::cache::forget_media_place(root);
     // The BACKCORD that asked may still be ending, holding its log.
     let mut reset = Reset::default();
     for attempt in 0..10 {
@@ -496,7 +503,10 @@ fn copy_kept(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()>
             let skipped = name.starts_with("instance.")
                 || name.starts_with("crash-")
                 || name.ends_with(".log")
-                || name.ends_with(".lock");
+                || name.ends_with(".lock")
+                // Where this folder's pictures were moved to: the copy would
+                // share them, and one would delete the other's.
+                || name == "discord-media-place.json";
             if !skipped {
                 std::fs::copy(&path, to.join(entry.file_name()))
                     .with_context(|| format!("could not copy {name}"))?;
@@ -568,9 +578,10 @@ pub fn keep_discord_files(root: &std::path::Path) {
 #[cfg(feature = "discord")]
 pub mod media_cache {
     pub use backcord_discord::cache::{
-        MEDIA_BUDGETS as BUDGETS, MediaKind as Kind, MediaKinds as Kinds, MediaUsage as Usage,
-        clear_media as clear, media_budget as budget, media_kinds as kinds, media_usage as usage,
-        set_media_budget as set_budget,
+        MEDIA_BUDGETS as BUDGETS, MediaKind as Kind, MediaKinds as Kinds,
+        MediaNotMoved as NotMoved, MediaPlace as Place, MediaUsage as Usage, clear_media as clear,
+        media_budget as budget, media_kinds as kinds, media_place as place, media_usage as usage,
+        move_media as move_to, set_media_budget as set_budget,
     };
 }
 
@@ -714,7 +725,12 @@ mod portable_tests {
         assert!(!folder.exists() && !part.exists());
 
         std::fs::create_dir_all(root.join("discord-videos")).unwrap();
-        for name in ["layout.json", "backcord.log", "store.lock"] {
+        for name in [
+            "layout.json",
+            "backcord.log",
+            "store.lock",
+            "discord-media-place.json",
+        ] {
             std::fs::write(root.join(name), "new").unwrap();
         }
         std::fs::create_dir_all(&part).unwrap();

@@ -41,6 +41,20 @@ One `English<TAB>translation` a line, the English exactly as the key in
 in order, `{0}` and `{1}` by their place, for a language that says them in
 another order.
 
+### A word with two meanings
+
+English says "Medium" of a level, a size and a strength, and "Stage" of a
+channel and of a step, where another language has a word for each. The label
+in the code then says which it is after `##`, and has a line of its own:
+
+    Medium<TAB>Media
+    Medium##size<TAB>Medio
+
+`tr("Medium##size")` shows "Medium" in English, and the plain label's line in
+a language that has none for that meaning. It's for `tr` alone: `t` and `tf`
+show a `##` as it is, since it may be somebody's own words. The Audit Log's
+words, which go through `t`, have a space after them instead (`audit_own`).
+
 ### Plurals
 
 The code has a key for one and a key for several ("1 member",

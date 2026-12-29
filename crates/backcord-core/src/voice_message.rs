@@ -432,6 +432,7 @@ impl Speakers for LastingOutput<i16> {
     fn write(&mut self, samples: &[i16]) -> Result<()> {
         // Audio Scope draws it.
         crate::audio_scope::feed(samples);
+        crate::music_level::hear_i16(samples);
         // A screen shared hears it too.
         crate::stream_media::feed(
             crate::stream_media::Lane::VoiceMessage,

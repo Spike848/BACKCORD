@@ -804,6 +804,11 @@ impl Renderer {
         let window = Rectangle::<f32>::from(Rectangle::with_size(
             viewport.physical_size(),
         ));
+        let hidden = crate::covered::hidden(
+            self.layers.iter(),
+            viewport.physical_size(),
+            scale,
+        );
         let mut pass = pass(encoder, canvas, wgpu::LoadOp::Load);
         let scissor = |pass: &mut wgpu::RenderPass<'_>, at: Rectangle<u32>| {
             pass.set_scissor_rect(at.x, at.y, at.width, at.height);
@@ -817,7 +822,7 @@ impl Renderer {
             let (mut quads, mut texts) = (0, 0);
             #[cfg(any(feature = "svg", feature = "image"))]
             let mut images = 0;
-            for layer in self.layers.iter() {
+            for (layer, hidden) in self.layers.iter().zip(&hidden) {
                 let Some(bounds) = window.intersection(&(layer.bounds * scale))
                 else {
                     continue;
@@ -825,7 +830,8 @@ impl Renderer {
                 let Some(seen) = bounds.snap() else {
                     continue;
                 };
-                let seen = common(&seen, place);
+                // One that solid boxes hide is counted as one elsewhere.
+                let seen = common(&seen, place).filter(|_| !hidden);
 
                 let boxes = layer.quads.borrow();
                 if !boxes.is_empty() {

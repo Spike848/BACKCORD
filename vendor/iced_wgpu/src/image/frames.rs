@@ -103,6 +103,14 @@ impl Frames {
         Some((entry, bind_group))
     }
 
+    /// At a frame's end, before the others are given back: the videos it
+    /// didn't draw, a stream or a camera that ended, let go of their
+    /// textures at once. Whether there was one; [`Self::written_over`] says
+    /// which.
+    pub fn ended(&mut self) -> bool {
+        self.pool.ended()
+    }
+
     /// The picture `id` is drawn no more: its texture waits for the next.
     /// Whether it had one here.
     pub fn give_back(&mut self, id: image::Id, now: Instant) -> bool {
@@ -209,6 +217,29 @@ impl<T> Pool<T> {
         let _ = self.held.insert(id, held);
     }
 
+    /// A video that moves on elsewhere in the order, or whose next frame was
+    /// just made, isn't one that ended: its texture goes as a still's does.
+    fn ended(&mut self) -> bool {
+        let frame = self.frame;
+        let moved: Vec<Size<u32>> = self
+            .held
+            .values()
+            .filter(|held| held.made == frame)
+            .map(|held| held.size)
+            .collect();
+        let before = self.written_over.len();
+        self.held.retain(|id, held| {
+            let ended = held.moves
+                && held.drawn != frame
+                && !moved.contains(&held.size);
+            if ended {
+                self.written_over.push(*id);
+            }
+            !ended
+        });
+        self.written_over.len() > before
+    }
+
     fn give_back(
         &mut self,
         id: image::Id,
@@ -284,6 +315,7 @@ mod tests {
                 });
             pool.hold(*id, *size, texture, moves);
         }
+        let _ = pool.ended();
         let gone: Vec<image::Id> = pool
             .held
             .keys()
@@ -340,6 +372,33 @@ mod tests {
         shown.insert(0, (id(), size));
         assert_eq!(frame(&mut pool, &mut made, &shown, now), 1);
         assert!(pool.written_over.is_empty());
+    }
+
+    /// A stream that ends has no texture left after the first frame without
+    /// it, the last it may have; a still beside it, and another stream of the
+    /// same size, keep theirs.
+    #[test]
+    fn a_video_that_ends_lets_go_at_once() {
+        let size = Size::new(1920, 1080);
+        let mut pool = Pool::<u32>::default();
+        let mut made = 0;
+        let now = Instant::now();
+        let still = (id(), size);
+        let mut other = (id(), size);
+        for _ in 0..5 {
+            let stream = (id(), size);
+            other = (id(), size);
+            let _ = frame(&mut pool, &mut made, &[still, stream, other], now);
+            assert_eq!(pool.held.len(), 3, "it goes on");
+        }
+        pool.written_over.clear();
+        let later = now + KEPT_FOR;
+        let _ = frame(&mut pool, &mut made, &[still, other], later);
+        assert_eq!(pool.written_over.len(), 1, "it's uploaded again if drawn");
+        assert_eq!(pool.held.len(), 2);
+        assert!(pool.held.contains_key(&still.0));
+        assert!(pool.held.contains_key(&other.0));
+        assert!(pool.waiting.is_empty(), "none waits for another frame");
     }
 
     #[test]

@@ -3,7 +3,13 @@
 //! font, Freeze Presence's member list, Custom Folder Icons' pictures and
 //! Metadata Scanner's dialog. Each does nothing while off.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use backcord_core::{chat::ChatMember, metadata_scan::Report};
 use backcord_iced_kit::i18n::{t, tr};
@@ -27,6 +33,8 @@ pub struct State {
     /// while the window shows it.
     cover: Option<String>,
     accent: Option<u32>,
+    /// The accent on its way to another.
+    turn: Option<Turn>,
     /// Font Loader: the family asked for, and whether one shows.
     font: Option<String>,
     font_shown: bool,
@@ -57,6 +65,7 @@ impl State {
             // The look, whoever is signed in.
             cover: _,
             accent: _,
+            turn: _,
             font: _,
             font_shown: _,
             font_failed: _,
@@ -85,10 +94,25 @@ pub struct Scan {
 /// The scans started, numbered.
 static SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Living Accent's colour going softly from one to another, since when: to
+/// the theme's own with none, and by the number its steps go by.
+struct Turn {
+    from: Color,
+    to: Option<u32>,
+    since: Instant,
+    round: u64,
+}
+
+/// How long the accent takes to turn, and how far apart its steps are.
+const TURNS: Duration = Duration::from_millis(600);
+const TURN_STEP: Duration = Duration::from_millis(30);
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// Living Accent's colour for a cover.
     Accent(String, Option<u32>),
+    /// The accent's next step, of the turn of this number.
+    Turn(u64),
     /// Font Loader's faces for a family, or why not.
     Font(String, Result<Arc<Vec<Vec<u8>>>, String>),
     /// Scan Metadata on the message `item`.
@@ -130,7 +154,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
                 backcord_core::look_tools::cover_accent(url.clone()),
                 move |colour| message(Event::Accent(url, colour)),
             )),
-            None => untint(app),
+            None => tasks.push(turn_to(app, None)),
         }
     }
     let font = look_plugins::font(&app.layout.prefs).map(str::to_owned);
@@ -188,19 +212,81 @@ fn font_again(app: &mut App) -> Task<Message> {
     ask_font(app, family)
 }
 
-/// The theme's own accent again, after Living Accent's.
-fn untint(app: &mut App) {
-    if app.look.accent.take().is_some() {
-        let theme = to_show(app);
-        app.show_theme(theme);
+/// Shows `accent`, or the theme's own again with none, a step at a time; at
+/// once where nobody would see it move, with Reduce motion on, and while
+/// the theme editor has the window in the theme it edits.
+fn turn_to(app: &mut App, accent: Option<u32>) -> Task<Message> {
+    static ROUNDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if accent.is_none() && app.look.accent.is_none() && app.look.turn.is_none() {
+        return Task::none();
     }
+    let unseen = !app.window_shows() || app.shell.unseen || app.lock.locked;
+    if unseen || edited(app) || !backcord_iced_kit::widgets::veil::moves() {
+        turned(app, accent);
+        return Task::none();
+    }
+    let round = ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    app.look.turn = Some(Turn {
+        from: app.theme_solid.accent,
+        to: accent,
+        since: Instant::now(),
+        round,
+    });
+    crate::after(TURN_STEP, message(Event::Turn(round)))
+}
+
+/// Whether the theme editor's theme shows.
+fn edited(app: &App) -> bool {
+    app.win
+        .settings
+        .get()
+        .is_some_and(|settings| settings.preview().is_some())
+}
+
+/// The accent is `accent`: what was laid out in the one before is made
+/// again.
+fn turned(app: &mut App, accent: Option<u32>) {
+    app.look.turn = None;
+    app.look.accent = accent;
+    let theme = to_show(app);
+    app.show_theme(theme);
+}
+
+/// The accent's step at `now`; the last ends the turn, and nothing more is
+/// asked for.
+fn turn(app: &mut App, round: u64, now: Instant) -> Task<Message> {
+    let Some(turn) = app.look.turn.as_ref().filter(|turn| turn.round == round) else {
+        return Task::none();
+    };
+    let (from, to) = (turn.from, turn.to);
+    let along = now.saturating_duration_since(turn.since).as_secs_f32() / TURNS.as_secs_f32();
+    if along >= 1.0 || edited(app) {
+        turned(app, to);
+        return Task::none();
+    }
+    let theme = app.themes.shown();
+    let end = to.map_or(theme.accent, |to| seen_on(&theme, crate::style::hex(to)));
+    let eased = along * along * (3.0 - 2.0 * along);
+    let between = |from: f32, to: f32| from + (to - from) * eased;
+    app.look.accent = Some(crate::theme::rgb(Color::from_rgb(
+        between(from.r, end.r),
+        between(from.g, end.g),
+        between(from.b, end.b),
+    )));
+    let theme = to_show(app);
+    Task::batch([
+        app.move_theme(theme),
+        crate::after(TURN_STEP, message(Event::Turn(round))),
+    ])
 }
 
 /// The theme chosen, with Living Accent's colour while it shows one.
 pub fn themed(app: &App) -> crate::theme::Theme {
     let theme = app.themes.shown();
     match app.look.accent {
-        Some(colour) => tinted(theme, colour),
+        // On its way it's what it is, for no step to jump.
+        Some(colour) if app.look.turn.is_some() => tinted(theme, colour),
+        Some(colour) => lit(theme, colour),
         None => theme,
     }
 }
@@ -218,13 +304,50 @@ pub fn to_show(app: &App) -> crate::theme::Theme {
         .unwrap_or_else(|| themed(app))
 }
 
+/// `accent` as it's told apart on every ground of `theme` it's drawn on:
+/// itself, or as much nearer the theme's text as it needs.
+fn seen_on(theme: &crate::theme::Theme, accent: Color) -> Color {
+    const STEPS: u8 = 20;
+    let grounds = [
+        theme.rail,
+        theme.sidebar,
+        theme.panel,
+        theme.chat,
+        theme.raised,
+    ];
+    let text = Color {
+        a: 1.0,
+        ..theme.text
+    };
+    (0..=STEPS)
+        .map(|step| crate::theme::mix(text, accent, f32::from(step) / f32::from(STEPS)))
+        .find(|accent| {
+            grounds
+                .iter()
+                .all(|ground| crate::theme::contrast(*accent, *ground) >= crate::theme::READS_BOLD)
+        })
+        .unwrap_or(text)
+}
+
+/// [`tinted`] with `colour` moved as far as it needs to show on the theme's
+/// grounds ([`seen_on`]).
+fn lit(theme: crate::theme::Theme, colour: u32) -> crate::theme::Theme {
+    let accent = seen_on(&theme, crate::style::hex(colour));
+    let mut theme = in_accent(theme, accent);
+    theme.on_accent = crate::theme::ink_on(accent, Color::WHITE);
+    theme.worked_out()
+}
+
 /// `theme` with its accent `colour` (0xRRGGBB): its hover a shade
 /// darker, the text on it black or white as it reads best, and its soft
 /// tint a quarter of it.
-pub fn tinted(mut theme: crate::theme::Theme, colour: u32) -> crate::theme::Theme {
-    let accent = crate::style::hex(colour);
-    let shade = |value: f32| value * 0.85;
+pub fn tinted(theme: crate::theme::Theme, colour: u32) -> crate::theme::Theme {
+    in_accent(theme, crate::style::hex(colour)).worked_out()
+}
+
+fn in_accent(mut theme: crate::theme::Theme, accent: Color) -> crate::theme::Theme {
     let light = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
+    let shade = |value: f32| value * 0.85;
     theme.accent = accent;
     theme.accent_hover = Color {
         r: shade(accent.r),
@@ -238,7 +361,7 @@ pub fn tinted(mut theme: crate::theme::Theme, colour: u32) -> crate::theme::Them
         Color::WHITE
     };
     theme.accent_soft = Color { a: 0.24, ..accent };
-    theme.worked_out()
+    theme
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -249,17 +372,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.look.cover.as_deref() == Some(url.as_str())
                 && is_on(&app.layout.prefs, Look::LivingAccent)
             {
-                match colour {
-                    Some(colour) => {
-                        app.look.accent = Some(colour);
-                        let theme = to_show(app);
-                        app.show_theme(theme);
-                    }
-                    None => untint(app),
-                }
+                return turn_to(app, colour);
             }
             Task::none()
         }
+        Event::Turn(round) => turn(app, round, Instant::now()),
         Event::Font(family, faces) => {
             if app.look.font.as_deref() != Some(family.as_str()) {
                 return Task::none();
@@ -827,5 +944,74 @@ mod tests {
         assert!(red.accent_hover.r < red.accent.r);
         let yellow = tinted(theme, 0xffff80);
         assert_eq!(yellow.on_accent, Color::BLACK);
+    }
+
+    /// Whatever the cover, on every built-in theme, light ones too.
+    #[test]
+    fn living_accent_shows_on_every_theme() {
+        use crate::theme::{READS_BOLD, contrast};
+        for built in backcord_core::theme::BUILT_IN {
+            let theme = crate::themes::theme(built.id, &built.theme);
+            for cover in [
+                0x00_00_00, 0xff_ff_ff, 0x80_80_80, 0x10_10_60, 0xff_ff_80, 0xff_20_20,
+            ] {
+                // The theme's own text, further than which none goes.
+                let most = |ground: Color| contrast(theme.text, ground).min(READS_BOLD);
+                let lit = lit(theme.clone(), cover);
+                for ground in [lit.rail, lit.sidebar, lit.panel, lit.chat, lit.raised] {
+                    let ratio = contrast(lit.accent, ground);
+                    assert!(
+                        ratio >= most(ground) - 0.01,
+                        "{} {cover:06x}: {ratio}",
+                        built.id
+                    );
+                }
+                assert!(contrast(lit.on_accent, lit.accent) >= READS_BOLD);
+            }
+        }
+    }
+
+    /// One song's colour turns into the next's a step at a time, and once
+    /// there nothing more is asked for.
+    #[test]
+    fn living_accent_turns_softly_and_then_rests() {
+        let (mut app, _folder) = crate::tests::preview();
+        assert!(app.choose_theme("discord"));
+        app.shell.window = Some(iced::window::Id::unique());
+        app.shell.unseen = false;
+        backcord_iced_kit::widgets::motion::set_reduce_motion(false);
+        backcord_iced_kit::widgets::come::set_arrivals(true);
+        let own = app.theme_solid.accent;
+        let end = lit(app.themes.shown(), 0xff_80_20).accent;
+        drop(turn_to(&mut app, Some(0xff_80_20)));
+        let (round, since) = {
+            let turn = app.look.turn.as_ref().expect("on its way");
+            (turn.round, turn.since)
+        };
+        assert_eq!(app.theme_solid.accent, own, "not at once");
+        drop(turn(&mut app, round, since + TURNS / 2));
+        let half = app.theme_solid.accent;
+        assert!(half != own && half != end, "{half:?}");
+        // A step of a turn since taken over does nothing.
+        drop(turn(&mut app, round + 1000, since + TURNS));
+        assert_eq!(app.theme_solid.accent, half);
+        drop(turn(&mut app, round, since + TURNS));
+        assert_eq!(app.theme_solid.accent, end);
+        assert!(
+            app.look.turn.is_none() && app.theme_moved.is_none(),
+            "at rest"
+        );
+        // It stops: the theme's own comes back the same way.
+        drop(turn_to(&mut app, None));
+        let round = app.look.turn.as_ref().expect("on its way back").round;
+        drop(turn(&mut app, round, Instant::now() + TURNS));
+        assert_eq!(app.theme_solid.accent, own);
+        // With Reduce motion on, at once.
+        backcord_iced_kit::widgets::motion::set_reduce_motion(true);
+        drop(turn_to(&mut app, Some(0xff_80_20)));
+        assert!(app.look.turn.is_none());
+        assert_eq!(app.theme_solid.accent, end);
+        backcord_iced_kit::widgets::motion::set_reduce_motion(false);
+        backcord_iced_kit::widgets::come::set_arrivals(false);
     }
 }

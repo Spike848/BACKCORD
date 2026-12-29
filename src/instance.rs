@@ -151,6 +151,11 @@ fn claim_with(
 }
 
 impl Instance {
+    /// Whether it's the first on its folder, rather than one more beside it.
+    pub fn holds(&self) -> bool {
+        self._lock.is_some()
+    }
+
     /// Calls `opened` on a thread of its own for each later start that asks
     /// for the window, with the activation token the desktop gave that start.
     pub fn listen(&mut self, opened: impl Fn(Launch) + Send + 'static) {

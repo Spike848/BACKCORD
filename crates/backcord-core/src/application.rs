@@ -125,7 +125,9 @@ mod reaction_faces;
 mod reactions;
 mod recovery;
 mod relationships;
+mod reply_chain;
 mod reporting;
+mod room_template;
 mod rooms;
 mod saved_reply;
 mod scheduled_event;
@@ -134,6 +136,7 @@ mod server;
 mod server_events;
 mod server_lists;
 mod server_settings;
+mod server_watch;
 mod session;
 mod slash;
 mod staff;
@@ -248,12 +251,16 @@ pub use recovery::{
     Done, LinkIntent, LinkStep, PasswordKind, Recover, ResetMfa, Secret, Suspension,
 };
 pub use registration::{NewAccount, Registration, UsernameCheck};
+pub use reply_chain::{ChainTop, ReplyChain, ReplyChainInput};
 pub use reporting::{
     Button as ReportButton, Choice as ReportChoice, Element as ReportElement,
     ElementKind as ReportElementKind, FreeText as ReportFreeText, Menu as ReportMenu,
     Node as ReportNode, Offer as ReportOffer, Preview as ReportPreview, Remedy as ReportRemedy,
     ReportDialog, ReportInput, ReportProblem, ReportStage, ReportTarget, Step as ReportStep,
     Walk as ReportWalk,
+};
+pub use room_template::{
+    CATEGORY_ROOMS_MOST, RoomPlan, RoomRun, RoomTemplateInput, SERVER_ROOMS_MOST, TemplateProblem,
 };
 pub use rooms::{MUTE_TIMES, MenuChoice, network_id, network_link};
 pub use scheduled_event::EventDialog;
@@ -290,6 +297,10 @@ pub use server_settings::{
 };
 pub use server_settings::{AccessPage, RULE_LIMIT, RULES_MOST, ServerAccessInput};
 pub use server_settings::{
+    BackupInput, BackupPage, BackupSaved, BackupSeen, BoardInput, BoardKind, BoardPerson, BoardRow,
+    ComparedChannel, ComparedPermission, ModBoardPage, RoleCompare,
+};
+pub use server_settings::{
     COMMAND_OVERRIDE_LIMIT, CommandContext, CommandEdit, CommandInput, CommandLock, CommandPerms,
     DenyLock, OVERWRITE_CHANNEL, OVERWRITE_ROLE, OVERWRITE_USER, Picker, PickerRow, SelfDeny,
     all_channels,
@@ -300,6 +311,10 @@ pub use server_settings::{
 };
 pub use server_settings::{HeldDelete, LEAVE_TRIES, TAG_PALETTES, TagPage};
 pub use server_settings::{IntegrationsTab, ListedKind, audit_kind, audit_target};
+pub use server_settings::{
+    ManyDone, ManyInput, ManyMembers, RoleFinding, RoleFindings, RoleReport, RoleWhy,
+};
+pub use server_watch::{RUSH_JOINS, RUSH_LEAST, RUSH_MOST};
 pub use shop::{
     BILLING_PAGE, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSection,
     ShopSort,
@@ -331,7 +346,10 @@ pub use wipe_servers::{
     ServerReport, ServerWipeInput, ServersRun, ServersWipe,
 };
 #[cfg(feature = "discord")]
-pub(crate) use {bookmark_shelf::kept_shelf, bookmarks::kept_privately, to_do::kept_to_do};
+pub(crate) use {
+    bookmark_shelf::kept_shelf, bookmarks::kept_privately, scheduled::kept_scheduled,
+    to_do::kept_to_do,
+};
 
 mod action;
 mod alerts;
@@ -348,9 +366,9 @@ pub use action::Action;
 pub use dialogs::{
     AddFriend, AddPeople, ClearAfter, Compose, DiscordLink, DmScreen, Editing, FIELD_REQUIRED,
     FORWARD_LIMIT, Forwarding, GROUP_INVITE_AGE, GROUP_LIMIT, HistoryPlace, INVALID_LOGIN, Inbox,
-    KEYWORD_HITS, KeptSearch, LINK_BROKE, Navigation, NewDm, NoteLoad, PersonAsk, PersonDialog,
-    Pins, ProfileTab, ProfileView, QrLink, REQUIRED_AGREEMENTS, REQUIRED_PASSWORD, RoleView,
-    SEARCH_PAGE, SEARCH_PAGES, Saving, Search, StatusEditor, Viewer,
+    KEYWORD_HITS, KeptSearch, LINK_BROKE, Navigation, NewDm, NoteLoad, Peek, PersonAsk,
+    PersonDialog, Pins, ProfileTab, ProfileView, QrLink, REQUIRED_AGREEMENTS, REQUIRED_PASSWORD,
+    RoleView, SEARCH_PAGE, SEARCH_PAGES, Saving, Search, StatusEditor, Viewer,
 };
 use picture_wants::{
     KEPT_EMOJI_BYTES, KEPT_PICTURE_BYTES, KEPT_PICTURES, is_custom_emoji, nearby_timeline,
@@ -433,6 +451,8 @@ pub struct AppState {
     pub pending_server_voice: Vec<(String, String, crate::chat::MemberChange)>,
     /// The inbox's messages, for its tab, as Discord last gave them.
     pub inbox: Inbox,
+    /// The room Channel Peek shows, or showed last.
+    pub peek: Option<Peek>,
     /// The inbox's For You, the newest first, as Discord last gave it.
     pub for_you: Loaded<Vec<crate::chat::ForYou>>,
     /// Those taken away since: an answer still on its way lists them.
@@ -516,6 +536,8 @@ pub struct AppState {
     /// the linked message's id: each is taken from the timeline or asked
     /// of Discord once, as a message linking to it first shows.
     pub message_cards: HashMap<String, MessageCard>,
+    /// Reply Chain's, while one shows beside the conversation.
+    pub reply_chain: Option<ReplyChain>,
     /// Message links show no card under their message, and aren't looked
     /// up; see [`Action::HideMessageLinks`].
     pub hide_message_links: bool,
@@ -866,6 +888,8 @@ pub struct AppState {
     pub paced: Option<PacedRun>,
     pub paced_jobs: usize,
     pub paced_moves: Option<PacedRun>,
+    /// A template's channels being made, or how that went until it's read.
+    pub room_run: Option<RoomRun>,
     /// Shared with the networks' lists they're shown from.
     pub rooms: Vec<Arc<ChatRoom>>,
     pub servers: Vec<Arc<ChatServer>>,
@@ -1343,6 +1367,8 @@ pub struct Application {
     sendguard: sendguard_hold::Sendguard,
     /// Undo Moderation Actions: what can be undone.
     mod_undo: mod_undo::ModUndo,
+    /// Who joins and leaves the servers this account moderates.
+    server_watch: server_watch::ServerWatch,
     /// What the composers hold beside their drafts, as it's kept on disk.
     unfinished: unfinished::Kept,
     /// Scheduled Messages: what keeps the account's queue this window's.
@@ -1450,6 +1476,9 @@ pub struct Application {
     /// when Split Long Messages sent it in parts, and the composer clears
     /// as the last is sent.
     sent_parts: usize,
+    /// Where the person chose a long message is cut: its room, its text as
+    /// it was then, and the cuts, which go for no other text.
+    chosen_cuts: Option<(String, String, Vec<usize>)>,
     /// The files sent with it, which leave the composer once sent.
     sent_files: Vec<PathBuf>,
     /// The message being sent is a Silent Edit's, whose field closes once

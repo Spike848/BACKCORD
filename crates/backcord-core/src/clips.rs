@@ -224,6 +224,23 @@ pub fn default_folder() -> Option<PathBuf> {
     Some(base.join("BACKCORD Clips"))
 }
 
+/// Where stills of watched streams go: the system's pictures folder, or the
+/// home folder, in a "BACKCORD Screenshots" folder.
+pub fn stills_folder() -> Option<PathBuf> {
+    let dirs = directories::UserDirs::new()?;
+    let base = dirs
+        .picture_dir()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| dirs.home_dir().to_path_buf());
+    Some(base.join("BACKCORD Screenshots"))
+}
+
+/// Whether `path` asks for one picture, a PNG, rather than a clip.
+pub fn is_still(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+}
+
 /// A clip saved in a folder: its path, size in bytes and when it was
 /// last written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -642,14 +659,31 @@ impl Recorder {
         self.started(spawned);
     }
 
+    /// Saves `picture`, already decoded, as a PNG at `path`, whether or not
+    /// anything is kept for clips; what came of it waits in
+    /// [`Self::results`], as [`Self::save`]'s.
+    pub fn save_still(self: &Arc<Self>, picture: &crate::picture::I420<'_>, path: PathBuf) {
+        let (width, height) = (picture.width, picture.height);
+        let colours = crate::encode::Colours::of_stream(height);
+        let mut rgba = vec![0u8; width as usize * height as usize * 4];
+        picture.to_rgba_as(&mut rgba, width, height, colours);
+        let recorder = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-still".into())
+            .spawn(move || {
+                let result = write_png(&rgba, (width, height), &path)
+                    .map(|()| path)
+                    .map_err(|error| told(&error));
+                lock(&recorder.results).push(result);
+            });
+        self.started(spawned);
+    }
+
     /// Saves what it holds to `path`, on a thread of its own; what came
     /// of it waits in [`Self::results`]. A path ending in `.png` saves
     /// the newest picture instead, as a screenshot.
     pub fn save(self: &Arc<Self>, path: PathBuf) {
-        if path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
-        {
+        if is_still(&path) {
             return self.screenshot(path);
         }
         let Some(taken) = self.take() else {
@@ -724,6 +758,12 @@ fn still(taken: &Taken, path: &Path) -> Result<()> {
         }
     }
     anyhow::ensure!(decoded, "no picture of the stream could be decoded");
+    write_png(&rgba, (width, height), path)
+}
+
+/// Writes an RGBA picture as a PNG at `path`, through a file beside it that
+/// takes its name once whole.
+fn write_png(rgba: &[u8], (width, height): (u32, u32), path: &Path) -> Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)
             .with_context(|| format!("could not make {}", folder.display()))?;
@@ -731,7 +771,7 @@ fn still(taken: &Taken, path: &Path) -> Result<()> {
     let partial = path.with_extension("png.part");
     let written = image::save_buffer_with_format(
         &partial,
-        &rgba,
+        rgba,
         width,
         height,
         image::ColorType::Rgba8,
@@ -1263,6 +1303,32 @@ mod tests {
         assert!(frame(1000, false), "again after half its length");
         assert!(!frame(1100, true));
         assert!(!frame(1200, false), "one came");
+    }
+
+    /// A still needs nothing kept for clips, and makes its folder.
+    #[test]
+    fn a_still_is_saved_with_clips_off() {
+        let recorder = Recorder::new(0);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("stills").join("one.png");
+        let (y, u, v) = (
+            vec![235u8; 64 * 36],
+            vec![128u8; 32 * 18],
+            vec![128u8; 32 * 18],
+        );
+        let picture = crate::picture::I420 {
+            width: 64,
+            height: 36,
+            y: &y,
+            u: &u,
+            v: &v,
+            strides: [64, 32, 32],
+        };
+        recorder.save_still(&picture, path.clone());
+        assert_eq!(recorder.finish(), [Ok(path.clone())]);
+        let still = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(still.dimensions(), (64, 36));
+        assert!(still.get_pixel(30, 20).0[..3].iter().all(|&c| c > 245));
     }
 
     #[test]

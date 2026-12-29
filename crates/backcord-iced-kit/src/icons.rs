@@ -24,8 +24,10 @@ use crate::{
 #[derive(Default)]
 pub struct Icons {
     drawn: RefCell<HashMap<Drawn, Handle>>,
-    /// The pack those drawn are from; another lets them all go.
+    /// The pack and the weight those drawn are from; another lets them all
+    /// go.
     pack: Cell<Pack>,
+    weight: Cell<Weight>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,10 +121,11 @@ impl Icons {
                 }
             }
         }
-        let pack = pack();
-        if self.pack.get() != pack {
+        let (pack, weight) = (pack(), weight());
+        if (self.pack.get(), self.weight.get()) != (pack, weight) {
             self.drawn.borrow_mut().clear();
             self.pack.set(pack);
+            self.weight.set(weight);
         }
         if let Some(handle) = self.drawn.borrow().get(&drawn) {
             return handle.clone();
@@ -143,7 +146,7 @@ impl Icons {
             {
                 styled(icon, size, rgb, pack)
             }
-            Drawn::Coloured(icon, size, rgb) => canvas::svg_icon(icon.drawing(), size, rgb),
+            Drawn::Coloured(icon, size, rgb) => weighed(icon, icon.drawing(), size, rgb),
             Drawn::Frame(icon, size, rgb, frame) => {
                 let svg = icon.drawing();
                 let svg = match icon.play() {
@@ -152,10 +155,12 @@ impl Icons {
                     }
                     None => svg.to_owned(),
                 };
-                canvas::svg_icon(&svg, size, rgb)
+                weighed(icon, &svg, size, rgb)
             }
             Drawn::Own(icon, size) => canvas::svg_drawn(icon.drawing(), size),
-            Drawn::Halo(icon, size, rgb, level) => halo(icon.drawing(), size, rgb, level),
+            Drawn::Halo(icon, size, rgb, level) => {
+                halo_around(weighed(icon, icon.drawing(), size, rgb), size, rgb, level)
+            }
         };
         let handle = handle(canvas);
         self.drawn.borrow_mut().insert(drawn, handle.clone());
@@ -371,8 +376,6 @@ pub enum Icon {
     NoiseBars,
     NoiseBarsOff,
     Palette,
-    /// A person sitting cross-legged, meditating: Focus Mode's button.
-    Meditate,
     Help,
     /// A hat and glasses, incognito: Identity's button.
     Incognito,
@@ -549,7 +552,6 @@ impl Icon {
         }
         match self {
             Icon::Brand(brand) => brand.svg(),
-            Icon::Meditate => icon!("meditate.svg"),
             Icon::Heart => icon!("heart.svg"),
             Icon::HeartFilled => icon!("heart-filled.svg"),
             Icon::SkipBack | Icon::Rewind => icon!("skip-back.svg"),
@@ -977,6 +979,7 @@ pub fn halo_pad(size: u32) -> u32 {
 /// A neon halo for the icon `svg` at `size` in `rgb`: its shape, blurred
 /// soft (three box blurs, near a Gaussian's), in its own colour, stronger
 /// with `level` (1 to 10), on a square [`halo_pad`] wider each side.
+#[cfg(test)]
 fn halo(svg: &str, size: u32, rgb: u32, level: u8) -> canvas::Canvas {
     halo_around(canvas::svg_icon(svg, size, rgb), size, rgb, level)
 }
@@ -1039,7 +1042,7 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
 impl Icon {
     /// Every icon but the linked services' logos, as Themes' Icons lists
     /// them to put a picture of one's own in place of.
-    pub const ALL: [Self; 226] = [
+    pub const ALL: [Self; 225] = [
         Self::Heart,
         Self::HeartFilled,
         Self::SkipBack,
@@ -1194,7 +1197,6 @@ impl Icon {
         Self::NoiseBars,
         Self::NoiseBarsOff,
         Self::Palette,
-        Self::Meditate,
         Self::Help,
         Self::Incognito,
         Self::Explore,
@@ -1575,6 +1577,175 @@ pub fn pack() -> Pack {
     }
 }
 
+/// How thick the icons' shapes are, as Themes' Icons offers it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Weight {
+    Thin,
+    /// As they're drawn.
+    #[default]
+    Normal,
+    Bold,
+}
+
+impl Weight {
+    pub const ALL: [Weight; 3] = [Weight::Thin, Weight::Normal, Weight::Bold];
+
+    /// Its key in the settings.
+    pub fn key(self) -> &'static str {
+        match self {
+            Weight::Thin => "thin",
+            Weight::Normal => "normal",
+            Weight::Bold => "bold",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Weight::Thin => "Thin",
+            Weight::Normal => "Normal",
+            Weight::Bold => "Bold",
+        }
+    }
+
+    /// The weight a key names; normal for none it knows.
+    pub fn from_key(key: &str) -> Self {
+        Weight::ALL
+            .into_iter()
+            .find(|weight| weight.key() == key)
+            .unwrap_or_default()
+    }
+
+    /// How far a shape's edge moves out, or in, on a 24-unit icon: a line of
+    /// 2 units becomes 1.4 or 2.7.
+    fn reach(self) -> f32 {
+        match self {
+            Weight::Thin => -0.3,
+            Weight::Normal => 0.0,
+            Weight::Bold => 0.35,
+        }
+    }
+}
+
+static WEIGHT: Shared<u8> = Shared::<u8>::new(Weight::Normal as u8);
+
+/// Draws every icon at `weight` from now on.
+pub fn set_weight(weight: Weight) {
+    WEIGHT.store(weight as u8);
+}
+
+/// The weight icons are drawn at.
+pub fn weight() -> Weight {
+    match WEIGHT.load() {
+        0 => Weight::Thin,
+        2 => Weight::Bold,
+        _ => Weight::Normal,
+    }
+}
+
+/// The side an icon's shape is worked at, at least, before it's brought to
+/// its size: edges move there by fractions of a pixel of the size shown.
+const WEIGHED_SIDE: u32 = 192;
+/// How much of its ink a thin icon keeps, in percent: one whose fine lines
+/// would go stays as it's drawn.
+const WEIGHED_KEEPS: u64 = 45;
+
+impl Icon {
+    /// Whether [`Weight`] changes it: not others' logos, Backy, nor the marks
+    /// measured to the pixel (the title bar's and a reply's line).
+    fn weighs(self) -> bool {
+        !matches!(
+            self,
+            Icon::Brand(_)
+                | Icon::Logo
+                | Icon::Discord
+                | Icon::GitHub
+                | Icon::Backy
+                | Icon::BackyLarge
+                | Icon::Verified
+                | Icon::Scallop
+                | Icon::ReplySpine
+                | Icon::CaptionMin
+                | Icon::CaptionMax
+                | Icon::CaptionRestore
+                | Icon::CaptionClose
+        )
+    }
+}
+
+/// `icon`, drawn by `svg`, at `size` in `rgb` and at the weight chosen: its
+/// shape is drawn several times larger, its edges moved in or out by the
+/// same step all round, then each pixel shown takes the part of it that's
+/// covered, so it's as sharp as the drawing itself at every size.
+fn weighed(icon: Icon, svg: &str, size: u32, rgb: u32) -> canvas::Canvas {
+    let reach = weight().reach();
+    if reach == 0.0 || !icon.weighs() || size == 0 {
+        return canvas::svg_icon(svg, size, rgb);
+    }
+    let finer = WEIGHED_SIDE.div_ceil(size);
+    let side = (size * finer) as usize;
+    let drawn: Vec<u8> = canvas::svg_icon(svg, side as u32, rgb)
+        .pixels
+        .chunks_exact(4)
+        .map(|pixel| pixel[3])
+        .collect();
+    let moved = moved(&drawn, side, reach * side as f32 / 24.0);
+    let ink = |shape: &[u8]| shape.iter().map(|&a| u64::from(a)).sum::<u64>();
+    if ink(&moved) * 100 < ink(&drawn) * WEIGHED_KEEPS {
+        return canvas::svg_icon(svg, size, rgb);
+    }
+    let [r, g, b] = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+    let mut canvas = canvas::Canvas::new(size, size);
+    let (wide, finer) = (size as usize, finer as usize);
+    let parts = (finer * finer) as u32;
+    for (at, pixel) in canvas.pixels.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (at % wide * finer, at / wide * finer);
+        let covered: u32 = (y..y + finer)
+            .flat_map(|y| &moved[y * side + x..][..finer])
+            .map(|&a| u32::from(a))
+            .sum();
+        let a = (covered + parts / 2) / parts;
+        let scale = |c: u8| ((u32::from(c) * a + 127) / 255) as u8;
+        pixel.copy_from_slice(&[scale(b), scale(g), scale(r), a as u8]);
+    }
+    canvas
+}
+
+/// The shape `drawn`, `side` square, with its edges `reach` pixels further
+/// out, or in below zero: each pixel takes the most, or the least, of those
+/// within a disc that wide.
+fn moved(drawn: &[u8], side: usize, reach: f32) -> Vec<u8> {
+    let out = reach > 0.0;
+    let far = reach.abs();
+    let whole = far.floor() as isize;
+    let disc: Vec<(isize, isize)> = (-whole..=whole)
+        .flat_map(|dy| (-whole..=whole).map(move |dx| (dx, dy)))
+        .filter(|&(dx, dy)| ((dx * dx + dy * dy) as f32) <= far * far)
+        .collect();
+    let edge = side as isize;
+    let mut moved = Vec::with_capacity(drawn.len());
+    for y in 0..edge {
+        for x in 0..edge {
+            let mut kept = drawn[(y * edge + x) as usize];
+            for &(dx, dy) in &disc {
+                // Nothing past this to find.
+                if kept == if out { 255 } else { 0 } {
+                    break;
+                }
+                let (x, y) = (x + dx, y + dy);
+                // Past the picture there's none of it: only what grows
+                // looks there, and finds nothing.
+                if !(0..edge).contains(&x) || !(0..edge).contains(&y) {
+                    continue;
+                }
+                let near = drawn[(y * edge + x) as usize];
+                kept = if out { kept.max(near) } else { kept.min(near) };
+            }
+            moved.push(kept);
+        }
+    }
+    moved
+}
+
 /// The grids the 8-bit pack draws on: Pixelarticons' own, and the one an
 /// icon without a match is drawn on from its usual drawing.
 const PIXEL_GRID: u32 = 24;
@@ -1761,7 +1932,7 @@ fn era_ink(rgb: u32, pack: Pack) -> [f32; 3] {
 /// `icon` at `size` in a styled pack: its shape, shaded in `rgb`'s era
 /// ink, with the pack's outline, shadow, shine or glow.
 fn styled(icon: Icon, size: u32, rgb: u32, pack: Pack) -> canvas::Canvas {
-    let mask = canvas::svg_icon(icon.drawing(), size, 0xff_ff_ff);
+    let mask = weighed(icon, icon.drawing(), size, 0xff_ff_ff);
     let side = size as i32;
     let coverage = |x: i32, y: i32| -> f32 {
         if x < 0 || y < 0 || x >= side || y >= side {
@@ -1989,6 +2160,86 @@ mod pack_tests {
         let _ = icons.coloured(Icon::Gem, 20, rgb);
         set_pack(Pack::Default);
         assert_eq!(icons.pack.get(), Pack::Pixel);
+        assert_eq!(icons.drawn.borrow().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod weight_tests {
+    use super::*;
+
+    fn ink(canvas: &canvas::Canvas) -> u64 {
+        canvas
+            .pixels
+            .chunks_exact(4)
+            .map(|pixel| u64::from(pixel[3]))
+            .sum()
+    }
+
+    fn at(weight: Weight, icon: Icon, size: u32) -> canvas::Canvas {
+        set_weight(weight);
+        let drawn = weighed(icon, icon.drawing(), size, 0xff_ff_ff);
+        set_weight(Weight::Normal);
+        drawn
+    }
+
+    #[test]
+    fn thin_and_bold_change_every_icons_ink_at_every_scale() {
+        for weight in Weight::ALL {
+            assert_eq!(Weight::from_key(weight.key()), weight);
+        }
+        assert_eq!(Weight::from_key("nothing"), Weight::Normal);
+        for icon in Icon::ALL {
+            for size in [16, 25] {
+                let normal = at(Weight::Normal, icon, size);
+                assert_eq!(
+                    normal.pixels,
+                    canvas::svg_icon(icon.drawing(), size, 0xff_ff_ff).pixels,
+                    "normal is the drawing itself"
+                );
+                let (thin, bold) = (at(Weight::Thin, icon, size), at(Weight::Bold, icon, size));
+                if !icon.weighs() {
+                    assert!(thin.pixels == normal.pixels && bold.pixels == normal.pixels);
+                    continue;
+                }
+                assert!(ink(&thin) > 0, "{icon:?} at {size} still shows");
+                assert!(ink(&thin) <= ink(&normal) + 255, "{icon:?} at {size}");
+                assert!(ink(&bold) > ink(&normal), "{icon:?} at {size}");
+            }
+        }
+        assert!(ink(&at(Weight::Thin, Icon::Hash, 24)) < ink(&at(Weight::Normal, Icon::Hash, 24)));
+    }
+
+    /// Sharp as the drawing itself: no more half-covered pixels than an edge
+    /// has, where a small picture stretched would have them everywhere.
+    #[test]
+    fn a_weight_keeps_solid_shapes_solid() {
+        for size in [24, 36, 48] {
+            for weight in [Weight::Thin, Weight::Bold] {
+                let drawn = at(weight, Icon::Folder, size);
+                let count = |test: fn(u8) -> bool| {
+                    drawn
+                        .pixels
+                        .chunks_exact(4)
+                        .filter(|pixel| test(pixel[3]))
+                        .count()
+                };
+                let soft = count(|a| a != 0 && a != 255);
+                assert!(soft < count(|a| a == 255), "{weight:?} at {size}");
+                // An edge is at most two pixels of them.
+                assert!(soft <= 2 * 6 * size as usize, "{weight:?} at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn icons_of_another_weight_are_let_go() {
+        let icons = Icons::default();
+        let _ = icons.coloured(Icon::Heart, 20, 0xffffff);
+        set_weight(Weight::Bold);
+        let _ = icons.coloured(Icon::Gem, 20, 0xffffff);
+        set_weight(Weight::Normal);
+        assert_eq!(icons.weight.get(), Weight::Bold);
         assert_eq!(icons.drawn.borrow().len(), 1);
     }
 }

@@ -36,6 +36,9 @@ pub struct ListedCategory {
 const LEAVE_CLOSED_THREAD: &str = "This thread is closed, and Discord lets nobody leave a closed thread. You can leave it once it's open again.";
 const LEAVE_CLOSED_POST: &str = "This post is closed, and Discord lets nobody stop following a closed post. You can once it's open again.";
 
+/// How long what Channel Peek read of a room shows again without asking.
+const PEEK_FRESH: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The server menu's choices its header's dropdown lists, in its order.
 const HEADER: [MenuChoice; 12] = [
     MenuChoice::Invite,
@@ -2144,6 +2147,59 @@ impl Application {
             rooms,
             filter,
         }))]
+    }
+
+    /// Channel Peek looks into `room`, or lets go of the one it shows. Only
+    /// its newest messages are read: it isn't opened, and nothing tells
+    /// Discord that anything was seen. One looked into a moment ago shows
+    /// what came then.
+    pub(super) fn peek(&mut self, room: Option<String>) -> Vec<Effect> {
+        let Some(room) = room else {
+            if let Some(peek) = &mut self.state.peek {
+                peek.shown = false;
+            }
+            return vec![];
+        };
+        if let Some(peek) = &mut self.state.peek
+            && peek.room == room
+            && !matches!(peek.messages, Some(Err(_)))
+            && peek.asked.elapsed() < PEEK_FRESH
+        {
+            peek.shown = true;
+            return vec![];
+        }
+        self.state.peek = None;
+        let readable = discord::parse_room(&room).is_some()
+            && !self.age_gated(&room)
+            && self
+                .state
+                .room(&room)
+                .is_some_and(|room| !room.locked && !room.forum && !room.request);
+        if !readable {
+            return vec![];
+        }
+        self.state.peek = Some(Peek {
+            room: room.clone(),
+            messages: None,
+            shown: true,
+            asked: std::time::Instant::now(),
+        });
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Peek {
+            room,
+        }))]
+    }
+
+    /// What Channel Peek asked for came: left if it's another room's by now.
+    pub(super) fn peeked(
+        &mut self,
+        room: &str,
+        result: Result<Vec<crate::chat::InboxMessage>, String>,
+    ) {
+        if let Some(peek) = &mut self.state.peek
+            && peek.room == room
+        {
+            peek.messages = Some(result);
+        }
     }
 
     /// The inbox's Mentions marks a message read: it leaves the list at

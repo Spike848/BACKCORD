@@ -144,8 +144,6 @@ pub enum Event {
     InboxMarkTopRead,
     CloseInbox,
     Help,
-    /// Focus Mode's button, by the Inbox: the server rail hidden or back.
-    Focus,
     /// LarpCord's pencil, by the Inbox: its panel opens or closes.
     LarpCord,
     /// Backy activity's clock, by the Inbox: its popout opens or closes.
@@ -171,7 +169,7 @@ pub enum Event {
 /// The inbox's tabs, as Discord's: For You, Unreads, Mentions, Bookmarks
 /// and Reminders, then Relationship Notifier's Friend Alerts, while Keyword
 /// Notify is on, its Keywords and, while Alert History is on, its History.
-/// Last, To do, while one of its four plug-ins is on.
+/// Last, To do, while one of its five plug-ins is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     ForYou,
@@ -511,11 +509,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if yes {
                 return update(app, Event::MarkAllRead);
             }
-            Task::none()
-        }
-        Event::Focus => {
-            app.layout.focus_view = !app.layout.focus_view;
-            crate::layout::store(app.client.root(), "focus_view", app.layout.focus_view);
             Task::none()
         }
         Event::Inbox => {
@@ -1169,7 +1162,7 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
         if crate::stream_proof::location(&app.layout.prefs, true)
             == Some(crate::stream_proof::TITLE_BAR)
         {
-            let on = app.stream_proof.active;
+            let on = app.stream_proof_on();
             tools = tools.push(bar_button(
                 app,
                 if on { Icon::EyeOff } else { Icon::Eye },
@@ -1294,23 +1287,12 @@ impl BarSize {
 /// A button in the bar's own row: a glyph on a 4 px rounded ground, its
 /// label in a tip below.
 /// The title bar's tools at its right, after the readouts and Stream
-/// Proof's: Focus View, LarpCord's pencil while it's shown, Backy
-/// activity's clock while Settings show it, the Inbox and
-/// Help, each with its icon, its tip, what a click does and whether it's
+/// Proof's: LarpCord's pencil while it's shown, Backy activity's clock
+/// while Settings show it, the Inbox and Help, each with its icon, its tip, what a click does and whether it's
 /// lit.
 pub(crate) fn bar_tools(app: &App) -> Vec<(Icon, &'static str, Event, bool)> {
     let tr = backcord_iced_kit::i18n::tr;
-    let focus = app.layout.focus_view;
-    let mut tools = vec![(
-        Icon::Meditate,
-        if focus {
-            tr("Leave Focus View")
-        } else {
-            tr("Focus View")
-        },
-        Event::Focus,
-        focus,
-    )];
+    let mut tools = Vec::new();
     if crate::larpcord::button_shown(&app.layout.prefs) {
         tools.push((
             Icon::Pencil,
@@ -2354,6 +2336,35 @@ fn inbox_message_to<'a>(
     open: Event,
 ) -> Element<'a, Message> {
     let theme = &app.theme;
+    let line = message_line(app, &inbox.bodies, message);
+    let open = Message::Bar(open);
+    let shown = button(line)
+        .padding([6, 8])
+        .width(Length::Fill)
+        .on_press(open.clone())
+        .style(lit_style(None, theme.wash(0.04), 6.0));
+    let shown = key_button(message.author.as_str(), theme.text, 6.0, Some(open), shown);
+    // A right click opens its author's menu, as on their name in the chat,
+    // so Message takes this account to their DM from here too.
+    if message.author_id.is_empty() {
+        return shown;
+    }
+    let author = message.author_id.clone();
+    crate::widgets::RightPress::new(shown, move |_| {
+        Message::Bar(Event::InboxPerson(author.clone()))
+    })
+    .into()
+}
+
+/// What a message of the inbox or of Channel Peek (`ways_around.rs`) shows:
+/// its author's picture and name, when, its text as `bodies` has it laid out
+/// and its first picture.
+pub fn message_line<'a>(
+    app: &'a App,
+    bodies: &'a std::collections::HashMap<String, crate::markdown::Body>,
+    message: &'a backcord_core::chat::InboxMessage,
+) -> Element<'a, Message> {
+    let theme = &app.theme;
     let ctx = app.ctx();
     let when = crate::place_menus::sent(message.at / 1000, app.layout.prefs.twelve_hour_clock);
     let mut words = column![
@@ -2370,7 +2381,7 @@ fn inbox_message_to<'a>(
     ]
     .spacing(2)
     .width(Length::Fill);
-    if let Some(body) = inbox.bodies.get(&message.id) {
+    if let Some(body) = bodies.get(&message.id) {
         for part in &body.parts {
             let size = match part.shape {
                 crate::markdown::Shape::Heading(1) => 20.0,
@@ -2456,27 +2467,11 @@ fn inbox_message_to<'a>(
             .color(theme.muted),
         );
     }
-    let line = row![
+    row![
         ctx.avatar(message.avatar.as_deref(), &message.author, 32.0, 16.0, 1.0),
         words
     ]
-    .spacing(12);
-    let open = Message::Bar(open);
-    let shown = button(line)
-        .padding([6, 8])
-        .width(Length::Fill)
-        .on_press(open.clone())
-        .style(lit_style(None, theme.wash(0.04), 6.0));
-    let shown = key_button(message.author.as_str(), theme.text, 6.0, Some(open), shown);
-    // A right click opens its author's menu, as on their name in the chat,
-    // so Message takes this account to their DM from here too.
-    if message.author_id.is_empty() {
-        return shown;
-    }
-    let author = message.author_id.clone();
-    crate::widgets::RightPress::new(shown, move |_| {
-        Message::Bar(Event::InboxPerson(author.clone()))
-    })
+    .spacing(12)
     .into()
 }
 

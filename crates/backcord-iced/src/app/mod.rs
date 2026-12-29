@@ -226,6 +226,8 @@ pub struct App {
     /// What Break Timer and Bundle Alerts hold, and the inbox's History
     /// (`alert_extras.rs`).
     pub alert_extras: crate::alert_extras::State,
+    /// The room Channel Peek looks into (`ways_around.rs`).
+    pub ways: crate::ways_around::State,
     /// What the "channel_extras" plug-ins keep while BACKCORD runs (`channel_extras.rs`).
     pub channel_extras: crate::channel_extras::State,
     /// What the look and access plug-ins keep while BACKCORD runs (`look_extras.rs`).
@@ -290,6 +292,8 @@ pub struct App {
     pub last_server: Option<String>,
     /// Modify Attachment's dialog, while a waiting file's is open.
     pub modify_attachment: Option<crate::modify_attachment::Shown>,
+    /// Where a message too long is cut, while that's being chosen.
+    pub split_cuts: Option<crate::split_cuts::Shown>,
     /// A text file whole, from its card, while it's open.
     pub file_view: Option<crate::file_view::Shown>,
     /// Encrypted Messages' dialog, while a chat's is open.
@@ -369,6 +373,8 @@ pub struct App {
     pub theme_moved: Option<view::ThemeMoved>,
     /// The theme's turn by the hour or with Windows, under its veil.
     pub theme_veil: Option<view::ThemeVeil>,
+    /// Reading mode's turn under its veil, and its zoom.
+    pub reading: crate::reading::State,
     pub themes: Themes,
     /// The sign-in screen's fields; the listeners of the backend's events
     /// and of linking's progress, which stop when dropped.
@@ -700,6 +706,7 @@ impl App {
             call_extras: Default::default(),
             sound_extras: Default::default(),
             alert_extras: Default::default(),
+            ways: Default::default(),
             channel_extras: Default::default(),
             look_extras: Default::default(),
             system_tools: Default::default(),
@@ -731,6 +738,7 @@ impl App {
             stamp: None,
             last_server: None,
             modify_attachment: None,
+            split_cuts: None,
             file_view: None,
             secret_chat: None,
             lock: Default::default(),
@@ -767,6 +775,7 @@ impl App {
             theme_over: theme.clone(),
             theme_moved: None,
             theme_veil: None,
+            reading: Default::default(),
             theme,
             themes,
             sign_in: SignIn::default(),
@@ -1133,6 +1142,7 @@ impl App {
             Message::Dialog(event) => crate::dialogs::update(self, event),
             Message::Key(key, modifiers) => self.key(key, modifiers),
             Message::Pressed(key, modifiers, physical, text) => {
+                crate::ways_around::pressed(self, &key);
                 self.talk_pressed = crate::keybinds::is_talk_key(self, physical);
                 // A shortcut's letter, where the layout has no Latin ones
                 // (Cyrillic, Greek, Thai), is the key's in a layout that does.
@@ -1148,7 +1158,7 @@ impl App {
             }
             Message::Modifiers(modifiers) => {
                 self.modifiers = modifiers;
-                Task::none()
+                crate::ways_around::follow(self)
             }
             Message::FontsLoaded => Task::none(),
             Message::Nothing => Task::none(),
@@ -1197,6 +1207,8 @@ impl App {
             }
             Message::FirstSteps(event) => crate::first_steps::update(self, event),
             Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
+            Message::SplitCuts(event) => crate::split_cuts::update(self, event),
+            Message::Reading(event) => crate::reading::update(self, event),
             Message::FileView(event) => crate::file_view::update(self, event),
             Message::SecretChat(event) => crate::secret_chat::update(self, event),
             Message::AppLock(event) => crate::app_lock::update(self, event),
@@ -1319,6 +1331,10 @@ impl App {
                     generation,
                 )
             }
+            Message::Shop(crate::shop::Event::Late) => {
+                crate::shop::late(self, std::time::Instant::now());
+                Task::none()
+            }
             Message::Shop(crate::shop::Event::Wishlist) => crate::profile::wishlist::open_own(self),
             Message::Shop(event) => {
                 let top = if event.reorders() {
@@ -1409,15 +1425,17 @@ impl App {
             Message::Switcher(event) => self.switcher_event(event),
             Message::Shell(event) => self.shell_event(event),
             Message::AutoTheme => {
+                // A season that begins or ends comes first.
+                let season = crate::seasons::follow(self);
                 if let Some(id) = crate::settings::auto_theme(
                     &self.layout.prefs,
                     backcord_core::clock::local_minute(),
                 ) && self.themes.chosen_id() != id
                 {
                     let id = id.to_owned();
-                    return self.turn_theme_softly(&id);
+                    return Task::batch([season, self.turn_theme_softly(&id)]);
                 }
-                Task::none()
+                season
             }
             Message::Plugins => {
                 for (title, body) in backcord_core::plugins::take_alerts() {

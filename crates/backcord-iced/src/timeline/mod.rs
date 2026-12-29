@@ -36,6 +36,7 @@ mod rows;
 pub mod scroll;
 pub mod selection;
 pub mod view;
+pub mod vim;
 
 pub use clocks::{Clock, Clocks};
 pub use rows::{
@@ -140,6 +141,9 @@ pub struct Timeline {
     pub edge: Edge,
     /// Heights the timeline's last layout found, not yet taken in.
     pub found: crate::widgets::Found,
+    /// The message a block of which was just folded, here or in the thread
+    /// beside, and when ([`Timeline::holds_foot`]).
+    pub folded: Option<(Arc<str>, std::time::Instant)>,
     /// Spoilers clicked, as `item/index`, while BACKCORD runs.
     pub revealed: std::collections::HashSet<String>,
     /// The core's last jump and jump to the first unread message that the
@@ -344,6 +348,15 @@ impl Timeline {
         (lit.unwrap_or(index), top)
     }
 
+    /// Whether message `item` keeps its foot where it is as its height
+    /// changes: while one of its blocks folds, the button pressed stays
+    /// under the pointer and the block's start comes down to it.
+    pub fn holds_foot(&self, item: &str) -> bool {
+        self.folded
+            .as_ref()
+            .is_some_and(|(folded, since)| **folded == *item && since.elapsed() < FOLDING)
+    }
+
     /// The room above a short history held down to the list's foot, as
     /// the list was last laid out.
     pub fn lead(&self) -> f32 {
@@ -360,6 +373,7 @@ impl Timeline {
             looks: Vec::new(),
             edge: Edge::default(),
             found: Default::default(),
+            folded: None,
             revealed: Default::default(),
             jumped: None,
             unread_jumped: 0,
@@ -505,6 +519,9 @@ pub enum Event {
     Reveal(Arc<str>, usize),
     /// A long message's Show more or Show less, by its item.
     Unfold(Arc<str>),
+    /// A long code block's or quote's, by its message's item and its first
+    /// part.
+    UnfoldBlock(Arc<str>, usize),
     /// A blocked person's message, shown when asked for, by its item.
     ShowBlocked(Arc<str>),
     /// A message Stream Proof, Content Warning or Mass Mention Shield
@@ -669,6 +686,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::PillFaded => scroll::pill_faded(app),
         Event::Reveal(item, attachment) => reveal(app, &item, attachment),
         Event::Unfold(item) => unfold(app, &item),
+        Event::UnfoldBlock(item, part) => unfold_block(app, item, part),
         Event::ShowBlocked(item) => {
             app.timeline
                 .revealed
@@ -928,6 +946,27 @@ pub fn unfold(app: &mut App, item: &str) -> Task<Message> {
         return folded(app, item);
     }
     app.timeline.revealed.insert(key);
+    Task::none()
+}
+
+/// How long a block takes to fold at the slowest speed, with some to spare.
+const FOLDING: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// A long code block or quote shows whole, or folds again.
+fn unfold_block(app: &mut App, item: Arc<str>, part: usize) -> Task<Message> {
+    let key = crate::message::block_key(&item, part);
+    if app.timeline.revealed.remove(&key) {
+        app.timeline.folded = Some((item, std::time::Instant::now()));
+        return Task::none();
+    }
+    app.timeline.folded = None;
+    app.timeline.revealed.insert(key);
+    // A long message that folds too would only cut the block off again.
+    if app.layout.collapse_long {
+        app.timeline
+            .revealed
+            .insert(crate::message::fold_key(&item));
+    }
     Task::none()
 }
 

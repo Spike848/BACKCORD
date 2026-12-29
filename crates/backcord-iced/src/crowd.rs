@@ -5,6 +5,11 @@
 //! does (`picks::send_each`). With it, or by a banner after, the time to
 //! bring them back: one sleep until it comes, waking each minute only while
 //! its banner shows. The core's `crowd.rs` works out who and where.
+//!
+//! A plan has several saved places in an order, such as an event night's:
+//! Move loads one and goes on to the next. With Preview Group Moves on
+//! (`settings/pages/channel_extras_page.rs`), the dialog also asks before any
+//! other move of several people at once ([`asks`]).
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -16,7 +21,8 @@ use backcord_core::{
         Action, Application, CrowdRoom, Fate, Picked, Seating, Teams, bring_back_wait, shuffle,
     },
     backcord_discord::cache::{
-        SEATS_KEPT, SEATS_NAME, SavedSeats, SeatsChange, change_saved_seats_soon, read_saved_seats,
+        PLAN_STEPS, SEATS_KEPT, SEATS_NAME, SavedSeats, SeatsChange, change_saved_seats_soon,
+        read_saved_seats,
     },
     clock,
     discord::{parse_room, room_id},
@@ -34,6 +40,7 @@ use crate::{
     dialog::buttons,
     elide::elide,
     form,
+    settings::channel_extras_page::{ChannelExtras, is_on},
     widgets::{
         press::{Role, key_row},
         scroll_view,
@@ -54,6 +61,9 @@ const MINUTES: [u64; 8] = [5, 10, 15, 20, 30, 45, 60, 120];
 const NO_KEY: &str = "They weren't saved: BACKCORD can't encrypt them on this computer now.";
 const FULL: &str = "You can save at most 20 places for a server. Delete one first.";
 const TAKEN: &str = "There are places saved with that name already.";
+const PLAN_TAKEN: &str = "There's a plan with that name already.";
+const PLANS_FULL: &str = "You can keep at most 20 plans for a server. Delete one first.";
+const PLAN_OVER: &str = "That was the plan's last step.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -61,13 +71,29 @@ pub enum Tab {
     Role,
     Teams,
     Saved,
+    Plans,
+    /// People to move given with where, which only waits for Move or
+    /// Cancel: no tab of its own.
+    Given,
 }
 
-const TABS: [(Tab, &str); 3] = [
+const TABS: [(Tab, &str); 4] = [
     (Tab::Role, "By role"),
     (Tab::Teams, "Teams"),
     (Tab::Saved, "Saved places"),
+    (Tab::Plans, "Plans"),
 ];
+
+/// What goes with the move of those given, once Move is pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Then {
+    #[default]
+    Nothing,
+    /// The picking ends.
+    ClearPicks,
+    /// The time set to bring them back goes.
+    Back,
+}
 
 /// Whom it's about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +118,8 @@ pub enum List {
     Team(usize),
     Minutes,
     Back,
+    /// The places a plan may have as its next step.
+    Step,
 }
 
 /// The places saved, read from disk as their tab first shows.
@@ -105,12 +133,27 @@ enum Kept {
     Read(Vec<SavedSeats>),
 }
 
-/// What's kept of it: the dialog while it's open, and whether closing the
-/// window said that a time set ends with it.
+/// What's kept of it: the dialog while it's open, whether closing the
+/// window said that a time set ends with it, and the plan under way.
 #[derive(Debug, Default)]
 pub struct State {
     pub shown: Option<Shown>,
     warned: bool,
+    under_way: Option<UnderWay>,
+}
+
+/// A plan some of whose steps were loaded, and the one that's next.
+#[derive(Debug)]
+struct UnderWay {
+    server: String,
+    plan: String,
+    step: usize,
+}
+
+impl UnderWay {
+    fn is(&self, server: &str, plan: &str) -> bool {
+        self.server == server && self.plan == plan
+    }
 }
 
 /// The dialog while it's open.
@@ -141,6 +184,12 @@ pub struct Shown {
     chosen: Option<String>,
     renaming: Option<String>,
     deleting: Option<String>,
+    /// The plan chosen, by name, and which of its steps loads next.
+    plan: Option<String>,
+    step: usize,
+    /// Whom [`Tab::Given`] moves to `to`, and what goes with it.
+    given: Vec<Picked>,
+    then: Then,
     name: String,
     said: Option<&'static str>,
     /// Bring them back, after how many of [`MINUTES`], where, and everyone
@@ -175,6 +224,12 @@ pub enum Event {
     Save,
     Rename(String),
     Delete(String),
+    /// A plan's step: chosen, put one place earlier, or taken out, by its
+    /// place; and places added as its last.
+    Step(usize),
+    StepUp(usize),
+    StepOut(usize),
+    StepIn(String),
     Back(bool),
     After(usize),
     BackTo(String),
@@ -261,13 +316,55 @@ impl Shown {
         shuffle(&mut self.order, None);
     }
 
-    fn chosen(&self) -> Option<&SavedSeats> {
+    /// The places saved called so, or the plan.
+    fn kept(&self, name: &str, plan: bool) -> Option<&SavedSeats> {
         let Kept::Read(kept) = &self.kept else {
             return None;
         };
-        let name = self.chosen.as_deref()?;
-        kept.iter()
-            .find(|seats| seats.server == server_of(&self.place) && seats.name == name)
+        kept.iter().find(|seats| {
+            seats.server == server_of(&self.place)
+                && seats.name == name
+                && seats.steps.is_some() == plan
+        })
+    }
+
+    /// The steps of the plan chosen.
+    fn steps(&self) -> &[String] {
+        let plan = self.plan.as_deref().and_then(|name| self.kept(name, true));
+        plan.and_then(|plan| plan.steps.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// The places to put back now: those chosen, or the plan's step.
+    fn chosen(&self) -> Option<&SavedSeats> {
+        let name = if self.tab == Tab::Plans {
+            self.steps().get(self.step).map(String::as_str)
+        } else {
+            self.chosen.as_deref()
+        };
+        self.kept(name?, false)
+    }
+
+    /// Changes the steps of the plan chosen, here and on disk; whether
+    /// it's kept.
+    fn change_steps(&mut self, change: impl FnOnce(&mut Vec<String>)) -> bool {
+        let Some(name) = self.plan.clone() else {
+            return false;
+        };
+        let mut steps = self.steps().to_vec();
+        change(&mut steps);
+        steps.truncate(PLAN_STEPS);
+        let last = steps.len().saturating_sub(1);
+        let server = server_of(&self.place).to_owned();
+        let kept = self.change(SeatsChange::Steps {
+            server,
+            name,
+            steps,
+        });
+        if kept {
+            self.step = self.step.min(last);
+        }
+        kept
     }
 
     fn wanted(&self, core: &Application) -> Wanted {
@@ -311,7 +408,11 @@ impl Shown {
                     wanted.group.sort_by_cached_key(|(_, room)| place(room));
                 }
             }
-            Tab::Saved => {
+            Tab::Given => {
+                let given = self.given.iter();
+                wanted.group = given.map(|who| (who.clone(), self.to.clone())).collect();
+            }
+            Tab::Saved | Tab::Plans => {
                 let server = server_of(&self.place);
                 let seats = self
                     .chosen()
@@ -373,19 +474,25 @@ impl Shown {
         if name.is_empty() {
             return;
         }
-        let mut names = kept
-            .iter()
-            .filter(|seats| seats.server == server)
-            .map(|seats| seats.name.as_str());
-        let (count, taken) = (names.clone().count(), names.any(|known| known == name));
+        let plan = self.tab == Tab::Plans;
+        let mut own = kept.iter().filter(|seats| seats.server == server);
+        let same = own.clone().filter(|seats| seats.steps.is_some() == plan);
+        let count = same.count();
+        let taken = own
+            .find(|seats| seats.name == name)
+            .map(|seats| seats.steps.is_some());
         let change = match self.renaming.clone() {
             Some(from) if from == name => {
                 self.renaming = None;
                 self.name.clear();
                 return;
             }
-            _ if taken => {
-                self.said = Some(TAKEN);
+            _ if taken.is_some() => {
+                self.said = Some(if taken == Some(true) {
+                    PLAN_TAKEN
+                } else {
+                    TAKEN
+                });
                 return;
             }
             Some(from) => SeatsChange::Rename {
@@ -394,9 +501,16 @@ impl Shown {
                 to: name.clone(),
             },
             None if count >= SEATS_KEPT => {
-                self.said = Some(FULL);
+                self.said = Some(if plan { PLANS_FULL } else { FULL });
                 return;
             }
+            None if plan => SeatsChange::Save(SavedSeats {
+                server,
+                name: name.clone(),
+                at: clock::now_ms(),
+                seats: Vec::new(),
+                steps: Some(Vec::new()),
+            }),
             None => SeatsChange::Save(SavedSeats {
                 server,
                 name: name.clone(),
@@ -409,10 +523,19 @@ impl Shown {
                         Some((who.user, channel.to_owned()))
                     })
                     .collect(),
+                steps: None,
             }),
         };
         if self.change(change) {
-            self.chosen = Some(name);
+            if !plan {
+                self.chosen = Some(name);
+            } else {
+                // Renamed, the one chosen stays at its step.
+                if self.renaming.is_none() || self.renaming != self.plan {
+                    self.step = 0;
+                }
+                self.plan = Some(name);
+            }
             self.renaming = None;
             self.name.clear();
         }
@@ -422,10 +545,54 @@ impl Shown {
 /// Opens it for the voice channel `place`, about those picked together if
 /// any are.
 pub fn open(app: &mut App, place: &str) -> Task<Message> {
-    if app.client.app.moves_people(place) {
-        app.crowd.shown = Some(Shown::new(&app.client.app, place));
+    if !app.client.app.moves_people(place) {
+        return Task::none();
     }
-    Task::none()
+    let mut shown = Shown::new(&app.client.app, place);
+    // A plan under way goes on where it was, unless it's about some picked.
+    let under_way = app.crowd.under_way.as_ref();
+    let next = under_way
+        .filter(|plan| plan.server == server_of(place) && shown.whom != Whom::Picked)
+        .map(|plan| (plan.plan.clone(), plan.step));
+    let plans = next.is_some();
+    if let Some((plan, step)) = next {
+        shown.plan = Some(plan);
+        shown.step = step;
+    }
+    app.crowd.shown = Some(shown);
+    if !plans {
+        return Task::none();
+    }
+    let tab = TABS.iter().position(|(tab, _)| *tab == Tab::Plans);
+    update(app, Event::Tab(tab.unwrap_or_default()))
+}
+
+/// Whether it asks first, as Preview Group Moves has it: then nobody of
+/// `people` goes to the voice channel `to` before Move is pressed. One alone
+/// isn't asked about.
+pub fn asks(app: &mut App, people: &[Picked], to: &str, then: Then) -> bool {
+    if people.len() < 2 || !previews(app) {
+        return false;
+    }
+    // Wherever they were picked, it's the server of `to` they're moved in.
+    let given = people.iter().map(|who| Picked {
+        place: to.to_owned(),
+        user: who.user.clone(),
+    });
+    app.crowd.shown = Some(Shown {
+        place: to.to_owned(),
+        tab: Tab::Given,
+        given: given.collect(),
+        then,
+        to: to.to_owned(),
+        me: true,
+        ..Shown::default()
+    });
+    true
+}
+
+fn previews(app: &App) -> bool {
+    is_on(&app.layout.prefs, ChannelExtras::MovePreview)
 }
 
 /// Escape: an open list closes first.
@@ -442,12 +609,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Move => return go(app),
         Event::Due => {
             let (now, look) = (clock::now_ms(), clock::look());
+            if previews(app) {
+                app.client.app.hold_bring_backs(now);
+            }
             for group in app.client.app.bring_back_due(now, look) {
                 bring(app, &group);
             }
             return app.sync();
         }
         Event::BackNow(to) => {
+            if previews(app) {
+                let group = app.client.app.bring_back_group(&to);
+                let to = group.first().map(|(_, to)| to.clone());
+                let people: Vec<Picked> = group.into_iter().map(|(who, _)| who).collect();
+                if to.is_some_and(|to| asks(app, &people, &to, Then::Back)) {
+                    return app.sync();
+                }
+            }
             let group = app.client.app.bring_back_now(&to);
             bring(app, &group);
             return app.sync();
@@ -480,7 +658,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Tab(at) => {
             shown.tab = TABS.get(at).map_or(Tab::Role, |(tab, _)| *tab);
-            if shown.tab == Tab::Saved && matches!(shown.kept, Kept::Unasked) {
+            shown.said = None;
+            // A name being changed is of the tab it began in.
+            if shown.renaming.take().is_some() {
+                shown.name.clear();
+            }
+            let saved = matches!(shown.tab, Tab::Saved | Tab::Plans);
+            if saved && matches!(shown.kept, Kept::Unasked) {
                 shown.kept = Kept::Reading;
                 return Task::perform(
                     async {
@@ -523,12 +707,66 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::Read(kept) => shown.kept = kept.map_or(Kept::Unread, Kept::Read),
+        Event::Choose(name) if shown.tab == Tab::Plans => {
+            if shown.plan.as_ref() != Some(&name) {
+                let under_way = app.crowd.under_way.as_ref();
+                shown.step = under_way
+                    .filter(|plan| plan.is(server_of(&shown.place), &name))
+                    .map_or(0, |plan| plan.step);
+            }
+            shown.plan = Some(name);
+            shown.said = None;
+        }
         Event::Choose(name) => shown.chosen = Some(name),
+        Event::Step(step) => {
+            shown.step = step;
+            shown.said = None;
+        }
+        // The step that loads next stays the same one.
+        Event::StepUp(step) if step > 0 => {
+            let kept = shown.change_steps(|steps| {
+                if step < steps.len() {
+                    steps.swap(step - 1, step);
+                }
+            });
+            if kept && shown.step == step {
+                shown.step -= 1;
+            } else if kept && shown.step == step - 1 {
+                shown.step += 1;
+            }
+        }
+        Event::StepUp(_) => {}
+        Event::StepOut(step) => {
+            let next = shown.step;
+            let kept = shown.change_steps(|steps| {
+                if step < steps.len() {
+                    steps.remove(step);
+                }
+            });
+            if kept && step < next {
+                shown.step = next - 1;
+            }
+        }
+        Event::StepIn(name) => {
+            shown.change_steps(|steps| steps.push(name));
+        }
         Event::Name(name) => {
             shown.name = name.chars().take(SEATS_NAME).collect();
             shown.said = None;
         }
-        Event::Save => shown.save(core),
+        Event::Save => {
+            let from = shown.renaming.clone();
+            shown.save(core);
+            // The plan under way keeps its place under its new name.
+            if shown.tab == Tab::Plans
+                && shown.renaming.is_none()
+                && let (Some(from), Some(name)) = (from, &shown.plan)
+                && let Some(plan) = &mut app.crowd.under_way
+                && plan.is(server_of(&shown.place), &from)
+            {
+                plan.plan.clone_from(name);
+            }
+        }
         Event::Rename(name) => {
             shown.name.clone_from(&name);
             shown.renaming = Some(name);
@@ -556,7 +794,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::BackCancel(_)
         | Event::Close => {}
     }
+    follow(&mut app.crowd.under_way, shown);
     Task::none()
+}
+
+/// The plan under way goes on from the step chosen as it shows, and ends
+/// with the plan.
+fn follow(under_way: &mut Option<UnderWay>, shown: &Shown) {
+    let server = server_of(&shown.place);
+    let Some(plan) = under_way.as_mut().filter(|plan| plan.server == server) else {
+        return;
+    };
+    if shown.tab != Tab::Plans || !matches!(shown.kept, Kept::Read(_)) {
+        return;
+    }
+    if shown.kept(&plan.plan, true).is_none() {
+        *under_way = None;
+    } else if shown.plan.as_ref() == Some(&plan.plan) {
+        plan.step = shown.step;
+    }
 }
 
 /// Move: those shown go, each to their channel, and the time to bring them
@@ -582,14 +838,44 @@ fn go(app: &mut App) -> Task<Message> {
         let until = clock::now_ms() + after * 60_000;
         (shown.back_to.clone(), until, shown.back_all)
     });
-    app.crowd.shown = None;
+    let (tab, then) = (shown.tab, shown.then);
+    if tab == Tab::Plans {
+        go_on(&mut app.crowd);
+    } else {
+        app.crowd.shown = None;
+    }
     crate::picks::send_each(app, &group);
     if let Some((to, until, everyone)) = back {
         app.client.app.set_bring_back(&to, until, moved, everyone);
         app.crowd.warned = false;
     }
-    app.client.dispatch(Action::ClearPicks);
+    if let (Then::Back, Some((_, to))) = (then, group.first()) {
+        app.client.app.cancel_bring_back(to);
+    }
+    if tab != Tab::Given || then == Then::ClearPicks {
+        app.client.dispatch(Action::ClearPicks);
+    }
     app.sync()
+}
+
+/// A step of the plan was loaded: the dialog stays for the next, where the
+/// plan goes on from as it opens again, until its last.
+fn go_on(state: &mut State) {
+    let Some(shown) = &mut state.shown else {
+        return;
+    };
+    let next = shown.step + 1;
+    let over = next >= shown.steps().len();
+    if !over {
+        shown.step = next;
+    }
+    shown.said = over.then_some(PLAN_OVER);
+    let plan = shown.plan.clone().filter(|_| !over);
+    state.under_way = plan.map(|plan| UnderWay {
+        server: server_of(&shown.place).to_owned(),
+        plan,
+        step: next,
+    });
 }
 
 fn bring(app: &mut App, group: &[(Picked, String)]) {
@@ -663,23 +949,27 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     let mut body = vec![
         ctx.look
             .dialog_head(tr("Move people"), message(Event::Close)),
-        choices_within(
+    ];
+    if let Some(current) = TABS.iter().position(|(tab, _)| *tab == shown.tab) {
+        body.push(choices_within(
             theme,
             &TABS.map(|(_, name)| tr(name)),
-            TABS.iter()
-                .position(|(tab, _)| *tab == shown.tab)
-                .unwrap_or_default(),
+            current,
             WIDTH - 40.0,
             |at| message(Event::Tab(at)),
-        ),
-    ];
-    if shown.tab != Tab::Saved {
-        body.push(whom(shown, ctx, &rooms));
+        ));
     }
     match shown.tab {
-        Tab::Role => by_role(shown, ctx, &open, &mut body),
-        Tab::Teams => teams(shown, ctx, &open, &mut body),
-        Tab::Saved => saved(shown, ctx, &mut body),
+        Tab::Role => {
+            body.push(whom(shown, ctx, &rooms));
+            by_role(shown, ctx, &open, &mut body);
+        }
+        Tab::Teams => {
+            body.push(whom(shown, ctx, &rooms));
+            teams(shown, ctx, &open, &mut body);
+        }
+        Tab::Saved | Tab::Plans => saved(shown, ctx, &mut body),
+        Tab::Given => {}
     }
     let wanted = shown.wanted(core);
     let seating = core.seating(&wanted.group);
@@ -690,15 +980,19 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         .count();
     let me = core.state.discord_user.as_deref();
     preview(shown, ctx, &rooms, &wanted, &seating, &mut body);
-    if core
-        .crowd(&shown.place, None)
-        .iter()
-        .any(|(who, _)| Some(who.user.as_str()) == me)
+    let given = shown.tab == Tab::Given;
+    if !given
+        && core
+            .crowd(&shown.place, None)
+            .iter()
+            .any(|(who, _)| Some(who.user.as_str()) == me)
     {
         let to = message(Event::Me(!shown.me));
         body.push(form::switch(tr("Move me too"), shown.me, Some(to)).view(ctx.look));
     }
-    bring_back(shown, ctx, &open, &mut body);
+    if !given {
+        bring_back(shown, ctx, &open, &mut body);
+    }
     let ready = count > 0 && core.state.discord_online;
     body.push(buttons([
         action(
@@ -907,18 +1201,20 @@ fn saved<'a>(shown: &'a Shown, ctx: Ctx<'a>, body: &mut Vec<Element<'a, Message>
         Kept::Read(kept) => kept,
     };
     let server = server_of(&shown.place);
+    let plans = shown.tab == Tab::Plans;
+    let current = if plans { &shown.plan } else { &shown.chosen };
     let mut list = column![].spacing(2);
     let mut any = false;
-    for seats in kept.iter().rev().filter(|seats| seats.server == server) {
+    let own = kept.iter().rev().filter(|seats| seats.server == server);
+    for seats in own.filter(|seats| seats.steps.is_some() == plans) {
         any = true;
-        let chosen = shown.chosen.as_ref() == Some(&seats.name);
+        let chosen = current.as_ref() == Some(&seats.name);
         let made = seats.at / 1000;
-        let about = format!(
-            "{} {} · {}",
-            t(clock::day(made)),
-            clock::time(made),
-            tf("{} people", &[seats.seats.len().to_string()])
-        );
+        let holds = match &seats.steps {
+            Some(steps) => tf("Steps: {}", &[steps.len().to_string()]),
+            None => tf("{} people", &[seats.seats.len().to_string()]),
+        };
+        let about = format!("{} {} · {holds}", t(clock::day(made)), clock::time(made));
         let choose = message(Event::Choose(seats.name.clone()));
         let face = row![
             form::radio(chosen, theme.accent, theme.muted),
@@ -967,11 +1263,16 @@ fn saved<'a>(shown: &'a Shown, ctx: Ctx<'a>, body: &mut Vec<Element<'a, Message>
     if any {
         body.push(list.into());
     }
+    if plans {
+        steps(shown, ctx, kept, body);
+    }
     let ready = !shown.name.trim().is_empty();
     body.push(form::heading(
         theme,
         if shown.renaming.is_some() {
             tr("New name")
+        } else if plans {
+            tr("Make a plan")
         } else {
             tr("Save who sits where now")
         },
@@ -995,11 +1296,102 @@ fn saved<'a>(shown: &'a Shown, ctx: Ctx<'a>, body: &mut Vec<Element<'a, Message>
     );
     body.push(form::note(
         theme,
-        tr("Kept encrypted on this computer alone: who and which channel, without names."),
+        if plans {
+            tr("A plan loads saved places one after another: Move loads the step chosen, then the next one is ready.")
+        } else {
+            tr("Kept encrypted on this computer alone: who and which channel, without names.")
+        },
     ));
     if let Some(said) = shown.said {
         body.push(form::note_in(tr(said), theme.text));
     }
+}
+
+/// The steps of the plan chosen, the one that loads next marked, and the
+/// places saved to add to them.
+fn steps<'a>(
+    shown: &'a Shown,
+    ctx: Ctx<'a>,
+    kept: &'a [SavedSeats],
+    body: &mut Vec<Element<'a, Message>>,
+) {
+    let theme = ctx.look.theme;
+    let Some(plan) = &shown.plan else {
+        return;
+    };
+    if shown.kept(plan, true).is_none() {
+        return;
+    }
+    body.push(form::heading(
+        theme,
+        tf("Steps of {}", std::slice::from_ref(plan)),
+    ));
+    let steps = shown.steps();
+    let mut list = column![].spacing(2);
+    for (at, name) in steps.iter().enumerate() {
+        let chosen = at == shown.step;
+        let words = format!("{}. {name}", at + 1);
+        let choose = message(Event::Step(at));
+        let face = row![
+            form::radio(chosen, theme.accent, theme.muted),
+            container(elide(words.clone()).size(15).color(theme.text)).width(Length::Fill),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        let pick = key_row(
+            words,
+            Role::Option { chosen },
+            theme.text,
+            Some(choose.clone()),
+            button(container(face).padding([4, 8]))
+                .padding(0)
+                .width(Length::Fill)
+                .on_press(choose)
+                .style(controls::lit_style(None, theme.hover, 6.0)),
+        );
+        let earlier = (at > 0).then(|| message(Event::StepUp(at)));
+        let out = Some(message(Event::StepOut(at)));
+        list = list.push(
+            row![
+                pick,
+                action(theme, tr("Earlier"), Kind::Ghost, earlier).small(),
+                action(theme, tr("Remove"), Kind::Ghost, out).small(),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    if !steps.is_empty() {
+        body.push(list.into());
+    }
+    if steps.len() >= PLAN_STEPS {
+        return;
+    }
+    let server = server_of(&shown.place);
+    let places: Vec<String> = kept
+        .iter()
+        .filter(|seats| seats.server == server && seats.steps.is_none())
+        .map(|seats| seats.name.clone())
+        .collect();
+    if places.is_empty() {
+        body.push(form::note(
+            theme,
+            tr("Save who sits where in Saved places first: those are a plan's steps."),
+        ));
+        return;
+    }
+    let names = places.clone();
+    body.push(
+        form::dropdown(
+            places,
+            None,
+            shown.list == Some(List::Step),
+            message(Event::List(List::Step)),
+            move |at| message(Event::StepIn(names[at].clone())),
+        )
+        .face(tr("Add a step").to_owned())
+        .view(ctx.look),
+    );
 }
 
 /// Who goes where, each row a click to leave them or not, and what else is

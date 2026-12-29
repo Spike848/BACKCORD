@@ -1340,6 +1340,41 @@ fn ctrl_letter(ui: &mut Simulator<'_, Message>, letter: &str) {
     ]);
 }
 
+/// With Split Long Messages on, the counter past the limit opens where the
+/// message is cut: a line clicked starts one, Save keeps the cuts for that
+/// text, and they show again as it opens.
+#[test]
+fn a_long_message_is_cut_where_its_lines_are_clicked() {
+    crate::tests::install_fonts();
+    let (mut app, _folder) = in_general(0);
+    let long = format!("Hello there\nSecond\nThird\n{}", "word ".repeat(450));
+    let end = long.len();
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, long.clone(), end);
+    assert!(app.client.app.chosen_cuts("discord:10:11", &long).is_none());
+    let over = (2_000 - i64::try_from(long.chars().count()).expect("small")).to_string();
+    assert!(shows(&app, &over), "the counter, which opens it");
+    let _ = app.update(Message::SplitCuts(crate::split_cuts::Event::Open));
+    assert!(app.split_cuts.is_some());
+    assert!(shows(&app, "Choose where the message is cut"));
+    interact(&mut app, |ui| {
+        ui.click("Second").expect("the second line");
+    });
+    assert!(shows(&app, "Message 1 · 11 characters"));
+    interact(&mut app, |ui| {
+        ui.click("Save").expect("Save");
+    });
+    assert!(app.split_cuts.is_none());
+    let cuts = app.client.app.chosen_cuts("discord:10:11", &long);
+    let cuts = cuts.expect("kept").to_vec();
+    assert_eq!(cuts[0], 12);
+    assert_eq!(cuts.len(), 2, "and the one it had by itself");
+    assert_eq!(app.client.state().draft(), long, "nothing sent or changed");
+    let _ = app.update(Message::SplitCuts(crate::split_cuts::Event::Open));
+    assert!(shows(&app, "Message 1 · 11 characters"));
+    let _ = app.update(Message::SplitCuts(crate::split_cuts::Event::Close));
+    assert!(app.split_cuts.is_none());
+}
+
 /// Ctrl+B, Ctrl+I and Ctrl+U put Discord's Markdown round the selection,
 /// as Discord's composer does, and take it off again.
 #[test]
@@ -1585,16 +1620,15 @@ fn app_lock_hides_every_layer_and_refuses_what_is_asked() {
     assert!(app.shell.notified.is_empty(), "what named someone went");
     assert!(!app.reads(), "nobody reads under the lock");
     assert_eq!(app.title(iced::window::Id::unique()), "BACKCORD");
-    let focus = app.layout.focus_view;
-    let _ = app.update(Message::Bar(Bar::Focus));
-    assert_eq!(app.layout.focus_view, focus);
+    let _ = app.update(Message::Bar(Bar::BackyActivity));
+    assert!(!app.backy_activity);
     let _ = app.update(Message::Bar(Bar::Inbox));
     assert!(app.inbox.is_some(), "neither opened nor closed");
     let _ = app.update(Message::AppLock(Event::Typed("open sesame".into())));
     let _ = app.update(Message::AppLock(Event::Unlock));
     assert!(!app.lock.locked);
-    let _ = app.update(Message::Bar(Bar::Focus));
-    assert_ne!(app.layout.focus_view, focus);
+    let _ = app.update(Message::Bar(Bar::BackyActivity));
+    assert!(app.backy_activity);
 }
 
 /// Changing App Lock's password and turning it off ask for the current one.
@@ -1717,6 +1751,57 @@ fn modify_attachment_renames_and_describes_a_waiting_picture() {
         (file.name.as_str(), file.description.as_str(), file.spoiler),
         ("sleepy.png", "A cat asleep", true)
     );
+}
+
+/// A picture pasted with Paste Size on opens Modify Attachment, where its size
+/// and format are chosen: Save writes it again in its place. Off, the paste is
+/// as ever.
+#[test]
+fn a_pasted_picture_goes_at_the_size_and_format_chosen() {
+    use crate::modify_attachment::Event;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let picture = folder.path().join("cat.png");
+    image::RgbaImage::from_pixel(80, 40, image::Rgba([9, 80, 200, 255]))
+        .save(&picture)
+        .expect("written");
+    let paste = |app: &mut crate::app::App| {
+        app.update(Message::Write(crate::composer::Event::Uploads(
+            crate::uploads::Event::Clipboard("discord:10:11".into(), Some(vec![picture.clone()])),
+        )))
+    };
+    let _ = paste(&mut app);
+    assert!(app.modify_attachment.is_none(), "off, it only waits");
+    app.client
+        .dispatch(backcord_core::application::Action::Unstage(0));
+    let on = &mut app.layout.prefs.mq2_on;
+    on.insert("paste_size".to_owned(), true);
+    let opened = paste(&mut app);
+    assert!(app.modify_attachment.is_some(), "asked at once");
+    super::bring(&mut app, opened, |message| {
+        matches!(message, Message::ModifyAttachment(Event::Measured(..)))
+    });
+    assert!(shows(&app, "80 × 40"));
+    for event in [
+        Event::Size(2),
+        Event::Format(2),
+        Event::Description("A cat".into()),
+    ] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    assert!(shows(&app, "40 × 20"));
+    let writing = app.update(Message::ModifyAttachment(Event::Save));
+    assert!(app.client.state().staged()[0].packing.is_some(), "it waits");
+    super::bring(&mut app, writing, |message| {
+        matches!(message, Message::ModifyAttachment(Event::Zipped(..)))
+    });
+    let file = &app.client.state().staged()[0];
+    assert_eq!(
+        (file.name.as_str(), file.description.as_str()),
+        ("cat.jpg", "A cat")
+    );
+    assert!(file.packing.is_none());
+    assert_eq!(image::image_dimensions(&file.path).expect("read"), (40, 20));
 }
 
 /// Modify Attachment knew its file by its place in the open room: once the

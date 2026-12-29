@@ -146,6 +146,8 @@ pub struct Watching {
     /// Its streamer paused it, as Discord's STREAM_UPDATE says when their
     /// app is minimised.
     pub paused: bool,
+    /// Frozen here alone, on the picture it showed: [`Command::Freeze`].
+    pub frozen: bool,
 }
 
 /// How large a shared screen is sent, as Discord's client offers.
@@ -1109,6 +1111,9 @@ pub enum Command {
     /// Change the whiteboard this account shares; nothing while it shares
     /// something else.
     Board(crate::ink::Edit),
+    /// Hide these areas of what's shared from whoever watches, and no other;
+    /// none each time the stream starts.
+    StreamAreas(Vec<crate::on_air::Area>),
     /// Tell this account's stream what's drawn over what's shared.
     StreamInk(crate::on_air::Ink),
     /// Receive the cameras and streams within this limit from now on
@@ -1138,6 +1143,16 @@ pub enum Command {
     /// account's own, as a clip, an MP4 file at this path, or at a `.png`
     /// path a screenshot of the stream; see [`crate::clips`].
     Clip(std::path::PathBuf),
+    /// The same of this account's own stream, whoever's is watched.
+    ClipOwn(std::path::PathBuf),
+    /// Save the picture the watched stream of the user with this id shows, as
+    /// a PNG at this path: the frozen one while it's frozen. It needs no
+    /// clipping.
+    Still(String, std::path::PathBuf),
+    /// Freeze the watched stream of the user with this id on the picture it
+    /// shows, its sound going on, or go back to live. Here alone: neither
+    /// Discord nor its streamer is told.
+    Freeze(String, bool),
     /// Keep this many seconds of streams for clips from now on, 0 for
     /// none.
     ClipLength(u32),
@@ -1764,6 +1779,7 @@ mod tests {
                 viewers: vec![],
                 quality: None,
                 paused: false,
+                frozen: false,
             });
             state.stop_watching(user);
             assert!(state.watching.is_empty());

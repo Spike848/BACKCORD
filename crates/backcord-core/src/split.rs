@@ -4,6 +4,10 @@
 //! fits. A code block cut in two is closed at the end of one part and
 //! opened again, with its language, at the start of the next; a mention,
 //! emoji or channel (`<...>`) and a link are never cut.
+//!
+//! Or it's cut where the person chose ([`pieces`], [`split_chosen`]): those
+//! places go through what changes a text before it's sent as marks in it
+//! ([`marked`], [`unmarked`]).
 
 /// How many characters a code block's repair can add to a part: the
 /// closing fence, and the opening one with a language.
@@ -11,13 +15,131 @@ const FENCE_ROOM: usize = 24;
 /// The longest word after a fence that's taken for its language.
 const LANGUAGE_MOST: usize = 16;
 
+/// Marks a chosen cut in a text on its way out: a noncharacter, which no
+/// text has and nothing that changes one takes for a letter or a blank.
+const CUT: char = '\u{FDD0}';
+
 /// `body` in parts of at most `limit` characters, in order. A body that
 /// fits is its one part.
 pub fn split_message(body: &str, limit: usize) -> Vec<String> {
+    parted(body, limit).0
+}
+
+/// Where [`split_message`] cuts `body`: the byte each part but the first
+/// starts at.
+pub fn cuts(body: &str, limit: usize) -> Vec<usize> {
+    parted(body, limit).1
+}
+
+/// `body` cut at each of `cuts` (bytes, in order), one piece for each
+/// stretch between them and as long as it is: without the blanks at its
+/// ends, a code block cut in two closed and opened again. Nothing for a
+/// stretch with nothing to send.
+pub fn pieces(body: &str, cuts: &[usize]) -> Vec<String> {
+    let mut pieces = Vec::with_capacity(cuts.len() + 1);
+    // The language of a code block the last piece left open.
+    let mut reopen: Option<String> = None;
+    let mut from = 0;
+    let within = cuts.iter().copied();
+    let within = within.filter(|cut| *cut < body.len() && body.is_char_boundary(*cut));
+    for end in within.chain([body.len()]) {
+        if end <= from {
+            continue;
+        }
+        let mut rest = &body[from..end];
+        from = end;
+        if reopen.is_some() {
+            // The next line of code keeps its indentation.
+            rest = rest.strip_prefix('\n').unwrap_or(rest);
+            // Its block ends right at the cut: there's nothing to open.
+            if let Some(after) = rest.trim_start().strip_prefix("```") {
+                reopen = None;
+                rest = after;
+            }
+        }
+        if reopen.is_none() {
+            rest = rest.trim_start_matches([' ', '\n']);
+        }
+        if rest.trim().is_empty() {
+            pieces.push(String::new());
+            continue;
+        }
+        let prefix = reopen
+            .as_ref()
+            .map(|language| format!("```{language}\n"))
+            .unwrap_or_default();
+        let text = format!("{prefix}{rest}");
+        let open = open_fence(&text);
+        // A block's opening alone at the end goes with its code, in the next.
+        let opening = text.rfind("```").filter(|at| {
+            let named = open.as_deref() == Some(text[at + 3..].trim());
+            named && *at >= prefix.len() && text[*at..].ends_with('\n')
+        });
+        let mut piece = text[..opening.unwrap_or(text.len())].trim_end().to_owned();
+        if open.is_some() && opening.is_none() {
+            piece.push_str("\n```");
+        }
+        reopen = open;
+        pieces.push(piece);
+    }
+    pieces
+}
+
+/// `body` in parts cut at each of `cuts`, as [`pieces`] has them; one still
+/// longer than `limit` is cut again as [`split_message`] cuts.
+pub fn split_chosen(body: &str, cuts: &[usize], limit: usize) -> Vec<String> {
+    pieces(body, cuts)
+        .into_iter()
+        .filter(|piece| !piece.is_empty())
+        .flat_map(|piece| split_message(&piece, limit))
+        .collect()
+}
+
+/// `text` with a mark at each of `cuts`, for [`unmarked`] to find once the
+/// text was changed. The blank before a cut comes again after its mark, so
+/// a mention or a quote right after it still starts after a blank.
+pub fn marked(text: &str, cuts: &[usize]) -> String {
+    let mut marked = String::with_capacity(text.len() + cuts.len() * 6);
+    let mut from = 0;
+    for &cut in cuts {
+        if cut <= from || cut >= text.len() || !text.is_char_boundary(cut) {
+            continue;
+        }
+        let before = &text[from..cut];
+        marked.push_str(before);
+        marked.push(CUT);
+        marked.extend(before.chars().next_back().filter(|c| c.is_whitespace()));
+        from = cut;
+    }
+    marked.push_str(&text[from..]);
+    marked
+}
+
+/// A [`marked`] text without its marks, and where they were.
+pub fn unmarked(text: &str) -> (String, Vec<usize>) {
+    let mut plain = String::with_capacity(text.len());
+    let mut cuts = Vec::new();
+    let mut rest = text.chars().peekable();
+    while let Some(c) = rest.next() {
+        if c != CUT {
+            plain.push(c);
+            continue;
+        }
+        if plain.ends_with(char::is_whitespace) {
+            rest.next_if(|c| c.is_whitespace());
+        }
+        cuts.push(plain.len());
+    }
+    (plain, cuts)
+}
+
+/// [`split_message`]'s parts and [`cuts`].
+fn parted(body: &str, limit: usize) -> (Vec<String>, Vec<usize>) {
     let limit = limit.max(FENCE_ROOM * 2);
     if body.chars().count() <= limit {
-        return vec![body.to_owned()];
+        return (vec![body.to_owned()], Vec::new());
     }
+    let mut cuts = Vec::new();
     let mut parts = Vec::new();
     let mut rest = body.trim_start_matches('\n').to_owned();
     // The language of a code block the last part left open.
@@ -53,8 +175,12 @@ pub fn split_message(body: &str, limit: usize) -> Vec<String> {
             after.trim_start_matches([' ', '\n'])
         };
         after.clone_into(&mut rest);
+        // What's left is always the body's end.
+        if !rest.is_empty() {
+            cuts.push(body.len() - rest.len());
+        }
     }
-    parts
+    (parts, cuts)
 }
 
 /// The byte where the `chars`th character starts, or the text's end.
@@ -291,6 +417,75 @@ mod tests {
                 .iter()
                 .any(|part| part.contains("https://example.com/a/long/path"))
         );
+    }
+
+    /// The cuts offered first are those it would make by itself.
+    #[test]
+    fn the_automatic_cuts_make_the_automatic_parts() {
+        let code = "    let x = 1;\n".repeat(300);
+        for body in [
+            "word ".repeat(1000).trim_end().to_owned(),
+            format!("Look:\n```rust\n{code}```\nDone."),
+            format!("a{}", "😀".repeat(4500)),
+        ] {
+            let at = cuts(&body, 2000);
+            assert!(!at.is_empty());
+            assert_eq!(split_chosen(&body, &at, 2000), split_message(&body, 2000));
+        }
+        assert!(cuts("hello", 2000).is_empty());
+    }
+
+    #[test]
+    fn chosen_cuts_are_where_they_were_chosen() {
+        let body = "one two three";
+        assert_eq!(split_chosen(body, &[4, 8], 2000), ["one", "two", "three"]);
+        // Past the end, twice, or inside a letter, there's no cut.
+        assert_eq!(split_chosen(body, &[4, 4, 99], 2000), ["one", "two three"]);
+        assert_eq!(split_chosen("aè", &[2], 2000), ["aè"]);
+        // Nothing but blanks between two of them is nothing to send.
+        assert_eq!(pieces("one  two", &[4, 5]), ["one", "", "two"]);
+        assert_eq!(split_chosen("one  two", &[4, 5], 2000), ["one", "two"]);
+        // One still too long is cut as ever.
+        let long = "word ".repeat(1000);
+        let parts = split_chosen(&long, &[5], 2000);
+        assert_eq!(parts[0], "word");
+        assert_eq!(parts.len(), 4);
+        fits(&parts, 2000);
+    }
+
+    #[test]
+    fn a_chosen_cut_in_a_code_block_closes_and_opens_it() {
+        let body = "Look:\n```rust\n  one\n  two\n```\nDone.";
+        let at = |words: &str| body.find(words).expect("in it");
+        assert_eq!(
+            pieces(body, &[at("  two")]),
+            ["Look:\n```rust\n  one\n```", "```rust\n  two\n```\nDone."]
+        );
+        // Right after its opening, the block goes whole in the next.
+        assert_eq!(
+            pieces(body, &[at("  one")]),
+            ["Look:", "```rust\n  one\n  two\n```\nDone."]
+        );
+        // Right before its end, it's whole in this one.
+        assert_eq!(
+            pieces(body, &[at("```\nDone")]),
+            ["Look:\n```rust\n  one\n  two\n```", "Done."]
+        );
+    }
+
+    #[test]
+    fn marks_keep_the_cuts_as_the_text_changes() {
+        let text = "hi @zoe and\n> bye";
+        let at = [3, 12, 14];
+        let marked = marked(text, &at);
+        assert_eq!(unmarked(&marked), (text.to_owned(), at.to_vec()));
+        let longer = marked.replace("@zoe", "<@123>");
+        let (plain, cuts) = unmarked(&longer);
+        assert_eq!(plain, "hi <@123> and\n> bye");
+        assert_eq!(&plain[cuts[0]..cuts[1]], "<@123> and\n");
+        // Inside a word, and at the ends.
+        assert_eq!(unmarked(&super::marked("abcd", &[2])).1, [2]);
+        assert_eq!(super::marked("abcd", &[0, 4]), "abcd");
     }
 
     #[test]

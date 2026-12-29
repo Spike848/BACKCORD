@@ -370,6 +370,12 @@ pub enum Control {
     View(Option<View>),
     /// The shared whiteboard changes so.
     Board(crate::ink::Edit),
+    /// These areas of what's shared go out smeared past reading, and no
+    /// other.
+    Areas(Vec<Area>),
+    /// This account's camera, whose pictures come through the frames at this
+    /// path, shows over what's shared, or no more.
+    Camera(Option<(PathBuf, Inset)>),
     /// What this account draws over what's shared.
     Ink(Ink),
     /// Share this sound with the stream from now on.
@@ -391,6 +397,9 @@ pub enum Control {
     /// Play a watched stream's sound this many percent quieter, as people
     /// talk in the call, or as loud as before for 0.
     Lower(u8),
+    /// Keep a watched stream on the picture it shows, its sound going on, or
+    /// show it live again.
+    Freeze(bool),
     /// Play the video, from the start once it has ended.
     Play,
     Pause,

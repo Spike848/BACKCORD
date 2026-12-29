@@ -1,4 +1,4 @@
-# Tutte le funzioni (737)
+# Tutte le funzioni (784)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -38,6 +38,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sposta per ruolo** | Sposta persone, nel menu di un canale vocale: chi ha i ruoli che scegli va in un canale, da quello o da tutti i canali vocali del server. Prima vedi chi va dove. |
 | **Dividi in squadre** | In Sposta persone: squadre a caso, tante quante vuoi o da quante persone vuoi, ognuna nel suo canale vocale; Rimescola le rifà, e un clic lascia fuori qualcuno. |
 | **Salva i posti** | In Sposta persone: salva chi è in quale canale vocale con un nome e rimetti tutti a posto quando vuoi. Restano cifrati solo su questo computer. |
+| **Piani delle stanze vocali** | In Sposta persone, Piani: metti in ordine più posti salvati, per esempio per una serata evento, e caricali uno dopo l'altro. Prima di ogni passo vedi chi va dove. |
+| **Anteprima degli spostamenti di gruppo** | Prima di spostare più persone insieme (trascinate, da un menu o riportate indietro) vedi chi va dove, poi Sposta o Annulla. Anche il ritorno a tempo aspetta il tuo clic. Spento di default. |
 | **Riporta tutti tra…** | Sposta persone può riportare tutti in un canale dopo i minuti che scegli: una barra li conta, con Riporta ora, +5 min e Annulla. |
 | **Azioni di massa affidabili** | Eliminare, spostare o modificare insieme messaggi o membri selezionati va avanti un passo alla volta: aspetta i limiti di Discord, riprova errori del server e connessioni cadute, con avanzamento, Ferma e il conteggio finale; con un bot elimina a centinaia. |
 | **Selezione che scorre** | Trascinando il riquadro di selezione verso il bordo in alto o in basso della chat, o della lista server e di quella laterale, la lista scorre da sola, più veloce quanto più vai oltre il bordo, e il riquadro resta ancorato a dove sei partito: selezioni anche i messaggi che non erano in vista. |
@@ -101,7 +103,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Dividi file grandi** | Un file più grande di quanto accetta il canale viene diviso in parti che ci stanno (nome.001, nome.002…), fino a 10, inviate in un messaggio. |
 | **Comprimi file grandi** | Un'immagine o un video troppo grande per il canale viene rimpicciolito finché ci sta: l'immagine come JPEG, il video ricodificato in MP4 alla qualità che la sua durata permette. Quello che ancora non ci sta va a Dividi file grandi. Acceso di default. |
 | **Messaggi lunghi come file** | Un messaggio scritto oltre il limite di Discord parte come message.txt invece di essere rifiutato, come già succede quando incolli un testo lungo. |
-| **Dividi messaggi lunghi** | Invia un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000 con Nitro) in più messaggi, divisi a fine riga e tra le parole, senza spezzare i blocchi di codice. |
+| **Dividi messaggi lunghi** | Invia un messaggio più lungo di quanto Discord consente (2.000 caratteri, 4.000 con Nitro) in più messaggi, divisi a fine riga e tra le parole, senza spezzare i blocchi di codice. Oltre il limite, un clic sul contatore dei caratteri apre il testo riga per riga: trascina le barre, spostale di una parola o fai clic su una riga per scegliere dove inizia ogni messaggio. |
 | **Sbircia stream** | Passando sopra il LIVE di chi trasmette nell'elenco di un canale vocale vedi l'anteprima dello stream, senza entrare in chiamata. |
 | **Segui** | Aggiunge Segui al menu delle persone: entri in ogni canale vocale in cui vanno, nei server che avete in comune, finché non lo disattivi. |
 | **Osservatorio vocale** | Mostra chi è in diretta o in webcam adesso in tutti i tuoi server, e tiene un registro di chi entra, esce o cambia canale vocale e attiva o toglie muto, cuffie, stream o webcam, con l'ora. |
@@ -153,18 +155,19 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Salva tutti gli allegati** | Un messaggio con più file ha Salva tutti gli allegati nel menu: scegli una cartella e vengono salvati tutti lì, ognuno col suo nome. |
 | **Anteprima ZIP** | La scheda di uno ZIP ha la freccia dei file di testo: elenca i file contenuti con le dimensioni, senza estrarre nulla. |
 | **Picture in Picture** | Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in una finestrella sopra le altre app, che continua a suonare anche con BACKCORD ridotto a icona. |
-| **Video sull'altro schermo** | Su Windows, un video staccato dalla chiamata o in Picture in Picture si riapre dove l'avevi lasciato, con la sua dimensione; con due monitor un pulsante lo sposta sull'altro. |
+| **Video sull'altro schermo** | Su Windows, un video staccato dalla chiamata o in Picture in Picture si riapre dove l'avevi lasciato, con la sua dimensione; con due monitor un pulsante lo sposta sull'altro. Con le animazioni Phoenix queste finestre, e quelle di membri, ricerca e profilo, compaiono e spariscono in dissolvenza. |
 | **Pannelli in finestre separate** | L'elenco dei membri, i risultati della ricerca e il profilo accanto a un messaggio diretto si aprono in una finestra separata, col pulsante nel pannello o col tasto destro sul suo pulsante in alto, da portare su un altro schermo. Seguono il canale aperto, tengono posto e dimensione e tornano accanto alla chat quando chiudi la finestra. Chi è in un canale vocale si trascina dall'elenco ai canali. |
 | **Controllo link** | Controlla link segue ogni link redirect per redirect senza aprirlo e mostra dove porta davvero, con certificato e domini sosia. Segnala anche i rickroll. |
 | **Anteprima PDF** | La scheda di un PDF ha la freccia dei file di testo: mostra le prime tre pagine, disegnate su questo computer. |
 | **Colori dei ruoli ovunque** | Le menzioni nei messaggi e i nomi nei canali vocali e nei riquadri della chiamata prendono il colore del ruolo più alto, come i nomi in chat. |
 | **Citazione come immagine** | Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar, nome e testo, pronta da inviare nella casella di scrittura. |
+| **Messaggi come immagine o PDF** | Seleziona più messaggi con Ctrl e un clic: nel loro menu Salva come immagine e Salva come PDF ne fanno una pagina pulita con avatar, nomi, orari, testo e immagini, senza pulsanti. |
 | **Mostra link nascosti** | Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito a cui porta davvero: così vedi subito un link che dice un sito e ne apre un altro. |
 | **Narratore vocale** | Una voce dice chi entra e chi esce dal tuo canale vocale: Roberto di Loquendo, o una voce di Windows. |
 | **Statistiche vocali** | Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC e per ogni account a parte. |
 | **Caricamento esterno** | Il + nel compositore offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. |
 | **Visualizza icone** | Avatar e banner nei profili si aprono grandi con un clic, e i menu di persone e server hanno Visualizza avatar e Visualizza icona. |
-| **Protezione stream** | Mentre sei in diretta nasconde i messaggi sul tuo schermo finché non ne mostri uno, nasconde email e telefono, mostra sessioni, account collegati e link d'invito come puntini (Copia funziona) e trattiene avvisi e suoni dei messaggi; le chiamate squillano comunque. |
+| **Protezione stream** | Mentre sei in diretta nasconde i messaggi sul tuo schermo, in tutte le finestre di BACKCORD da qualunque di esse parta la diretta, finché non ne mostri uno, nasconde email e telefono, mostra sessioni, account collegati e link d'invito come puntini (Copia funziona) e trattiene avvisi e suoni dei messaggi; le chiamate squillano comunque. |
 | **Anteprime dei link a messaggi** | Mostra in una scheda sotto il messaggio i messaggi di Discord a cui rimanda: chi li ha scritti, dove e cosa dicono. |
 | **Riproduci i video nei messaggi** | I video di YouTube, TikTok e Instagram si riproducono dentro il messaggio, con il player del sito, come nell'app di Discord. |
 | **Avviso amicizie** | Ti avvisa quando un amico ti rimuove, una richiesta di amicizia finisce o vieni rimosso da un gruppo o da un server, e lo segna negli Avvisi amicizie della posta in arrivo. |
@@ -200,7 +203,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Metadati delle immagini** | Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e programma con cui è stata fatta. |
 | **Nomi file anonimi** | I file che invii partono con un nome casuale, con la stessa estensione, così il nome non dice nulla di te o del tuo computer. |
 | **Anon.li Drop** | Il + nel compositore offre Carica con Anon.li Drop: il file viene cifrato su questo computer e il suo link, con la chiave dopo #, va nel tuo messaggio. |
-| **Blocco app** | BACKCORD chiede una password all'avvio e dopo un po' che non lo usi. Bloccata, una finestra dice quale password vuole e, se dipende dalla finestra principale, che si apre anche con quella. |
+| **Blocco app** | BACKCORD chiede una password all'avvio e dopo un po' che non lo usi. Bloccata, una finestra dice quale password vuole e, se dipende dalla finestra principale, che si apre anche con quella. Finché è bloccata, l'icona sulla barra delle applicazioni non dice quante notifiche ti aspettano. |
 | **Token protetto** | Il token resta nel Gestore credenziali di Windows e la cache su disco è cifrata. |
 | **Identità desktop** | Discord ti vede come la sua app desktop ufficiale per Windows. |
 | **DNS cifrato** | Risolve i nomi con DNS over HTTPS. |
@@ -257,6 +260,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Cerca dentro i file** | Cerca su questo PC guarda anche nel testo dei file che BACKCORD ha già qui: le anteprime aperte nella chat e i file di testo salvati da Registro messaggi. Mostra il nome del file e la riga, e non scarica nulla. Spento di default. |
 | **Fissa per me** | Dal menu di un messaggio: resta in cima alla sua chat solo per te, su questo computer. Spento di default. |
 | **Cartelle dei segnalibri** | Cartelle sopra i Segnalibri della posta in arrivo, per tenerli in ordine, su questo computer. Spento di default. |
+| **Pagina di oggi** | In Da fare, nella posta in arrivo, ciò che c'è oggi: eventi dei tuoi server, promemoria, messaggi programmati, compleanni e attività. Un clic apre ognuno. Usa solo ciò che BACKCORD ha già, senza notifiche. Spento di default. |
 | **Leggi dopo** | Dal menu di una chat: resta in Da fare, nella posta in arrivo, e Continua la riapre al messaggio a cui eri arrivato. Resta su questo PC, cifrato. Spento di default. |
 | **Attività dai messaggi** | Dal menu di un messaggio nasce un'attività da spuntare in Da fare, dove ne scrivi anche di tue; quelle fatte scivolano in fondo. Restano su questo PC, cifrate. Spento di default. |
 | **Pagina delle bozze** | Tutti i messaggi iniziati e non inviati in un solo elenco, in Da fare: apri la chat o eliminali, con Annulla. Spento di default. |
@@ -266,6 +270,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Schede degli inviti** | Gli inviti nei messaggi diventano schede: entri con un clic. |
 | **Comandi e app** | Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati. |
 | **Cambio rapido** | Il Quick Switcher salta a server, canali e persone, anche incollando l'ID di un utente. |
+| **Palette dei comandi** | Ctrl+Shift+K, o una scorciatoia tua da qualsiasi app: scrivi un'azione o un'impostazione e Invio la fa. Un interruttore cambia subito, il resto si apre al punto giusto; ciò che elimina, esce o cambia un server chiede conferma come dal suo menu. |
 | **Mostra i secondi** | Gli orari dei messaggi con i secondi. |
 | **Colori nei blocchi di codice** | Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice. |
 | **Tabelle Markdown** | Una tabella scritta come su GitHub, con le celle tra \| e una riga di trattini sotto la prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al centro, --: a destra). |
@@ -288,9 +293,15 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Audio di una sola app** | Nel menu della diretta, Audio da elenca le app che stanno suonando: scelta una, la diretta sente solo lei. La scelta resta per le dirette dopo e cambia subito anche durante una diretta. |
 | **Metti in pausa la diretta** | Un pulsante nella chiamata, nel menu della diretta e una scorciatoia: chi guarda vede un'immagine ferma, tua o con il segno di pausa, e niente del tuo schermo. Si ferma anche l'audio della diretta, o no se preferisci. |
 | **Disegna sulla diretta** | Un pulsante nella chiamata e una scorciatoia: disegni sulla tua diretta mentre parli, con penna, linee, frecce, riquadri, gomma e colori, e chi guarda lo vede su qualsiasi client. I tratti svaniscono dopo 5 secondi, o restano finché non li cancelli. |
+| **Nascondi parti della diretta** | Dal menu della diretta disegni riquadri su una password o un indirizzo, li sposti e li ridimensioni: chi guarda li vede sfocati, su qualsiasi client. |
+| **Webcam sulla diretta** | Dal menu della webcam: mentre è accesa, si vede in un angolo della tua diretta. Scegli l'angolo e la dimensione. Di base è spenta. |
+| **Segna un momento** | Mentre sei in diretta, la bandierina nella chiamata o una scorciatoia: il momento resta nella pagina Clip con l'ora, e con le clip attive ne salva anche una clip. |
+| **Pausa a PC bloccato** | Dal menu della diretta, su Windows: la diretta va in pausa quando blocchi il PC e riprende quando torni. Di base è spenta. |
 | **Ingrandisci per chi guarda** | Dal menu della diretta: la rotella e il trascinamento sulla tua diretta scelgono la parte che chi guarda vede, fino a 4 volte più grande, con un movimento fluido. |
 | **Lavagna** | Nella scheda Dispositivi di Vai in diretta: una lavagna su cui disegni solo tu e che tutti nella chiamata vedono, da qualsiasi client. Penna, forme, gomma, colori, annulla e ripeti (anche Ctrl+Z e Ctrl+Y), più pagine e Salva come immagine. Le pagine restano solo in memoria. |
 | **Diretta di un file video** | Nella scheda Dispositivi di Vai in diretta, Un file video…: il file va in diretta al suo ritmo, in loop, con il suo audio. |
+| **Blocca l'immagine di una diretta** | Mentre guardi una diretta, un pulsante sul riquadro o nel menu ferma l'immagine solo per te, per leggere qualcosa: l'audio continua e un clic torna in diretta. |
+| **Screenshot di una diretta** | Un pulsante, il menu o una scorciatoia salvano in Immagini il fotogramma della diretta che guardi, anche con le clip spente. |
 | **Clip** | Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip. |
 | **Stage** | Pubblico, mano alzata, inviti a parlare e gestione da moderatore. |
 | **Soundboard** | Suoni, volume, suoni d'entrata ed emoji in chiamata. |
@@ -312,8 +323,11 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Dirette anche da silenziato** | Le dirette che guardi si sentono anche quando sei mutato o hai tolto l'audio: seguono solo il loro volume. |
 | **Chi guarda la tua diretta** | Passando sul pulsante della diretta vedi chi la sta guardando. |
 | **Dirette affiancate** | Guardando due o più dirette, dal menu di una le metti fianco a fianco: trascini la barra tra due per dare più spazio a una, doppio clic per farle uguali. |
+| **Riepilogo chiamata** | Quando una chiamata finisce, una piccola scheda sopra il tuo account dice quanto è durata, com'era la linea, quante volte è caduta e si è ricollegata, poi va via da sola. Le ultime 30 restano elencate nelle sue impostazioni, solo su questo computer. Spento di default. |
+| **Pulsante pausa totale** | Un pulsante nel pannello della chiamata, o la scorciatoia Pausa webcam, microfono e diretta: spegne webcam e microfono e mette in pausa la diretta in un colpo. Premuto di nuovo, torna solo ciò che aveva cambiato: se eri già muto, resti muto. Pulsante spento di default. |
+| **Avviso cuffie Bluetooth** | In chiamata, una volta sola per ogni cuffia: usando il suo microfono, una cuffia Bluetooth riproduce tutto in qualità da chiamata. Lo dice nel pannello della chiamata, senza suoni, e fa scegliere un altro microfono. |
 | **Timer di spegnimento chiamata** | Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un minuto prima. |
-| **Immagine della videocamera** | Cursori per esposizione e saturazione della tua camera, come la vedi e come viene inviata in chiamata. |
+| **Immagine della videocamera** | Cursori per esposizione, saturazione e ritaglio della tua camera, come la vedi e come viene inviata in chiamata. Ogni camera tiene i suoi, che tornano quando la scegli. |
 | **Navigazione con controller** | Si sposta tra canali, server e canali non letti con la croce direzionale e i dorsali di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una chiamata. |
 | **Modalità di ingresso per canale** | Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server. |
 | **Blocca la sospensione durante le chiamate** | Impedisce al computer di andare in sospensione, e allo schermo di spegnersi, mentre sei in una chiamata vocale o guardi o trasmetti una diretta. |
@@ -337,6 +351,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Avvisi su stream e camere** | Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa, e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione, fotogrammi e codec. |
 | **Gioco, Film e Testo** | In Vai in diretta, tre pulsanti scelgono con un clic dimensione, fotogrammi e nitidezza adatti a un gioco, a un film o a un testo. |
 | **Prova l'encoder** | In Vai in diretta, prima di trasmettere: due secondi con un'immagine di prova, che non esce dal PC, dicono quanti fotogrammi al secondo regge davvero la qualità scelta. |
+| **Titolo e nota della diretta** | In Vai in diretta scrivi un titolo e una nota; poi, dal menu della diretta, un clic li pubblica nella chat della chiamata. Da soli non partono mai. |
 | **Cosa limita lo stream** | Mentre trasmetti, una riga discreta sul riquadro del tuo schermo dice se la qualità è frenata dal processore, dalla scheda video, dalla tua connessione o dal dispositivo di chi guarda. Spento finché non lo accendi in Voce e video. |
 | **Verifica persone** | Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la sua chiave cambia; anche dal menu della persona in chiamata. |
 
@@ -411,6 +426,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Eventi e canali** | Eventi programmati, canali seguiti, annunci, preferiti, Sfoglia canali e canali fissati. |
 | **Esplora server italiani** | Trova server italiani in cui entrare. |
 | **Ban e timeout** | Copia elenco dei ban del server, e la durata del timeout nel suggerimento di chi ce l'ha. |
+| **Ruolo a una lista di persone** | In Gestisci membri di un ruolo: incolli ID o nomi utente, vedi chi sono, poi dai o togli il ruolo a tutti, uno alla volta secondo i limiti di Discord, con Ferma. Alla fine dice chi Discord ha rifiutato e perché. |
+| **Ruoli con molto potere** | In Ruoli, nelle impostazioni del server: i ruoli che possono cambiare il server o agire sulle altre persone, con cosa permettono scritto a parole. Non cambia niente. |
+| **Ruoli e canali che nessuno usa** | In Ruoli, nelle impostazioni del server: i ruoli che non ha nessuno o che non danno niente, e da lì i canali con Salute dei canali. Dice cosa non può sapere e non elimina niente. |
 | **Info server** | Aggiunge Info server al menu di un server: quando è stato creato, il proprietario, quanti membri, canali, categorie e ruoli ha, e se è verificato o una Community. |
 | **Conteggio dei potenziamenti** | Aggiunge Booster al menu di un server: quanti potenziamenti ha, e i booster che BACKCORD conosce con la data da cui potenziano. |
 | **Membri in comune tra server** | Aggiunge Membri in comune con al menu di un server: scegli un altro server per elencare i membri che hanno entrambi, per quanto BACKCORD li abbia incontrati. |
@@ -429,6 +447,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Condividi permessi** | Le persone che scegli possono usare dalla chat i comandi di moderazione che elenchi nelle impostazioni; l'esito compare come reazione ✅ o ❌ e la scheda mostra gli ultimi comandi. Spento di default. |
 | **Uscita sicura dalle impostazioni server** | Con modifiche non salvate, Esc o la X scuotono la barra in basso; un secondo Esc esce senza salvarle, e una bozza che non si può né salvare né annullare non tiene più aperto il pannello. |
 | **Statistiche del server** | Chi può vedere le statistiche trova Server Insights in fondo alle impostazioni del server: panoramica, crescita, coinvolgimento e pubblico degli ultimi 28 giorni, con un grafico a barre al giorno e tabelle per canale, modo di ingresso e paese. |
+| **Bacheca dei moderatori** | Nelle impostazioni di un server che moderi: ingressi, uscite, ban, espulsioni, timeout e AutoMod in una sola pagina, dal più recente, con un filtro per tipo. Le uscite sono solo quelle viste mentre BACKCORD era aperto. |
+| **Confronta ruoli** | In Ruoli, due ruoli fianco a fianco: prima i permessi diversi e le eccezioni diverse nei canali, poi quello che hanno uguale. |
+| **Backup del server** | Salva in un file impostazioni, ruoli, permessi, categorie e canali di un server che gestisci, e mostra cosa è cambiato da un backup. Legge soltanto: non ripristina nulla. |
+| **Avviso di ingressi in massa** | Una riga discreta quando molte persone entrano entro un minuto in un server che moderi, senza suoni e senza agire su nessuno. Il numero si sceglie, da 3 a 100. Spento di default. |
 | **Il tuo piano** | La pagina Potenziamenti del server mostra il tuo Nitro e se viene da un Nitro Squad, come proprietario che paga o come membro. |
 
 </details>
@@ -453,9 +475,11 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Neon degli avatar** | Un morbido bagliore neon attorno agli avatar nei riquadri della chiamata, di un solo colore o dei colori dell'avatar, ogni lato come quel lato dell'immagine. |
 | **Usa la barra del titolo di sistema** | Il desktop disegna la barra del titolo e i pulsanti della finestra, come per le altre finestre. |
 | **Dynamic Island** | Un'isola animata in cima alla finestra. |
-| **Modalità focus** | Nasconde la barra dei server per concentrarti. |
 | **Barra delle prestazioni** | CPU, RAM e GPU di BACKCORD sempre nella barra del titolo. |
+| **Modalità lettura** | F9 lascia solo la conversazione, senza elenchi ai lati e con tutto più grande; di nuovo F9 riporta tutto com'era, zoom compreso. A ogni avvio è spenta. |
 | **Forme e zoom** | Angoli, arrotondamenti e zoom come preferisci. |
+| **Spaziatura e angoli in un clic** | Nei Temi: Compatta, Normale o Ariosa cambiano insieme gli angoli e le spaziature di messaggi ed elenchi; Personalizzata riporta la combinazione fatta a mano. |
+| **Temi in una cartella** | Tutti i file di tema di una cartella come piccole finestre nei loro colori: un clic ne prova uno su tutta la finestra, un altro clic lo tiene. |
 | **Tray e notifiche** | Resta nell'area di notifica, con Modalità concentrazione e notifiche desktop. |
 | **Impostazioni comprimibili** | I gruppi del menu e le sezioni di ogni pagina delle Impostazioni si chiudono e si riaprono con un clic sul titolo; lo stato resta salvato. |
 | **Ricerca nelle impostazioni** | Trova ogni riga e ogni plug-in per nome, in italiano e in inglese, anche scritto male, e ti porta sul punto giusto. |
@@ -474,11 +498,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Icone cartelle personalizzate** | Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC. |
 | **Icona cartella semplice** | Le cartelle server chiuse mostrano una semplice cartella nel loro colore, non le mini icone dei server. |
 | **Caricatore di font** | Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD. |
-| **Accento vivo** | Mentre Spotify suona sul tuo account, l'accento della finestra prende il colore della copertina della canzone; quello del tema torna quando si ferma. |
+| **Accento vivo** | Mentre Spotify suona sul tuo account, l'accento della finestra prende il colore della copertina della canzone, cambiando dolcemente e restando leggibile su ogni tema; quello del tema torna quando si ferma. |
 | **Smooth Messages** | Un nuovo messaggio in fondo alla chat arriva con un bagliore del colore d'accento che svanisce. |
 | **Typing Settings** | Il cursore del compositore come ti piace: il suo colore, fermo senza lampeggiare, più spesso, e che scivola dove va. |
 | **Disposizione pannello** | Sceglie i pulsanti dei pannelli account e chiamata, in fondo alle liste: Silenzia, Disattiva audio, Fotocamera, Condividi schermo, Attività e Soundboard mostrati o nascosti, e Impostazioni ultimo o primo. |
-| **Interfaccia comprimibile** | La Modalità focus (la persona che medita accanto alla Posta) nasconde più della lista server: la lista dei canali, o il riquadro del tuo account, come scegli qui. |
 | **Nascondi pulsanti chat** | Nasconde i pulsanti della barra chat che scegli: formattazione, GIF e sticker, emoji, messaggio vocale. |
 | **Colori IRC** | I nomi senza colore di ruolo ricevono un colore proprio, lo stesso per ogni persona ovunque, come nei client IRC. |
 | **Pulsanti macOS** | Riduci, ingrandisci e chiudi della finestra diventano i pallini giallo, verde e rosso di macOS (con la barra del titolo di BACKCORD). |
@@ -488,9 +511,12 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Tema da un'immagine** | Da un file, da un'immagine copiata o dal tuo sfondo crea un tema intero, scuro o chiaro, con i suoi colori principali e testi leggibili: lo vedi subito, provi gli altri colori dell'immagine e lo tieni solo se salvi. L'immagine può diventare anche lo sfondo. |
 | **Condividi tema** | Il tema scelto come codice corto o come immagine con un QR, da incollare in chat; Incolla un tema lo legge e te lo fa provare prima di salvarlo. |
 | **Cambio tema automatico** | Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che scegli, con una dissolvenza. |
+| **Look di stagione** | Nelle impostazioni di Cambio tema automatico: neve d'inverno, petali in primavera, lucciole d'estate, foglie in autunno, braci ad Halloween e brillantini a Capodanno, ognuno spento finché non lo accendi, nei giorni che vuoi e, se vuoi, con un tema suo; finita la stagione torna il tema di prima. |
 | **Temi dei server** | Clic destro su un server, Tema qui: mentre sei in quel server la finestra prende i colori e le icone del tema che gli dai, con una dissolvenza, e uscendo torna quello di sempre. |
+| **Sfondi dei server** | Clic destro su un server, Sfondo qui: un'immagine, una GIF o un video che fa da sfondo solo mentre sei in quel server; uscendo torna quello di sempre. Resta solo su questo PC. |
 | **Niente pubblicità Nitro** | Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Passa a Nitro superiore, e l'invito alle Super Reazioni nel selettore emoji. |
-| **Fumetti di chat** | Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento. |
+| **Fumetti di chat** | Disegna un fumetto dietro ogni messaggio, i tuoi nel colore d'accento, nella forma che scegli: arrotondato, morbido, a punta, a foglia, squadrato o con i quattro angoli tuoi. |
+| **Scurisci attorno alla chat** | Attenua le liste, i pannelli e la barra del titolo mentre leggi una chat; quello sotto il puntatore torna vivo. Si accende anche con Ctrl+Alt+D. |
 | **Focus ad alto contrasto** | Contorna con una linea spessa e di un colore deciso ciò che ha il focus, un campo o un pulsante scelto con Tab o le frecce, per orientarsi con la tastiera. |
 | **Temi client Nitro** | I temi client Nitro di Discord su tutta la finestra: Chroma Glow, Neon Nights, Sunset e gli altri gradienti, o quello scelto dal tuo account. |
 | **Finestra senza dimensione minima** | La finestra si rimpicciolisce sotto la sua dimensione minima abituale di 1000 per 600, fino a 320 per 240. |
@@ -500,10 +526,12 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Zoom per account** | Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello. |
 | **Disposizione libera** | Disponi la finestra (Impostazioni, Temi): lista server e lista canali a sinistra o a destra, insieme o separate, il pannello account in basso o in alto e il pannello vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e Ripristina torna alla disposizione di sempre. |
 | **Icone personalizzate** | Tutte le icone da un preset, Predefinito o 8 bit, e un'immagine tua al posto di qualsiasi icona: PNG, JPG, WebP o GIF e PNG animati, ridimensionata e centrata da sola, animata se lo è l'immagine. Ripristina una icona o tutte. |
+| **Spessore delle icone** | Nei Temi, sotto Icone: sottili, normali o in grassetto, nitide a ogni ingrandimento. |
 | **Icone 8 bit** | Il preset 8 bit veste tutta l'interfaccia di icone in pixel art da Pixelarticons (licenza MIT); quelle che mancano sono ridisegnate su una griglia di 16 pixel. La lista delle icone ha Mostra altro per vederle tutte. |
 | **Sfondo animato** | Pacchetti di shader GPU animati sotto tutta la finestra: onde di seta, aurora, bokeh, plasma o un campo stellare, con un limite di tempo per fotogramma. Con il rendering software, un'immagine ferma o lenta. |
 | **Skin Messenger** | Una skin in stile messenger: la lista dei messaggi diretti diventa una lista di contatti raggruppati per gruppi di amici e per stato, le conversazioni si aprono in piccole finestre a sé e il trillo fa tremare la finestra del tuo amico con un suono. |
 | **Negozio animato** | Nel Negozio effetti profilo, bundle, decorazioni e targhette si animano davvero, nelle schede e nel dettaglio: le prime animazioni vengono precaricate in background, così partono subito. |
+| **Sfondo che segue la musica** | Un'opzione dello Sfondo animato, spenta di base: il pacchetto si muove e si illumina quanto è forte la musica che BACKCORD riproduce o che il tuo schermo condiviso invia, e in silenzio resta fermo. Non apre mai un microfono. |
 | **Discord retrò** | Discord com'era tra il 2015 e il 2018: i vecchi grigi e il blurple, icone rotonde, angoli più piccoli e il carattere più simile che BACKCORD ha, come tema da scegliere nei Temi. |
 | **Tema Terminal** | L'aspetto di un client da terminale, come endcord: nero e grigio chiaro con verde e arancione, angoli e avatar squadrati, il carattere monospace del sistema ed emoji in pixel art. |
 | **Temi d'epoca** | Y2K, Frutiger Aero, Windows XP e Windows 7 tra i Temi, ognuno con sfondo, vetro, icone e carattere suoi (Pixelify Sans, Open Sans, PT Sans, Selawik) ed emoji in stile: adesivi pixel, lucide, con contorno e ombra, in un alone di vetro. Un'immagine tua nella cartella sfondi prende il posto dello sfondo del tema. |
@@ -550,6 +578,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Menzione rapida** | Aggiunge alla barra di un messaggio un pulsante che menziona l'autore nel campo di scrittura. |
 | **Compositore compatto** | Il compositore mostra solo il + e il campo finché non ci clicchi o inizi a scrivere; poi tornano i suoi pulsanti. |
 | **Blocco di codice automatico** | Il codice di più righe incollato nel campo del messaggio viene avvolto in un blocco di codice con il linguaggio in cui sembra scritto, così è colorato. |
+| **Incolla tabelle** | Le celle copiate da Excel, LibreOffice o una pagina web si incollano come sempre, poi una barra sopra il campo del messaggio le propone come tabella ordinata: allineate in un blocco di codice o come tabella Markdown. Spento di default. |
+| **Dimensioni incolla** | Un'immagine incollata da sola apre subito Modifica allegato, dove scegli dimensioni (100, 75, 50 o 25%) e formato (PNG, JPEG o WebP). Spento di default; le stesse scelte sono sempre nella matita del suo riquadro. |
+| **Vassoio delle risposte** | Dal menu dei messaggi li raccogli sopra il campo del messaggio, scrivi una risposta a ognuno, li trascini nell'ordine che vuoi e parte un solo messaggio con brevi citazioni, che non notificano nessuno. Spento di default. |
 | **Spoiler automatico sugli upload** | Segna da solo come spoiler le immagini, i video o tutti i file che alleghi: ovunque, nei server o nei canali con limite d'età. |
 | **Testo colorato** | /color red il tuo testo invia il messaggio colorato, in un blocco di codice ansi di Discord: gray, red, green, yellow, blue, pink, cyan o white, con bold o underline prima del colore se vuoi. |
 | **Conferma menzioni di massa** | Chiede conferma prima di inviare un messaggio che menziona @everyone o @here, dicendo quante persone avviserebbe quando si sa. |
@@ -558,7 +589,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Controllo doppio invio** | Chiede prima di inviare lo stesso messaggio due volte di fila nella stessa chat. |
 | **Editor esterno** | Aggiunge Scrivi nell'editor esterno al menu + della casella di scrittura: la bozza si apre nell'editor di testo che scegli e torna indietro quando lo chiudi. |
 | **Comandi immagine** | /img nel campo di scrittura: una GIF di reazione (/img hug), un meme da un modello o da un'immagine a cui rispondi, o una sovrapposizione su un avatar. |
+| **Modifica allegato** | La matita sul riquadro di un file in attesa di invio cambia il nome con cui parte, la descrizione di un'immagine e se è uno spoiler. Il file sul tuo PC resta com'è. |
 | **Ritaglia e annota** | Un'immagine in attesa di invio ha Ritaglia e disegna in Modifica allegato, la matita sul suo riquadro: ritagliala, copri delle parti con un mosaico e disegna riquadri e frecce prima di inviarla. |
+| **Disegna e rispondi** | Con Ritaglia e annota, un'immagine della chat ha Disegna e rispondi nel suo menu e nel visualizzatore: ci disegni sopra e il risultato attende nel campo di scrittura come risposta a quel messaggio. |
 | **Rispondi citando** | Seleziona parte di un messaggio, poi Rispondi citando nel suo menu: la risposta inizia con solo quel pezzo, citato. |
 | **Ammorbidisci messaggi** | Riscrive i tuoi vecchi messaggi in un canale, o uno solo, con le regole di Sostituzione testo e, se ne imposti uno, un modello linguistico, poi li modifica. |
 | **Anteprima sticker** | Lo sticker scelto aspetta sopra la casella di scrittura invece di partire subito: Invio o Invia lo manda, la X lo toglie. |
@@ -581,6 +614,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | Funzione | Descrizione |
 |---|---|
 | **Mostrami il tuo nome** | Accanto al nome su ogni messaggio, gli altri nomi della persona tra parentesi: il nome utente, il nome visualizzato o entrambi, come scegli tu, se non sono già il nome mostrato. |
+| **Comprimi codice e citazioni lunghi** | Un blocco di codice o una citazione lunghi mostrano le prime 12 righe, e Mostra altro lì sotto li apre con un movimento morbido; ognuno si comprime da solo. Spento di base, nelle impostazioni Messaggi. |
 | **Ruoli nella chat** | Accanto al nome su ogni messaggio in un server, il ruolo più alto dell'autore, nel suo colore. |
 | **Etichette staff** | Segna lo staff accanto al nome in messaggi, lista membri, profili e canali vocali: la corona del proprietario, ADMIN e MOD. |
 | **Blocca parole chiave** | Nasconde i messaggi che contengono una delle parole che scegli, in tutti i canali e DM, solo qui. Spegnilo per rivederli. |
@@ -616,6 +650,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Lettura all'indietro migliorata** | Carica più messaggi per volta quando scorri indietro in una chat: fino a 100, il massimo di Discord, invece di 50. |
 | **Nomi dei ponti** | I messaggi inoltrati da bot ponte e webhook mostrano chi li ha scritti: [TG] Alice diventa Alice, con un badge TG al posto di APP. |
 | **Anteprima dei canali** | Puntando un canale di testo se ne vedono accanto gli ultimi messaggi, tra quelli già caricati, senza aprirlo. |
+| **Sbircia canale** | Tieni premuto Alt con il puntatore su un canale o DM e ne vedi gli ultimi messaggi sopra la chat; lasci il tasto e sei esattamente dov'eri. Niente viene segnato come letto. Spento di default. |
 | **Comprimi messaggi ripetuti** | Ripiega in una riga sbiadita il messaggio che la stessa persona ha appena reinviato con lo stesso testo; un clic lo mostra. |
 | **Riassunti delle conversazioni** | Riassunti delle conversazioni nel menu di un canale: i riassunti che Discord ha fatto delle conversazioni del canale, dove il server li ha. |
 | **Modifica locale dei messaggi** | Aggiunge Modifica in locale al menu di un messaggio: il testo cambia solo sul tuo schermo, finché BACKCORD non si chiude. |
@@ -636,6 +671,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Emote di Twitch** | Mostra le emote di 7TV, BetterTTV e FrankerFaceZ come immagini dove un messaggio ne nomina una, per esempio KEKW, e le propone quando scrivi :nome e nel selettore emoji. |
 | **Filtro testo zalgo** | Attenua il testo "glitch" con decine di accenti sovrapposti a ogni lettera, che invade gli altri messaggi. |
 | **Anteprima pagina** | Aggiunge Anteprima pagina sotto i link e i file HTML di un messaggio: titolo, immagine, descrizione e primi paragrafi della pagina in una scheda, letti senza cookie e senza mai eseguirne gli script. |
+| **Pagina accanto alla chat** | In Anteprima pagina, Mostra le pagine accanto alla chat: un link si legge in un pannello di fianco, senza lasciare la conversazione, anche dal suo menu. Nulla viene scaricato prima del clic. |
 | **Date in italiano** | Con l'interfaccia in italiano, giorni e mesi nel suggerimento dell'ora di un messaggio e nei timestamp di Discord sono scritti in italiano. |
 | **Super reazioni** | Le super reazioni hanno una cornice arcobaleno che scorre (ferma con le animazioni spente) e il conteggio nel colore del testo del tema. |
 | **Risposte alle attività e Checkpoint** | Le risposte all'attività di qualcuno e le schede Checkpoint di Discord si vedono nel messaggio: chi ha fatto cosa, il gioco o la musica, le ore o i brani della settimana, e i numeri dell'anno con server, gioco ed emoji preferiti. |
@@ -669,6 +705,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Correzione selezione menu contestuale** | Rilasciare il tasto destro del mouse su una voce di un menu la sceglie, come farebbe un clic sinistro. |
 | **Congela presenza** | La lista membri smette di saltare quando le persone vanno online o offline: ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale. |
 | **Contesto AutoMod** | Gli avvisi di AutoMod hanno un link sopra le parole segnalate che salta ai messaggi attorno, nel canale dove è successo. |
+| **Salute dei canali** | Nel menu di un server: in quali canali testuali non scrive più nessuno e quando ogni canale vocale è stato visto in uso l'ultima volta, senza chiedere niente a Discord. Dice anche cosa non può sapere. Spento di default. |
+| **Modelli di canali** | Nel menu di un server dove puoi creare canali: un gruppo di categorie e canali scritto una riga ciascuno, tenuto con un nome su questo PC, o copiato dai canali del server. Un'anteprima mostra cosa creerebbe e i limiti del server, poi li crea uno alla volta e dice quali Discord ha rifiutato. Non contiene permessi. Spento di default. |
 | **Statistiche del canale** | Statistiche del canale nel menu di un canale: chi scrive di più e a che ore, dai messaggi già caricati. |
 | **Etichette colorate** | Assegna a un server, a un canale o a un DM un colore tuo dal suo menu, Etichetta colorata: un puntino sull'icona del server, il colore del nome per un canale o un DM. |
 | **Aree di lavoro** | Tre piccoli pulsanti in cima alla lista dei server, Giochi, Lavoro e Amici, o i nomi che dai tu: un clic mostra solo i server di quel gruppo, un altro clic li mostra tutti. Solo qui: su Discord non cambia niente. |
@@ -711,6 +749,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Avvisi raggruppati** | I server che scegli ti avvisano al massimo una volta ogni 15 minuti, con una sola notifica che conta i loro messaggi; le menzioni arrivano subito, se non scegli altro. |
 | **Cronologia avvisi** | Una scheda Cronologia nella posta in arrivo con le notifiche ricevute, anche quelle tenute in silenzio, per 7, 30 o 90 giorni: un clic apre la chat di ognuna. Resta su questo PC, cifrata. |
 | **Avvisi di stato** | Ti avvisa quando le persone che scegli, o tutti i tuoi amici, vanno online, vanno offline, cambiano stato, iniziano o smettono un'attività come un gioco, o cambiano lo stato personalizzato. |
+| **Scadenza dei potenziamenti** | Ogni tuo potenziamento dice se si rinnova, termina o è pagato fino a una data, quanto manca e da quando puoi spostarlo, in Potenziamento server e nella pagina del server. Prima che uno termini ti avvisa a 7 giorni e il giorno prima, una volta ciascuno. Si spegne nelle Notifiche. |
 | **Risposte dalle notifiche** | Una risposta scritta in una notifica, o inviata dal Server MCP, arriva anche in una chat che non hai aperto, con gli stessi controlli dei messaggi scritti nel compositore. |
 
 </details>
@@ -796,6 +835,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Contagocce nelle immagini** | Un contagocce nel visualizzatore di immagini, e Preleva colore nel menu di un'immagine: clicca un punto dell'immagine per copiare il codice del suo colore, come #RRGGBB. |
 | **Confronto immagini** | Confronta due immagini della chat, una sopra l'altra con un cursore in mezzo: Scegli per il confronto nel menu della prima, poi Confronta con l'immagine scelta in quello della seconda. |
 | **Confronto messaggi** | Confronta due messaggi parola per parola, anche di conversazioni diverse: Scegli per il confronto nel menu del primo, poi Confronta con il messaggio scelto in quello del secondo. Due messaggi selezionati con Ctrl e un clic hanno Confronta nel loro menu anche a plug-in spento. Spento di default. |
+| **Tasti Vim** | Ci si muove nella chat con le lettere, quando la tastiera è lì (un clic sulla chat, F6, o Maiusc+Tab dal campo del messaggio): J e K al messaggio successivo e precedente, G e Maiusc+G al più vecchio caricato e al più recente, N e Maiusc+N al risultato di ricerca o alla conversazione non letta successivi e precedenti, R risponde, E modifica, I torna a scrivere. Mai mentre si scrive; elencati fra le scorciatoie quando è acceso. Spento di default. |
+| **Catena di risposte** | Mostra catena di risposte, nel menu di un messaggio, mette in ordine accanto alla chat tutta la catena di risposte di cui fa parte: dal primo messaggio alle risposte caricate. Quelle non caricate vengono chieste a Discord una alla volta, al massimo 50, poi solo con Carica altro. Spento di default. |
 | **Parole modificate** | Con Registro messaggi, segna nella chat e nel registro le parole cambiate da una modifica: quelle tolte barrate, quelle aggiunte sottolineate. Mostra modifiche, nel menu di un messaggio modificato, le mostra anche a plug-in spento. Spento di default. |
 | **Vai a una data scrivendola** | Nella casella di ricerca scrivi "venerdì scorso", "3 settimane fa" o "5 marzo 2025", in italiano o in inglese: una riga porta la conversazione a quel giorno. Dopo Vai a una data basta Invio. |
 | **Cartella di immagini** | Cartella di immagini nel menu + del campo del messaggio mostra le immagini di una cartella di questo PC scelta da te: clicca su una per allegarla al messaggio. |
@@ -833,7 +874,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Stato mentre giochi** | Mentre giochi, il tuo stato passa a quello scelto qui e torna a quello di prima quando il gioco si chiude, se nel frattempo non l'hai cambiato. Invisibile resta invisibile. |
 | **Impostazioni per gioco** | Per ogni gioco scegli notifiche, overlay, volume delle voci, attività vocale o premi per parlare e preset della diretta: valgono mentre il gioco è aperto, poi tutto torna com'era. |
 | **Preset di stato** | Aggiunge Stati salvati alla finestra dello stato personalizzato: tieni lo stato che hai scritto con Salva come preset, poi rimetti quelli salvati con un clic. |
-| **Modalità** | Aggiunge le Modalità al menu del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità focus, e un clic su una modalità li rimette tutti. |
+| **Modalità** | Aggiunge le Modalità al menu del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità Concentrazione, e un clic su una modalità li rimette tutti. |
 | **Inattività personalizzata** | Scegli dopo quanti minuti senza usare BACKCORD risulti inattivo (Discord usa 10). |
 | **Niente RPC** | Spegne il server locale di Rich Presence con cui parlano giochi e app, dal prossimo avvio di BACKCORD: non possono mostrare cosa fai né chiedere il tuo account. |
 | **Copia brano Spotify** | Nella scheda di un brano Spotify in un profilo: Copia brano copia artista e titolo, Copia link la sua pagina, e Salva copertina salva la copertina a 640 px. |
@@ -908,6 +949,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Socket** | Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su 127.0.0.1, che li accetta dopo il tuo token segreto. |
 | **Sorveglianza** | Un pannello nelle sue impostazioni di cosa fanno le persone e i server che scegli, come Discord già dice a BACKCORD: messaggi, modifiche, stato, vocale, scrittura, arrivi e uscite. |
 | **Ricerca unificata** | Una sola casella, nelle sue impostazioni, per cercare sul web, nei messaggi o nei media della chat aperta, o per saltare a un canale o a una persona, con le stesse parole. |
+| **Gesti del mouse** | Tieni premuto il tasto destro, muovi e lascia: a sinistra torni indietro, a destra avanti, in alto al messaggio non letto più vecchio, in basso ai più recenti. Senza muoverlo apre i menu come sempre. Spento di default. |
 | **Cambio DM recenti** | Ctrl+Tab va al DM che avevi aperto prima, e di nuovo a quello ancora prima; Ctrl+Maiusc+Tab torna indietro. Senza, Ctrl+Tab scorre le schede dei canali. |
 | **Note flottanti** | Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con le tue note per quel canale o DM. Note nel menu di un server, un canale o un DM fa lo stesso per quello, e la prima riga di un server compare sotto il suo nome nella lista dei server. Salvate solo su questo PC, cifrate. |
 | **Vedi grezzo** | Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col markdown, e i suoi ID, da leggere e copiare. |
@@ -941,13 +983,18 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Specchio in cartella** | I tuoi server e canali come cartelle: un file di testo messo nella cartella di un canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si aggiungono al messages.log della cartella. |
 | **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
-| **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. In fondo, che cosa occupa la memoria, con una barra per ogni parte, e le volte in cui la finestra ha smesso di rispondere: quando, per quanto e che cosa stava facendo, senza messaggi né nomi. |
+| **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. In fondo, quanto lavoro del processore costa ogni cosa che si muove (avatar e GIF, dirette, fiamme, neve, chi scrive), con quante volte al secondo è disegnata; che cosa occupa la memoria, con una barra per ogni parte, e le volte in cui la finestra ha smesso di rispondere: quando, per quanto e che cosa stava facendo, senza messaggi né nomi. |
+| **Resoconto dell'avvio** | In fondo alla pagina Performance: in che cosa BACKCORD ha impiegato il tempo mentre si avviava, passaggio per passaggio con una barra (impostazioni, finestra, primo disegno, collegamento a Discord, accesso, server), e quando erano pronti caratteri, scheda grafica, account salvato e chat aperta. |
 | **Risparmio dati** | Nella pagina Performance: immagini dei messaggi più piccole, GIF ferme e video solo quando ci clicchi, niente scaricato in anticipo e videocamere ricevute al massimo a 360p. Mostra quanto hai scaricato in questa sessione e questo mese, contato solo sul tuo PC. Spegnendolo tornano le tue scelte. Spento di default. |
 | **Modalità batteria** | Nella pagina Performance, su Windows: mentre il PC va a batteria o il Risparmio energia è acceso, decorazioni (fiamme, neve, bagliori, puntini di chi scrive, piccole immagini animate…) e sfondi animati mostrano meno fotogrammi, senza mai fermarsi; video, dirette, barre di riproduzione e lo squillo di una chiamata restano come sono. Spento di default. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
 | **Torna alla versione precedente** | In Aggiornamenti: se una versione ti dà problemi, BACKCORD scarica di nuovo quella di prima, ne controlla la firma e la avvia. Prima ti chiede conferma e ti dice cosa cambia finché non aggiorni di nuovo. |
+| **Aggiornamento che torna indietro da solo** | In Aggiornamenti: se una nuova versione si blocca o non si apre per tre volte di fila nei primi minuti, torna da sola quella di prima, una volta sola, con un avviso che lo dice. Quella versione non viene più proposta; la successiva sì. Le impostazioni restano. Spento di default. |
 | **Prova un altro BACKCORD** | In Aggiornamenti: avvia al posto di questo un altro programma BACKCORD che hai sul PC, con lo stesso account e le stesse impostazioni, copiate prima. Un clic e torni a quello di prima. |
 | **Controllo delle copie** | In Avanzate, nel Backup delle impostazioni: apre davvero ogni copia tenuta sul PC, senza toccare le impostazioni di adesso, e dice quante impostazioni tornano, quali non si leggono più e se manca qualche immagine o suono. |
+| **Sincronizzazione delle impostazioni** | In Avanzate: condivide le impostazioni con gli altri tuoi PC attraverso una cartella che scegli tu (un disco cloud, Syncthing, una chiavetta). Non ci vanno mai accessi, password, chiavi, registri dei messaggi né testi cifrati. Se la stessa impostazione è cambiata su due PC restano entrambe finché non scegli, e quelle che agiscono da sole si prendono solo con un tuo clic. Spenta di default. |
+| **Cache delle immagini su un altro disco** | In Avanzate, nella cache delle immagini: la sposta su un altro disco copiando e controllando ogni file, e la riporta indietro quando vuoi. Se quel disco non c'è, le immagini vanno nella cartella dati finché non torna. |
+| **BACKCORD portatile** | In Avanzate: tiene i dati in una cartella accanto al programma, per portarlo su una chiavetta USB. Gli accessi restano protetti sul PC dove li hai fatti: su un altro PC BACKCORD lo dice e accedi di nuovo. |
 | **Plug-in nelle loro pagine** | I plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li cercheresti: Chat, Temi, Voce e video, Notifiche, Contenuti e social, Sicurezza, Avanzate. La ricerca dei Plug-in li trova ancora. |
 | **Directory delle app** | Dalla lista dei DM sfoglia e cerca le app di Discord per categoria, con descrizione, screenshot, comandi e link, e aggiungile a un server o alle tue app; il pulsante App della casella di scrittura apre i comandi delle app del canale e le Attività da avviare in vocale. Scrivendo `/` i comandi sono divisi per app, con quelli usati spesso in cima. |
 | **Acquisti nelle app** | Il pulsante premium di un'app mostra il totale con il metodo di pagamento salvato e compra solo dopo Conferma acquisto; un abbonamento apre la pagina del negozio di Discord. |

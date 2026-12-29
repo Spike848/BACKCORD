@@ -1234,7 +1234,7 @@ mod tests {
         let kept = copy(root, Why::Daily);
         let after = json!({
             "zoom": 2.0,
-            "focus_view": true,
+            "members_hidden": true,
             "app_lock": true,
             "app_lock_password_hash": "mine",
             "deepl_key": "mine",

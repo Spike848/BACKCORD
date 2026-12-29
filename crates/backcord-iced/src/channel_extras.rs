@@ -3,11 +3,12 @@
 //! shows a channel's last kept messages beside its row; Conversation
 //! Summaries and Server Hub read Discord and show what came in a dialog;
 //! Local Roles reads the roles written in Plugins; Profile Music plays a
-//! song while the account's own profile is open.
+//! song while the account's own profile is open. Channel Health's rows
+//! (`channel_health.rs`) show in the same dialog.
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -17,7 +18,7 @@ use backcord_core::{
     chat::{ChatMessage, ProfileRole},
     discord,
 };
-use backcord_iced_kit::i18n::{t, tr};
+use backcord_iced_kit::i18n::{t, tf, tr};
 use iced::{
     Element, Length, Task,
     widget::{column, container, text},
@@ -56,6 +57,8 @@ pub enum Event {
     SongLoaded(String, Result<Arc<[i16]>, String>),
     /// Undo Moderation Actions' bar (`mod_undo.rs`).
     ModUndo(crate::mod_undo::Event),
+    /// Channel Templates' dialog (`channel_templates.rs`).
+    Templates(crate::channel_templates::Event),
 }
 
 /// A row of the dialog: its words, a smaller line under them, and whether
@@ -68,7 +71,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn heading(words: impl Into<String>) -> Self {
+    pub(crate) fn heading(words: impl Into<String>) -> Self {
         Self {
             words: words.into(),
             under: None,
@@ -76,7 +79,7 @@ impl Line {
         }
     }
 
-    fn plain(words: impl Into<String>, under: Option<String>) -> Self {
+    pub(crate) fn plain(words: impl Into<String>, under: Option<String>) -> Self {
         Self {
             words: words.into(),
             under,
@@ -99,6 +102,13 @@ pub enum Panel {
     },
     /// Server Hub of a server: its id and name.
     Hub { guild: String, title: String },
+    /// Channel Health of a server: its id, its name, and when its voice
+    /// channels were last seen in use, by room, in Unix milliseconds.
+    Health {
+        guild: String,
+        title: String,
+        seen: BTreeMap<String, u64>,
+    },
 }
 
 /// A song read and decoded, or why it couldn't be.
@@ -119,6 +129,8 @@ pub struct State {
     playing: Option<(backcord_core::profile_music::Player, String)>,
     /// Undo Moderation Actions' bar.
     pub undo: crate::mod_undo::State,
+    /// Channel Templates' dialog, and its text.
+    pub templates: crate::channel_templates::State,
 }
 
 thread_local! {
@@ -139,8 +151,10 @@ impl State {
             playing: _,
             // Shows only what the account signed in did.
             undo: _,
+            templates,
         } = self;
         *panel = None;
+        *templates = crate::channel_templates::State::default();
         PREVIEWS.with_borrow_mut(HashMap::clear);
     }
 }
@@ -155,7 +169,7 @@ fn message(event: Event) -> Message {
 
 /// Whether the dialog shows.
 pub fn open(state: &State) -> bool {
-    state.panel.is_some()
+    state.panel.is_some() || state.templates.is_open()
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +187,28 @@ pub fn place_rows(app: &App, id: &str, server: bool) -> Vec<MenuRow> {
                     ..MenuRow::new(MenuAct::ChannelExtras, tr("Server Hub"), Icon::Community)
                 }
                 .key(format!("hub:{id}")),
+            );
+        }
+        if on(prefs, ChannelExtras::ChannelHealth) && discord::parse_server(id).is_some() {
+            rows.push(
+                MenuRow {
+                    separated: rows.is_empty(),
+                    ..MenuRow::new(MenuAct::ChannelExtras, tr("Channel Health"), Icon::ChartBar)
+                }
+                .key(format!("health:{id}")),
+            );
+        }
+        if on(prefs, ChannelExtras::ChannelTemplates) && app.client.app.may_make_rooms(id) {
+            rows.push(
+                MenuRow {
+                    separated: rows.is_empty(),
+                    ..MenuRow::new(
+                        MenuAct::ChannelExtras,
+                        tr("Channel Templates"),
+                        Icon::ServerGrid,
+                    )
+                }
+                .key(format!("{}{id}", plugins::TEMPLATES)),
             );
         }
         rows.extend(crate::mod_undo::row_of(app, id));
@@ -280,8 +316,30 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
         }
         let name = name_of(app, server);
         app.channel_extras.panel = Some(Panel::Hub { guild, title: name });
+    } else if let Some(server) = key.strip_prefix("health:") {
+        open_health(app, server);
+    } else if let Some(server) = key.strip_prefix(plugins::TEMPLATES) {
+        let name = name_of(app, server);
+        crate::channel_templates::open(app, server, name);
     }
     Task::batch([focus, app.sync()])
+}
+
+/// Opens Channel Health of a server, by its server id: from its menu, or
+/// from Roles' list of what nobody uses.
+pub fn open_health(app: &mut App, server: &str) {
+    let Some(guild) = discord::parse_server(server) else {
+        return;
+    };
+    let name = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .find(|known| known.id == server)
+        .map(|known| known.name.clone())
+        .unwrap_or_default();
+    crate::channel_health::open(app, guild, tf("Channel health of {}", &[name]));
 }
 
 // ---------------------------------------------------------------------------
@@ -816,6 +874,9 @@ pub fn hub_lines(state: &backcord_core::application::AppState, guild: &str) -> V
 // The dialog
 
 pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
+    if let Some(dialog) = crate::channel_templates::view(&state.templates, ctx) {
+        return Some(dialog);
+    }
     let panel = state.panel.as_ref()?;
     let theme = ctx.look.theme;
     let (title, lines) = match panel {
@@ -835,6 +896,18 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
             )
         }
         Panel::Hub { guild, title } => (title.clone(), hub_lines(ctx.state, guild)),
+        Panel::Health { guild, title, seen } => {
+            let rooms = ctx.state.rooms.iter().map(|room| &**room);
+            let key = format!("{}{guild}", discord::NEWEST_MESSAGES);
+            let lines = crate::channel_health::lines(
+                crate::channel_health::channels(rooms, guild),
+                read(ctx.state, &key),
+                seen,
+                backcord_core::extras::voice_watch() || backcord_core::extras::voice_stats(),
+                backcord_core::clock::now_ms(),
+            );
+            (title.clone(), lines)
+        }
     };
     let mut list = column![].spacing(6);
     for line in lines {
@@ -870,7 +943,12 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::ModUndo(event) => crate::mod_undo::update(app, event),
+        Event::Templates(event) => {
+            crate::channel_templates::update(app, event);
+            app.sync()
+        }
         Event::Close => {
+            app.channel_extras.templates.close();
             app.channel_extras.panel = None;
             // Opened again it asks again: what it showed would only stay in
             // memory, a hub's whole answers for each server looked at.
@@ -921,7 +999,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// After each change: Server Hub's next reads, Undo Moderation Actions' bar,
 /// and Profile Music.
 pub fn sync(app: &mut App) -> Task<Message> {
-    if let Some(Panel::Hub { guild, .. }) = app.channel_extras.panel.clone() {
+    if let Some(Panel::Hub { guild, .. }) = &app.channel_extras.panel {
+        let guild = guild.clone();
         hub_follow_up(app, &guild);
     }
     Task::batch([crate::mod_undo::sync(app), music_sync(app)])

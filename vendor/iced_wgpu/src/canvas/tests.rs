@@ -1092,6 +1092,85 @@ fn letters_scrolled_are_drawn_where_they_are() {
     assert!(drawn().changed > 100, "{:?}", drawn());
 }
 
+/// A wallpaper, words and a shader behind panels that cover the window: left
+/// out, the frame has the pixels it has with them drawn, whole and on the
+/// canvas; and they're there in the first frame that shows them again.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn what_solid_panels_hide_is_not_drawn() {
+    use crate::core::image::Renderer as _;
+
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut kept = renderer(true);
+        let mut random = Random(11);
+        let mut picture = random.picture();
+        let wallpaper = pictured(&mut random, random_wallpaper());
+        let blinks = Arc::new(AtomicU32::new(200));
+        let all = Rectangle::with_size(WINDOW);
+        let words = letters("Behind gjpqy", 20.0);
+        let draw = |kept: &mut Renderer, covered: bool, top: &Handle| {
+            kept.reset(all);
+            kept.draw_image(
+                core::Image {
+                    rotation: core::Radians(0.0),
+                    border_radius: core::border::Radius::default(),
+                    opacity: 1.0,
+                    ..wallpaper.clone()
+                },
+                all,
+                all,
+            );
+            kept.start_layer(all);
+            kept.fill_paragraph(&words, Point::ORIGIN, Color::WHITE, all);
+            kept.draw_primitive(all, Blinks(blinks.clone()));
+            kept.end_layer();
+            kept.start_layer(all);
+            if covered {
+                for (x, width) in [(0.0, 72.0), (72.0, WINDOW.width - 72.0)] {
+                    let quad = Quad {
+                        bounds: Rectangle::new(
+                            Point::new(x, 0.0),
+                            Size::new(width, WINDOW.height),
+                        ),
+                        ..Quad::default()
+                    };
+                    kept.fill_quad(quad, Color::from_rgb8(30, 31, 34));
+                }
+            }
+            let at =
+                Rectangle::new(Point::new(20.0, 30.0), Size::new(30.0, 30.0));
+            kept.draw_image(core::Image::new(top.clone()), at, at);
+            kept.end_layer();
+        };
+        for covered in [true, true, false, true] {
+            draw(&mut kept, covered, &picture);
+            for _ in 0..5 {
+                let shown = presented(&mut kept, scale, Color::BLACK);
+                let anew = whole(&mut kept, scale, Color::BLACK);
+                let width = (WINDOW.width * scale) as usize;
+                assert_eq!(
+                    differs(&shown, &anew, width),
+                    None,
+                    "scale {scale}, covered {covered}"
+                );
+                let next = random.picture();
+                swap::next(HashMap::from([(picture.id(), next.clone())]));
+                picture = next;
+            }
+            swap::next(HashMap::new());
+        }
+    }
+}
+
+fn random_wallpaper() -> Handle {
+    let mut random = Random(3);
+    let pixels: Vec<u8> = (0..64 * 48)
+        .flat_map(|_| random.next().to_le_bytes()[..3].to_vec())
+        .collect();
+    let pixels = pixels.chunks(3).flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255]);
+    Handle::from_rgba(64, 48, pixels.collect::<Vec<u8>>())
+}
+
 /// A closed window lets go of its canvas, and its thread of the device, at
 /// once.
 #[test]

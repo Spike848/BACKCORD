@@ -243,6 +243,10 @@ pub fn count(root: &Path, clips: Option<&Path>) -> Taken {
             }
         }
     }
+    // Moved to another disk, they still count.
+    if let media_cache::Place::Moved(folder) = media_cache::place() {
+        taken.0[Part::Pictures as usize] += size(&folder);
+    }
     if let Some(clips) = clips {
         let saved = backcord_core::clips::list(clips);
         taken.0[Part::Clips as usize] += saved.iter().map(|clip| clip.bytes).sum::<u64>();

@@ -43,6 +43,7 @@ fn watching(app: &mut App, watched: &[&str]) {
                 viewers: Vec::new(),
                 quality: None,
                 paused: false,
+                frozen: false,
             })
             .collect();
     });

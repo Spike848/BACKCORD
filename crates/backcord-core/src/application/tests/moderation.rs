@@ -73,12 +73,20 @@ fn moderation_lists_safety_setup_with_manage_server_the_log_with_its_permission_
     let app = granting(permission::BAN_MEMBERS);
     assert_eq!(
         app.settings_sections(SERVER),
-        [SettingsSection::Members, SettingsSection::Bans]
+        [
+            SettingsSection::Members,
+            SettingsSection::Bans,
+            SettingsSection::ModBoard
+        ]
     );
     let app = granting(permission::VIEW_AUDIT_LOG);
     assert_eq!(
         app.settings_sections(SERVER),
-        [SettingsSection::AuditLog, SettingsSection::Bans]
+        [
+            SettingsSection::AuditLog,
+            SettingsSection::Bans,
+            SettingsSection::ModBoard
+        ]
     );
     let app = granting(permission::MANAGE_GUILD);
     assert_eq!(
@@ -92,7 +100,9 @@ fn moderation_lists_safety_setup_with_manage_server_the_log_with_its_permission_
             SettingsSection::Access,
             SettingsSection::Safety,
             SettingsSection::AutoMod,
-            SettingsSection::Template
+            SettingsSection::ModBoard,
+            SettingsSection::Template,
+            SettingsSection::Backup
         ]
     );
 }

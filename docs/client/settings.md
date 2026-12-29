@@ -399,7 +399,8 @@ out of its history (`copy_secret`).
   previews are off." where a card was the whole message), Spellcheck
   and, while it's on, its languages (see
   [Writing](writing.md#spellcheck)), long messages
-  folding, Code block colours (`code_colours`, on unless turned off:
+  folding, long code blocks and quotes folding (`fold_blocks`, off until
+  turned on), Code block colours (`code_colours`, on unless turned off:
   `highlight::set_on`) and Markdown tables (`markdown_tables`, on unless
   turned off: `markdown::set_tables`), each laying the rows out again (see
   [the timeline](timeline.md)), boost gems in the member list, sharing that this account types
@@ -425,7 +426,9 @@ out of its history (`copy_secret`).
   (`taskbar_places`, see [the tray](../tray.md#the-taskbars-menu)); with
   Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
-  friend starting a game notifies) and Discord's "Someone reacts to my
+  friend starting a game notifies), Warn before a Boost ends (`boost_ending`,
+  on unless turned off: `boost_ends.rs`, see [Server
+  Boosts](../discord/README.md#server-boosts-and-gifts)) and Discord's "Someone reacts to my
   messages": All Messages, Only Direct Messages or Never, New Servers
   (`new_servers`: the notification switches set in each server joined
   from then on, see [New Server Settings](../discord/messages.md#new-server-settings)),
@@ -474,7 +477,10 @@ out of its history (`copy_secret`).
   on disk take, read from the cache's index as the page draws; a row of the
   sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
   keeps beside its files rather than in `layout.json`, as it reads it before
-  the window's settings; and Clear cache (see
+  the window's settings; Clear cache; and Move to another disk
+  (`pages/picture_place.rs`), which copies them to a new folder in the one
+  picked, away from the window's thread, with Back to the data folder. It says
+  where they are, and when that disk isn't there (see
   [messages](../discord/messages.md)). Under it, Smaller pictures on disk
   (`smaller_previews`, off) asks for PNG previews in messages loaded from
   then on without `quality=lossless`; the viewer's stay without loss. Then
@@ -495,7 +501,8 @@ out of its history (`copy_secret`).
   `custom_icon.rs`): Choose a Picture, checked as it's chosen, and Use
   BACKCORD's Icon; from the next start the window, the taskbar and the tray
   show it, cut square and kept at 256 px. Then Folders, as Discord's: Open data
-  folder (the data folder), Open cache folder (its `discord-media`) and, on
+  folder (the data folder), Open cache folder (its `discord-media`, or where
+  it was moved) and, on
   Windows, Open logs folder (where `backcord.log` is), each made if missing
   and opened in the file manager (`xdg-open`, Explorer). Last, Settings
   Backup (`settings/backup.rs`, BACKCORD's own): Export settings writes one
@@ -553,7 +560,25 @@ out of its history (`copy_secret`).
   nothing that deletes messages by itself (Auto Delete, timed messages, Solo
   media and Solo testo). Under App Lock's screen none of it is taken
   (`app_lock::refuses`). Choosing a built-in theme, which puts its look back,
-  and "Reset everything" make no copy.
+  and "Reset everything" make no copy. After it, Settings sync (off;
+  `settings/backup/shared.rs`): Share the settings with your other PCs asks for
+  a folder that something else carries between them. Each BACKCORD writes one
+  file there, `backcord-settings-ID.json`, and only reads the others' (8 MiB
+  each and the 16 latest at most), so none writes another's. In it go the
+  settings a backup has, less what's sealed or would be, what names a path or a
+  login, pictures, the sound presets, and what suits one PC (`LOCAL`: widths,
+  zoom, volumes, the graphics card's switches); one left out for what it holds
+  is named (`held`), so nobody takes it for one back at its default. What two
+  PCs last agreed on is in the data folder's `settings-sync.json`, with this
+  one's id, which a data folder copied elsewhere changes. A setting changed on
+  one alone is taken by the others; changed on both, or one that asks (`ASK`),
+  both keep theirs and the page lists the two, with Keep this PC's and Use the
+  other's. A choice to keep is told to the other, which takes it unless it
+  asks. The folder is read as Advanced shows, on Sync now, as BACKCORD starts
+  (only when a file there changed, for 1.5 s at most, before the settings are
+  read) and as it closes (3 s at most): only these last two write
+  `layout.json`, after a copy that Undo the last restore goes back to. Nothing
+  watches the folder. Turned off, its files stay there.
 - Themes (`appearance.rs`, the Appearance section in the code): the page's
   sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer
@@ -581,7 +606,11 @@ out of its history (`copy_secret`).
   shows the theme from before, and a saved one's Delete asks once more.
   Performance (the same file) has the system title bar's switch, where
   BACKCORD can draw its own, and the profile switches, which the core is
-  told of. Its Data and battery group (`pages/advanced.rs`,
+  told of. This start (`pages/usage.rs`) has what the start spent its time on,
+  from the marks its log lines are made of (`startup::report`), read once as
+  the page opens: a bar for each step, and when the fonts, the graphics card,
+  the saved account and the open chat were ready beside them. What comes a
+  minute after the start isn't there, nor is the window of a start in the tray. Its Data and battery group (`pages/advanced.rs`,
   `performance_tweaks`) has two switches, each off unless turned on:
   - Data Saver (`data_saver`, `backcord_core::data_saver`) stands over the
     person's own choices and changes none, so off they count again. A
@@ -607,7 +636,15 @@ out of its history (`copy_secret`).
   - Battery mode (`battery_mode`, on Windows): see
     [the window](window.md).
 
-  Last on the page (`pages/usage.rs`): Memory, all that's taken and a bar for
+  Last on the page (`pages/usage.rs`): What moves, a bar for each thing that
+  was drawn by itself (moving pictures, streams, Animated Background, each
+  kind of moving part of the window, by the file that draws it: `MOVERS`) and
+  for the window drawn whole, with how many times a second and how many
+  thousandths of a second of the processor's time, the dearest first. It's
+  counted (`widgets::parts::cost`) from when the page opens, read by the
+  memory's clock, and ends by itself once nobody reads it; otherwise each
+  frame of a moving thing only looks at a flag. A file that draws a part and
+  isn't in `MOVERS` fails a test. Then Memory, all that's taken and a bar for
   each part, the largest first and what nothing names last; the bars add up
   the areas of DevTools' memory table ([where the memory
   is](../measurements/README.md)), whose rows Details shows, and glide to
@@ -671,7 +708,7 @@ out of its history (`copy_secret`).
   participants join the game without asking.
 - Clips (`pages/clips.rs`) and Game Overlay (`pages/overlay.rs`), both off
   unless turned on; see [Calls](calls.md#clips).
-- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, Go back one version, Try another BACKCORD ([packaging](../packaging.md#trying-another-backcord)), the releases
+- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches (Go back if a new version doesn't start among them, where a copy replaces itself), Go back one version, Try another BACKCORD ([packaging](../packaging.md#trying-another-backcord)), the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.
 - Services & Privacy (`pages/trust.rs`): every service outside this computer
@@ -830,7 +867,8 @@ out of its history (`copy_secret`).
     field, which has the keys, under a title bar with only its own buttons;
     the inbox, notices, DevTools, tabs and panels aren't drawn, the call's
     popped out videos, the overlay and picture in picture are empty, a video
-    from the web stops, and the title names nothing. A video or voice message
+    from the web stops, the title names nothing, and the taskbar's badge has
+    no count. A video or voice message
     playing pauses; the mic test, the microphone's meter, a camera tried in
     Settings or before a call, and a voice message being recorded end. The chat windows lock
     with it, or once they've been idle as long themselves, and open with it;
@@ -1274,8 +1312,19 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   and Toggle Screen Share pressed again calls it off. The accounts' windows
   hide and show with the main one's (`account_lock::tell_proof`), and answer
   in `stream-proof.done` in their folder; `windows/stream-proof.json` tells
-  one that starts meanwhile. With Local Blur and Blackout Stream off, or
-  Stream Proof turned off by hand, nothing waits. Turn
+  one that starts meanwhile. It's the same whichever window shares: a chat
+  window asks the main one (`chatwin::tell_asks`), and an account's window
+  leaves what it asks in `stream-proof.asks` in its folder and says so to the
+  main window (`account_lock::tell_asks`), which listens as they do once it
+  has accounts' windows, for that alone. The main one hides its chats, has
+  every other window hide theirs, and answers once all have, the account's in
+  `stream-proof.heard` in its folder. With the main window closed the account's
+  window tells the others itself. They come back once the last share is over,
+  once a chat window that shared ends, or within about ten seconds of an
+  account's window that shared ending by itself: it's looked for every five
+  seconds, only while one shares. Turned off by hand in one window, that one
+  shows its chats until the next share. With Local Blur and Blackout Stream
+  off, or Stream Proof turned off by hand, nothing waits. Turn
   On with OBS or XSplit turns it on as well: it looks for `obs` and `XSplit.Core.exe` among
   the running programs every 15 seconds, only while it's on
   (`game_detection/broadcasters.rs`, which takes the game scan's own list
@@ -1424,7 +1473,7 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   `anti_ping_servers` and `anti_ping_users`). Notifications' Volume and
   each sound's own (A message, A mention) set the notification sounds'
   loudness, apart from calls'.
-- Read Later, Message Tasks, Drafts Page and Waiting for You
+- Today Page, Read Later, Message Tasks, Drafts Page and Waiting for You
   (`pages/inbox_to_do_page.rs`, each off by default; `mi1_on`) give the inbox
   its To do, a list each; see [messages](../discord/messages.md#to-do).
 - Mute Topics (`pages/mute_topics_page.rs`, off by default; `mt1_on`, and
@@ -1519,14 +1568,16 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
 
 ### The "mp4" plug-ins
 
-`pages/call_rules_page.rs` holds nine cards, each off unless turned on, kept in
+`pages/call_rules_page.rs` holds eleven cards, each off unless turned on, kept in
 `layout.json` as `mp4_on` and `mp4_text` by key: Call
 Sleep Timer and Input Mode per Channel (Voice and calls; their clock is
 `call_rules.rs`, which ticks only while a call is on or about to be joined
 again, one time for both), Unmirrored Camera
 (Streams and camera), Sort Friends by Date (People and friends), Change
 HypeSquad, Fake Connections and Local Fakes (Profile and Nitro), Forum New
-First and AutoMod Context (Servers and lists). Change HypeSquad is the only
+First and AutoMod Context (Servers and lists), Call Summary
+(`call_summary.rs`) and Pause Everything Button (`call/pause_all.rs`), both
+Voice and calls: see [calls](calls.md). Change HypeSquad is the only
 one that asks Discord for anything (`POST` or `DELETE /hypesquad/online`).
 AutoMod Context links an alert only when it carries its server's id.
 
@@ -1567,7 +1618,7 @@ picture files.
 
 ### The compose_extras plug-ins
 
-Seven cards of Plugins live in `settings/pages/compose_extras_page.rs`, kept in
+Nine cards of Plugins live in `settings/pages/compose_extras_page.rs`, kept in
 `layout.json` as `mq2_on` and `mq2_text` by key, each off unless turned on:
 
 - **Auto Code Block** (Writing): code of two lines or more pasted in a
@@ -1600,6 +1651,10 @@ Seven cards of Plugins live in `settings/pages/compose_extras_page.rs`, kept in
   in (`backcord_core::gif_converter`), frame by frame straight to a file in the
   temporary folder, within the side and frames a second its settings give
   (480, 15).
+- **Paste Size** (Writing): a picture pasted alone opens Modify Attachment at
+  once, for its size and format; see [writing](writing.md#writing).
+- **Paste Tables** and **Answer Tray** (Writing): see
+  [writing](writing.md#tables-and-answers-gathered).
 
 ### The "automation_extras" plugins
 
@@ -1711,7 +1766,8 @@ the `FunExtras` layer, over Settings.
 - **Animated Background** (Profile and look, `shader_background.rs`): a WGSL shader
   under the whole window, through iced's shader widget: Silk Waves, Aurora,
   Bokeh, Plasma or Starfield, tinted by the theme's accent over its chat
-  ground. The grounds become see-through by Show Through (40% unless set),
+  ground. The grounds become see-through by Show Through (40% unless set; at
+  0 they hide all of it, and it stands still and hears no music),
   and a custom background picture wins over it. It's
   drawn at each of the screen's frames, or as many a second as set, on
   their own beat (`Pace`); a frame later than the time limit
@@ -1721,6 +1777,14 @@ the `FunExtras` layer, over Settings.
   CPU, not the GPU's own timer. With software rendering the shader widget
   draws nothing, so a gradient with a handful of round spots is drawn
   instead, still or moving once a second. Not in Pop Out Chat windows.
+  **Follow the music** (`fx_music`, off) has the pack go as fast, and glow
+  as much, as the sound is loud: what BACKCORD plays (videos, sound files and
+  voice messages, previews, profile songs, streams watched, known music bots
+  in a call) and what a shared screen is sending, handed to
+  `backcord_core::music_level` where each is written. It opens no microphone
+  and no capture of its own. After 1.5 s of silence it asks for no more
+  frames, and the first sound wakes it (`shader_background::began`); nothing
+  is measured while it's off or the window doesn't show.
 - **Messenger Skin** (People, `messenger_skin.rs`): in Direct Messages the
   sidebar is a buddy list: friend groups (Friends' Create Friend Group),
   then Online, Away, Busy, Offline, then group chats. A click opens the DM

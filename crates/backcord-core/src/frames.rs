@@ -282,6 +282,22 @@ impl Frames {
         })
     }
 
+    /// Opens the reading side of frames another process made, whose own it
+    /// never takes any of.
+    #[cfg(feature = "discord")]
+    pub(crate) fn join(path: &Path) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .context("could not open the video frames file")?;
+        Ok(Self {
+            mapping: Mapping::open(&file)?,
+            front: Mutex::new(2),
+            name: Mutex::new(None),
+        })
+    }
+
     /// Where the worker opens the file, until [`Self::unlink`].
     pub fn path(&self) -> Option<PathBuf> {
         self.name

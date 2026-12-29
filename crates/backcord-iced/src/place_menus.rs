@@ -25,6 +25,13 @@ use crate::{
 /// Opens the menu of the place `id` at `at`: the server's header menu
 /// when `header`.
 pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task<Message> {
+    let choices = place_choices(app, id, header);
+    place_menu(app, id, at, header, choices)
+}
+
+/// What the menu of the place `id` offers, which the command palette lists
+/// for the server and the conversation open.
+pub fn place_choices(app: &App, id: &str, header: bool) -> Vec<MenuChoice> {
     let core = &app.client.app;
     // The Favorites' header opens their own menu.
     let mut choices = if header && id != backcord_core::application::FAVORITES {
@@ -209,7 +216,7 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
     {
         choices.insert(pin + 1, MenuChoice::NewDmFolder);
     }
-    place_menu(app, id, at, header, choices)
+    choices
 }
 
 /// Where the rows that go before View Icons and copying go: before the
@@ -551,6 +558,7 @@ fn place_menu(
     }
     if server && !header {
         rows.push(crate::server_themes::row(app, id));
+        rows.push(crate::server_wallpapers::row(app, id));
     }
     rows.extend(crate::own_order::menu_rows(app, id, server));
     // Channel Statistics, Conversation Summaries and Server Hub.

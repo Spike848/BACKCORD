@@ -706,8 +706,8 @@ impl<'a> Page<'a> {
             tr("Green"),
             tr("Blue"),
         ];
-        let sizes = [tr("Small"), tr("Medium"), tr("Large")];
-        let strokes = [tr("None"), tr("Small"), tr("Medium"), tr("Large")];
+        let sizes = [tr("Small"), tr("Medium##size"), tr("Large")];
+        let strokes = [tr("None"), tr("Small"), tr("Medium##size"), tr("Large")];
         form::group([
             form::heading(theme, tr("Text settings")),
             form::field(

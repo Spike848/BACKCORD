@@ -640,12 +640,12 @@ fn export(page: &Page) -> Task<Message> {
                 .save_file()
                 .await?;
             let path = file.path().to_owned();
-            let written = serde_json::to_vec_pretty(&found)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| {
-                    crate::small_tools::write_whole(&path, bytes).map_err(|error| error.to_string())
-                });
-            Some(written.map(|()| path.display().to_string()))
+            let written = tokio::task::spawn_blocking(move || {
+                let bytes = serde_json::to_vec_pretty(&found).map_err(|error| error.to_string())?;
+                crate::small_tools::write_whole(&path, bytes).map_err(|error| error.to_string())?;
+                Ok(path.display().to_string())
+            });
+            Some(written.await.unwrap_or_else(|error| Err(error.to_string())))
         },
         |outcome| message(Event::Exported(outcome)),
     )

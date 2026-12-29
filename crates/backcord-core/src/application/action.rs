@@ -384,9 +384,18 @@ pub enum Action {
         description: String,
         spoiler: bool,
     },
+    /// Where a message of `room` too long for Discord is cut, chosen by hand:
+    /// `cuts` are bytes of `text`, what's written now, and count only while
+    /// it's sent as it is.
+    SplitAt {
+        room: String,
+        text: String,
+        cuts: Vec<usize>,
+    },
     /// Encrypted Archives: the file at `index` of `room`'s next message is
     /// being packed in a ZIP encrypted with AES-256, the window's packing
-    /// `job`, and the message waits for it.
+    /// `job`, and the message waits for it. A picture being written again at
+    /// another size or format waits the same way.
     ZipStaged {
         room: String,
         index: usize,
@@ -492,6 +501,8 @@ pub enum Action {
         room: String,
         item: String,
     },
+    /// Reply Chain; see [`AppState::reply_chain`].
+    ReplyChain(super::ReplyChainInput),
     /// Show the selected room's first unread message; see
     /// [`AppState::first_unread`].
     JumpToUnread,
@@ -1034,6 +1045,9 @@ pub enum Action {
         roles: bool,
         all_servers: bool,
     },
+    /// Channel Peek looks into a room, which stays closed and unread, or
+    /// with none lets go of it.
+    Peek(Option<String>),
     /// The inbox's Mentions marks a message, by its Discord id, read: it
     /// leaves the list, here and on Discord.
     MarkMentionRead(String),
@@ -1193,6 +1207,12 @@ pub enum Action {
     Automod(AutomodInput),
     /// Something done on Audit Log in a server's settings.
     AuditLog(AuditInput),
+    /// Something done on Moderator Board in a server's settings.
+    ModBoard(BoardInput),
+    /// Something done with Channel Templates.
+    RoomTemplate(super::RoomTemplateInput),
+    /// Something done on Server Backup in a server's settings.
+    ServerBackup(BackupInput),
     /// Answer the two-factor prompt: use another method, or with none
     /// list them; write the code; have Discord text it again; confirm; or
     /// cancel, which fails the request waiting on it.
@@ -1478,7 +1498,8 @@ pub enum Action {
     DeveloperToolsDevForget(String),
     /// A read for the "channel_extras" plug-ins (Summaries, Server Hub): `path`'s
     /// JSON, kept in [`AppState::channel_extras_reads`] under `key`. A key asked
-    /// already is asked again.
+    /// already is asked again. One of [`crate::discord::NEWEST_MESSAGES`] and a
+    /// server's id asks Discord nothing.
     ChannelExtrasRead {
         key: String,
         path: String,
@@ -1512,6 +1533,9 @@ pub enum Action {
     /// there may be nobody to answer.
     LeaveCallByItself,
     Voice(voice::Command),
+    /// The microphone muted, or not, as [`voice::Command::Mute`] does but with
+    /// no sound: Pause Camera, Mic and Stream.
+    MuteQuietly(bool),
     /// A stream's preview picture in the call, for its tile until it's
     /// watched; [`Event::StreamPreview`] follows.
     StreamPreview {
@@ -1564,6 +1588,9 @@ pub enum Action {
     /// Undo Moderation Actions, turned on or off, or one of them undone
     /// (`mod_undo.rs`).
     ModUndo(ModUndoInput),
+    /// Join Rush Warning, from this many joins in a minute, or off
+    /// (`server_watch.rs`).
+    JoinRush(Option<usize>),
     /// Auto Voice Status: the status of the Discord voice channel this
     /// account is in, where it may set it, is set to this one whenever it's
     /// found empty or changed; none turns it off.

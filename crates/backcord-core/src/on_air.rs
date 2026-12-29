@@ -20,6 +20,91 @@ pub struct Still {
     pub heard: bool,
 }
 
+/// The most areas of what's shared hidden at once.
+pub const MOST_AREAS: usize = 8;
+
+/// An area of what's shared that nobody watching can read, from 0 to 1
+/// across and down all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Area {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Area {
+    pub const WHOLE: Self = Self {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+    };
+
+    /// Inside the picture, its sides in order; all of it where they're no
+    /// numbers, as too much hidden harms nobody.
+    pub fn bounded(self) -> Self {
+        let sides = [self.left, self.top, self.right, self.bottom];
+        if !sides.iter().all(|side| side.is_finite()) {
+            return Self::WHOLE;
+        }
+        let [left, top, right, bottom] = sides.map(|side| side.clamp(0.0, 1.0));
+        Self {
+            left: left.min(right),
+            top: top.min(bottom),
+            right: left.max(right),
+            bottom: top.max(bottom),
+        }
+    }
+
+    /// Its left, top, right and bottom in a picture of `size` that shows
+    /// `view` of what's shared, none outside it: a little wider, as the part
+    /// shown is cut at whole pixels, and even, as colour comes in 2 by 2
+    /// blocks.
+    pub fn place(self, view: View, size: (u32, u32)) -> Option<[u32; 4]> {
+        let (area, view) = (self.bounded(), view.bounded());
+        let spare = 2.0 + 4.0 * view.zoom;
+        let along = |from: f32, to: f32, middle: f32, length: u32| {
+            let whole = length as f32;
+            let at = |side: f32| ((side - middle) * view.zoom + 0.5) * whole;
+            let start = (at(from) - spare).clamp(0.0, whole) as u32 & !1;
+            let end = ((at(to) + spare).clamp(0.0, whole).ceil() as u32).next_multiple_of(2);
+            (start, end.min(length))
+        };
+        let (left, right) = along(area.left, area.right, view.x, size.0);
+        let (top, bottom) = along(area.top, area.bottom, view.y, size.1);
+        (left < right && top < bottom).then_some([left, top, right, bottom])
+    }
+}
+
+/// The corner of the outgoing picture this account's camera shows in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+}
+
+/// This account's camera over its stream: where, and how tall, in percent of
+/// the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inset {
+    pub corner: Corner,
+    pub percent: u8,
+}
+
 /// How long after the last stroke what's drawn over it starts to fade, where
 /// it does.
 pub const INK_LASTS: std::time::Duration = std::time::Duration::from_secs(5);
@@ -112,5 +197,55 @@ impl View {
         };
         let ((left, width), (top, height)) = (along(view.x, size.0), along(view.y, size.1));
         (left, top, width, height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOX: Area = Area {
+        left: 0.25,
+        top: 0.5,
+        right: 0.5,
+        bottom: 0.75,
+    };
+
+    #[test]
+    fn an_area_covers_all_of_what_it_was_drawn_round() {
+        let [left, top, right, bottom] = BOX.place(View::WHOLE, (1920, 1080)).unwrap();
+        assert!(left <= 480 && right >= 960 && top <= 540 && bottom >= 810);
+        assert!(480 - left < 12 && bottom - 810 < 12, "and little more");
+        // Drawn from its last corner to its first, it's the same.
+        let turned = Area {
+            left: BOX.right,
+            top: BOX.bottom,
+            right: BOX.left,
+            bottom: BOX.top,
+        };
+        assert_eq!(turned.bounded(), BOX);
+        // Brought nearer, it covers the same of the source.
+        let near = View {
+            x: 0.25,
+            y: 0.5,
+            zoom: 2.0,
+        };
+        let [left, top, ..] = BOX.place(near, (1920, 1080)).unwrap();
+        assert!(left <= 960 && 960 - left < 16 && top <= 540);
+        let away = View { x: 0.75, ..near };
+        let far = Area { right: 0.3, ..BOX };
+        assert_eq!(far.place(away, (1920, 1080)), None, "not in that part");
+    }
+
+    #[test]
+    fn an_area_that_makes_no_sense_hides_everything() {
+        let broken = Area {
+            left: f32::NAN,
+            ..BOX
+        };
+        assert_eq!(
+            broken.place(View::WHOLE, (641, 361)),
+            Some([0, 0, 641, 361])
+        );
     }
 }

@@ -211,11 +211,57 @@ pub(super) fn filmed_after(
     filmed.map(|(micros, restart)| (micros, restart || restarted))
 }
 
+/// A stream frozen on one picture, kept whole: made again as large as the
+/// window shows it, so it stays sharp when its tile grows or is zoomed.
+struct Frozen {
+    size: (u32, u32),
+    planes: [Vec<u8>; 3],
+    strides: [u32; 3],
+    /// How large the window showed it as it was last made ([`Writer::shown`]);
+    /// none until it's made.
+    made: Option<Option<((u32, u32), bool)>>,
+}
+
+impl Frozen {
+    fn of(picture: &crate::picture::I420<'_>) -> Self {
+        Self {
+            size: (picture.width, picture.height),
+            planes: [picture.y, picture.u, picture.v].map(<[u8]>::to_vec),
+            strides: picture.strides,
+            made: None,
+        }
+    }
+
+    fn picture(&self) -> crate::picture::I420<'_> {
+        let [y, u, v] = &self.planes;
+        crate::picture::I420 {
+            width: self.size.0,
+            height: self.size.1,
+            y,
+            u,
+            v,
+            strides: self.strides,
+        }
+    }
+
+    /// Makes it for the UI when that shows it at another size than it was
+    /// last made for; whether it was made.
+    fn make(&mut self, writer: &mut Writer, most: (u32, u32), limit_height: u32) -> bool {
+        let shown = writer.shown();
+        if self.made == Some(shown) || writer.unseen() {
+            return false;
+        }
+        show_picture(writer, &self.picture(), None, most, limit_height);
+        self.made = Some(shown);
+        true
+    }
+}
+
 /// Makes a watched stream's `picture` for the UI, within the largest size
 /// and the limit's height, if any, and says at what size.
 fn show_picture(
     writer: &mut Writer,
-    picture: &crate::decode::Picture<'_>,
+    picture: &crate::picture::I420<'_>,
     filmed: Option<(u64, bool)>,
     (max_width, max_height): (u32, u32),
     limit_height: u32,
@@ -246,7 +292,7 @@ fn show_picture(
     } else {
         fit(width, height, max_width, max_height)
     };
-    let fill = |pixels: &mut [u8]| picture.i420().to_rgba_as(pixels, width, height, colours);
+    let fill = |pixels: &mut [u8]| picture.to_rgba_as(pixels, width, height, colours);
     match filmed {
         Some(filmed) => writer.write_filmed(width, height, filmed, fill),
         None => writer.write(width, height, fill),
@@ -295,6 +341,8 @@ pub(super) fn watch(
     // The last picture, decoded but not made for the UI, which saw none:
     // when it was filmed.
     let mut owed: Option<Option<(u64, bool)>> = None;
+    // The picture it's frozen on.
+    let mut frozen: Option<Frozen> = None;
     // The size the stream last decoded at, and the frames the decoder
     // holds back for their pictures, which a clip keeps at their own size.
     let mut decoded_size = None;
@@ -324,9 +372,36 @@ pub(super) fn watch(
                     crate::clips::set_quality(quality);
                     sound.clips.give_voice(&voice);
                 }
+                Control::Freeze(true) => {
+                    if frozen.is_none() {
+                        frozen = decoder
+                            .as_ref()
+                            .and_then(Decoder::last)
+                            .map(|picture| Frozen::of(&picture.i420()));
+                    }
+                }
+                // The last picture decoded is owed from here on, and shows
+                // even if the stream stands still.
+                Control::Freeze(false) => {
+                    if frozen.take().is_some() {
+                        owed.get_or_insert(None);
+                    }
+                }
+                // What the window shows, whether or not clips are kept.
+                Control::Clip(path) if crate::clips::is_still(&path) => {
+                    let last = decoder.as_ref().and_then(Decoder::last);
+                    match (&frozen, last) {
+                        (Some(frozen), _) => sound.clips.save_still(&frozen.picture(), path),
+                        (None, Some(last)) => sound.clips.save_still(&last.i420(), path),
+                        (None, None) => sound.clips.save(path),
+                    }
+                }
                 Control::Clip(path) => sound.clips.save(path),
                 _ => {}
             }
+        }
+        if let Some(frozen) = &mut frozen {
+            frozen.make(&mut writer, (max_width, max_height), limit_height);
         }
         for outcome in sound.clips.results() {
             report(Report::clipped(outcome));
@@ -356,13 +431,14 @@ pub(super) fn watch(
             // Seen again: a stream that stands still sends nothing more, so
             // its last picture is made now.
             if owed.is_some()
+                && frozen.is_none()
                 && !writer.unseen()
                 && let Some(filmed) = owed.take()
                 && let Some(picture) = decoder.as_ref().and_then(Decoder::last)
             {
                 show_picture(
                     &mut writer,
-                    &picture,
+                    &picture.i420(),
                     filmed,
                     (max_width, max_height),
                     limit_height,
@@ -480,15 +556,15 @@ pub(super) fn watch(
         last_shown = Some(Instant::now());
         viewing.shown(Instant::now());
         let filmed = filmed_after(owed.take(), filmed);
-        // Nobody sees it, as with the window minimised: decoded, as the next
-        // builds on it, but not scaled and coloured.
-        if writer.unseen() {
+        // Nobody sees it, as with the window minimised or the stream frozen:
+        // decoded, as the next builds on it, but not scaled and coloured.
+        if frozen.is_some() || writer.unseen() {
             owed = Some(filmed);
             continue;
         }
         let (width, height) = show_picture(
             &mut writer,
-            &picture,
+            &picture.i420(),
             filmed,
             (max_width, max_height),
             limit_height,
@@ -505,6 +581,35 @@ pub(super) fn watch(
 #[cfg(test)]
 mod playout_tests {
     use super::*;
+
+    /// A frozen stream's picture is made once, and again only as large as its
+    /// tile becomes, from the whole of it.
+    #[test]
+    fn a_frozen_picture_is_made_again_only_at_another_size() {
+        let frames = crate::frames::Frames::create(640, 360).unwrap();
+        let mut writer = Writer::open(&frames.path().unwrap()).unwrap();
+        let (y, u, v) = (
+            vec![120u8; 320 * 180],
+            vec![128u8; 160 * 90],
+            vec![128u8; 160 * 90],
+        );
+        let mut frozen = Frozen::of(&crate::picture::I420 {
+            width: 320,
+            height: 180,
+            y: &y,
+            u: &u,
+            v: &v,
+            strides: [320, 160, 160],
+        });
+        let size = |frames: &crate::frames::Frames| frames.take(|width, height, _| (width, height));
+        for shown in [(160, 90), (80, 45), (320, 180)] {
+            frames.show_at(Some(shown), true);
+            assert!(frozen.make(&mut writer, (640, 360), 0));
+            assert_eq!(size(&frames), Some(shown));
+            assert!(!frozen.make(&mut writer, (640, 360), 0), "nothing changed");
+            assert_eq!(size(&frames), None);
+        }
+    }
 
     #[test]
     fn frames_show_at_the_pace_they_were_filmed() {

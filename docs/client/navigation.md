@@ -338,18 +338,28 @@ built.
 Move People (`crowd.rs`, over the core's `application/crowd.rs`), in a voice
 channel's menu and that of several in voice, for who may move members there,
 moves each to a channel of their own. It's about that channel, every voice
-channel of the server or those picked, and has three tabs. By role takes those who
+channel of the server or those picked, and has four tabs. By role takes those who
 hold any of the roles ticked, @everyone's being everyone; whose roles
 BACKCORD hasn't learned are counted and stay, and Discord isn't asked. Teams
 deals everyone by chance, one each in turn, so sizes differ by one at most,
 in as many teams, or teams as large, as chosen, each to one of the channels
 there are; Shuffle again deals anew. Saved places keeps who sits where under a
 name, up to 20 for a server, and puts them back; a rename and a second click
-on Delete change them. Under each tab is who would go where, each row a click to
+on Delete change them. Plans puts saved places in an order under a name, up to
+20 plans of 50 steps, one place as many times as wanted: Move loads the step
+chosen and the dialog stays with the next one ready, and it opens again there
+until the last (`UnderWay`, in memory alone). Places renamed or deleted are so
+in the plans too. Under each tab is who would go where, each row a click to
 leave them or not (the first 100 named, the rest counted), who the channel is
 closed to, who isn't in voice, which channels are gone and which would pass
 their limit. This account goes only with Move me too, and nobody goes before
 Move, which sends them all as one job, as a drag does (`Action::MoveEach`).
+Preview Group Moves (Plugins, off by default) has the same list ask before
+every other move of several at once: a group dragged, Move to of those picked,
+Move All to My Channel, and Bring back now (`crowd::asks`). Move sends them,
+Cancel leaves everything as it was, and one person alone isn't asked about.
+A time set to bring people back then doesn't move them by itself: its banner
+stays and waits for a click.
 Bring them back later, off until ticked, sets a time to bring those moved, or
 everyone in the channels used by then, to one channel. A banner counts the
 minutes, with Bring back now, +5 min and Cancel. It's one sleep until the
@@ -551,8 +561,9 @@ line that fills as far as the server has come; the perks boosts buy one by
 one, dimmed until unlocked, then with Configure under the pointer for who
 may open that page of the server's settings; and beside them, or after
 them in a narrow window, the boosts available, spent and in all, Boost
-This Server (Settings' Server Boost), how boosts work, until it's put away
-(`boost_help_hidden`), and Recent Activity, whose names open profiles. Its
+This Server (Settings' Server Boost), this account's boosts there with when
+each renews or ends and from when it can move, the power-ups Discord gives
+an end for, how boosts work, until it's put away (`boost_help_hidden`), and Recent Activity, whose names open profiles. Its
 pictures are BACKCORD's own; see [the server's
 list](../discord/servers.md).
 
@@ -602,12 +613,20 @@ underlined. Under a dialog that takes the keys none fires.
   and stops the one going;
   Ctrl+Shift+Alt+N starts a thread, as the + menu's Create Thread does;
   Ctrl+Shift+T opens New message for a group; Ctrl+Shift+N, Add a server.
+- F9 turns Reading mode on and off (`reading.rs`): the conversation alone,
+  without the server list, the channels, the account card, the member list
+  and a DM's profile panel, and 1.3 times larger, as far as the window's room
+  allows. It turns under the veil a theme turns under. The header's buttons
+  still open the member list and the profile, only for as long as it lasts;
+  a zoom step changes its own level. Nothing of it is written
+  (`Layout::reading`), so BACKCORD always opens with it off, and it has no
+  button.
 - Shift+Tab in the composer steps into the messages (see
   [the timeline](timeline.md)).
 - F6 goes to the next of the window's parts and Shift+F6 to the one before:
   the servers, the channels or DMs, the messages, the composer, the members,
-  the window's own buttons, passing over those hidden (the servers in Focus
-  View). From a message stepped on, Tab goes among what's in it, its author's
+  the window's own buttons, passing over those hidden (the servers and the
+  channels in Reading mode and in a chat window). From a message stepped on, Tab goes among what's in it, its author's
   name first, whose card Enter opens. The people under a voice channel are
   rows of the channels' list too, and a voice channel's status, where this
   account may set it, is one. In a list Up and Down step, Home and End go to its ends, Enter does
@@ -621,10 +640,17 @@ underlined. Under a dialog that takes the keys none fires.
 - While their plug-ins are on: Ctrl+Shift+Delete deletes this account's
   newest message in the open channel (Quick Delete), and Alt+T turns the
   times written in the draft into timestamps (Send Timestamps); see
-  [writing](writing.md#plugins-for-writing). Keyboard Combos lists
+  [writing](writing.md#plugins-for-writing); Vim Keys' letters move in the
+  chat (see [timeline](timeline.md)). Keyboard Combos lists
   them only then. Quick Reply's Ctrl+Up and Down (with Shift, to edit) and
   Quick Theme Switcher's Ctrl+Alt+T (with Shift, back) work while theirs
   are on too, unlisted there.
+- Ctrl+Alt+D turns Dim Around the Chat on or off (`view_extras::turn_dim`; a
+  switch in Themes too, off at first): while a chat is open, the lists, the
+  title bar and the panel beside it are under a shade of the chat's colour
+  (the kit's `widgets/aside.rs`), which lifts from the one under the pointer. A
+  thread and a second chat beside stay lit; the friends, the shop and a voice
+  channel's call shade nothing. Frames are asked for only while it fades.
 - Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes on the large whiteboard, or
   with the pen out over this account's stream (`call::board::key`).
 - Ctrl+Enter answers a ringing call, with the microphone alone, from the
@@ -654,6 +680,32 @@ and 5), Ctrl+R, the zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys a
 but Ctrl+K and the tabs' keys do nothing under a dialog, and none of them, nor
 F12 and Loquendo's Ctrl+Shift+L, while a keybind is recorded
 (`App::hears_shortcuts`).
+
+## Channel Peek and Mouse Gestures
+
+Both are plug-ins, off by default (`ways_around.rs`,
+`pages/ways_around_page.rs`, their switches by key in `mw1_on`). Off they
+cost nothing: no timer, no request, no listener.
+
+Channel Peek: with Alt alone held and the pointer resting a quarter of a
+second on a channel or DM of the sidebar (`ways_around::follow`), its 15
+newest messages show in a card over the chat, beside the lists. The core
+(`Application::peek`) asks for one page of messages as the inbox's Unreads
+does, and nothing else: the room isn't opened, no message is marked read, and
+the chat under the card keeps its place, its draft and the keys. The same room
+looked into again within 20 seconds shows what came then. Letting go of Alt,
+another key, the pointer leaving the row or the window losing the focus closes
+it. Not for the open room, a voice channel, a forum, a message request, one
+this account can't read, nor one that asks something first (an age, a
+password); what people blocked wrote is left out.
+
+Mouse Gestures: the right button held, moved 40 px or more and let go
+(`widgets::Strokes`, round the window's content). Left goes back and right
+forward, as the title bar's arrows; up goes to the oldest unread message and
+down to the newest. A slanting stroke, or one that comes back, does nothing.
+While it's on, a right press reaches what's under it only as the button is let
+go, where it was pressed, so no menu opens under a stroke; under Settings or a
+dialog the button is as without it.
 
 ## Typing in the list
 

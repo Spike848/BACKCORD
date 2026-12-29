@@ -92,6 +92,7 @@ pub enum Origin {
 pub enum Ways {
     Picture,
     Share,
+    Folder,
 }
 
 impl Editor {
@@ -186,6 +187,8 @@ pub enum Event {
     Ways(Ways),
     Picture(super::from_picture::Event),
     Share(super::share_theme::Event),
+    /// Themes in a folder (`theme_gallery.rs`).
+    Folder(super::theme_gallery::Event),
     /// Themes' colours: a swatch clicked (none closes its palette), the
     /// pad moved, the code typed.
     QuickPick(Option<usize>),
@@ -193,6 +196,8 @@ pub enum Event {
     QuickCode(String),
     /// Match Windows' light or dark, turned on or off.
     MatchSystem(bool),
+    /// SPACING AND CORNERS: a preset, by its place (`shape_presets.rs`).
+    Shape(usize),
     /// Color themes: a tile, or Customize your theme's.
     Blend(super::colour_themes::Event),
     /// A server's own theme removed, by the server's id, or all of them.
@@ -320,6 +325,13 @@ fn theme_message(event: Event) -> Message {
 
 impl Settings {
     pub(super) fn theme_event(&mut self, event: Event, cx: &mut Cx<'_>) -> iced::Task<Message> {
+        // A folder's theme being tried goes as anything else is done here.
+        if !matches!(
+            event,
+            Event::Folder(_) | Event::Linger | Event::More(_) | Event::Exported(_)
+        ) {
+            self.stop_trying(cx);
+        }
         match event {
             Event::Import => {
                 let ask = self.new_ask();
@@ -330,6 +342,7 @@ impl Settings {
             }
             Event::Picture(event) => return self.picture_event(event, cx),
             Event::Share(event) => return self.share_event(event, cx),
+            Event::Folder(event) => return self.folder_event(event, cx),
             Event::Export => return export_theme(cx),
             Event::Imported(text) => {
                 let file = text.map(|(name, text)| ThemeFile::read(&name, &text));
@@ -341,6 +354,9 @@ impl Settings {
             Event::Blend(event) => self.blend_event(event, cx),
             Event::ServerTheme(server) => {
                 crate::server_themes::remove(cx, server.as_deref());
+                if server.is_none() {
+                    crate::server_wallpapers::clear(cx);
+                }
             }
             // A built-in theme looks as it was made: the rest of Themes
             // goes back to how it first was, or to the theme's own look.
@@ -440,7 +456,11 @@ impl Settings {
     /// Adds the themes in an imported file among the person's own, and
     /// chooses the last: one theme as Export writes it, a list of them, or
     /// a whole `layout.json`.
-    fn imported_theme(&mut self, file: Option<ThemeFile>, cx: &mut Cx<'_>) -> iced::Task<Message> {
+    pub(super) fn imported_theme(
+        &mut self,
+        file: Option<ThemeFile>,
+        cx: &mut Cx<'_>,
+    ) -> iced::Task<Message> {
         let Some(ThemeFile { themes, look }) = file else {
             return iced::Task::none();
         };
@@ -453,15 +473,7 @@ impl Settings {
         let mut last = String::new();
         for mut theme in themes {
             theme.id = palette::new_id(&cx.themes.custom);
-            theme.name = theme
-                .name
-                .chars()
-                .filter(|c| !c.is_control() && !backcord_core::links::hidden(*c))
-                .take(64)
-                .collect();
-            if theme.name.trim().is_empty() {
-                backcord_iced_kit::i18n::tr("Imported theme").clone_into(&mut theme.name);
-            }
+            theme.name = plain_name(&theme.name);
             names.push(theme.name.clone());
             last.clone_from(&theme.id);
             cx.themes.custom.push(theme);
@@ -498,6 +510,7 @@ impl Settings {
             | Event::Ways(_)
             | Event::Picture(_)
             | Event::Share(_)
+            | Event::Folder(_)
             | Event::Blend(_)
             | Event::ServerTheme(_) => {}
             Event::Linger => {
@@ -524,6 +537,7 @@ impl Settings {
                     choose(cx, &id);
                 }
             }
+            Event::Shape(place) => super::shape_presets::choose(place, cx),
             Event::More(bit) => self.more ^= bit,
             Event::Reset(part) => self.reset(part, cx),
             Event::Choose(id) => {
@@ -824,6 +838,7 @@ impl Settings {
 
     /// Closes the editor and shows the theme from before it opened.
     pub(super) fn cancel_theme(&mut self, cx: &mut Cx<'_>) {
+        self.stop_trying(cx);
         // One still being read would open the editor on another page.
         self.new_ask();
         self.close_editor(cx);
@@ -870,6 +885,32 @@ impl ThemeFile {
             .and_then(|mut value| value.get_mut("appearance").map(serde_json::Value::take));
         Self { themes, look }
     }
+
+    /// One theme with its look, if it has one.
+    pub(super) fn one(theme: Custom, look: Option<serde_json::Value>) -> Self {
+        Self {
+            themes: vec![theme],
+            look,
+        }
+    }
+
+    pub(super) fn into_look(self) -> Option<serde_json::Value> {
+        self.look
+    }
+}
+
+/// A theme's name as a file gives it, without what can't be seen, cut at 64
+/// letters.
+pub(super) fn plain_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !backcord_core::links::hidden(*c))
+        .take(64)
+        .collect();
+    if name.trim().is_empty() {
+        return backcord_iced_kit::i18n::tr("Imported theme").to_owned();
+    }
+    name
 }
 
 /// Sets the look that came with a theme just added and chosen, Export's
@@ -1325,6 +1366,14 @@ impl<'a> Page<'a> {
                 )
                 .small()
                 .icon(self.cx.look.icon(Icon::Paste, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Themes in a folder"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Ways(Ways::Folder)))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Folder, 16, ink)),
             ]
             .spacing(8);
             // What From a picture and Share open unrolls under them.
@@ -1344,7 +1393,8 @@ impl<'a> Page<'a> {
                         "theme-from-picture",
                         self.picture_ways(),
                     ))
-                    .push(ways(Ways::Share, "theme-share", self.share_ways()));
+                    .push(ways(Ways::Share, "theme-share", self.share_ways()))
+                    .push(ways(Ways::Folder, "theme-folder", self.folder_ways()));
             }
             let tr = backcord_iced_kit::i18n::tr;
             let mut chooser: Vec<Element<'a, Message>> = vec![theme_buttons.into()];
@@ -1416,12 +1466,16 @@ impl<'a> Page<'a> {
                 ),
                 self.section(
                     tr("Server themes"),
-                    tr("Right-click a server and choose Theme here: its colors and icons show while you're in that server, over the theme you chose. The background and the shapes stay."),
+                    tr("Right-click a server and choose Theme here: its colors and icons show while you're in that server, over the theme you chose. The background and the shapes stay. Wallpaper here gives it a background of its own."),
                     Some((
                         theme_message(Event::ServerTheme(None)),
-                        !self.cx.layout.server_themes.is_empty(),
+                        !self.cx.layout.server_themes.is_empty()
+                            || !self.cx.layout.server_wallpapers.is_empty(),
                     )),
-                    crate::server_themes::list(self.cx),
+                    crate::server_themes::list(self.cx)
+                        .into_iter()
+                        .chain(crate::server_wallpapers::list(self.cx))
+                        .collect(),
                     None,
                 ),
                 self.quick_colours(),
@@ -1433,6 +1487,9 @@ impl<'a> Page<'a> {
                         prefs.corners.is_some() || prefs.round.is_some(),
                     )),
                     vec![
+                        super::shape_presets::row(theme, prefs, |place| {
+                            theme_message(Event::Shape(place))
+                        }),
                         self.glimpsed(Glimpse::Corners, self.corners_slider()),
                         self.glimpsed(Glimpse::Round, self.round_slider()),
                     ],
@@ -1557,6 +1614,10 @@ impl<'a> Page<'a> {
             ]
             .spacing(12)
             .into());
+        parts.push(form::rule(theme));
+        parts.push(self.start_report());
+        parts.push(form::rule(theme));
+        parts.push(self.moves());
         parts.push(form::rule(theme));
         parts.push(self.memory_usage());
         parts.push(form::rule(theme));

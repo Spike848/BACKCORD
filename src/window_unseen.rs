@@ -83,9 +83,17 @@ struct Seen {
     locked: bool,
     off: bool,
     told: bool,
+    /// Whether the window was last told that Windows is locked.
+    lock_told: bool,
 }
 
 impl Seen {
+    /// Whether Windows is locked, when that isn't what was last told.
+    fn lock_news(&mut self) -> Option<bool> {
+        let before = std::mem::replace(&mut self.lock_told, self.locked);
+        (before != self.locked).then_some(self.locked)
+    }
+
     /// Whether it can't be seen, when that isn't what was last told.
     fn news(&mut self) -> Option<bool> {
         let unseen = self.cloaked || self.locked || self.off;
@@ -114,6 +122,7 @@ static WATCHED: Mutex<Watched> = Mutex::new(Watched {
         locked: false,
         off: false,
         told: false,
+        lock_told: false,
     },
 });
 
@@ -126,6 +135,11 @@ fn watched() -> MutexGuard<'static, Watched> {
 fn change(with: impl FnOnce(&mut Watched)) {
     let mut watched = watched();
     with(&mut watched);
+    if let Some(tell) = watched.tell.clone()
+        && let Some(locked) = watched.seen.lock_news()
+    {
+        tell(Heard::Locked(locked));
+    }
     if let Some(tell) = watched.tell.clone()
         && let Some(unseen) = watched.seen.news()
     {
@@ -329,6 +343,20 @@ mod tests {
         assert_eq!(seen.news(), None, "the display is still off");
         seen.off = false;
         assert_eq!(seen.news(), Some(false));
+    }
+
+    #[test]
+    fn a_lock_is_told_once_and_apart_from_what_else_hides_the_window() {
+        let mut seen = Seen {
+            cloaked: true,
+            ..Seen::default()
+        };
+        assert_eq!(seen.lock_news(), None);
+        seen.locked = true;
+        assert_eq!((seen.lock_news(), seen.lock_news()), (Some(true), None));
+        // An unlock Windows never told of is found by asking.
+        seen.answered(true, Some(false));
+        assert_eq!(seen.lock_news(), Some(false));
     }
 
     #[test]

@@ -4,6 +4,9 @@
 //! are kept in `layout.json` as `mq7_on` and `mq7_text`, by key; what's
 //! only for the moment (a key starting with `~`) isn't kept.
 
+use std::collections::BTreeMap;
+
+use backcord_core::{camera_image::Look, voice::Device};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
@@ -70,7 +73,7 @@ impl SoundExtras {
                 "Cuts a stream you watch to another shape, such as 4:3 or 21:9, or to fill its tile, in place of the bars beside it. The wheel still zooms it and a drag moves it."
             }
             SoundExtras::CameraImage => {
-                "Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls."
+                "Sliders for your camera's exposure, saturation and crop, as you see it and as it's sent in calls. Each camera keeps its own."
             }
             SoundExtras::PlaceSounds => {
                 "A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu, or for a word a message says; the files chosen in menus can be shared as a pack, in one file."
@@ -104,7 +107,8 @@ impl BatchPlugin for SoundExtras {
         (
             "camera_image",
             Safe,
-            &[("exposure", Safe), ("saturation", Safe)],
+            // A camera's id is of this PC alone.
+            &[("exposure", Safe), ("saturation", Safe), ("camera:*", Here)],
         ),
         (
             "place_sounds",
@@ -145,13 +149,16 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
 }
 
 /// Stream Crop's shape (empty for the tile's own) and "on" while cameras
-/// are cut too; Camera Image's sliders, each from 0 to 200 with 100 as the
-/// camera films; and the friend's code Trophies compares with.
+/// are cut too; Camera Image's sliders for the cameras with none of their own,
+/// each from 0 to 200 with 100 as the camera films; and the friend's code
+/// Trophies compares with.
 pub const CROP_SHAPE: &str = "crop_shape";
 pub const CROP_CAMERAS: &str = "crop_cameras";
 pub const EXPOSURE: &str = "exposure";
 pub const SATURATION: &str = "saturation";
 pub const FRIEND_CODE: &str = "trophy_friend";
+/// What a camera's own look ([`Look`]) is kept under, before the camera's id.
+pub const CAMERA: &str = "camera:";
 
 /// The shapes Stream Crop offers: what's kept, and its name.
 pub const SHAPES: [(&str, &str); 6] = [
@@ -177,6 +184,35 @@ pub enum Setting {
     Text(String, String),
 }
 
+/// The camera Camera Image's sliders are for: the one that films.
+pub fn camera(state: &backcord_core::application::AppState) -> Option<&Device> {
+    let voice = &state.voice;
+    backcord_core::camera::filming(voice.camera.as_deref(), &voice.cameras)
+}
+
+/// The look of the camera `id` as kept: its own, or, with none (or no camera
+/// known), what the sliders said before each camera had its own.
+pub fn look_of(prefs: &Prefs, id: Option<&str>) -> Look {
+    id.and_then(|id| Look::read(text_of(prefs, &format!("{CAMERA}{id}"))))
+        .unwrap_or_else(|| Look {
+            exposure: slider_of(prefs, EXPOSURE) as i32 - 100,
+            saturation: slider_of(prefs, SATURATION) as i32,
+            ..Look::default()
+        })
+}
+
+/// The cameras' own looks, by their ids; none while Camera Image is off.
+pub fn own_looks(prefs: &Prefs) -> BTreeMap<String, Look> {
+    if !is_on(prefs, SoundExtras::CameraImage) {
+        return BTreeMap::new();
+    }
+    prefs
+        .mq7_text
+        .iter()
+        .filter_map(|(key, kept)| Some((key.strip_prefix(CAMERA)?.to_owned(), Look::read(kept)?)))
+        .collect()
+}
+
 /// Hands the core what it decides, as prefs keeps them.
 pub fn apply(prefs: &Prefs) {
     let (exposure, saturation) = if is_on(prefs, SoundExtras::CameraImage) {
@@ -188,6 +224,7 @@ pub fn apply(prefs: &Prefs) {
         (0, 100)
     };
     backcord_core::camera_image::set(exposure, saturation);
+    backcord_core::camera_image::set_own(own_looks(prefs));
 }
 
 /// Keeps `mq7_text`, less what's for the moment.
@@ -277,31 +314,94 @@ impl<'a> Page<'a> {
                 ));
             }
             SoundExtras::CameraImage => {
-                let exposure = slider_of(prefs, EXPOSURE);
-                let saturation = slider_of(prefs, SATURATION);
+                let camera = camera(self.cx.state);
+                let look = look_of(prefs, camera.map(|camera| camera.id.as_str()));
+                if let Some(camera) = camera {
+                    options.push(form::heading(theme, tr("CAMERA")));
+                    options.push(small(camera.name.clone()));
+                }
+                // A camera's five numbers are kept together, under its id.
+                let own = move |look: Look| {
+                    camera.map(|camera| write(&format!("{CAMERA}{}", camera.id), look.written()))
+                };
                 options.push(
-                    slider(tr("Exposure"), exposure, 200, |value| {
-                        write(EXPOSURE, value.to_string())
-                    })
-                    .shown(format!("{:+}", exposure as i32 - 100))
+                    slider(
+                        tr("Exposure"),
+                        (look.exposure + 100) as u32,
+                        200,
+                        move |value| {
+                            own(Look {
+                                exposure: value as i32 - 100,
+                                ..look
+                            })
+                            .unwrap_or_else(|| write(EXPOSURE, value.to_string()))
+                        },
+                    )
+                    .shown(format!("{:+}", look.exposure))
                     .view(theme),
                 );
                 options.push(
-                    slider(tr("Saturation"), saturation, 200, |value| {
-                        write(SATURATION, value.to_string())
-                    })
+                    slider(
+                        tr("Saturation"),
+                        look.saturation as u32,
+                        200,
+                        move |value| {
+                            own(Look {
+                                saturation: value as i32,
+                                ..look
+                            })
+                            .unwrap_or_else(|| write(SATURATION, value.to_string()))
+                        },
+                    )
                     .view(theme),
                 );
+                // Only a camera has a crop: none is known, none is offered.
+                if camera.is_some() {
+                    let crop = move |look: Look| own(look).unwrap_or(Message::Nothing);
+                    options.push(
+                        slider(
+                            tr("Crop"),
+                            look.zoom - 100,
+                            Look::NEAREST - 100,
+                            move |value| {
+                                crop(Look {
+                                    zoom: value + 100,
+                                    ..look
+                                })
+                            },
+                        )
+                        .mark(false)
+                        .shown(format!("{}%", look.zoom))
+                        .view(theme),
+                    );
+                    if look.zoom > 100 {
+                        options.push(
+                            slider(tr("Left to right"), look.across, 100, move |across| {
+                                crop(Look { across, ..look })
+                            })
+                            .view(theme),
+                        );
+                        options.push(
+                            slider(tr("Top to bottom"), look.down, 100, move |down| {
+                                crop(Look { down, ..look })
+                            })
+                            .view(theme),
+                        );
+                    }
+                }
                 options.push(
                     action(
                         theme,
                         tr("Reset"),
                         Kind::Plain,
-                        (exposure != 100 || saturation != 100)
-                            .then_some(Message::SoundExtras(Event::CameraReset)),
+                        (!look.at_rest()).then_some(Message::SoundExtras(Event::CameraReset)),
                     )
                     .into(),
                 );
+                options.push(form::note(
+                    theme,
+                    tr("Each camera keeps its own, back whenever you choose it in Voice & Video."),
+                ));
                 options.push(form::note(
                     theme,
                     tr("They change the picture BACKCORD sends, not the camera's own settings: see it in the camera's preview or in a call. At 0 the saturation films in grey."),

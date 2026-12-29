@@ -585,6 +585,18 @@ pub struct Saving {
     pub joined: Option<String>,
 }
 
+/// The room Channel Peek last looked into, kept a moment after it's let go
+/// of, for the same one looked into again.
+#[derive(Clone, Debug)]
+pub struct Peek {
+    pub room: String,
+    /// Its newest messages, the oldest first, or why they didn't come; none
+    /// while they're on their way.
+    pub messages: Option<Result<Vec<crate::chat::InboxMessage>, String>>,
+    pub shown: bool,
+    pub asked: std::time::Instant,
+}
+
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inbox {

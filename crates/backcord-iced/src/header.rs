@@ -212,6 +212,8 @@ pub fn members_shown(app: &App) -> bool {
         !app.shell.minimized && crate::conversation::side_alone(app.window.width, &app.layout);
     let open = if alone {
         app.roster.over
+    } else if app.layout.reading.on {
+        app.layout.reading.members
     } else {
         !app.roster.hidden
     };
@@ -219,6 +221,8 @@ pub fn members_shown(app: &App) -> bool {
         && open
         && !crate::thread::aside_shown(app)
         && !crate::search::beside(app)
+        && !crate::web_extras::beside(app)
+        && !crate::reply_chain::beside(app)
         && !app.panels.is_out(crate::panel_windows::Panel::Members)
 }
 
@@ -697,7 +701,8 @@ fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f
             false,
         );
     } else if header.profile_available {
-        let open = ctx.state.profile_panel;
+        let reading = ctx.layout.reading;
+        let open = ctx.state.profile_panel && (!reading.on || reading.profile);
         let label = if open && !out.profile {
             backcord_iced_kit::i18n::tr("Hide profile")
         } else {

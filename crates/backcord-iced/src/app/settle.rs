@@ -40,11 +40,12 @@ impl App {
             scale: self.device_scale(),
             keybinds: &self.keybinds,
             own_title_bar: self.shell.own_title_bar,
-            stream_proof: self.stream_proof.active,
+            stream_proof: self.stream_proof_on(),
             stream_hidden: self.stream_hidden(),
             gpu_notice: self.shell.gpu_notice,
             settings_notice: self.shell.settings_notice,
             crash_report: self.shell.crash_report.as_deref(),
+            went_back: self.shell.went_back.as_deref(),
             sysplus: &self.sysplus,
             tray: self
                 .shell
@@ -161,7 +162,7 @@ impl App {
         // window is locked or others may be watching it.
         let event = match event {
             Event::Billing(input)
-                if (self.stream_proof.active || self.lock.locked)
+                if (self.stream_proof_on() || self.lock.locked)
                     && (input.changes() || matches!(input, BillingInput::Address(Some(_)))) =>
             {
                 Event::Billing(BillingInput::Held)
@@ -270,8 +271,11 @@ impl App {
             tasks.push(self.settle_pass());
         }
         crate::theme_kits::follow(self);
+        // Page Preview: the page beside the chat goes with its room.
+        crate::web_extras::settle(self);
+        crate::reply_chain::settle(self);
         // The member list came back with the room beside the chat, by the
-        // window's size, a zoom, the sidebar's edge or Focus View, which
+        // window's size, a zoom, the sidebar's edge or Reading mode, which
         // sync nothing.
         if self.roster.members.is_none()
             && crate::panel_windows::members_listed(self)
@@ -323,6 +327,9 @@ impl App {
         // Hidden from a stream here, they hide too.
         crate::chatwin::tell_proof(self);
         crate::account_lock::tell_proof(self);
+        // And with a screen shared here, the windows above and beside.
+        crate::chatwin::tell_asks(self);
+        crate::account_lock::tell_asks(self);
         // How the account was left muted, for a call begun in one of them.
         crate::chatwin::tell_hushed(self);
         // Side by Side: the conversation beside folds away or comes back.

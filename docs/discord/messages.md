@@ -276,13 +276,16 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   with the key of when they changed, tried again until they are, and as
   BACKCORD closes. The bookmarks' two are read off it too
   (`DiscordCommand::KeptBookmarks`, `KeptShelf`), again when one changes
-  meanwhile. A notice says so once when one can't be written, or when
+  meanwhile, and so are the scheduled messages (`KeptScheduled`): what's
+  scheduled or taken back while they're on their way is kept all the same,
+  and none goes until they came. A notice says so once when one can't be written, or when
   the account was signed out of first and the change is lost. While another
   BACKCORD changes the bookmarks' files, a change waits, but for the last
   write.
 - `discord-saved-places.json` holds the places saved with Move People
   (`cache/seats.rs`): for each, its server's id, its name, when, and user and
-  channel ids, no one's name. It's encrypted, one login's alone, and written as
+  channel ids, no one's name; and the plans, which have the names of the places
+  they load in turn. It's encrypted, one login's alone, and written as
   the bookmarks' files are; without a key nothing is saved, and the dialog
   says so. It's read as Saved places first shows in the dialog, and Settings
   Backup leaves it out.
@@ -325,6 +328,17 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   whose file a larger one replaced reads that one, and a preview whose file
   went downloads again when it next shows. Attachments' own
   files aren't kept.
+  Settings › Advanced can move the folder to another disk
+  (`cache/media/place.rs`), as `BACKCORD-pictures-XXXXXXXX` in the one picked,
+  with a `backcord-pictures` file that says it's one. Every file is copied
+  beside its place and its length checked before the new folder takes its name
+  and `discord-media-place.json` names it; a copy that fails is deleted and
+  nothing changes. The cache goes on from there at once, and the old folder is
+  deleted at the next start. A start gives that disk 300 ms to answer: without
+  it, or when it goes while BACKCORD runs, pictures are kept in
+  `discord-media/`, and the folder is used again once a start finds it. The
+  portable copy leaves the name of the place out, so two never share a folder;
+  "Reset everything" deletes the folder too.
 - `discord-build-number` holds the web client's build number as its page
   last gave it, which BACKCORD sends with every request and the gateway's
   identify, as the web client does. A start with it kept connects at once
@@ -1760,7 +1774,7 @@ window); Discord has neither and hears of neither:
 
 ## To do
 
-A tab of the inbox that's there while one of four plug-ins is on
+A tab of the inbox that's there while one of five plug-ins is on
 (`settings/pages/inbox_to_do_page.rs`, each off until turned on, their switches
 in `mi1_on`), with a button for each list that's on. The core keeps them
 (`application/to_do.rs`), the window shows them (`inbox_to_do.rs`), and Discord
@@ -1775,6 +1789,13 @@ it's read again every minute until it can be. A change with no login to keep
 it for isn't made, and a notice says so, as for the bookmarks' folders and Pin
 for Me.
 
+- **Today Page** (`inbox_to_do/today.rs`) gathers what the day has under a
+  heading each: the servers' events under way or starting today, the reminders
+  due by its end or late, and, while their own features are on, the scheduled
+  messages, the birthdays and the tasks still to do. A click opens the
+  server's Events, the message, the scheduled message's dialog, the person's
+  card or the task. It's worked out from what BACKCORD already holds as the
+  inbox is drawn: no request, no notification, no timer.
 - **Read Later** adds Read later to a channel's, thread's, DM's or group's
   menu, and Remove from Read later once it's there. While such a chat is open
   the last message seen is noted, and kept five seconds later, as the chat is

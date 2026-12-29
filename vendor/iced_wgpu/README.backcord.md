@@ -45,7 +45,10 @@ Changes, marked `BACKCORD port` in the source:
   process's memory too, until some come. `src/primitive.rs`
   `Pipeline::rest`: before each, the primitives' pipelines let go of what
   nothing draws any more, as `trim` has them do only when a frame ends, and
-  the commands go on until four seconds after the last of it went.
+  the commands go on until four seconds after the last of it went. The same
+  begins with the first frame that lacks a video, or a shader's box, the last
+  one had (`Resting`, one thread for each window): a still window brought no
+  commands, and kept a stream's memory until something moved in it.
 - `src/swap.rs` `draw_part`, `next_parts`: a widget's own quads, gradients
   and pictures that move by themselves are noted in their layer
   (`src/layer.rs` `Part`: where they are, their transformation and fade),
@@ -92,6 +95,14 @@ Changes, marked `BACKCORD port` in the source:
   video, where two or three took turns.
   Stock, each video frame took room in the shared atlas, which grew and
   copied itself for it, and a 4K one was cut into pieces.
+  `Pool::ended`: a video that ends lets go of its texture in the first
+  frame without it, not at the next sweep.
+- `src/covered.rs` (new), `render` in `src/lib.rs`, `src/canvas.rs`: a layer
+  wholly behind solid boxes of the layers over it (a wallpaper or the chat
+  under a full page) isn't drawn, though it's prepared, so nothing is uploaded
+  again as it shows. Stock filled its pixels, to be painted over.
+- `src/tally.rs` (new): what a frame had the card draw, counted while the
+  client asks (`crates/backcord-iced/src/perf.rs`).
 - `src/image/atlas/pages.rs` (new), `src/image/atlas.rs` `DEFAULT_SIZE`:
   small pictures share pages of 1024 by 1024, 4 MiB, each a texture of its
   own, made as a picture needs one; one empty for three seconds goes, but

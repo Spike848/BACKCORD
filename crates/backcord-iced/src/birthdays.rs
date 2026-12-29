@@ -65,7 +65,7 @@ fn reminds(app: &App) -> bool {
         && !crate::chatwin::is_child()
         && !app.lock.locked
         && !prefs.focus_mode
-        && !app.stream_proof.active
+        && !app.stream_proof_on()
         && !app.client.state().do_not_disturb()
         && !app.sharing_screen()
 }
@@ -167,7 +167,7 @@ fn reminder(due: &DueBirthday, name: &str) -> String {
 
 /// Someone's name, as the friends list or their DM has it; their id when
 /// neither knows them.
-fn name(state: &backcord_core::application::AppState, user: &str) -> String {
+pub(crate) fn name(state: &backcord_core::application::AppState, user: &str) -> String {
     let friend = state.friends.iter().find(|friend| friend.id == user);
     friend
         .map(|friend| friend.name.clone())

@@ -41,6 +41,8 @@ pub const MORE_WIDTH: f32 = 260.0;
 /// they go behind More in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
+    Still,
+    Freeze,
     StreamMenu,
     Limit,
     Henchmen,
@@ -48,6 +50,7 @@ enum Rank {
     Full,
     Effects,
     Sounds,
+    Mark,
     Draw,
     Pause,
     Blur,
@@ -315,6 +318,25 @@ fn round_controls(app: &App) -> Vec<Control> {
     // Watching someone's stream: the menu ("...") of the one shown large,
     // full screen, and stopping, as Discord's bar has them.
     if let Some(watched) = corner_watched(app) {
+        // Over the whole window, where its tile's own don't show.
+        if full_shown(app) {
+            let frozen = crate::call::frozen(app, watched);
+            controls.push(
+                Control::new(
+                    Rank::Freeze,
+                    if frozen { Icon::Play } else { Icon::Pause },
+                    crate::call::freeze_label(app, watched),
+                    Event::Freeze(watched.to_owned()),
+                )
+                .lit(frozen.then_some(accent)),
+            );
+            controls.push(Control::new(
+                Rank::Still,
+                Icon::Camera,
+                tr("Save Screenshot"),
+                Event::Still(watched.to_owned()),
+            ));
+        }
         controls.push(Control::new(
             Rank::StreamMenu,
             Icon::Ellipsis,
@@ -331,9 +353,17 @@ fn round_controls(app: &App) -> Vec<Control> {
             Event::Full(true),
         ));
     }
-    // Drawing on the stream, pausing it and blurring it, beside leaving,
-    // while sharing; the whiteboard has a pen of its own.
+    // Marking a moment of the stream, drawing on it, pausing it and blurring
+    // it, beside leaving, while sharing; the whiteboard has a pen of its own.
     if let Some(sharing) = sharing {
+        let label = match app.call.live.marked {
+            0 => tr("Mark this moment").to_owned(),
+            marked => backcord_iced_kit::i18n::tf("Mark this moment ({})", &[marked.to_string()]),
+        };
+        controls.push(
+            Control::new(Rank::Mark, Icon::Flag, label, Event::Mark)
+                .when(sharing.phase == voice::SharePhase::Live),
+        );
         if !sharing.showing.board {
             let drawing = super::draw::at_hand(app);
             let label = if drawing {
@@ -682,7 +712,7 @@ mod tests {
     /// a wider call never shows fewer of its buttons.
     #[test]
     fn the_row_fits_every_width_with_leave_whole() {
-        for rounds in 0..=10 {
+        for rounds in 0..=13 {
             for flags in 0..8_u8 {
                 let holds = Holds {
                     rounds,

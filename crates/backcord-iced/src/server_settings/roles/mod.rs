@@ -33,9 +33,12 @@ use crate::{
 };
 
 pub(super) mod check;
+mod compare;
 mod editor;
 mod list;
+mod many;
 mod members;
+mod report;
 use editor::hex_colour;
 pub use members::focus_candidates;
 
@@ -162,6 +165,8 @@ pub enum Event {
     Hsv(Hsv),
     /// Choose Emoji: the root opens the picker.
     PickEmoji,
+    /// Channel Health of the server, by its server id: the root opens it.
+    Health(String),
     /// A role's members, from its count in the list.
     Members(String),
     /// Copy Role ID.
@@ -485,7 +490,7 @@ impl super::Screen {
                 return Task::none();
             }
             // The root's (`App::server_settings_event`).
-            Event::PickEmoji => return Task::none(),
+            Event::PickEmoji | Event::Health(_) => return Task::none(),
             Event::Members(role) => {
                 let task = self.update(SettingsEvent::Role(RoleInput::Open(Some(role))), cx);
                 return Task::batch([
@@ -569,8 +574,18 @@ impl<'a> View<'a> {
 impl<'a> View<'a> {
     /// Delete Role's or Remove member's question, and Add members, over
     /// the settings.
-    pub(super) fn roles_dialogs(self, page: &'a RolesPage) -> Vec<Element<'a, Message>> {
+    pub(super) fn roles_dialogs(
+        self,
+        core: &'a ServerSettings,
+        page: &'a RolesPage,
+    ) -> Vec<Element<'a, Message>> {
         let mut dialogs = Vec::new();
+        if let Some(report) = page.report {
+            dialogs.push(self.role_report(core, report));
+        }
+        if let Some(many) = page.many.as_ref().filter(|many| !many.hidden) {
+            dialogs.push(self.many_members(page, many));
+        }
         if let Some(confirm) = &page.confirm {
             dialogs.push(self.role_confirm(page, confirm));
         }

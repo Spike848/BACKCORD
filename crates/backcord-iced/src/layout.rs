@@ -47,7 +47,9 @@ pub(crate) use disk::{
 #[cfg(test)]
 pub(crate) use microphone_noise::follow as follow_microphone_noise;
 pub(crate) use microphone_noise::microphone_noise_sync;
-pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};
+pub use voice::{
+    CAMERA_SIZE, ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice,
+};
 
 /// A voice channel to join again, and whose.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -129,6 +131,17 @@ impl Default for MentionFilters {
     }
 }
 
+/// Reading mode, and what was opened beside the chat for as long as it lasts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reading {
+    pub on: bool,
+    /// The member list, and the profile panel of a DM.
+    pub members: bool,
+    pub profile: bool,
+    /// The profile panel, hidden before, was opened only for the reading.
+    pub panel_raised: bool,
+}
+
 /// What this client reads of `layout.json`. The tests write it too, to go
 /// through every key it has (`settings/backup/every_setting.rs`).
 #[derive(Default, serde::Deserialize)]
@@ -154,6 +167,9 @@ pub struct Layout {
     /// The theme each server has of its own (`server_themes.rs`), by server
     /// id, the theme's id.
     pub server_themes: BTreeMap<String, String>,
+    /// The wallpaper each server has of its own (`server_wallpapers.rs`), by
+    /// server id, its file's name in the data folder.
+    pub server_wallpapers: BTreeMap<String, String>,
     /// The rail's open folders, by folder id.
     pub open_folders: BTreeSet<String>,
     /// Each server's collapsed categories, by server id: a Discord category
@@ -162,9 +178,14 @@ pub struct Layout {
     /// The member list is hidden, in every server and group DM alike, as
     /// Discord keeps its toggle.
     pub members_hidden: bool,
-    /// Focus Mode, the title bar's button by the Inbox: the server rail
-    /// gone, only the server you're in.
-    pub focus_view: bool,
+    /// A chat window shows its conversation alone, with no lists beside it
+    /// (`chatwin::layout`). Never written, nor read from the file.
+    #[serde(skip)]
+    pub conversation_alone: bool,
+    /// Reading mode is on (`reading.rs`). Never written, nor read from the
+    /// file: BACKCORD always opens with it off.
+    #[serde(skip)]
+    pub reading: Reading,
     /// Copy ID shows in menus, as Discord's Developer Mode.
     pub developer_mode: bool,
     /// How calls are joined by an account [`Self::hushed`] doesn't have:
@@ -182,6 +203,9 @@ pub struct Layout {
     /// Discord's client remembers it: its next call starts so, after a
     /// restart, a crash or a kill too ([`Layout::joins`]).
     pub hushed: BTreeMap<String, Hushed>,
+    /// The last notice given of each boost about to end, by its id; see
+    /// [`crate::boost_ends`].
+    pub boost_warned: crate::boost_ends::Warned,
     /// Long messages fold to twelve lines, with Show more.
     pub collapse_long: bool,
     /// The sites whose masked links open without asking, by host, as
@@ -228,6 +252,14 @@ pub struct Layout {
     /// The audio devices, by id, whose suggestion said "Don't suggest
     /// again" (`call::new_device`).
     pub ignored_devices: BTreeSet<String>,
+    /// The Bluetooth headsets, by their microphone's id, the call's dock has
+    /// said its word on (`call::headset_notice`).
+    pub headsets_told: BTreeSet<String>,
+    /// Call Summary's latest calls, the last one last (`call_summary.rs`).
+    pub call_summaries: Vec<crate::call_summary::Summary>,
+    /// The moments of this account's streams marked, the last one last
+    /// (`call/moments.rs`).
+    pub stream_moments: Vec<crate::call::moments::Moment>,
     pub activity_cards_hidden: bool,
     /// How wide the sidebar and the member list were dragged; unset, each
     /// has its own width.
@@ -589,6 +621,9 @@ pub struct Prefs {
     /// opened last in the taskbar's menu (`jump_list.rs`), there unless
     /// turned off.
     pub list_space: Option<u8>,
+    /// The mix of corners and spacings last made by hand, for Themes'
+    /// SPACING AND CORNERS to come back to (`settings/shape_presets.rs`).
+    pub shape_own: Option<[u8; 3]>,
     /// Accessibility's Bigger click areas (`widgets::near`): 0 off, 1 for
     /// fingers, 2 for the mouse too; off unless chosen.
     pub touch_areas: Option<u8>,
@@ -598,6 +633,9 @@ pub struct Prefs {
     /// (`timeline/keys.rs`); off unless turned on.
     pub read_new_messages: bool,
     pub taskbar_places: Option<bool>,
+    /// A notice before one of this account's Boosts ends; on unless turned
+    /// off.
+    pub boost_ending: Option<bool>,
     /// Detailed Logs: BACKCORD's own debug lines in its log.
     pub detailed_logs: Option<bool>,
     /// Smaller pictures on disk: PNG previews in chats come compressed; off
@@ -679,6 +717,10 @@ pub struct Prefs {
     pub backdrop_y: Option<u8>,
     pub backdrop_blur: Option<u8>,
     pub backdrop_opacity: Option<u8>,
+    /// The wallpaper of the server open, over it; never kept
+    /// (`server_wallpapers.rs`).
+    #[serde(skip)]
+    pub backdrop_here: Option<String>,
     /// The background was removed: the theme's own stays away too.
     pub backdrop_off: Option<bool>,
     /// Themes' color theme (`colour_theme.rs`): the blend under the whole
@@ -841,6 +883,9 @@ pub struct Prefs {
     /// On unless turned off: a newer release is told of in a notification.
     pub check_for_updates: Option<bool>,
     pub update_nightlies: bool,
+    /// A new version that keeps failing gives its place back to the one
+    /// before (`main`'s `update::trial`, which reads this key).
+    pub update_goes_back: bool,
     /// Voice & video's advanced mode: BACKCORD's own audio extras show
     /// beside Discord's settings (off unless turned on); hidden, they
     /// still work as set.
@@ -1046,6 +1091,8 @@ pub struct Prefs {
     /// The preset every icon is drawn from (`icons::Pack`'s key), unset
     /// for the default.
     pub icon_pack: Option<String>,
+    /// How thick the icons are (`icons::Weight`'s key), unset for normal.
+    pub icon_weight: Option<String>,
     pub keyboard_switch: Option<usize>,
     pub keyboard_volume: Option<u8>,
     /// Moyai.
@@ -1150,11 +1197,6 @@ pub struct Prefs {
     pub image_framings: BTreeMap<String, crate::crop_step::Framing>,
     /// Favorite Media.
     pub favorite_media: Option<bool>,
-    /// Collapsible UI: on, and what Focus View hides beside the server list:
-    /// the channel list (with the account card), else the account card.
-    pub collapsible_ui: Option<bool>,
-    pub collapse_channels: Option<bool>,
-    pub collapse_card: Option<bool>,
     /// Status Presets: on, and the custom statuses kept, each its emoji and words.
     pub status_presets_on: Option<bool>,
     pub status_presets: Vec<(Option<String>, String)>,
@@ -1316,6 +1358,10 @@ pub struct Prefs {
     pub night_theme: Option<String>,
     pub day_from: Option<String>,
     pub night_from: Option<String>,
+    /// Its seasonal looks (`seasons.rs`): each season's switch, days and
+    /// theme by its key, and the season's theme shown now with the one
+    /// before it.
+    pub seasons: BTreeMap<String, String>,
     pub quote_image: Option<bool>,
     pub timed_messages: Option<bool>,
     /// Timed Messages' time, a place in its choices.
@@ -1411,6 +1457,8 @@ pub struct Prefs {
     /// Messages' Code block colours (on unless turned off) and Markdown
     /// Tables (off unless turned on).
     pub code_colours: Option<bool>,
+    /// Long code blocks and quotes fold, each by itself, off unless turned on.
+    pub fold_blocks: Option<bool>,
     pub markdown_tables: Option<bool>,
     /// Show Me Your Name with its format (a place in
     /// `name_tags::NAME_FORMATS`), Show Roles in Chat, and Staff Tags with
@@ -1808,6 +1856,7 @@ impl Layout {
                     crate::settings::channel_extras_page::ChannelExtras::ModUndo,
                 ),
             )),
+            Action::JoinRush(crate::settings::channel_extras_page::join_rush(&self.prefs)),
             Action::AutoVoiceStatus(crate::settings::auto_voice_status(&self.prefs)),
             Action::AntiGroupCall(self.prefs.anti_group_call.unwrap_or(false)),
             Action::HideMessageLinks(!self.prefs.message_link_previews.unwrap_or(true)),

@@ -21,20 +21,16 @@ pub fn navigation(layout: &crate::layout::Layout) -> f32 {
     crate::rail::shown(layout) + crate::sidebar::width(layout)
 }
 
-/// Collapsible UI: Focus View hides the channel list too.
+/// A chat window and Reading mode show the conversation without the server
+/// list, the channel list and the account card.
 pub fn hides_channels(layout: &crate::layout::Layout) -> bool {
-    layout.focus_view
-        && layout.prefs.collapsible_ui.unwrap_or(false)
-        && layout.prefs.collapse_channels.unwrap_or(true)
+    layout.conversation_alone || layout.reading.on
 }
 
-/// Collapsible UI: Focus View hides the account card, the channels staying.
+/// Whether the account card has no place in the window.
 pub fn hides_card(layout: &crate::layout::Layout) -> bool {
     // The Terminal theme's status line, under the chat, says who's here.
-    crate::terminal::active()
-        || layout.focus_view
-            && layout.prefs.collapsible_ui.unwrap_or(false)
-            && layout.prefs.collapse_card.unwrap_or(false)
+    crate::terminal::active() || hides_channels(layout)
 }
 
 /// The least the chat keeps beside a panel, and the least a search's
@@ -150,7 +146,13 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     };
     // The panel beside the chat, frosted over the background as the lists,
     // and what the Terminal theme's box round it says.
-    let (side, side_title) = if crate::search::beside(app)
+    let (side, side_title) = if crate::web_extras::beside(app)
+        && let Some(page) = crate::web_extras::beside_view(app.ctx())
+    {
+        (Some(page), "Page Preview")
+    } else if let Some(chain) = crate::reply_chain::view(&app.inspect_tools.chain, app.ctx()) {
+        (Some(chain), "Reply Chain")
+    } else if crate::search::beside(app)
         && let Some(search) = crate::search::view(&app.searching, app.ctx())
     {
         (Some(search), "Search results")
@@ -169,6 +171,15 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     } else {
         (None, "")
     };
+    // Dim Around the Chat: a thread or another chat beside is read too.
+    let read = matches!(side_title, "Thread" | "Chat");
+    let side = side.map(|side| {
+        if read {
+            side
+        } else {
+            crate::view_extras::beside_chat(app, side)
+        }
+    });
     if crate::terminal::on(&app.theme) {
         return crate::terminal::conversation(
             app.ctx(),
@@ -180,7 +191,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     // In a narrow column the results, the thread or the members lie over the
     // whole chat, which keeps its state under them.
     let alone = side_alone(app.window.width, &app.layout)
-        && (crate::search::beside(app)
+        && (crate::web_extras::beside(app)
+            || crate::reply_chain::beside(app)
+            || crate::search::beside(app)
             || crate::thread::aside_shown(app)
             || crate::header::members_shown(app));
     let covered = alone && side.is_some();
@@ -240,18 +253,21 @@ pub fn chat_right(app: &App) -> f32 {
     app.window.width - crate::free_layout::right_width(&app.layout) - beside - framed
 }
 
-/// How wide the panel beside the conversation is: search's results, a
-/// thread or form, the members or the profile; 0 with none, and with one
+/// How wide the panel beside the conversation is: a web page, search's
+/// results, a thread or form, the members or the profile; 0 with none, and with one
 /// that lies over the whole chat ([`side_alone`]), whose own width stays.
 pub fn side_width(app: &App) -> f32 {
     let alone = side_alone(app.window.width, &app.layout);
-    if crate::search::beside(app) {
+    // A page or a reply chain beside is as wide as a thread, whatever it
+    // lies over.
+    let page = crate::web_extras::beside(app) || crate::reply_chain::beside(app);
+    if crate::search::beside(app) && !page {
         if alone {
             0.0
         } else {
             crate::search::width(app.window.width, &app.layout)
         }
-    } else if crate::thread::aside_shown(app) {
+    } else if crate::thread::aside_shown(app) || page {
         if alone {
             0.0
         } else {

@@ -59,6 +59,13 @@ pub enum RoleInput {
     ViewAs(String),
     /// Who loses what by this change, over the page, or close it.
     Check(Option<crate::chat::RoleCheckAsk>),
+    /// Two roles, by id, side by side over the page, or close it.
+    Compare(Option<[String; 2]>),
+    /// Manage Members' From a List (`many_members.rs`).
+    Many(ManyInput),
+    /// The roles with a lot of power, or those nobody uses, over the list,
+    /// or close it.
+    Report(Option<RoleReport>),
 }
 
 impl Application {
@@ -97,6 +104,13 @@ impl Application {
         }
         if let RoleInput::Check(ask) = input {
             return self.check_roles(ask);
+        }
+        if let RoleInput::Compare(roles) = input {
+            self.compare_roles(roles);
+            return vec![];
+        }
+        if let RoleInput::Many(input) = input {
+            return self.many_input(input);
         }
         let Some(settings) = self.state.server_settings.as_ref() else {
             return vec![];
@@ -157,6 +171,8 @@ impl Application {
                 // An icon still being read was for the role left.
                 settings.reading = None;
                 page.adding = None;
+                page.hide_many();
+                page.report = None;
                 page.confirm = None;
                 page.permission_search.clear();
                 page.open = id.as_deref().and_then(|id| {
@@ -333,7 +349,11 @@ impl Application {
                 }
             }
             // Done before the page is borrowed.
-            RoleInput::ViewAs(_) | RoleInput::Check(_) => {}
+            RoleInput::ViewAs(_)
+            | RoleInput::Check(_)
+            | RoleInput::Compare(_)
+            | RoleInput::Many(_) => {}
+            RoleInput::Report(report) => page.report = report,
             RoleInput::Create => {
                 // An icon being read is a change to come.
                 if changed || saving || settings.reading.is_some() {
@@ -743,5 +763,6 @@ impl Application {
         if let Some(gone) = gone {
             page.forget(&gone);
         }
+        self.compare_roles_again();
     }
 }

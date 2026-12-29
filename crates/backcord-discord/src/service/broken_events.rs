@@ -212,6 +212,10 @@ fn events() -> Vec<Value> {
         of("GUILD_UPDATE", guild()),
         of("GUILD_DELETE", json!({"id": GUILD, "unavailable": true})),
         of(
+            "GUILD_POWERUP_ENTITLEMENTS_DELETE",
+            json!({"guild_id": GUILD, "entitlements": [{"id": "9", "sku_id": "8"}]}),
+        ),
+        of(
             "GUILD_ROLE_UPDATE",
             json!({"guild_id": GUILD, "role": role()}),
         ),

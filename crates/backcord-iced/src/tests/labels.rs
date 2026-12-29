@@ -87,6 +87,37 @@ fn every_label_has_its_italian() {
     );
 }
 
+/// "Medium" was "Media" for a level and a size too, and a step of a call's
+/// video a "Stage", as one line in the table served every meaning.
+#[test]
+fn a_word_with_two_meanings_has_a_line_for_each() {
+    use backcord_iced_kit::i18n::{italian_here, tr};
+    let words = [
+        ("Medium", "Media"),
+        ("Medium##level", "Medio"),
+        ("Medium##size", "Medio"),
+        ("Stage", "Stage"),
+        ("Stage##step", "Fase"),
+        ("Expired", "Scadute"),
+        ("Expired##link", "Scaduto"),
+        ("Flags", "Bandiere"),
+        ("Flags##message", "Flag"),
+        ("Clear", "Cancella"),
+        ("Clear##see-through", "Trasparente"),
+        ("Time", "Ora"),
+        ("Time##taken", "Tempo"),
+    ];
+    for (label, _) in words {
+        assert!(!tr(label).contains('#'), "{label} in English");
+    }
+    let _italian = italian_here();
+    for (label, italian) in words {
+        assert_eq!(tr(label), italian, "{label}");
+    }
+    // One without a line shows as the plain one.
+    assert_eq!(tr("Medium##of no kind"), "Media");
+}
+
 /// What the core says by a name, without a `tr` to be found by.
 #[test]
 fn what_the_core_says_has_its_italian() {

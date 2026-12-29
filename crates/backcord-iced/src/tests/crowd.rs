@@ -15,6 +15,7 @@ use super::shows;
 use crate::{
     app::{App, Message},
     crowd::{self, Event, Whom},
+    settings::channel_extras_page::ChannelExtras,
 };
 
 const LOUNGE: &str = "discord:10:12";
@@ -137,6 +138,7 @@ fn saved_places_say_who_is_missing_and_put_the_rest_back() {
         name: name.into(),
         at: 1_700_000_000_000,
         seats: vec![seat("4", "13"), seat("3", "98"), seat("55", "13")],
+        steps: None,
     };
     let kept = vec![saved("10", "Raid"), saved("20", "Elsewhere")];
     tell(&mut app, Event::Read(Some(kept)));
@@ -239,6 +241,7 @@ fn nobody_comes_back_from_a_channel_nobody_was_sent_to() {
         name: "Raid".into(),
         at: 1_700_000_000_000,
         seats: vec![seat("4", "13"), seat("55", "14")],
+        steps: None,
     };
     tell(&mut app, Event::Read(Some(vec![raid])));
     tell(&mut app, Event::Choose("Raid".into()));
@@ -292,6 +295,167 @@ fn several_picked_are_whom_it_is_about() {
         user: "5000".into(),
     };
     assert_eq!(app.client.app.picked_now(&left), left, "the rest stay");
+}
+
+/// `user` in the voice channel `to`, and nowhere else.
+fn sits(app: &mut App, to: &str, user: &str) {
+    super::change(app, |state| {
+        for room in &mut state.rooms {
+            let room = Arc::make_mut(room);
+            room.people.retain(|person| person.id != user);
+            if room.id == to {
+                room.people.push(VoicePerson {
+                    id: user.into(),
+                    name: user.into(),
+                    ..Default::default()
+                });
+            }
+        }
+    });
+}
+
+fn preview_moves(app: &mut App, on: bool) {
+    let key = ChannelExtras::MovePreview.key().to_owned();
+    app.layout.prefs.mq8b_on.insert(key, on);
+}
+
+fn picked(user: &str) -> Picked {
+    Picked {
+        place: LOUNGE.into(),
+        user: user.into(),
+    }
+}
+
+/// Off, a group goes at once, as before; on, it's shown who would go where,
+/// and nobody does before Move, nor after Cancel. One alone always goes.
+#[test]
+fn a_group_is_asked_about_only_with_preview_group_moves_on() {
+    let group = [picked("3"), picked("4")];
+    let (mut app, _folder) = in_voice(0);
+    let _ = crate::picks::move_people(&mut app, &group, DEN);
+    assert!(app.crowd.shown.is_none());
+    assert_eq!(moved(&app), [one("3", DEN), one("4", DEN)]);
+
+    let (mut app, _folder) = in_voice(0);
+    preview_moves(&mut app, true);
+    app.client.dispatch(Action::PickThese(group.to_vec()));
+    let _ = crate::picks::move_people(&mut app, &group, DEN);
+    assert!(shows(&app, "Who goes where"));
+    assert!(shows(&app, "Move 2 people"));
+    assert!(!shows(&app, "By role"), "nothing else to choose");
+    assert!(!shows(&app, "Bring them back later"));
+    tell(&mut app, Event::Close);
+    assert!(moved(&app).is_empty(), "nobody goes");
+    assert_eq!(app.client.state().picked.len(), 2, "still picked");
+
+    let _ = crate::picks::move_people(&mut app, &group, DEN);
+    tell(&mut app, Event::Hold("3".into()));
+    tell(&mut app, Event::Move);
+    assert_eq!(moved(&app), [one("4", DEN)]);
+    assert!(app.crowd.shown.is_none());
+    assert!(app.client.state().picked.is_empty(), "the picking ends");
+
+    ended(&mut app, &[("4", DEN)]);
+    app.client.sent.clear();
+    let _ = crate::picks::move_people(&mut app, &group[..1], DEN);
+    assert!(app.crowd.shown.is_none(), "one alone isn't asked about");
+    assert_eq!(moved(&app), [one("3", DEN)]);
+}
+
+/// However many they are, all of them go, though the list names a hundred.
+#[test]
+fn a_large_group_asked_about_goes_whole() {
+    let (mut app, _folder) = in_voice(400);
+    preview_moves(&mut app, true);
+    let group: Vec<Picked> = (0..400)
+        .map(|one| picked(&(5000 + one).to_string()))
+        .collect();
+    let _ = crate::picks::move_people(&mut app, &group, DEN);
+    assert!(shows(&app, "And 300 more."));
+    tell(&mut app, Event::Move);
+    assert_eq!(moved(&app).len(), 400);
+}
+
+/// Bring back now shows who would come back, and the time set stays until
+/// they do.
+#[test]
+fn bringing_back_is_asked_about_too() {
+    let (mut app, _folder) = in_voice(0);
+    let _ = crowd::open(&mut app, LOUNGE);
+    // @everyone's: Dave and Cara.
+    tell(&mut app, Event::Role("10".into()));
+    tell(&mut app, Event::To(DEN.into()));
+    tell(&mut app, Event::Back(true));
+    tell(&mut app, Event::Move);
+    ended(&mut app, &[("3", DEN), ("4", DEN)]);
+    sits(&mut app, DEN, "3");
+    sits(&mut app, DEN, "4");
+    app.client.sent.clear();
+    preview_moves(&mut app, true);
+    tell(&mut app, Event::BackNow(LOUNGE.into()));
+    assert!(moved(&app).is_empty());
+    assert!(shows(&app, "Move 2 people"));
+    tell(&mut app, Event::Close);
+    assert_eq!(app.client.state().bring_backs().count(), 1);
+    tell(&mut app, Event::BackNow(LOUNGE.into()));
+    tell(&mut app, Event::Move);
+    let mut went = moved(&app);
+    went.sort();
+    assert_eq!(went, [one("3", LOUNGE), one("4", LOUNGE)]);
+    assert_eq!(app.client.state().bring_backs().count(), 0);
+}
+
+/// A plan's places load one after another, each shown first; closed between
+/// two of them, it opens again at the next.
+#[test]
+fn a_plan_loads_its_places_one_after_another() {
+    const VAULT: &str = "discord:10:14";
+    let place = |name: &str, user: &str, channel: &str| SavedSeats {
+        server: "10".into(),
+        name: name.into(),
+        at: 1_700_000_000_000,
+        seats: vec![(user.into(), channel.into())],
+        steps: None,
+    };
+    let kept = vec![
+        place("Warm-up", "4", "13"),
+        // The Vault is closed to Dave, but Cara, a Lead, may join it.
+        place("Final", "3", "14"),
+        SavedSeats {
+            seats: Vec::new(),
+            steps: Some(vec!["Warm-up".into(), "Final".into()]),
+            ..place("Event night", "", "")
+        },
+    ];
+    let (mut app, _folder) = in_voice(0);
+    let _ = crowd::open(&mut app, LOUNGE);
+    tell(&mut app, Event::Tab(2));
+    tell(&mut app, Event::Read(Some(kept.clone())));
+    assert!(!shows(&app, "Event night"), "a plan isn't places");
+    tell(&mut app, Event::Tab(3));
+    assert!(shows(&app, "Event night"));
+    assert!(!shows(&app, "Warm-up"), "nor places a plan");
+    tell(&mut app, Event::Choose("Event night".into()));
+    assert!(shows(&app, "1. Warm-up"));
+    assert!(shows(&app, "→ Den"));
+    tell(&mut app, Event::Move);
+    assert_eq!(moved(&app), [one("4", DEN)]);
+    ended(&mut app, &[("4", DEN)]);
+    sits(&mut app, DEN, "4");
+    // The next is ready, and goes only once Move is pressed again.
+    assert!(shows(&app, "→ Vault"));
+    tell(&mut app, Event::Close);
+    app.client.sent.clear();
+    let _ = crowd::open(&mut app, LOUNGE);
+    tell(&mut app, Event::Read(Some(kept)));
+    assert!(shows(&app, "→ Vault"), "where it was");
+    tell(&mut app, Event::Move);
+    assert_eq!(moved(&app), [one("3", VAULT)]);
+    assert!(shows(&app, "That was the plan's last step."));
+    // Over, the dialog opens as it always did.
+    tell(&mut app, Event::Close);
+    let _ = crowd::open(&mut app, LOUNGE);
+    assert!(shows(&app, "Choose one or more roles"));
 }
 
 #[test]

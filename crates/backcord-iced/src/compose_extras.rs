@@ -5,7 +5,8 @@
 //! (`latex_preview.rs`) draw under a message; BUZZ! sends a buzz and shakes the
 //! window at one; Image Folder shows a folder's pictures to attach; GIF
 //! Converter makes a picture or a video into a GIF
-//! (`backcord_core::gif_converter`).
+//! (`backcord_core::gif_converter`). Paste Tables (`table_paste.rs`) and
+//! Answer Tray (`answer_tray.rs`) have their bars over the composer.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -95,6 +96,9 @@ pub enum Event {
     /// and the GIF made of it for that room.
     GifPicked(String, Option<PathBuf>),
     GifMade(String, Result<PathBuf, String>),
+    /// Paste Tables' bar and Answer Tray's.
+    Table(crate::table_paste::Event),
+    Answers(crate::answer_tray::Event),
 }
 
 /// Image Folder's dialog while it's open.
@@ -604,6 +608,12 @@ pub fn menu_act(
     item: Option<String>,
     focus: Task<Message>,
 ) -> Task<Message> {
+    if key == crate::answer_tray::ROW {
+        return match item {
+            Some(item) => crate::answer_tray::toggle(app, &item, focus),
+            None => focus,
+        };
+    }
     if let Some(index) = key.strip_prefix(ROW_SAVE) {
         let (Some(item), Ok(index)) = (item, index.parse::<usize>()) else {
             return focus;
@@ -762,6 +772,8 @@ pub fn open(state: &State) -> bool {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::Table(event) => crate::table_paste::update(app, event),
+        Event::Answers(event) => crate::answer_tray::update(app, event),
         Event::JsonToggle(key) => {
             crate::json_tree::toggle(key);
             Task::none()

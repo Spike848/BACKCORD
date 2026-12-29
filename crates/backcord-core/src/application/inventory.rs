@@ -6,7 +6,7 @@
 //! gifts" in docs/discord/README.md.
 
 use super::*;
-use crate::chat::{BoostSlot, Gift, GiftLink, InventoryAnswer, InventoryAsk};
+use crate::chat::{BoostSlot, BoostTerm, Gift, GiftLink, InventoryAnswer, InventoryAsk, PowerUp};
 
 /// What the preview can't do, without Discord.
 const PREVIEW: &str = "The preview can't change a Discord account.";
@@ -44,6 +44,14 @@ pub enum BoostNotice {
 #[derive(Clone, Debug, Default)]
 pub struct Inventory {
     pub boosts: Loaded<Vec<BoostSlot>>,
+    /// When the boosts were read, in Unix milliseconds; 0 before they are,
+    /// and once the connection was lost, as a change meanwhile isn't known.
+    pub boosts_read: u64,
+    /// They changed while they were being read: they're read again after.
+    pub(super) boosts_stale: bool,
+    /// The power-ups with an end, of the servers whose Server Boosts page
+    /// was opened since BACKCORD started.
+    pub power_ups: Vec<PowerUp>,
     pub gifts: Loaded<Vec<Gift>>,
     /// The question being asked, before it's confirmed.
     pub asking: Option<BoostQuestion>,
@@ -88,7 +96,7 @@ fn preview_boosts(state: &AppState) -> Vec<BoostSlot> {
             server: server.clone(),
             since: Some(now.saturating_sub(3 * DAY)),
             canceled: false,
-            ends: None,
+            term: BoostTerm::Renews(now + 12 * DAY),
             cooldown: Some(now + 4 * DAY),
         },
         BoostSlot {
@@ -96,7 +104,7 @@ fn preview_boosts(state: &AppState) -> Vec<BoostSlot> {
             server,
             since: Some(now.saturating_sub(40 * DAY)),
             canceled: true,
-            ends: Some(now + 12 * DAY),
+            term: BoostTerm::Ends(now + 12 * DAY),
             cooldown: None,
         },
         BoostSlot {
@@ -104,7 +112,7 @@ fn preview_boosts(state: &AppState) -> Vec<BoostSlot> {
             server: None,
             since: None,
             canceled: false,
-            ends: None,
+            term: BoostTerm::Paid(now + 26 * DAY),
             cooldown: None,
         },
     ]
@@ -217,10 +225,39 @@ impl Application {
         }
     }
 
+    /// Discord changed this account's boosts, or with a server what its
+    /// boosts are spent on: what was read of them is read again, once the
+    /// read under way ends. What nobody read yet stays unread.
+    pub(super) fn boosts_changed(&mut self, server: Option<&str>) -> Vec<Effect> {
+        let Some(server) = server else {
+            let inventory = &mut self.state.inventory;
+            if inventory.boosts.loading {
+                inventory.boosts_stale = true;
+            } else if inventory.boosts.value.is_some() {
+                return self.inventory_input(InventoryInput::LoadBoosts);
+            }
+            return vec![];
+        };
+        match &mut self.state.boosts_page {
+            Some(page) if page.server == server && page.loading => page.stale = true,
+            Some(page) if page.server == server => return self.ask_boosts(),
+            _ => {}
+        }
+        vec![]
+    }
+
     pub(super) fn inventory_answered(&mut self, answer: InventoryAnswer) -> Vec<Effect> {
         let inventory = &mut self.state.inventory;
         match answer {
-            InventoryAnswer::Boosts(result) => inventory.boosts.finish(result),
+            InventoryAnswer::Boosts(result) => {
+                if result.is_ok() {
+                    inventory.boosts_read = crate::clock::now_ms();
+                }
+                inventory.boosts.finish(result);
+                if std::mem::take(&mut inventory.boosts_stale) {
+                    return self.inventory_input(InventoryInput::LoadBoosts);
+                }
+            }
             InventoryAnswer::Boosted { server, result, .. } => {
                 inventory.busy = false;
                 match result {

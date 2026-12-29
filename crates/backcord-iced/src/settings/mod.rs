@@ -26,9 +26,12 @@ pub(crate) mod from_picture;
 pub mod keybinds;
 mod pages;
 mod search;
+pub use search::{Finder, quiet as quiet_label};
 #[cfg(test)]
 pub use search::{index, laid_out, lands_on, met};
+pub(crate) mod shape_presets;
 pub(crate) mod share_theme;
+pub(crate) mod theme_gallery;
 mod theme_parts;
 mod theme_preview;
 mod theme_reads;
@@ -689,6 +692,8 @@ pub enum Drop {
     Keybind(usize),
     /// Keyboard Sounds' switch.
     KeyboardSwitch,
+    /// The theme of one of Auto Theme Switcher's seasons, by its place.
+    Season(usize),
 }
 
 /// Settings while open.
@@ -739,8 +744,11 @@ pub struct Settings {
     pub neon_hex: Option<(bool, String)>,
     /// How the last theme import or export went, under the themes.
     pub theme_note: Option<String>,
-    /// From a picture's or Share's ways open under Themes' buttons.
+    /// What From a picture, Share or Themes in a folder opened under
+    /// Themes' buttons.
     pub theme_ways: Option<appearance::Ways>,
+    /// Themes in a folder: its themes, and the one being tried.
+    pub gallery: theme_gallery::State,
     /// The last ask for a theme from a file or the clipboard, by its number
     /// (`Settings::new_ask`): what another brings comes too late.
     pub theme_ask: u64,
@@ -781,6 +789,8 @@ pub struct Settings {
     pub page_reset: Option<Section>,
     /// Advanced's Storage: what was counted, and what's asked about.
     pub storage: pages::storage::State,
+    /// Advanced's Picture cache, as it's moved.
+    pub picture_place: pages::picture_place::State,
     /// Performance's Memory and the times the window stopped answering.
     pub usage: pages::usage::State,
     /// What Keybinds' list of keyboard shortcuts is searched for.
@@ -988,7 +998,7 @@ impl Folder {
     pub fn path(self, root: &std::path::Path) -> std::path::PathBuf {
         match self {
             Self::Data | Self::Logs => root.to_owned(),
-            Self::Cache => root.join("discord-media"),
+            Self::Cache => pages::picture_place::folder(root),
         }
     }
 }
@@ -1131,6 +1141,8 @@ pub enum Event {
     ResetPage(Section),
     /// Something done in Advanced's Storage.
     Storage(pages::storage::Event),
+    /// Advanced's Picture cache, moved to another disk or back.
+    PicturePlace(pages::picture_place::Event),
     /// Something done in Performance's Memory, or its hangs read.
     Usage(pages::usage::Event),
     /// Keybinds' search of the keyboard shortcuts, as typed.
@@ -1317,6 +1329,8 @@ impl Event {
             Self::Backup(backup::Event::Exported(note)) => note.is_some(),
             // The settings are the copy's already: BACKCORD must start again.
             Self::Backup(backup::Event::Restored(_)) => true,
+            Self::Backup(backup::Event::Shared(backup::shared::Event::Picked(folder)))
+            | Self::PicturePlace(pages::picture_place::Event::Picked(folder)) => folder.is_some(),
             Self::Pref(pages::Pref::LocalEdit(pages::localedit::Setting::Picked(.., path))) => {
                 path.is_some()
             }

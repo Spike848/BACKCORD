@@ -130,6 +130,7 @@ pub mod scheduled_event;
 pub mod search;
 pub mod secret;
 pub mod security;
+pub mod server_backup;
 pub mod server_settings;
 pub mod service;
 pub mod settings;

@@ -1,4 +1,5 @@
-//! A long body folded under Show more ([`Fold`]).
+//! A long body folded under Show more ([`Fold`]), there at once or smoothly
+//! ([`Fold::smooth`]).
 
 use iced::{
     Element, Length, Rectangle, Size, Theme, Vector,
@@ -8,7 +9,11 @@ use iced::{
     },
 };
 
-use super::Renderer;
+use super::{
+    Renderer,
+    motion::{moment, next_frame, redraw},
+    unroll,
+};
 
 /// How far a piece of text's grounds may reach past its sides.
 const OVERHANG: f32 = 4.0;
@@ -31,6 +36,11 @@ pub struct Fold<'a, M> {
     /// How many lines of text show folded, and each part's line height
     /// ([`Fold::lines`]).
     lines: Option<(usize, Vec<f32>)>,
+    /// How much longer than its cut a body cut after whole lines may be
+    /// and still show whole.
+    spare: f32,
+    /// It goes from one height to the other ([`Fold::smooth`]).
+    smooth: bool,
 }
 
 impl<'a, M> Fold<'a, M> {
@@ -49,7 +59,24 @@ impl<'a, M> Fold<'a, M> {
             gap,
             tables: Vec::new(),
             lines: None,
+            spare: 0.0,
+            smooth: false,
         }
+    }
+
+    /// It unfolds and folds again over a moment, as
+    /// [`unroll`](super::unroll::unroll) does, what's under it going along;
+    /// a body whose height changes by itself is there at once.
+    pub fn smooth(mut self) -> Self {
+        self.smooth = true;
+        self
+    }
+
+    /// With [`Fold::lines`], a body no more than `spare` pixels past its cut
+    /// shows whole: Show more would uncover next to nothing.
+    pub fn spare(mut self, spare: f32) -> Self {
+        self.spare = spare;
+        self
     }
 
     /// Cuts between a table's rows rather than through one, where the body
@@ -125,17 +152,19 @@ fn cut_at_rows(body: &layout::Node, most: f32, tables: &[usize]) -> f32 {
 }
 
 impl<M> Fold<'_, M> {
-    /// What shows of the body while it's folded.
-    fn cut_of(&self, body: Layout<'_>) -> Rectangle {
-        Rectangle::new(body.position(), Size::new(body.bounds().width, self.cut))
+    /// What shows of the body while some of it is cut off: folded, or on its
+    /// way there or back.
+    fn cut_of(&self, state: &FoldState, body: Layout<'_>) -> Option<Rectangle> {
+        (state.long && (self.folded || state.way.moves())).then(|| {
+            let size = Size::new(body.bounds().width, state.shown);
+            Rectangle::new(body.position(), size)
+        })
     }
 
     /// The pointer as the body sees it: what's cut off takes none.
-    fn body_cursor(&self, long: bool, body: Layout<'_>, cursor: mouse::Cursor) -> mouse::Cursor {
-        match cursor.position() {
-            Some(at) if self.folded && long && !self.cut_of(body).contains(at) => {
-                mouse::Cursor::Unavailable
-            }
+    fn body_cursor(cut: Option<Rectangle>, cursor: mouse::Cursor) -> mouse::Cursor {
+        match (cut, cursor.position()) {
+            (Some(cut), Some(at)) if !cut.contains(at) => mouse::Cursor::Unavailable,
             _ => cursor,
         }
     }
@@ -205,10 +234,13 @@ impl Operation for Within<'_> {
     }
 }
 
-/// Whether the body was long at the last layout.
+/// Whether the body was long at the last layout, how much of it showed, and
+/// its way there.
 #[derive(Default)]
 struct FoldState {
     long: bool,
+    shown: f32,
+    way: unroll::State,
 }
 
 impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
@@ -245,22 +277,26 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
             .layout(&mut tree.children[0], renderer, &loose);
         if let Some((count, heights)) = &self.lines {
             self.cut = cut_after(&body, *count, heights);
-            self.long = self.cut + 1.0;
+            self.long = self.cut + 1.0 + self.spare;
         } else {
             self.cut = cut_at_rows(&body, self.most, &self.tables);
         }
-        let long = body.size().height > self.long;
-        tree.state.downcast_mut::<FoldState>().long = long;
+        let whole = body.size().height;
+        let long = whole > self.long;
+        let state = tree.state.downcast_mut::<FoldState>();
+        state.long = long;
+        let shown = if long && self.folded { self.cut } else { whole };
+        state.shown = if self.smooth {
+            state.way.step(!self.folded, shown, moment())
+        } else {
+            shown
+        };
+        let shown = state.shown;
         if !long {
             let height = body.size().height;
             let more = layout::Node::new(Size::ZERO);
             return layout::Node::with_children(Size::new(width, height), vec![body, more]);
         }
-        let shown = if self.folded {
-            self.cut
-        } else {
-            body.size().height
-        };
         let more = self.parts[1]
             .as_widget_mut()
             .layout(&mut tree.children[1], renderer, &loose)
@@ -276,15 +312,17 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        let long = tree.state.downcast_ref::<FoldState>().long;
+        let state = tree.state.downcast_ref::<FoldState>();
+        let long = state.long;
         let mut children = layout.children();
         if let Some(body) = children.next() {
+            let cut = self.cut_of(state, body);
             let body_state = &mut tree.children[0];
-            if self.folded && long {
+            if let Some(shown) = cut {
                 // What's cut off isn't on screen to be found.
                 let mut shown = Within {
                     inner: operation,
-                    shown: self.cut_of(body),
+                    shown,
                 };
                 self.parts[0]
                     .as_widget_mut()
@@ -313,11 +351,17 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
-        let long = tree.state.downcast_ref::<FoldState>().long;
+        let state = tree.state.downcast_ref::<FoldState>();
+        if state.way.moves() && redraw(event).is_some() {
+            shell.invalidate_layout();
+            next_frame(shell, event);
+        }
+        let long = state.long;
         let mut children = layout.children();
         let (Some(body), more) = (children.next(), children.next()) else {
             return;
         };
+        let cut = self.cut_of(state, body);
         // Show more goes first: the body's cut-off lines lie under it.
         if long && let Some(more) = more {
             self.parts[1].as_widget_mut().update(
@@ -334,7 +378,7 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
                 return;
             }
         }
-        let cursor = self.body_cursor(long, body, cursor);
+        let cursor = Self::body_cursor(cut, cursor);
         self.parts[0].as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -355,13 +399,14 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        let long = tree.state.downcast_ref::<FoldState>().long;
+        let state = tree.state.downcast_ref::<FoldState>();
+        let long = state.long;
         let mut children = layout.children();
         let body = children.next().map_or_else(Default::default, |body| {
             self.parts[0].as_widget().mouse_interaction(
                 &tree.children[0],
                 body,
-                self.body_cursor(long, body, cursor),
+                Self::body_cursor(self.cut_of(state, body), cursor),
                 viewport,
                 renderer,
             )
@@ -390,18 +435,18 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let long = tree.state.downcast_ref::<FoldState>().long;
+        let state = tree.state.downcast_ref::<FoldState>();
+        let long = state.long;
         let mut children = layout.children();
         let Some(body) = children.next() else {
             return;
         };
-        if long && self.folded {
-            let cursor = self.body_cursor(long, body, cursor);
+        if let Some(cut) = self.cut_of(state, body) {
+            let cursor = Self::body_cursor(Some(cut), cursor);
             // A layer's clip replaces the one around it, so it keeps to
             // what the list shows of the body. Inline code's ground and a
             // mention's start a little before their text: only the height
             // is cut.
-            let cut = self.cut_of(body);
             let cut = Rectangle {
                 x: cut.x - OVERHANG,
                 width: cut.width + OVERHANG * 2.0,
@@ -497,6 +542,43 @@ mod tests {
         let table = layout::Node::with_children(boxed, vec![table]).move_to((0.0, 40.0));
         let whole = Size::new(200.0, below + 48.0);
         layout::Node::with_children(whole, vec![part(0.0, 0.0, 40.0), table])
+    }
+
+    /// What shows goes from one height to the other over a moment, the body
+    /// clipped to it all the way, and then rests.
+    #[test]
+    fn a_smooth_fold_is_cut_off_all_the_way() {
+        use crate::widgets::motion::{set_phoenix, set_reduce_motion};
+        use iced::advanced::renderer::Headless as _;
+        set_phoenix(true);
+        set_reduce_motion(false);
+        let renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            None,
+        ))
+        .expect("a renderer");
+        let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, f32::INFINITY));
+        let words = |height: f32| iced::widget::Space::new().width(10.0).height(height);
+        let fold = |folded| -> Element<'static, ()> {
+            Fold::new(words(900.0), words(20.0), folded, (300.0, 200.0, 4.0))
+                .smooth()
+                .into()
+        };
+        let mut folded = fold(true);
+        let mut tree = Tree::new(&folded);
+        let node = folded.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        assert_eq!(node.size().height, 224.0, "there from the first");
+        let mut open = fold(false);
+        tree.diff(&open);
+        let node = open.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        assert!(node.size().height < 600.0, "{}", node.size().height);
+        let state = tree.state.downcast_ref::<FoldState>();
+        assert!(state.long && state.shown < 600.0 && state.way.moves());
+        // Without Phoenix animations it's there at once.
+        set_phoenix(false);
+        let node = open.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        assert_eq!(node.size().height, 924.0);
     }
 
     #[test]

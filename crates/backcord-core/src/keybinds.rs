@@ -204,6 +204,9 @@ pub enum Action {
     ToggleGoLive,
     /// This account's stream paused on a still picture, or going on.
     ToggleStreamPause,
+    /// The camera and the microphone off and the stream paused, or what
+    /// that changed as it was.
+    PauseAll,
     /// Drawing over this account's stream opened, or over.
     ToggleStreamDraw,
     /// Leaves the call.
@@ -214,6 +217,9 @@ pub enum Action {
     SoundboardHold,
     /// Saves a clip of the stream shared or watched; see [`crate::clips`].
     SaveClip,
+    /// Keeps this moment of this account's stream, with a clip of it where
+    /// clipping is on.
+    MarkMoment,
     /// Saves a still of the stream shared or watched, a PNG in the clips'
     /// folder; see [`crate::clips`].
     SaveScreenshot,
@@ -228,6 +234,9 @@ pub enum Action {
     /// BACKCORD's window brought to the front from any app, opened from
     /// the tray if it was closed there.
     ShowWindow,
+    /// The window's command palette opened, or closed, as Ctrl+Shift+K does
+    /// in the window.
+    ToggleCommandPalette,
     /// The next, or the one before, of the Discord accounts whose login is
     /// kept, in turn.
     NextAccount,
@@ -245,7 +254,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 26] = [
+    pub const OFFERED: [Action; 29] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -260,16 +269,19 @@ impl Action {
         Action::ToggleCamera,
         Action::ToggleGoLive,
         Action::ToggleStreamPause,
+        Action::PauseAll,
         Action::ToggleStreamDraw,
         Action::DisconnectVoice,
         Action::Soundboard,
         Action::SoundboardHold,
         Action::SaveClip,
+        Action::MarkMoment,
         Action::SaveScreenshot,
         Action::ToggleOverlay,
         Action::ToggleOverlayLock,
         Action::ToggleTtsPanel,
         Action::ShowWindow,
+        Action::ToggleCommandPalette,
         Action::NextAccount,
         Action::PreviousAccount,
     ];
@@ -290,16 +302,19 @@ impl Action {
             Action::ToggleCamera => "Toggle Camera",
             Action::ToggleGoLive => "Toggle Screen Share",
             Action::ToggleStreamPause => "Toggle Stream Pause",
+            Action::PauseAll => "Pause Camera, Mic and Stream",
             Action::ToggleStreamDraw => "Toggle Drawing on the Stream",
             Action::DisconnectVoice => "Disconnect From Voice Channel",
             Action::Soundboard => "Open Soundboard",
             Action::SoundboardHold => "Open Soundboard (Hold)",
             Action::SaveClip => "Save Clip",
+            Action::MarkMoment => "Mark a Moment",
             Action::SaveScreenshot => "Save Screenshot",
             Action::ToggleOverlay => "Toggle Overlay",
             Action::ToggleOverlayLock => "Toggle Overlay Lock",
             Action::ToggleTtsPanel => "Toggle Speak with Loquendo",
             Action::ShowWindow => "Show BACKCORD",
+            Action::ToggleCommandPalette => "Toggle Command Palette",
             Action::NextAccount => "Switch to Next Account",
             Action::PreviousAccount => "Switch to Previous Account",
             Action::NavigateToCall => "Navigate to Current Call",
@@ -342,12 +357,18 @@ impl Action {
             Action::ToggleStreamPause => {
                 "Toggle your stream between what you share and a still picture."
             }
+            Action::PauseAll => {
+                "Turn your camera and microphone off and pause your stream, all at once. Pressed again, only what it changed goes back as it was."
+            }
             Action::ToggleStreamDraw => {
                 "Start or stop drawing over your stream, for all who watch."
             }
             Action::DisconnectVoice => "Disconnect from the voice channel you are connected to.",
             Action::Soundboard => "Open the soundboard while in a voice channel.",
             Action::SoundboardHold => "Hold to open the soundboard while in a voice channel.",
+            Action::MarkMoment => {
+                "Keep this moment of your stream, with its time, on the Clips page. With clipping on, it saves a clip too."
+            }
             Action::SaveClip => {
                 "Clips the last 30 seconds to 2 minutes of your stream, depending on your settings."
             }
@@ -359,6 +380,9 @@ impl Action {
             }
             Action::ShowWindow => {
                 "Bring BACKCORD's window to the front from any app, opening it from the tray if it was closed there."
+            }
+            Action::ToggleCommandPalette => {
+                "Open or close the command palette, which does any action or setting you type, bringing BACKCORD's window to the front."
             }
             Action::NextAccount => {
                 "Switch to the next of the Discord accounts BACKCORD keeps signed in, in turn."
@@ -742,17 +766,20 @@ mod tests {
             (Action::ToggleCamera, "toggle_camera"),
             (Action::ToggleGoLive, "toggle_go_live"),
             (Action::ToggleStreamPause, "toggle_stream_pause"),
+            (Action::PauseAll, "pause_all"),
             (Action::ToggleStreamDraw, "toggle_stream_draw"),
             (Action::ToggleStreamProof, "toggle_stream_proof"),
             (Action::DisconnectVoice, "disconnect_voice"),
             (Action::Soundboard, "soundboard"),
             (Action::SoundboardHold, "soundboard_hold"),
             (Action::SaveClip, "save_clip"),
+            (Action::MarkMoment, "mark_moment"),
             (Action::SaveScreenshot, "save_screenshot"),
             (Action::ToggleOverlay, "toggle_overlay"),
             (Action::ToggleOverlayLock, "toggle_overlay_lock"),
             (Action::ToggleTtsPanel, "toggle_tts_panel"),
             (Action::ShowWindow, "show_window"),
+            (Action::ToggleCommandPalette, "toggle_command_palette"),
             (Action::NextAccount, "next_account"),
             (Action::PreviousAccount, "previous_account"),
             (Action::NavigateToCall, "navigate_to_call"),

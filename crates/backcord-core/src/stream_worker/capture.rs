@@ -928,10 +928,16 @@ fn copy_planes(frame: &crate::picture::I420<'_>, picture: &mut I420Buffer) {
 /// stream of its height. `rgba` is spent: BT.709's has its red and blue
 /// swapped on the way.
 pub(super) fn rgba_sent(rgba: &mut [u8], picture: &mut I420Buffer) {
+    let colours = Colours::of_stream(picture.height());
+    rgba_in(rgba, picture, colours);
+}
+
+/// [`rgba_sent`], in these colours.
+pub(super) fn rgba_in(rgba: &mut [u8], picture: &mut I420Buffer, colours: Colours) {
     let (width, height) = (picture.width(), picture.height());
     let strides = picture.strides();
     let (y, u, v) = picture.data_mut();
-    if Colours::of_stream(height) == Colours::Bt709 {
+    if colours == Colours::Bt709 {
         for pixel in rgba.chunks_exact_mut(4) {
             pixel.swap(0, 2);
         }

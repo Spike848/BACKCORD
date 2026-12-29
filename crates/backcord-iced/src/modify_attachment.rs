@@ -3,12 +3,17 @@
 //! Description (Alt Text) for a picture, and Mark as spoiler where the room
 //! has spoilers, then Cancel and Save. Save hands them to the core
 //! (`Action::ModifyStagedIn`), which sends the name and the description with
-//! the file. What's being written is the window's, from Open to Save or
-//! Close; Escape or a click outside closes it.
+//! the file. A still picture can go smaller or as another format, chosen
+//! here: it's written again as Save is pressed, in its place. What's being
+//! written is the window's, from Open to Save or Close; Escape or a click
+//! outside closes it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use backcord_core::application::{Action, AppState};
+use backcord_core::{
+    application::{Action, AppState},
+    clips::shrink::{self, Format},
+};
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Element, Task,
@@ -17,7 +22,7 @@ use iced::{
 
 use crate::{
     app::{App, Message},
-    controls::{Kind, action},
+    controls::{self, Kind, action},
     ctx::Ctx,
     dialog::buttons,
     form,
@@ -31,6 +36,12 @@ const ZIP_FIELD: &str = "attachment-zip-password";
 pub const ZIP_SHORTEST: usize = 8;
 /// Numbers Encrypted Archives' packings, made off the window's thread.
 static JOBS: AtomicU64 = AtomicU64::new(0);
+/// Set in the number of a picture being written again, not packed.
+const REWRITES: u64 = 1 << 63;
+/// Where those are written, in the temporary folder.
+pub(crate) const REWRITTEN: &str = "backcord-rewritten";
+/// The sizes a picture can go at, in percent of its sides.
+const SIZES: [u32; 4] = [100, 75, 50, 25];
 /// The longest description Discord takes.
 pub const DESCRIPTION_MOST: usize = 1024;
 
@@ -53,6 +64,11 @@ pub struct Shown {
     moves: bool,
     /// Encrypted Archives' password, as it's typed.
     pub zip_password: String,
+    /// How large a still picture is, once read; none for any other file.
+    pub measured: Option<(u32, u32)>,
+    /// The size chosen, among [`SIZES`], and the format; none for its own.
+    pub size: usize,
+    pub format: Option<Format>,
 }
 
 impl Shown {
@@ -67,6 +83,85 @@ impl Shown {
             return Some(self.index);
         }
         files.iter().position(|file| file.path == self.path)
+    }
+
+    /// The percent and the format its picture is to be written again at; none
+    /// when it goes as it is.
+    fn rewrite(&self) -> Option<(u32, Format)> {
+        self.measured?;
+        let own = Format::of(&self.path.to_string_lossy());
+        let format = self.format.or(own)?;
+        let percent = SIZES.get(self.size).copied().unwrap_or(100);
+        (percent != 100 || Some(format) != own).then_some((percent, format))
+    }
+}
+
+/// Whether the packing `job` is of a picture being written again.
+pub fn rewrites(job: u64) -> bool {
+    job & REWRITES != 0
+}
+
+/// `name` with the extension of `format`.
+fn named(name: &str, format: Format) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, _)) if Format::of(name).is_some() && !stem.is_empty() => stem,
+        _ => name,
+    };
+    if Format::of(name) == Some(format) {
+        return name.to_owned();
+    }
+    format!("{stem}.{}", format.extension())
+}
+
+/// The picture at `path` written again, called `name`, in a folder of its own.
+fn rewritten(
+    path: &std::path::Path,
+    name: &str,
+    (percent, format): (u32, Format),
+    job: u64,
+) -> Result<std::path::PathBuf, String> {
+    let failed = || "BACKCORD couldn't save the picture.".to_owned();
+    let data = std::fs::read(path).map_err(|_| failed())?;
+    let made = shrink::rewritten(&data, percent, format).map_err(|error| {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "could not write a picture again"
+        );
+        failed()
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let folder = std::env::temp_dir()
+        .join(REWRITTEN)
+        .join(format!("{stamp:x}-{}", job & !REWRITES));
+    // What no file's name may have here.
+    let name = name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
+    let to = folder.join(named(&name, format));
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(&to, made))
+        .map_err(|_| failed())?;
+    Ok(to)
+}
+
+/// Paste Size, in Plugins: the picture `path`, just pasted in `room`, opens
+/// here at once, for its size and format to be chosen.
+pub fn pasted(app: &mut App, room: &str, path: &std::path::Path) -> Task<Message> {
+    use crate::settings::compose_extras_page::{ComposeExtras, is_on};
+    if !is_on(&app.layout.prefs, ComposeExtras::PasteSize)
+        || Format::of(&path.to_string_lossy()).is_none()
+    {
+        return Task::none();
+    }
+    let state = app.client.state();
+    let aside = state.composer_room(false).as_deref() != Some(room);
+    if aside && state.composer_room(true).as_deref() != Some(room) {
+        return Task::none();
+    }
+    let files = state.staged_in(room);
+    match files.iter().rposition(|file| file.path == path) {
+        Some(index) => update(app, Event::Open(aside, index)),
+        None => Task::none(),
     }
 }
 
@@ -83,6 +178,12 @@ pub enum Event {
     /// Encrypted Archives: the password typed, and Encrypt as ZIP.
     ZipPassword(String),
     Zip,
+    /// How large the picture at this path is.
+    Measured(std::path::PathBuf, Option<(u32, u32)>),
+    /// The size chosen, by its place, and the format, by its own after the
+    /// picture's.
+    Size(usize),
+    Format(usize),
     /// The ZIP of this packing, or why there's none.
     Zipped(u64, Result<std::path::PathBuf, String>),
 }
@@ -103,6 +204,8 @@ pub fn set_aside(app: &mut App, path: &std::path::Path) -> Option<Shown> {
     let unsaved = shown.name != file.name
         || shown.description != file.description
         || shown.spoiler != file.spoiler
+        || shown.size != 0
+        || shown.format.is_some()
         || !shown.zip_password.is_empty();
     unsaved.then_some(shown)
 }
@@ -125,6 +228,8 @@ pub fn reopen(app: &mut App, mut shown: Shown, made: &std::path::Path) -> Option
         shown.image = file.image;
         // It's written as a still.
         shown.moves = false;
+        // Another picture, of another size.
+        (shown.measured, shown.size, shown.format) = (None, 0, None);
     }
     shown.index = shown.place(app.client.state())?;
     app.modify_attachment = Some(shown);
@@ -143,11 +248,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some((file, room)) = staged.get(index).zip(state.composer_room(aside)) else {
                 return Task::none();
             };
+            let path = file.path.clone();
             app.modify_attachment = Some(Shown {
                 aside,
                 index,
                 room,
-                path: file.path.clone(),
+                path: path.clone(),
                 name: file.name.clone(),
                 description: file.description.clone(),
                 spoiler: file.spoiler,
@@ -157,8 +263,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("gif")),
                 zip_password: String::new(),
+                measured: None,
+                size: 0,
+                format: None,
             });
-            operation::focus(NAME_FIELD)
+            let focus = operation::focus(NAME_FIELD);
+            if Format::of(&path.to_string_lossy()).is_none() {
+                return focus;
+            }
+            let read = path.clone();
+            let measure = Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || shrink::measured(&read))
+                        .await
+                        .ok()
+                        .flatten()
+                },
+                move |size| message(Event::Measured(path, size)),
+            );
+            Task::batch([focus, measure])
         }
         Event::Close => {
             app.modify_attachment = None;
@@ -168,16 +291,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(shown) = app.modify_attachment.take() else {
                 return Task::none();
             };
+            let mut writing = Task::none();
             if let Some(index) = shown.place(app.client.state()) {
+                let (rewrite, room) = (shown.rewrite(), shown.room);
                 app.client.dispatch(Action::ModifyStagedIn {
-                    room: shown.room,
+                    room: room.clone(),
                     index,
                     name: shown.name,
                     description: shown.description,
                     spoiler: shown.spoiler,
                 });
+                if let Some(how) = rewrite {
+                    writing = write_again(app, room, index, how);
+                }
             }
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            Task::batch([writing, app.sync(), crate::composer::refocus(app)])
         }
         Event::Name(name) => {
             if let Some(shown) = &mut app.modify_attachment {
@@ -238,6 +366,27 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             );
             Task::batch([pack, app.sync(), crate::composer::refocus(app)])
         }
+        Event::Measured(path, size) => {
+            if let Some(shown) = &mut app.modify_attachment
+                && shown.path == path
+            {
+                shown.measured = size;
+            }
+            Task::none()
+        }
+        Event::Size(size) => {
+            if let Some(shown) = &mut app.modify_attachment {
+                shown.size = size;
+            }
+            Task::none()
+        }
+        Event::Format(format) => {
+            if let Some(shown) = &mut app.modify_attachment {
+                let before = format.checked_sub(1);
+                shown.format = before.and_then(|at| Format::ALL.get(at).copied());
+            }
+            Task::none()
+        }
         Event::Zipped(job, made) => {
             app.client.dispatch(Action::StagedZipped { job, made });
             app.sync()
@@ -249,6 +398,31 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
     }
+}
+
+/// The picture at `index` of `room`'s next message is written again off the
+/// window's thread; the message waits for it, as for a ZIP being packed.
+fn write_again(app: &mut App, room: String, index: usize, how: (u32, Format)) -> Task<Message> {
+    let Some((path, name)) = app
+        .client
+        .state()
+        .staged_in(&room)
+        .get(index)
+        .filter(|file| file.packing.is_none())
+        .map(|file| (file.path.clone(), file.name.clone()))
+    else {
+        return Task::none();
+    };
+    let job = JOBS.fetch_add(1, Ordering::Relaxed) | REWRITES;
+    app.client.dispatch(Action::ZipStaged { room, index, job });
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || rewritten(&path, &name, how, job))
+                .await
+                .unwrap_or_else(|_| Err("BACKCORD couldn't save the picture.".into()))
+        },
+        move |made| message(Event::Zipped(job, made)),
+    )
 }
 
 /// The dialog, while it's open.
@@ -292,6 +466,35 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             .color(theme.muted)
             .into(),
         );
+    }
+    // How large and as what it goes, for a still picture.
+    if let Some(size) = shown.measured {
+        let percent = SIZES.get(shown.size).copied().unwrap_or(100);
+        let (width, height) = shrink::scaled(size, percent);
+        body.push(form::beside(
+            form::heading(theme, tr("SIZE")),
+            text(format!("{width} × {height}"))
+                .size(12)
+                .color(theme.muted),
+        ));
+        body.push(controls::choices(
+            theme,
+            &["100%", "75%", "50%", "25%"],
+            shown.size,
+            |size| message(Event::Size(size)),
+        ));
+        body.push(form::heading(theme, tr("FORMAT")));
+        let chosen = Format::ALL
+            .iter()
+            .position(|format| Some(*format) == shown.format)
+            .map_or(0, |at| at + 1);
+        let [png, jpeg, webp] = Format::ALL.map(Format::name);
+        body.push(controls::choices(
+            theme,
+            &[tr("As it is"), png, jpeg, webp],
+            chosen,
+            |format| message(Event::Format(format)),
+        ));
     }
     // Edit Image: the picture cut and turned, and with Image Markup, in
     // Plugins, drawn on. It's written as a still, so a GIF isn't offered it.

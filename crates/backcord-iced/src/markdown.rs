@@ -33,6 +33,7 @@ use crate::{
     app::Message,
     fonts::{BOLD, REGULAR},
     piece::Piece,
+    widgets::Fold,
 };
 
 /// A run of text in one style.
@@ -122,7 +123,17 @@ struct Extra<'a> {
     mark: Option<After<'a>>,
     /// Where all of it leads: an embed's title.
     leads: Option<String>,
+    /// Its long code blocks and quotes fold (Fold long code and quotes).
+    folds: bool,
 }
+
+/// A long code block or quote folded shows its first [`BLOCK_LINES`], once
+/// it's more than [`BLOCK_SPARE`] longer, so Show more never uncovers only a
+/// line or two.
+const BLOCK_LINES: usize = 12;
+const BLOCK_SPARE: f32 = 3.0;
+/// The room between it and its Show more.
+const BLOCK_GAP: f32 = 4.0;
 
 /// Marks the words `words` found in `body`, as a search's results do:
 /// everywhere but in code blocks, custom emoji and covered spoilers.
@@ -1598,7 +1609,11 @@ impl<'c> crate::ctx::Ctx<'c> {
         mark: Option<After<'c>>,
     ) -> Element<'c, Message> {
         let item = self.lanes.row_look(row).map(|look| look.item.clone());
-        let extra = Extra { mark, leads: None };
+        let extra = Extra {
+            mark,
+            leads: None,
+            folds: self.layout.prefs.fold_blocks.unwrap_or(false),
+        };
         self.parts_view(body, row, FIRST_PART, look, item, extra)
     }
 
@@ -1614,8 +1629,8 @@ impl<'c> crate::ctx::Ctx<'c> {
     ) -> Element<'c, Message> {
         let item = self.lanes.row_look(row).map(|look| look.item.clone());
         let extra = Extra {
-            mark: None,
             leads: Some(link),
+            ..Extra::default()
         };
         self.parts_view(body, row, first, look, item, extra)
     }
@@ -1641,12 +1656,16 @@ impl<'c> crate::ctx::Ctx<'c> {
         first: crate::piece::PartNo,
         look: Look,
         item: Option<std::sync::Arc<str>>,
-        Extra { mark, leads }: Extra<'c>,
+        Extra { mark, leads, folds }: Extra<'c>,
     ) -> Element<'c, Message> {
         let theme = self.look.theme;
         let mark = mark.filter(|_| body.ends_inline());
         let lined = leads.is_some() && backcord_iced_kit::access::underline_links();
         let mut parts = column![].width(Length::Fill);
+        let folds = item.clone().filter(|_| folds);
+        // The quote being laid, while quotes fold: its first part, its
+        // parts and their lines' heights.
+        let mut quote: Option<(usize, iced::widget::Column<'c, Message>, Vec<f32>)> = None;
         // Animated custom emoji play wherever a body shows, as in Discord:
         // a message's text in the timeline or the thread beside it, a
         // profile's bio, the topic, a search's results, a found card.
@@ -1726,7 +1745,19 @@ impl<'c> crate::ctx::Ctx<'c> {
                         crate::look_extras::glass_card(theme, theme.panel),
                         theme.line,
                     );
-                    let block = container(piece)
+                    // One in a quote folds with it.
+                    let code: Element<'c, Message> = match &folds {
+                        Some(item) if !part.quoted => {
+                            let lines = BLOCK_LINES as f32 * line_height;
+                            let most = lines + BLOCK_SPARE * line_height + 1.0;
+                            let (whole, more) = self.block_more(item, index);
+                            Fold::new(piece, more, !whole, (most, lines, BLOCK_GAP))
+                                .smooth()
+                                .into()
+                        }
+                        _ => piece.into(),
+                    };
+                    let block = container(code)
                         .padding(size / 2.0)
                         .width(Length::Fill)
                         .style(move |_| container::Style {
@@ -1806,12 +1837,59 @@ impl<'c> crate::ctx::Ctx<'c> {
             } else {
                 shown.into()
             };
-            parts = parts.push(container(shown).padding(Padding {
+            let shown = container(shown).padding(Padding {
                 top: part.margin,
                 ..Padding::ZERO
-            }));
+            });
+            let Some(item) = folds.as_ref().filter(|_| part.quoted) else {
+                parts = parts.push(shown);
+                continue;
+            };
+            let (start, quoted, mut heights) =
+                quote
+                    .take()
+                    .unwrap_or((index, column![].width(Length::Fill), Vec::new()));
+            let quoted = quoted.push(shown);
+            heights.push(line_height);
+            if !part.quote_end && index + 1 < body.parts.len() {
+                quote = Some((start, quoted, heights));
+                continue;
+            }
+            let (whole, more) = self.block_more(item, start);
+            // Folded, the text's end is cut off, and the mark with it.
+            let mark = mark.filter(|_| !whole && index + 1 == body.parts.len());
+            let mark = mark.map(|mark| {
+                iced::widget::text(mark.words)
+                    .size(mark.size)
+                    .color(theme.muted)
+                    .into()
+            });
+            let more = row![more]
+                .extend(mark)
+                .spacing(6)
+                .align_y(iced::Alignment::Center);
+            let more = container(more).padding(Padding {
+                left: QUOTE_BAR + QUOTE_INSET,
+                ..Padding::ZERO
+            });
+            let line = look.line_of(Shape::Text, body.jumbo);
+            parts = parts.push(
+                Fold::new(quoted, more, !whole, (0.0, 0.0, BLOCK_GAP))
+                    .lines(BLOCK_LINES, heights)
+                    .spare(BLOCK_SPARE * line)
+                    .smooth(),
+            );
         }
         parts.into()
+    }
+
+    /// Whether the code block or quote starting at part `part` of `item`'s
+    /// text was unfolded, and its Show more or Show less.
+    fn block_more(self, item: &std::sync::Arc<str>, part: usize) -> (bool, Element<'c, Message>) {
+        let key = crate::message::block_key(item, part);
+        let whole = self.lanes.timeline.revealed.contains(&key);
+        let pressed = crate::timeline::Event::UnfoldBlock(item.clone(), part);
+        (whole, crate::message::show_more(self, whole, pressed))
     }
 
     /// A table: its head bold on the code's ground, every other row on a

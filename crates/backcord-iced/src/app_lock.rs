@@ -145,6 +145,8 @@ pub fn shut(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     app.lock.locked = true;
+    // Before the panels' windows close, which would leave a picture of them.
+    crate::desktop::desktop().shut_curtain(true);
     app.lock.typed.clear();
     app.lock.wrong = false;
     app.lock.reveal = false;
@@ -184,6 +186,8 @@ pub fn shut(app: &mut App) -> Task<Message> {
     let reads = app.reads();
     app.client
         .dispatch(backcord_core::application::Action::Reading(reads));
+    // The taskbar's number goes with the lock, not at the next change.
+    app.show_badge();
     // The wait after too many wrong passwords goes on through a new start.
     let left = app_lock_file::wait_left(&crate::account_lock::folder(app));
     let waits = match left {
@@ -209,6 +213,7 @@ pub fn open(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     app.lock = Lock::default();
+    crate::desktop::desktop().shut_curtain(false);
     app.shell.notified.retain(|(room, _)| room != ROOM);
     if let Some(notifier) = &app.shell.notifier {
         notifier.read(ROOM);

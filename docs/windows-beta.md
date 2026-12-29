@@ -452,6 +452,29 @@ write the registry, which also refuse to run outside Wine, and those that type
 or click. Of ignored tests the script runs only those that say they need a
 graphics card or a Windows with a language to read.
 
+### The hunt for flicker
+
+`flicker::filmed::no_window_flickers_as_it_changes` (`src/flicker.rs`) opens a
+window in one colour over a backdrop in another, takes it full screen,
+maximizes, minimizes and brings it back, five times each, and films its place
+from the screen. It fails on a frame that's black or white, without the
+window, or where the window isn't between where it was and where it goes, and
+says which and when. It covers the whole screen for about a minute and a half,
+so none of the scripts runs it. It refuses to start unless
+`BACKCORD_FLICKER_HUNT=1` is set, nobody used the mouse or keyboard for ten
+minutes, and nothing has the screen, the lock included; it fails between two
+rounds if somebody is back. With nobody at the PC, after
+`scripts/build-windows-tests`:
+
+```powershell
+$env:BACKCORD_FLICKER_HUNT = '1'
+& target\windows-tests\program-tests.exe --exact flicker::filmed::no_window_flickers_as_it_changes --ignored --nocapture
+```
+
+Its window goes through BACKCORD's own `full_screen.rs` and
+`window_minimize.rs`, but is drawn by Windows, not by the graphics card, so a
+flicker of BACKCORD's own drawing doesn't show there.
+
 ### Each night
 
 `scripts/night-tests.ps1` runs the same tests unattended and says what changed

@@ -30,6 +30,8 @@
 //! three quarters of it, while BACKCORD runs, not only at a start; a file
 //! not shown for [`IDLE`] goes at the next start, however much room is left.
 //!
+//! `discord-media/` may be a folder on another disk instead: see [`place`].
+//!
 //! Pictures kept by BACKCORD before, in `discord-pictures/` and
 //! `discord-previews/`, move here as they're asked for; [`LEGACY_GRACE`] after
 //! the first start that found them, the rest go.
@@ -47,6 +49,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 mod kinds;
+pub(crate) mod place;
 
 pub use kinds::{Kind, Kinds};
 
@@ -320,6 +323,11 @@ impl Media {
             pruning: AtomicBool::new(false),
             legacy_bytes: AtomicU64::new(0),
         })
+    }
+
+    /// The small tier's folder of public pictures.
+    pub(crate) fn small(&self) -> PathBuf {
+        self.root.join(Tier::Small.folder())
     }
 
     /// The bytes both tiers may take together.
@@ -725,6 +733,7 @@ impl Media {
 
     /// Writes a budget other than the default back after its folder went.
     fn keep_budget(&self) {
+        place::mark(&self.root);
         let budget = self.budget();
         if budget != DEFAULT_BUDGET {
             let _ = super::write_bytes(&self.root.join("budget"), format!("{budget}\n").as_bytes());

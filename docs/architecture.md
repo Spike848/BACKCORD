@@ -67,7 +67,8 @@ the conversation view, which `video_player.rs` plays in the stream worker.
 `backcord --stream-worker`, so their memory goes when they stop; in
 `stream_worker/`, `job.rs` has what the two processes tell each other,
 `capture.rs` films, `sink.rs` encodes and sends, `showing.rs` has what a paused
-stream shows and the part of it viewers see, `over.rs` lays what's drawn over it, `board.rs` draws the shared
+stream shows and the part of it viewers see, `over.rs` lays what's drawn over it, `areas.rs` smears what it hides, `inset.rs` lays the camera
+in its corner (`stream_camera.rs` hands it over from the call), `board.rs` draws the shared
 whiteboard, `playout.rs` shows a watched
 stream, `rehearse.rs` tries the encoder before going live and `worker.rs`
 starts and ends the process. `video.rs`

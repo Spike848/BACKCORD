@@ -133,6 +133,7 @@ fn a_watched_stream_cut_off_keeps_its_tile() {
         viewers: vec![],
         quality: None,
         paused: false,
+        frozen: true,
     });
     let mut watch = Watch {
         key: "call:1:2".into(),
@@ -145,6 +146,12 @@ fn a_watched_stream_cut_off_keeps_its_tile() {
     watch.interrupted(&mut state);
     assert!(watch.opening.is_none());
     assert!(state.watching.len() == 1 && state.watching[0].opening);
+    assert!(!state.watching[0].frozen, "it comes back live");
+    // Showing nothing, it can't be frozen, nor give a still.
+    Watch::freeze(std::slice::from_mut(&mut watch), "2", true, &mut state);
+    assert!(!state.watching[0].frozen);
+    ask_still(&mut state, &mut [watch], "2", "still.png".into());
+    assert!(matches!(state.clip, Some(ClipNote::Failed(..))));
 }
 
 /// On a stage, the audience may not speak, nor one invited to until they
@@ -256,26 +263,50 @@ fn a_moved_call_goes_to_its_own_server_or_asks_where_it_is() {
     moving = Moving::to_channel();
     let named = moving.ended().expect("it follows");
     assert!(named.is_none(), "it asks Discord");
-    assert!(!moving.asks(false), "and only once");
+    assert!(!moving.asks(), "and only once");
 
     moving = Moving::to_channel();
     moving.named = Some(server("new"));
     let named = moving.ended().flatten().expect("the one named since");
     assert_eq!(named.token, "new");
-    assert!(moving.asks(true), "that one refused it");
+    assert!(moving.asks(), "that one refused it");
 
     // The connection's end came first.
     moving = Moving::default();
     assert!(moving.ended().is_none());
     moving = Moving::to_channel();
-    assert!(moving.asks(true));
-    assert!(!moving.asks(false));
+    assert!(moving.asks());
+    assert!(!moving.asks());
     moving = Moving::default();
-    assert!(moving.asks(false) && !moving.asks(true), "the network's");
-    // Refused by the server it had, it asks Discord, however lately it did.
+    assert!(moving.asks() && moving.asks(), "the network's");
+    // Refused by the server it had, it asks Discord.
     moving.goes_back();
     assert!(moving.has_none() && moving.ended().is_none());
-    assert!(moving.asks(true) && !moving.asks(false), "once");
+    assert!(moving.asks() && !moving.asks(), "once");
+}
+
+/// A call that keeps losing its voice server asks again after longer and
+/// longer, a minute at most, instead of ending at its second loss; one that
+/// held a while asks at once.
+#[test]
+fn a_call_that_keeps_dropping_asks_less_and_less() {
+    let mut asking = Asking::default();
+    let mut now = tokio::time::Instant::now();
+    assert_eq!(asking.waits_until(now), None, "the first ask goes at once");
+    for wait in [8, 16, 32, 60, 60] {
+        asking.asks(now);
+        let until = now + Duration::from_secs(wait);
+        assert_eq!(asking.waits_until(now), Some(until));
+        assert_eq!(asking.waits_until(until), None, "after {wait} s");
+        now = until;
+    }
+    now += ASK_LONGEST;
+    asking.asks(now);
+    assert_eq!(
+        asking.waits_until(now),
+        Some(now + ASK_AGAIN),
+        "started over"
+    );
 }
 
 /// Back after the gateway dropped, the call asks for its place again only
@@ -805,7 +836,15 @@ async fn a_call_someone_disconnects_ends_with_an_error() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_call_its_voice_server_gives_up_goes_on() {
-    goes_on_after("/_control/voice-drop?code=4006").await;
+    goes_on_after("/_control/voice-drop?code=4006", 1).await;
+}
+
+/// Given up again as soon as it's back, the call comes back again, where the
+/// second time within a minute ended it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_given_up_again_and_again_goes_on() {
+    goes_on_after("/_control/voice-drop?code=4006", 3).await;
 }
 
 /// An outage longer than the connection's own tries, after which Discord
@@ -814,12 +853,12 @@ async fn a_call_its_voice_server_gives_up_goes_on() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_call_goes_on_after_an_outage() {
-    goes_on_after("/_control/voice-drop?away=6").await;
+    goes_on_after("/_control/voice-drop?away=6", 1).await;
 }
 
 /// Joins, has the fake Discord drop the call by `dropped`, and waits for it to
-/// be connected again.
-async fn goes_on_after(dropped: &str) {
+/// be connected again, as many `times`.
+async fn goes_on_after(dropped: &str, times: usize) {
     assert!(
         backcord_discord::client::test_server().is_some(),
         "set BACKCORD_DISCORD_TEST_SERVER to the fake Discord"
@@ -848,11 +887,9 @@ async fn goes_on_after(dropped: &str) {
         None,
     );
     let steps = async {
-        for (wait, phase) in [
-            (20, Phase::Connected),
-            (20, Phase::Reconnecting),
-            (60, Phase::Connected),
-        ] {
+        let drops = [(20, Phase::Reconnecting), (60, Phase::Connected)];
+        let drops = drops.into_iter().cycle().take(2 * times);
+        for (wait, phase) in std::iter::once((20, Phase::Connected)).chain(drops) {
             if phase == Phase::Reconnecting {
                 control(dropped).await;
             }
@@ -1500,6 +1537,95 @@ async fn moved_while_live(discord: &Discord, how: &str) {
         commands.send(Command::Leave).unwrap();
     };
     call_through(discord, &mut received, (&mut state, &snapshots), steps)
+        .await
+        .unwrap();
+    assert_eq!(state.error, None);
+}
+
+/// The voice states asked of the fake since the first `before`, each muted
+/// or not.
+async fn asked_since(before: usize) -> Vec<bool> {
+    let asks = control("/_control/voice-asks").await;
+    asks.split("\"self_mute\":")
+        .skip(1 + before)
+        .map(|ask| ask.starts_with("true"))
+        .collect()
+}
+
+/// A call that starts unmuted joins so, and the window unmuting it as it
+/// connects tells Discord nothing more: that named the channel joined a
+/// second time, which took the account back out of the room a bot had just
+/// made and moved it to, and the bot disconnected it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_joins_as_it_starts_and_says_so_once() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    // How it joins and what the window asks, then what Discord is told.
+    for (unmuted, asks, told) in [
+        (true, Some(Command::Mute(false)), vec![false]),
+        // Muted after all, which Discord hears a moment later.
+        (true, None, vec![false, true]),
+        (false, None, vec![true]),
+    ] {
+        let before = asked_since(0).await.len();
+        discord_audio::set_joins(unmuted, false);
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let (snapshots, mut states) = watch::channel(State::default());
+        let mut state = State::default();
+        let steps = async {
+            reaches(&mut states, "connected", |state| {
+                state.phase == Phase::Connected
+            })
+            .await;
+            if let Some(command) = asks {
+                commands.send(command).unwrap();
+            }
+            tokio::time::sleep(STARTS_WAIT + Duration::from_secs(1)).await;
+            assert_eq!(asked_since(before).await, told, "unmuted: {unmuted}");
+            commands.send(Command::Leave).unwrap();
+        };
+        let ended = call_through(&discord, &mut received, (&mut state, &snapshots), steps).await;
+        discord_audio::set_joins(false, false);
+        ended.unwrap();
+        // Out of voice before the next one's are counted.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// Moved by a bot while the first connection still opens, which Discord ends
+/// a moment before it names the new channel's server: the call waits for it
+/// and connects there, rather than leaving voice.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_moved_while_it_connects_follows() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let before = identified().await;
+    // Its first connection stays half open.
+    control("/_control/voice-discovery?off").await;
+    let steps = async {
+        let started = std::time::Instant::now();
+        while identified().await == before {
+            assert!(started.elapsed() < Duration::from_secs(15), "never asked");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let moved =
+            format!("/_control/voice-move?channel={CREATE_ROOM}&code=4022&opening&late=2000");
+        assert!(control(&moved).await.starts_with("HTTP/1.1 200"));
+        control("/_control/voice-discovery").await;
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        let there = crate::discord::room_id("1400000000000000100", CREATE_ROOM);
+        assert_eq!(states.borrow().room.as_ref(), Some(&there));
+        commands.send(Command::Leave).unwrap();
+    };
+    call_through(&discord, &mut received, (&mut state, &snapshots), steps)
         .await
         .unwrap();
     assert_eq!(state.error, None);

@@ -139,6 +139,12 @@ pub fn fold_key(item: &str) -> String {
     format!("{item}/more")
 }
 
+/// What `revealed` holds for a long code block or quote shown whole, by the
+/// place of its first part in its message (Fold long code and quotes).
+pub fn block_key(item: &str, part: usize) -> String {
+    format!("{item}/block/{part}")
+}
+
 /// What `revealed` holds for a message's attachment shown past its
 /// spoiler's cover.
 /// Whether spoilers in `room` show uncovered, as Settings' "Show spoiler
@@ -733,11 +739,11 @@ pub fn message_content<'a>(
         .into(),
         None => content.into(),
     };
-    // Chat Bubbles: a rounded ground behind the message, in the room the
+    // Chat Bubbles: a ground of the shape chosen behind the message, in the room the
     // row already has, so nothing moves.
     let end = if editing { 21.0 } else { END_PAD };
     let (content, between, end) = match crate::view_extras::bubble(ctx, message) {
-        Some(ground) => {
+        Some((ground, corners)) => {
             let side = crate::view_extras::BUBBLE_SIDE.min(end);
             (
                 container(content)
@@ -747,9 +753,7 @@ pub fn message_content<'a>(
                             .left(crate::view_extras::BUBBLE_SIDE)
                             .right(side),
                     )
-                    .style(move |_| {
-                        crate::style::rounded(ground, crate::view_extras::BUBBLE_RADIUS)
-                    })
+                    .style(move |_| crate::style::rounded(ground, corners))
                     .into(),
                 16.0 - crate::view_extras::BUBBLE_SIDE,
                 end - side,
@@ -1719,22 +1723,32 @@ fn folding<'a>(
     let item = ctx.row_item(index);
     let whole = ctx.lanes.timeline.revealed.contains(&fold_key(&item));
     let theme = ctx.look.theme;
-    let words = if whole {
-        backcord_iced_kit::i18n::tr("Show less")
-    } else {
-        backcord_iced_kit::i18n::tr("Show more")
-    };
-    let more = button(text(words).size(text_size(ctx) * 0.875).font(SEMIBOLD))
-        .padding(0)
-        .on_press(Message::Timeline(crate::timeline::Event::Unfold(item)))
-        .style(controls::ink_style(theme.link, theme.text))
-        .by_keys(words, theme.text);
+    let more = show_more(ctx, whole, crate::timeline::Event::Unfold(item));
     let mut under = row![more].spacing(6).align_y(Alignment::Center);
     if let Some((edited, at)) = edited.filter(|_| !whole) {
         let mark = text(edited).size(10).color(theme.muted);
         under = under.push(dated(ctx, at, mark));
     }
     Fold::new(body, under, !whole, FOLD).tables(tables).into()
+}
+
+/// Show more under what's folded, or Show less under what shows `whole`.
+pub fn show_more<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    whole: bool,
+    pressed: crate::timeline::Event,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let words = if whole {
+        backcord_iced_kit::i18n::tr("Show less")
+    } else {
+        backcord_iced_kit::i18n::tr("Show more")
+    };
+    button(text(words).size(text_size(ctx) * 0.875).font(SEMIBOLD))
+        .padding(0)
+        .on_press(Message::Timeline(pressed))
+        .style(controls::ink_style(theme.link, theme.text))
+        .by_keys(words, theme.text)
 }
 
 /// The thread a message started: its name, how many messages it has and

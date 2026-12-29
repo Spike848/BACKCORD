@@ -473,9 +473,9 @@ fn indices(items: &[RailItem]) -> HashMap<&str, usize> {
 
 pub const WIDTH: f32 = 72.0;
 
-/// The rail's width as shown: none in Focus Mode, which hides it.
+/// The rail's width as shown: none where the conversation is alone.
 pub fn shown(layout: &crate::layout::Layout) -> f32 {
-    if layout.focus_view {
+    if crate::conversation::hides_channels(layout) {
         0.0
     } else {
         WIDTH + crate::view_extras::labels_width(&layout.prefs)

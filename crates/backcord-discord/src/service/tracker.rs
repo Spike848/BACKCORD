@@ -448,6 +448,18 @@ impl Tracker {
         Ok((tracker, merged))
     }
 
+    /// The channels of server `guild` whose newest message is known, by id,
+    /// each with that message's snowflake.
+    pub(super) fn newest_messages(&self, guild: &str) -> Vec<(String, u64)> {
+        self.servers
+            .iter()
+            .filter(|server| server.id == guild)
+            .flat_map(|server| server.text_channels.iter().chain(&server.voice_channels))
+            .map(|channel| (channel.id.clone(), self.unreads.last_message(&channel.id)))
+            .filter(|(_, last)| *last > 0)
+            .collect()
+    }
+
     /// The channels read that no server or DM listed has; see
     /// [`Unreads::unlisted`].
     pub(super) fn unlisted_reads(&self) -> Vec<String> {
@@ -957,6 +969,46 @@ mod tests {
         let ready = json!({"user": {"id": "1", "username": "me"}, "session_id": "one"});
         let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
         assert_eq!(tracker.snapshot().session.as_deref(), Some("one"));
+    }
+
+    /// Channel Health reads each channel's newest message from what READY
+    /// and the gateway said, one server's alone.
+    #[test]
+    fn a_servers_newest_messages_are_known_without_asking() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [
+                {"id": "10", "properties": {"name": "One"}, "channels": [
+                    {"id": "11", "name": "general", "type": 0, "position": 0,
+                     "last_message_id": "800"},
+                    {"id": "12", "name": "empty", "type": 0, "position": 1,
+                     "last_message_id": null},
+                    {"id": "13", "name": "Lounge", "type": 2, "position": 2,
+                     "last_message_id": "700"},
+                ]},
+                {"id": "20", "properties": {"name": "Two"}, "channels": [
+                    {"id": "21", "name": "general", "type": 0, "position": 0,
+                     "last_message_id": "600"},
+                ]},
+            ],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let known = |tracker: &Tracker, guild: &str| {
+            let mut known = tracker.newest_messages(guild);
+            known.sort();
+            known
+        };
+        let one = |channel: &str, last: u64| (channel.to_owned(), last);
+        assert_eq!(known(&tracker, "10"), [one("11", 800), one("13", 700)]);
+        tracker.apply(
+            &Event::MessageCreate,
+            &json!({"id": "900", "channel_id": "12", "guild_id": "10", "author": {"id": "2"}}),
+        );
+        assert_eq!(
+            known(&tracker, "10"),
+            [one("11", 800), one("12", 900), one("13", 700)]
+        );
+        assert!(known(&tracker, "30").is_empty());
     }
 
     #[test]

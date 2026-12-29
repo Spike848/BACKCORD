@@ -284,6 +284,10 @@ pub enum Message {
     Shortcut(crate::shortcuts::Shortcut),
     /// Modify Attachment, for a file waiting to go (`modify_attachment.rs`).
     ModifyAttachment(crate::modify_attachment::Event),
+    /// Where a message too long is cut, chosen by hand (`split_cuts.rs`).
+    SplitCuts(crate::split_cuts::Event),
+    /// Reading mode's veil, once it's still (`reading.rs`).
+    Reading(crate::reading::Event),
     /// A text file whole, from its card (`file_view.rs`).
     FileView(crate::file_view::Event),
     /// Encrypted Messages' dialog for a chat (`secret_chat.rs`).

@@ -634,8 +634,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Task::none()
             };
             crate::app::point(&mut app.pointed.side, id, entered);
+            let peek = crate::ways_around::follow(app);
             // What only a DM pointed at shows comes now.
-            return Task::batch([app.ask(), preview]);
+            return Task::batch([app.ask(), preview, peek]);
         }
         Event::Select(id) => {
             // Pop Out Chat: Ctrl+Shift opens it in a window of its own.

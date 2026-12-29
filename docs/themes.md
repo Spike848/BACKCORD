@@ -71,12 +71,42 @@ as the switch is turned on, as the window comes to the front and as Windows
 says one of its settings changed (`WM_SETTINGCHANGE`), never on a timer.
 Auto Theme Switcher, which goes by the clock, goes before it.
 
+It has seasonal looks too (`seasons.rs`), each off until turned on in its
+settings: Winter (snow, Snowfall's own; once, with both on), Spring (petals),
+Summer (fireflies), Autumn (leaves), Halloween (embers) and New Year (golden
+glitter), all quads drawn by code and moved as Snowfall's flakes, so a frame of
+theirs updates nothing else and none is asked for while moving pictures are
+still. Each has a first and a last day (`DD/MM`, the usual ones while the field
+is empty; a season may go past the year's end) and may have a theme. Where two
+meet, the shorter one shows. A season's theme turns as the day's does; the one
+before it comes back as the season ends (the day's or the night's if those are
+set, which wait meanwhile), and one chosen by hand meanwhile stays. They're
+kept in `seasons` in `layout.json`, by the season's key. The date is looked at
+each ten minutes, only while a season is on, and wakes the window only once
+the day has changed.
+
 Both turn the theme softly (`App::turn_theme_softly`, the kit's
 `widgets/veil.rs`): a veil of the new theme's chat colour comes down over the
 window (160 ms), the theme turns behind it, which draws the window again once
 as ever, and the veil lifts (240 ms). It turns at once with Reduce motion on,
 while the window can't be seen and while App Lock is shut; a theme chosen by
 hand shows at once, and one chosen under the veil stays.
+
+### A server's own wallpaper
+
+**Wallpaper here** in a server's menu
+(`crates/backcord-iced/src/server_wallpapers.rs`) gives it a picture, a GIF or
+a video of its own, in the background's place while that server is open. The
+file is copied into the data folder as `server-wallpaper-ID.EXT`, and
+`server_wallpapers` in `layout.json` has its name by server id; both stay on
+this computer, out of Settings Backup's file. The picture is made off the
+window's thread while the one before still shows, then takes its place under the
+veil (`backdrop::go_here`, `App::veil_next`), the one its theme turns under if
+that's still coming down. One picture is held at a time. It shows its middle,
+with the background's own blur and opacity; Themes' Background goes on setting
+the usual one, and says so. In the DMs, the Favorites and Safe Mode the usual
+one shows, as with a file that can't be read, and a color theme covers it. Themes
+lists them under **Server themes**, whose Reset takes them off too.
 
 ### A server's own theme
 
@@ -97,7 +127,10 @@ a notice say so. Only the colours and the icons are the server's
 shapes, the face, the emoji and Terminal's layout stay the chosen theme's. A
 color theme is hidden meanwhile, and Black Glass's see-through grounds are
 solid under another theme. Living Accent, Wallpaper Colours and Nitro Client
-Themes tint it as they do any theme.
+Themes tint it as they do any theme. Living Accent's colour is moved toward
+the theme's text until it's told from every ground it's drawn on (3:1), and
+turns into the next song's over 0.6 s (`look_plugins::turn_to`), at once with
+Reduce motion on or where nobody sees it.
 
 Themes lists the servers under **Server themes**, each with Remove, and its
 Reset takes them all off; deleting a theme takes it from the servers that had
@@ -282,6 +315,12 @@ The sections:
   100 round: avatars, status dots, pills, switches, server icons; Discord's
   avatar decorations are pictures and keep their shape). The preview's
   boxes go through the same renderers, so it rounds as the window does.
+  Over them **SPACING AND CORNERS** (`settings/shape_presets.rs`) sets the
+  corners and Accessibility's two spacings, between groups of messages and in
+  the lists, in one click: Compact (60, Tight, Tight), Normal (as they first
+  are) or Airy (150, Roomy, Roomy). Any other mix is Custom; the last one made
+  by hand is kept as a preset takes its place (`shape_own`) and Custom brings
+  it back.
 - **Transparency and blur**: **Menu opacity** sets how see-through Settings,
   the soundboard, the call's menus, right-click menus and profile cards are,
   and **Menu blur** and **Profile card blur** how blurred what's behind them
@@ -718,7 +757,12 @@ the shape under it) and the face is a free one.
   (three, two or one wave by its quality), and a disc with a compass needle
   cut from it for Explore servers. The rest are BACKCORD's own, which are
   already filled in Discord's manner. Choosing a theme lets go of the icons
-  drawn in the old one's colours.
+  drawn in the old one's colours. Themes' **Icon weight** (`icon_weight`,
+  `icons::Weight`) draws them thinner or bolder: the shape is drawn several
+  times larger, its edges moved by the same step all round, and brought to
+  the size it shows at on the screen, so it's as sharp as the drawing at every
+  scale. An icon whose lines would go stays as it is, as do others' logos,
+  Backy, the title bar's buttons and the 8-bit icons.
 - **The rail**, in every theme: Add a server and Explore servers light on
   the accent, their plus and needle cut through to it, as Phoenix's do.
 - **The channel list**, in every theme: the voice channel this account is
@@ -797,6 +841,20 @@ within `decode_limits::sent`. A theme whose text can't be made out (under 3:1)
 where the editor is has those grounds made opaque and its texts moved
 (`theme_reads::make_usable`), so Cancel is always seen; others open as they
 were made.
+
+## Themes in a folder
+
+**Themes in a folder** (`settings/theme_gallery.rs`) shows the theme files of
+a folder at once, each as a small window in its own colours: the `.json`
+files right in it, as Export writes them or as Import reads them (400 files
+and 200 themes at most, none over 32 MiB; a note says how many were left
+out), read off the window's thread. A click tries a theme: the whole window
+wears it, and nothing is kept. Another click keeps it among the person's own
+and chooses it, with the look and the pictures its file has beside the
+colours, read again then. Back to my theme, another change in Themes, leaving
+the page or closing Settings puts the window back. Themes whose text can't
+be made out are made usable first (`theme_reads::make_usable`). Only the
+colours are held, while Settings is open.
 
 ## Export and import
 

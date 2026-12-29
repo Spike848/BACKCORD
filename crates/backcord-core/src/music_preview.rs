@@ -66,6 +66,7 @@ fn run(samples: &[i16], volume: f32, speaker: Option<&str>, turn: u64) -> anyhow
             *sample =
                 (f32::from(*value) * volume).clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
         }
+        crate::music_level::hear_i16(&chunk[..part.len()]);
         output
             .write(&chunk[..part.len()])
             .context("could not play")?;

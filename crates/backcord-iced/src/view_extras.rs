@@ -102,9 +102,9 @@ fn sync_zoom(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     match kept_zoom(&app.layout.prefs, &account) {
-        Some(level) => app.zoom_to(level),
+        Some(level) => crate::reading::zoom_to(app, level),
         None => {
-            let level = app.shell.zoom;
+            let level = crate::reading::usual_zoom(app);
             zoomed(app, level);
             Task::none()
         }
@@ -205,18 +205,27 @@ pub fn date_line<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
 }
 
 /// Chat Bubbles: the room a bubble takes before and after the message,
-/// out of the row's own, and its corners.
+/// out of the row's own.
 pub const BUBBLE_SIDE: f32 = 8.0;
-pub const BUBBLE_RADIUS: f32 = 12.0;
 
-/// Chat Bubbles: the ground behind `message`, this account's in the accent;
-/// none for a notice, or while it's off.
-pub fn bubble(ctx: Ctx<'_>, message: &backcord_core::chat::ChatMessage) -> Option<iced::Color> {
+/// Chat Bubbles: the ground behind `message` and its corners, in the shape
+/// chosen; none for a notice, or while it's off.
+pub fn bubble(
+    ctx: Ctx<'_>,
+    message: &backcord_core::chat::ChatMessage,
+) -> Option<(iced::Color, iced::border::Radius)> {
     if !is_on(&ctx.layout.prefs, ViewExtras::ChatBubbles) || message.notice.is_some() {
         return None;
     }
-    let theme = ctx.look.theme;
-    Some(if message.own {
+    Some((
+        bubble_ground(ctx.look.theme, message.own),
+        crate::style::corners(view_extras_page::bubble_corners(&ctx.layout.prefs)),
+    ))
+}
+
+/// A bubble's ground, this account's in the accent.
+pub fn bubble_ground(theme: &crate::theme::Theme, own: bool) -> iced::Color {
+    if own {
         iced::Color {
             a: 0.22,
             ..theme.accent
@@ -226,7 +235,31 @@ pub fn bubble(ctx: Ctx<'_>, message: &backcord_core::chat::ChatMessage) -> Optio
             a: 0.07,
             ..theme.text
         }
-    })
+    }
+}
+
+/// Dim Around the Chat: whether what's beside the chat is shaded now, while
+/// one is open to read and not a call, the friends or the shop.
+pub fn dims(app: &App) -> bool {
+    is_on(&app.layout.prefs, ViewExtras::ChatDim)
+        && crate::friends::dm_screen(app).is_none()
+        && !crate::call::stage::voice_selected(app)
+        && !crate::call::stage::theatre_shown(app)
+        && app.client.state().selected_room().is_some()
+}
+
+/// Dim Around the Chat: `part`, which isn't the chat, under its shade while
+/// there's one. Always wrapped, so it keeps its state as it's turned on.
+pub fn beside_chat<'a>(app: &App, part: Element<'a, Message>) -> Element<'a, Message> {
+    backcord_iced_kit::widgets::aside::aside(part, app.theme.chat, dims(app))
+}
+
+/// Dim Around the Chat's key: on, or off again.
+pub fn turn_dim(app: &mut App) -> Task<Message> {
+    let on = !is_on(&app.layout.prefs, ViewExtras::ChatDim);
+    app.settings_apply(crate::settings::Event::Pref(
+        crate::settings::Pref::ViewExtras(view_extras_page::Setting::On(ViewExtras::ChatDim, on)),
+    ))
 }
 
 /// Server Labels: how much wider the names make the server list.

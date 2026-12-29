@@ -145,6 +145,51 @@ it; a ZIP password typed and not used yet opens it again on the new picture); on
 or not used goes at once, and copies made to upload that are two days old
 go as BACKCORD starts (`uploads::tidy_all`). With Image Markup, in
 Plugins, it's Crop and Draw, with the mosaic, boxes and arrows too.
+A still picture of the chat, whose message can be answered, then has Draw and
+Reply in its menu and in the viewer: the same dialog opens on its own file,
+fetched at that click without the account (24 MB at most) into the temporary
+folder and deleted as the dialog closes. Reply writes the picture among the
+files waiting in the message's room and makes the next message a reply to it;
+nothing is sent until the composer's Enter.
+
+A still picture (PNG, JPEG or WebP; not one that moves) also has its size, 100%,
+75%, 50% or 25% of its sides with the pixels that makes, and its format: as it
+is, PNG, JPEG or WebP. Save writes it again off the window's thread
+(`clips::shrink::rewritten`, upright and in sRGB, clear parts white in a JPEG)
+into the temporary folder and the core puts it in its file's place, with its
+description and its cover; the message waits for it meanwhile
+(`Action::ZipStaged`, as for an encrypted ZIP). One that can't be written, or
+that comes out larger than the room takes, leaves the file as it was and says
+why. Paste Size (Plugins, off) opens the dialog by itself as a picture alone is
+pasted; a paste is otherwise as it always was.
+
+### Tables and answers gathered
+
+Paste Tables and Answer Tray, in Plugins, both off until turned on, have
+their bars right over the composer, the channel's and the one beside
+(`composer::gathered_bars`).
+
+Paste Tables (`table_paste.rs`): a spreadsheet or a browser puts cells on the
+clipboard as lines with tabs between them. They're pasted as ever, and when
+they make a table (two rows and two columns at least; not code that only
+starts with tabs, nor with Paste as Plain Text, in a code block left open or
+in a command's option) the bar offers Code Block, lined up with numbers on
+the right, and Markdown Table, where Settings' Markdown tables is on: others
+see that one as a table only where their app draws it. Either takes the place
+of what was pasted, as one step Ctrl+Z takes back; the X, any other change to
+the text or another conversation ends the offer.
+
+Answer Tray (`answer_tray.rs`): Add to Answer Tray in a message's menu puts
+it in its conversation's tray, up to 20, with a line for its answer; Enter
+goes to the next. They drag by their grip (`widgets::sorted`, `Sorted::grip`).
+Send makes one message: each quote (80 letters, one line, its spoilers
+hidden, its mentions as plain names so it notifies nobody), the answer under
+it, then what the composer holds. It goes through the composer's own Enter, so
+Secret Guard, Undo Send and the rest ask as they do for what's typed. The tray
+counts the whole message, and Send waits while it's over the limit, even with
+Split Long Messages on, or a slowmode holds this account. What the chat covers
+(a blocked person's message, Content Warning, Stream Proof) can't be gathered.
+Trays aren't kept across a restart or an account change.
 
 ### Voice messages
 
@@ -261,7 +306,8 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   first still to come, and one skipped as it starts is an hour on. They're kept, encrypted for the login, in
   `discord-scheduled-messages.json` (`application/scheduled.rs`), off the
   window's thread (`cache::keep_scheduled_soon`; one scheduled before the
-  queue could be read joins it by its id, `cache::change_scheduled_soon`), and
+  queue could be read joins it by its id, `cache::change_scheduled_soon`),
+  read off it too as Discord connects (`DiscordCommand::KeptScheduled`), and
   sent one by one as their time comes, checked every ten seconds, every
   second once one is near, only while the plug-in is on, in the room on
   screen or not (straight to Discord, as a notification's reply goes). One
@@ -604,6 +650,17 @@ reply leaves the composer as the message goes, as Discord's does, so the
 next message is a reply only if one is chosen again; it comes back if the
 message couldn't be sent. A
 channel's sends go to Discord one after another, in order.
+
+Past the limit, the composer's counter opens where the message is cut
+(`split_cuts.rs`): the text line by line, and over each message it goes as a
+bar with its number and its characters. A bar is dragged from line to line,
+goes a word at a time with its arrows, or is taken away; a click on a line
+starts a message there; the rows glide to their places. No cut leaves a message
+with nothing to say. Save hands them to the core (`Action::SplitAt`), which
+keeps the last ones chosen, for that room and that very text alone: written on
+since, the message is cut as above. As it's sent they're marks in the text
+(`split::marked`), so they stay in their place while mentions and emoji are
+put in Discord's form; a message still too long is cut again.
 
 In a Discord channel or thread whose slowmode this account waits out
 (`ChatRoom::slowmode`, the channel's `rate_limit_per_user` unless it holds

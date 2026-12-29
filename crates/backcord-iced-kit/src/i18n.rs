@@ -18,6 +18,8 @@
 //! words in its place, which go into the translation's `{}` in order, or by
 //! number as `{0}`, `{1}`, each translated in turn. `{0#membre|membres}`
 //! writes the form that place's count takes (`Language::form`).
+//! `Medium##level` is the English "Medium" in its meaning of a level, for a
+//! word another language says in several ways: see [`MEANING`].
 //! `i18n.one.tsv` does the same for English, whose keys have often only the
 //! form for several: "1 uses left" shows as "1 use left".
 
@@ -208,6 +210,23 @@ impl Drop for LanguageHere {
 /// A template: the English's pieces around its `{}`s, and the translation.
 type Template = (Vec<&'static str>, &'static str);
 
+/// Parts an English label from which of its meanings it has, where another
+/// language has a word for each: `Medium##size`. It's part of the key, and
+/// never shows.
+const MEANING: &str = "##";
+
+/// A label without its [`MEANING`], as English shows it.
+fn plain(english: &str) -> &str {
+    // Looked for by its first letter alone: nearly none has one, and every
+    // label of every view comes by here.
+    if !english.contains('#') {
+        return english;
+    }
+    english
+        .split_once(MEANING)
+        .map_or(english, |(words, _)| words)
+}
+
 /// A language's table: its file's text, which stays in the program's file
 /// until it's read, and what's made of it once it shows.
 struct Words {
@@ -285,7 +304,7 @@ pub fn others() -> impl Fn(&str) -> Vec<&'static str> {
     let back = language().words().map(|words| {
         let mut back: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
         for (english, shown) in words.lines() {
-            back.entry(shown).or_default().push(english);
+            back.entry(shown).or_default().push(plain(english));
         }
         back
     });
@@ -306,11 +325,18 @@ pub fn read_ahead(language: Language) {
 
 /// The shown language's words for an English label, or the label itself
 /// when unknown, in English, or with the `english` feature, as the window's
-/// tests build it.
+/// tests build it. One with a meaning ([`MEANING`]) the language has no line
+/// for takes the plain label's.
 pub fn tr(english: &'static str) -> &'static str {
-    language().words().map_or(english, |words| {
-        words.table().get(english).copied().unwrap_or(english)
-    })
+    let Some(words) = language().words() else {
+        return plain(english);
+    };
+    let table = words.table();
+    if let Some(words) = table.get(english) {
+        return words;
+    }
+    let plain = plain(english);
+    table.get(plain).copied().unwrap_or(plain)
 }
 
 /// The shown language's words for any English text, by the table's entry
@@ -1200,6 +1226,27 @@ mod tests {
             twice.is_empty(),
             "English with two lines in i18n.tsv: {twice:?}"
         );
+    }
+
+    /// A label with a meaning is a label of its own beside the plain one,
+    /// which a language without a line for the meaning shows; and its line
+    /// says something else, or it needn't be there.
+    #[test]
+    fn a_label_with_a_meaning_has_its_plain_one() {
+        let table = italian().table();
+        let mut some = 0;
+        for (english, words) in italian().lines() {
+            let label = plain(english);
+            if label != english {
+                some += 1;
+                assert!(table.contains_key(label), "no plain {label:?}");
+                assert_ne!(table[label], words, "{english:?} says the same");
+                assert!(!words.contains(MEANING), "{english:?}");
+            }
+        }
+        assert!(some > 0);
+        assert_eq!(plain("Medium##size"), "Medium");
+        assert_eq!(plain("#general"), "#general");
     }
 
     /// A language's text by its own table, as [`t`] gives it.

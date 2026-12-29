@@ -568,6 +568,10 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
     let _ = app.update(settings(Settings::Safety(Some(SafetyPart::Messages))));
     // The level chosen in its pill; the others in the dialog it opens.
     assert!(shows(&app, "Back") && shows(&app, "Medium") && !shows(&app, "Highest"));
+    {
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        assert!(shows(&app, "Medio"));
+    }
     let _ = app.update(settings(Settings::Drop(Drop::SafetyLevel)));
     for level in ["None", "Low", "Medium", "High", "Highest"] {
         assert!(shows(&app, level), "{level}");
@@ -1881,8 +1885,9 @@ fn delete_server_ends_the_owners_sidebar_and_asks_for_the_name() {
     let (mut app, _folder) = discord_server(0, |server, _| {
         server.owner_id = Some("1".into());
     });
-    // Tall enough for every page the owner has above it, Integrations too.
-    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
+    // Tall enough for every page the owner has above it, Integrations,
+    // Moderator Board and Server Backup too; a shorter window scrolls them.
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1400.0);
     open_settings(&mut app);
     assert!(shows(&app, "Delete Server"));
     interact(&mut app, |ui| {

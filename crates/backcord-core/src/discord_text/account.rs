@@ -1959,6 +1959,10 @@ pub(super) fn command(
         inbox(mentions, rooms, filter, discord, events);
         return None;
     }
+    if let Command::Discord(DiscordCommand::Peek { room }) = command {
+        peek(room, discord, events);
+        return None;
+    }
     if let Command::Discord(DiscordCommand::DeleteRecentMention { message }) = command {
         if let Ok(discord) = discord {
             let discord = discord.clone();
@@ -3412,6 +3416,46 @@ fn inbox(
             filter,
             result,
         });
+    });
+}
+
+/// How many of a room's newest messages Channel Peek shows.
+const PEEKED: usize = 15;
+
+/// Reads the newest messages of `room`, the oldest first, and nothing else:
+/// Discord isn't told they were seen.
+fn peek(room: String, discord: Result<&Discord, &str>, events: &UnboundedSender<Event>) {
+    let discord = match discord {
+        Ok(discord) => discord.clone(),
+        Err(why) => {
+            let _ = events.send(Event::Peeked {
+                room,
+                result: Err(why.into()),
+            });
+            return;
+        }
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        let Some((_, channel)) = discord::parse_room(&room) else {
+            return;
+        };
+        let result = match discord.messages_after(channel, None).await {
+            Ok(page) => {
+                let mut found: Vec<InboxMessage> = page
+                    .iter()
+                    .filter_map(|value| inbox_message(&discord, value, Some(&room)))
+                    .collect();
+                found.sort_by_key(|message| message.at);
+                let skip = found.len().saturating_sub(PEEKED);
+                Ok(found.split_off(skip))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not peek a channel");
+                Err(error.to_string())
+            }
+        };
+        let _ = events.send(Event::Peeked { room, result });
     });
 }
 

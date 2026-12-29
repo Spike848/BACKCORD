@@ -52,6 +52,7 @@ pub(super) fn camera_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
         },
         |fps| Message::Call(Event::CameraQuality(CameraQuality { fps, ..quality })),
     ));
+    rows = rows.extend(crate::call::on_air::camera_rows(ctx));
     let on = voice.camera_phase != voice::CameraPhase::Off;
     let (words, kind, icon, ink) = if on {
         (

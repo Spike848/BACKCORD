@@ -51,12 +51,12 @@ use crate::{
     },
 };
 
-type Ui<'a> = UserInterface<'a, Message, Theme, iced::Renderer>;
+pub(super) type Ui<'a> = UserInterface<'a, Message, Theme, iced::Renderer>;
 
 /// How far apart the frames are, and how many are looked at: less than the
 /// second after which a window that moves is drawn whole anyway.
-const STEP: Duration = Duration::from_millis(17);
-const FRAMES: u32 = 55;
+pub(super) const STEP: Duration = Duration::from_millis(17);
+pub(super) const FRAMES: u32 = 55;
 
 /// A timer sooner than this moves something.
 const SOON: Duration = Duration::from_millis(250);
@@ -119,21 +119,21 @@ impl Hooks<Message> for Laid {
 }
 
 /// The window as the GPU would show it, for one test's thread.
-struct Guard {
+pub(super) struct Guard {
     /// Begun after the kit's, whose painter it takes the place of.
-    pictures: Shown,
-    kit: Rehearsal,
-    renderer: iced::Renderer,
+    pub(super) pictures: Shown,
+    pub(super) kit: Rehearsal,
+    pub(super) renderer: iced::Renderer,
     laid: Laid,
     /// Where the pointer is.
-    cursor: mouse::Cursor,
+    pub(super) cursor: mouse::Cursor,
 }
 
 /// What a whole redraw came to.
-struct Redrawn {
+pub(super) struct Redrawn {
     asked: RedrawRequest,
     laid_out: bool,
-    messages: Vec<Message>,
+    pub(super) messages: Vec<Message>,
 }
 
 impl Redrawn {
@@ -160,7 +160,7 @@ impl Redrawn {
 }
 
 impl Guard {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         super::install_fonts();
         // This thread's own, whatever another test's has.
         motion::set_reduce_motion(false);
@@ -180,7 +180,7 @@ impl Guard {
     }
 
     /// The window hears of a redraw at `now` and is drawn whole.
-    fn whole(&mut self, ui: &mut Ui<'_>, now: Instant) -> Redrawn {
+    pub(super) fn whole(&mut self, ui: &mut Ui<'_>, now: Instant) -> Redrawn {
         let mut messages = Vec::new();
         let cursor = self.cursor;
         let id = self.kit.id();
@@ -233,6 +233,18 @@ impl Guard {
     /// The screen `app` shows, once what comes in has come, for [`FRAMES`] of
     /// its animations: what's wrong with them.
     fn watch(&mut self, app: &mut App, screen: &str) -> Vec<String> {
+        self.rested(app, |guard, ui, now| guard.frames(ui, now, screen))
+            .unwrap_or_else(|why| vec![format!("{screen} never rests: {why}")])
+    }
+
+    /// What `then` makes of the screen `app` shows, once what comes in has
+    /// come and nothing but its animations asks for a frame; or why it never
+    /// was so.
+    pub(super) fn rested<T>(
+        &mut self,
+        app: &mut App,
+        then: impl FnOnce(&mut Self, &mut Ui<'_>, Instant) -> T,
+    ) -> Result<T, String> {
         let size: Size = app.shell.frame;
         let began = Instant::now();
         let mut cache = Cache::default();
@@ -248,10 +260,10 @@ impl Guard {
                 (!alone).then(|| "what moves can't be drawn alone".to_owned())
             });
             let Some(why) = why else {
-                return self.frames(&mut ui, now, screen);
+                return Ok(then(self, &mut ui, now));
             };
             if began.elapsed() > PATIENCE {
-                return vec![format!("{screen} never rests: {why}; {}", self.who())];
+                return Err(format!("{why}; {}", self.who()));
             }
             cache = ui.into_cache();
             for message in redrawn.messages {
@@ -331,13 +343,13 @@ impl Guard {
 
 /// The preview with everything that moves on: fires, neon, menus and pages
 /// coming in, and pictures that play whether or not the window is in front.
-fn moving() -> (App, tempfile::TempDir) {
+pub(super) fn moving() -> (App, tempfile::TempDir) {
     let (mut app, folder) = preview();
     animates(&mut app);
     (app, folder)
 }
 
-fn animates(app: &mut App) {
+pub(super) fn animates(app: &mut App) {
     come::set_arrivals(true);
     motion::set_menus(true);
     let prefs = &mut app.layout.prefs;
@@ -356,7 +368,7 @@ fn snows(app: &mut App) {
 
 /// GIFs in the open conversation, in the text, under it and attached, and
 /// Sam typing there.
-fn gifs(app: &mut App) {
+pub(super) fn gifs(app: &mut App) {
     let party = animated_emoji();
     let emoji = CustomEmoji {
         text: ":party:".into(),

@@ -411,6 +411,39 @@ scroll, at 125% only those whose step is whole.
 `cargo test -p iced_wgpu -- --ignored kept_text` compares the pixels on the
 graphics card.
 
+## What each screen draws
+
+`cargo test -p backcord-iced --lib screen_cost -- --ignored --nocapture`
+(`crates/backcord-iced/src/tests/screen_cost.rs`) draws eleven screens of the
+preview, with their animations and with no GPU and no window, and prints a line
+for each, the most pixels first:
+
+- layers, boxes, pictures and texts in view;
+- `filled`, how many times over they fill the window, by the boxes around
+  them, and `hidden`, how much of that lies under a solid box. The renderer
+  leaves out only layers that are hidden wholly
+  (`vendor/iced_wgpu/src/covered.rs`), so `hidden` is the most that could be
+  saved, not what is. Shaders, shadows and rounded corners aren't in it;
+- `MB`, the pixels of its pictures, each uploaded once as it first shows;
+- `moving p/s/f`, the most one frame of its animations alone does: parts
+  painted, their shapes, and new frames of pictures;
+- `scroll share/fill`, how much of the window a frame of a wheel's scroll
+  changes, and how many times the window drawing only that would fill.
+
+Drawing a scrolled frame only where it changed would be drawn on the canvas
+(below), which is then copied to the screen's texture: it can only win where
+`scroll fill` and that copy, one more time the window, come to clearly less
+than `filled`. The canvas isn't used above a third of the window for the same
+reason. No numbers are written here yet: the table is to be run first.
+
+What the card is really given is in the `perf:` line's `drawn each frame`
+(DevTools' Performance: Drawn each frame), from `iced_wgpu::tally`: layers
+drawn and left out as hidden, boxes, pictures and texts, how many times over
+they fill the window, and the KB sent (pictures, and the places of what
+changed; the shapes of new letters aren't in it). It's an average over the
+frames of its two seconds, counted only while the debug log or DevTools'
+Performance is read.
+
 ## The GPU renderer's share on Windows
 
 On Windows most of what Task Manager shows for BACKCORD is the GPU
@@ -460,6 +493,11 @@ calculation; not measured yet.
 
 A picture of 640×360 or more, or larger than a layer, has a texture of its
 own size (`image/frames.rs`), which the next picture of that size is written
-over once this one leaves. A video takes two in turn: a 1080p stream holds
-two of 8 MB, and nothing is made, copied or cut into pieces per frame. By
-calculation; not measured yet.
+over once this one leaves. A video's next frame is written over its last, so a
+1080p stream holds one of 8 MB, and nothing is made, copied or cut into pieces
+per frame. It's let go of in the first frame without the video, and the
+driver is sent commands that do nothing until it has given the memory back
+(`give_back` in `vendor/iced_wgpu/src/lib.rs`), also in a window where nothing
+else moves. By calculation; not measured yet. To measure it, watch a stream or
+a camera, close it, leave the window alone, and read DevTools' GPU memory and
+Task Manager's dedicated GPU memory after 5 and after 80 seconds.

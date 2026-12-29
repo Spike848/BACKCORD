@@ -15,10 +15,12 @@
 mod access;
 mod applications;
 mod automod;
+mod backup;
 mod command_permissions;
 mod community;
 mod expressions;
 mod insights;
+mod mod_board;
 pub(crate) mod moderation;
 mod official;
 mod ownership;
@@ -35,8 +37,8 @@ use std::path::PathBuf;
 use backcord_core::{
     application::{
         Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommandInput,
-        CommunityInput, DmScreen, EmojiInput, InviteInput, MemberInput, OwnershipInput, RoleInput,
-        ServerAccessInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
+        CommunityInput, DmScreen, EmojiInput, InviteInput, ManyInput, MemberInput, OwnershipInput,
+        RoleInput, ServerAccessInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
         SettingsToggle, SoundInput, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
@@ -111,6 +113,9 @@ pub enum Drop {
     /// Safety Setup's verification levels, and its content filters.
     SafetyLevel,
     SafetyFilter,
+    /// Compare Roles' two roles.
+    CompareLeft,
+    CompareRight,
 }
 
 /// A part of a Community server's Safety Setup, opened from its checklist.
@@ -235,6 +240,12 @@ pub enum Event {
     /// Opens or closes one of the form's optional lists.
     AutomodFold(automod::Area),
     Audit(AuditInput),
+    /// Something done on Moderator Board.
+    Board(backcord_core::application::BoardInput),
+    /// Server Backup's file dialog, to save one or to compare with one,
+    /// then what to do with the file.
+    PickBackup(bool),
+    Backup(backcord_core::application::BackupInput),
     /// Audit Log's list was scrolled near the end of its rows built.
     AuditSeen(Scroll),
     /// Its rows' heights, by row id, as they were laid out.
@@ -568,6 +579,10 @@ impl Screen {
                 ) {
                     self.roles.forget_hex();
                 }
+                // A role chosen in Compare Roles closes its list.
+                if matches!(input, RoleInput::Compare(_)) {
+                    self.open = None;
+                }
                 // A choice from a row's More menu is the end of it.
                 self.roles.close_menu();
                 cx.dispatch(Action::Roles(input));
@@ -734,6 +749,21 @@ impl Screen {
                 self.open = None;
                 Action::AuditLog(input)
             }
+            Event::Board(input) => Action::ModBoard(input),
+            Event::Backup(input) => Action::ServerBackup(input),
+            Event::PickBackup(save) => {
+                let state = cx.state();
+                let Some(settings) = state.server_settings.as_ref() else {
+                    return Task::none();
+                };
+                let server = settings.server.clone();
+                let name = state
+                    .servers
+                    .iter()
+                    .find(|known| known.id == server)
+                    .map_or("", |known| known.name.as_str());
+                return backup::pick(server, name, save);
+            }
             Event::Emoji(input @ EmojiInput::Delete(_)) => {
                 return expressions::delete(Action::Emoji(input), cx);
             }
@@ -803,6 +833,9 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
     if core.role_check.is_some() {
         return Some(Event::Role(RoleInput::Check(None)));
     }
+    if core.role_compare.is_some() {
+        return Some(Event::Role(RoleInput::Compare(None)));
+    }
     if core.ownership.is_some() {
         return Some(Event::Ownership(OwnershipInput::Cancel));
     }
@@ -810,6 +843,12 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
         SettingsPage::Roles(page) if page.confirm.is_some() => Some(Event::Role(RoleInput::Cancel)),
         SettingsPage::Roles(page) if page.adding.is_some() => {
             Some(Event::Role(RoleInput::CloseAdding))
+        }
+        SettingsPage::Roles(page) if page.many.as_ref().is_some_and(|many| !many.hidden) => {
+            Some(Event::Role(RoleInput::Many(ManyInput::Close)))
+        }
+        SettingsPage::Roles(page) if page.report.is_some() => {
+            Some(Event::Role(RoleInput::Report(None)))
         }
         SettingsPage::Bans(page) if page.open.is_some() => Some(Event::Ban(BanInput::Close)),
         SettingsPage::AutoMod(page)
@@ -936,6 +975,8 @@ impl<'a> View<'a> {
                 SettingsPage::Access(page) => (self.access_page(core, page), false),
                 SettingsPage::Template(page) => (self.template_page(core, page), false),
                 SettingsPage::Insights(page) => (self.insights_page(page), false),
+                SettingsPage::ModBoard(page) => (self.board_page(page), false),
+                SettingsPage::Backup(page) => (self.backup_page(page), false),
             };
             fill = fills;
             page = page.push(view);
@@ -1054,9 +1095,12 @@ impl<'a> View<'a> {
         if let Some(panel) = &core.role_check {
             return vec![self.role_check(core, panel)];
         }
+        if let Some(panel) = &core.role_compare {
+            return vec![self.role_compare(core, panel)];
+        }
         let mut dialogs = Vec::new();
         match &core.page {
-            Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(page)),
+            Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(core, page)),
             Some(SettingsPage::Bans(page)) => dialogs.extend(self.ban_dialog(core, page)),
             Some(SettingsPage::Safety(page)) => dialogs.extend(self.level_dialog(core, page)),
             Some(SettingsPage::AutoMod(page)) => dialogs.extend(self.automod_dialog(page)),
@@ -1203,7 +1247,7 @@ fn app_directory<'a>() -> Nav<'a, Message> {
 
 /// The column's group of Integrations and App Directory.
 const APPS: u8 = 3;
-/// The column's last group: Server Template and Delete Server.
+/// The column's last group: Server Template, Server Backup and Delete Server.
 const LAST_GROUP: u8 = 6;
 
 /// The group of the column a page is in, in order, and its heading, if it
@@ -1215,9 +1259,9 @@ fn section_group(section: SettingsSection) -> (u8, &'static str) {
         S::Emoji | S::Stickers | S::Soundboard | S::Official => (1, "Expression"),
         S::Members | S::Applications | S::Roles | S::Invites | S::Access => (2, "People"),
         S::Webhooks => (APPS, "Apps"),
-        S::Safety | S::AuditLog | S::Bans | S::AutoMod => (4, "Moderation"),
+        S::Safety | S::AuditLog | S::Bans | S::AutoMod | S::ModBoard => (4, "Moderation"),
         S::Community | S::Onboarding | S::Insights | S::WelcomeScreen => (5, ""),
-        S::Template => (LAST_GROUP, ""),
+        S::Template | S::Backup => (LAST_GROUP, ""),
     }
 }
 
@@ -1248,6 +1292,8 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         S::Insights => ("Server Insights", Icon::ChartBar),
         S::WelcomeScreen => ("Welcome Screen", Icon::UserNew),
         S::Template => ("Server Template", Icon::ServerGrid),
+        S::ModBoard => ("Moderator Board", Icon::Shield),
+        S::Backup => ("Server Backup", Icon::Download),
     }
 }
 

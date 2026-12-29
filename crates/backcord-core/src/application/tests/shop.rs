@@ -1007,6 +1007,7 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
         ShopInput::InView {
             cards: vec!["11".into()],
             near: shop.map(String::from).to_vec(),
+            away: vec![],
         },
     );
     for url in shop
@@ -1031,6 +1032,7 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
         ShopInput::InView {
             cards: vec![],
             near: vec![],
+            away: vec![],
         },
     );
     app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
@@ -1038,6 +1040,78 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
         assert!(!app.state.pictures.contains_key(url), "{url} goes");
         assert!(!app.picture_requested(url), "{url} is asked for again");
     }
+}
+
+/// A bundle whose own art doesn't come is asked for once more, and shows
+/// the pictures of what it gives until it does, rather than the Shop's glyph
+/// for good.
+#[test]
+fn a_late_bundles_art_is_asked_for_again_with_what_shows_instead() {
+    let cdn = "https://cdn.discordapp.com/media/v1/collectibles-shop";
+    let art = format!("{cdn}/bundle-fg-static/21");
+    let parts = [format!("{cdn}/211/static"), format!("{cdn}/212/static")];
+    let mut catalog = catalog();
+    let bundle = &mut catalog.categories[1].products[0];
+    bundle.picture = Some(art.clone());
+    bundle.items = [CollectibleKind::Decoration, CollectibleKind::Nameplate]
+        .into_iter()
+        .zip(&parts)
+        .map(|(kind, still)| Collectible {
+            kind,
+            sku: still.clone(),
+            product: "21".into(),
+            name: "Glitter".into(),
+            picture: Some(still.clone()),
+            frame: Vec::new(),
+            effect: None,
+        })
+        .collect();
+    assert_eq!(bundle.preview_picture(), Some(art.as_str()));
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog))));
+    let wanted = |effects: &[Effect]| -> Vec<String> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::Pictures(urls))) => Some(urls),
+                _ => None,
+            })
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    let effects = input(
+        &mut app,
+        ShopInput::InView {
+            cards: vec!["21".into()],
+            near: vec![art.clone()],
+            away: vec![],
+        },
+    );
+    let first = wanted(&effects);
+    assert!(first.contains(&art));
+    assert!(!parts.iter().any(|part| first.contains(part)), "{first:?}");
+    assert!(!app.state.shop.is_late(&art));
+    let again = wanted(&input(&mut app, ShopInput::Late(vec![art.clone()])));
+    assert!(again.contains(&art), "{again:?}");
+    assert!(parts.iter().all(|part| again.contains(part)), "{again:?}");
+    assert!(app.state.shop.is_late(&art));
+    // They go with the Shop, and the art is waited for afresh.
+    for url in &parts {
+        app.apply(Event::Picture {
+            url: url.clone(),
+            picture: Arc::new(Picture::default()),
+        });
+        assert!(app.state.pictures.contains_key(url));
+    }
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    assert!(!app.state.shop.is_late(&art));
+    assert!(
+        !parts
+            .iter()
+            .any(|part| app.state.pictures.contains_key(part))
+    );
 }
 
 /// A catalog whose products' previews move, `count` decorations after the
@@ -1063,16 +1137,16 @@ fn moving_catalog(count: usize) -> ShopCatalog {
     found
 }
 
-/// As the Shop shows, the pictures of its next cards, in its order, then
-/// every other card's still, go to the disk cache ahead, behind what's
-/// shown and not into memory, each once a session; so what's scrolled to
-/// plays at once. Not while it doesn't show.
+/// As the Shop shows, the stills of its next cards, in its order, then what
+/// the first of them play, go to the disk cache ahead, behind what's shown
+/// and not into memory, each once a session; so what's scrolled to plays at
+/// once. Not the whole catalog's, nor while it doesn't show.
 #[test]
 fn the_next_cards_pictures_go_to_the_disk_cache_ahead_once() {
-    use crate::application::shop::PRECACHED_MOVING;
+    use crate::application::shop::{PRECACHED_MOVING, PRECACHED_STILLS};
     let mut app = connected();
     app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
-    let effects = app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(40)))));
+    let effects = app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(80)))));
     let urls = prefetched(&effects).expect("pictures fetched ahead");
     let moving = |urls: &[String]| urls.iter().filter(|url| url.ends_with("/animated")).count();
     assert_eq!(
@@ -1081,18 +1155,19 @@ fn the_next_cards_pictures_go_to_the_disk_cache_ahead_once() {
         "the first screen's, but the bundle's, which has no moving art"
     );
     assert!(urls[0].ends_with("/11/static"), "{}", urls[0]);
-    assert!(urls[1].ends_with("/11/animated"), "{}", urls[1]);
-    let catalog = app.state.shop.catalog.value.as_ref().unwrap();
-    assert!(
-        catalog
-            .pictures()
-            .all(|still| urls.iter().any(|url| url == still)),
-        "every card's still"
+    let stills = urls.iter().filter(|url| url.ends_with("/static")).count();
+    assert_eq!(
+        stills,
+        PRECACHED_STILLS - 1,
+        "two screens', not every card's"
     );
+    assert_eq!(moving(&urls[..stills]), 0, "the stills go first");
+    assert!(urls[stills].ends_with("/11/animated"), "{}", urls[stills]);
     // Scrolled on, the moving pictures of the cards after go too.
     let scrolled = ShopInput::InView {
         cards: vec!["920".into(), "921".into()],
         near: vec![],
+        away: vec![],
     };
     let after = prefetched(&input(&mut app, scrolled))
         .map(<[String]>::to_vec)
@@ -1119,6 +1194,40 @@ fn the_next_cards_pictures_go_to_the_disk_cache_ahead_once() {
     );
 }
 
+/// A call, and a stream watched in it, needs the line more than what nobody
+/// looks at yet, which goes once it's over.
+#[test]
+fn nothing_goes_ahead_while_a_call_is_on() {
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.state.voice.room = Some("lounge".into());
+    let effects = app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(9)))));
+    assert_eq!(prefetched(&effects), None);
+    app.state.voice.room = None;
+    let effects = input(&mut app, ShopInput::Search(String::new()));
+    assert!(prefetched(&effects).is_some());
+}
+
+/// The stills in view go first, then what plays there, then the stills a
+/// screen away.
+#[test]
+fn the_shops_pictures_are_asked_for_in_the_order_theyre_needed() {
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(0)))));
+    input(
+        &mut app,
+        ShopInput::InView {
+            cards: vec!["22".into()],
+            near: vec!["view.png".into()],
+            away: vec!["away.png".into()],
+        },
+    );
+    let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/22/animated";
+    let order: Vec<&str> = app.state.shop.pictures(true).collect();
+    assert_eq!(order, ["view.png", moving, "away.png"]);
+}
+
 /// The moving picture of a card in view, or of the open details, stays
 /// past the trim of pictures off screen while it plays, so it doesn't stop
 /// to be fetched again; it's an ordinary picture once it doesn't.
@@ -1132,6 +1241,7 @@ fn a_playing_previews_moving_picture_stays_while_it_plays() {
     let in_view = |cards: &[&str]| ShopInput::InView {
         cards: cards.iter().map(|sku| (*sku).to_owned()).collect(),
         near: vec![],
+        away: vec![],
     };
     input(&mut app, in_view(&["22"]));
     assert!(

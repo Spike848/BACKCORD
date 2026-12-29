@@ -203,6 +203,16 @@ events! {
     /// When this account may accept quests again changed:
     /// `quest_enrollment_blocked_until`.
     QuestsUserCompletionUpdate = "QUESTS_USER_COMPLETION_UPDATE",
+    /// Power-ups bought or lost with a server's boosts: `guild_id` and
+    /// `entitlements`.
+    GuildPowerupEntitlementsCreate = "GUILD_POWERUP_ENTITLEMENTS_CREATE",
+    GuildPowerupEntitlementsDelete = "GUILD_POWERUP_ENTITLEMENTS_DELETE",
+    /// One of this account's boosts, or a subscription that pays for them,
+    /// changed. Only that it did is read: the list is asked for again.
+    BoostSlotCreate = "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_CREATE",
+    BoostSlotUpdate = "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_UPDATE",
+    BoostSlotDelete = "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_DELETE",
+    UserSubscriptionsUpdate = "USER_SUBSCRIPTIONS_UPDATE",
 }
 
 impl Event {
@@ -385,6 +395,27 @@ mod tests {
                 "QUESTS_USER_COMPLETION_UPDATE",
                 Event::QuestsUserCompletionUpdate,
             ),
+            (
+                "GUILD_POWERUP_ENTITLEMENTS_CREATE",
+                Event::GuildPowerupEntitlementsCreate,
+            ),
+            (
+                "GUILD_POWERUP_ENTITLEMENTS_DELETE",
+                Event::GuildPowerupEntitlementsDelete,
+            ),
+            (
+                "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_CREATE",
+                Event::BoostSlotCreate,
+            ),
+            (
+                "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_UPDATE",
+                Event::BoostSlotUpdate,
+            ),
+            (
+                "USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_DELETE",
+                Event::BoostSlotDelete,
+            ),
+            ("USER_SUBSCRIPTIONS_UPDATE", Event::UserSubscriptionsUpdate),
         ];
         for (name, event) in handled {
             assert_eq!(Event::parse(name), event, "{name}");

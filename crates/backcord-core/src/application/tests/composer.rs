@@ -986,6 +986,51 @@ fn a_long_message_goes_in_parts_in_order_with_split_long_messages() {
     assert!(!app.state.drafts.contains_key(&room));
 }
 
+/// Cut where it was chosen, sent silently too; changed since, a message is
+/// cut as ever.
+#[cfg(feature = "discord")]
+#[test]
+fn a_long_message_goes_cut_where_it_was_chosen() {
+    let mut app = discord_server();
+    let room = "discord:10:11".to_owned();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(room.clone()));
+    app.state.room_ready = true;
+    let long = format!("Hello.\n{}", "word ".repeat(450));
+    let mut sends = |text: &str, chosen: &str, cuts: &[usize]| -> Vec<String> {
+        app.state.drafts.insert(room.clone(), text.to_owned());
+        app.state.sending = None;
+        app.dispatch(Action::SplitAt {
+            room: room.clone(),
+            text: chosen.to_owned(),
+            cuts: cuts.to_vec(),
+        });
+        app.dispatch(Action::Send)
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Send { body, .. }) => Some(body),
+                _ => None,
+            })
+            .collect()
+    };
+    crate::extras::test_split_long(true);
+    let parts = sends(&long, &long, &[7, 7 + 500]);
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0], "Hello.");
+    assert_eq!(parts[1].split_whitespace().count(), 100);
+    assert_eq!(parts[2].split_whitespace().count(), 350);
+    // Sent silently, the cuts are the same.
+    let silent = format!("@silent {long}");
+    let parts = sends(&silent, &silent, &[8 + 7]);
+    assert_eq!(parts[0], "Hello.");
+    assert!(!parts.iter().any(|part| part.contains('\u{FDD0}')));
+    // Written on since: cut where it breaks best.
+    let more = format!("{long}more");
+    let parts = sends(&more, &long, &[7]);
+    assert!(parts[0].len() > 1000, "{}", parts[0]);
+    crate::extras::test_split_long(false);
+}
+
 /// `connected()` with its DM taking voice messages.
 fn voice_messages_allowed(app: &mut Application) {
     let dm = app

@@ -185,20 +185,52 @@ thread_local! {
     static CLOCK: RefCell<FrameClock> = const { RefCell::new(FrameClock::new()) };
 }
 
+#[cfg(any(test, feature = "test-fixtures"))]
+thread_local! {
+    /// The time a test holds the clock at ([`hold_time`]).
+    static HELD: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Holds this thread's clock at `now`, for a test that plays what moves
+/// frame by frame however long it takes to draw; none lets it go on.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn hold_time(now: Option<Instant>) {
+    HELD.set(now);
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+fn held() -> Option<Instant> {
+    HELD.get()
+}
+
+#[cfg(not(any(test, feature = "test-fixtures")))]
+const fn held() -> Option<Instant> {
+    None
+}
+
 /// The time to draw at for a redraw told of as `at` ([`FrameClock`]).
 pub fn frame_time(at: Instant) -> Instant {
+    if let Some(held) = held() {
+        return held;
+    }
     CLOCK.with_borrow_mut(|clock| clock.frame(at, Instant::now()))
 }
 
 /// Now, for what starts moving between two frames: on the same clock as
 /// [`frame_time`] and [`draw_time`].
 pub fn moment() -> Instant {
+    if let Some(held) = held() {
+        return held;
+    }
     CLOCK.with_borrow(|clock| clock.moment(Instant::now()))
 }
 
 /// The time of the frame being drawn: the same for all that's in it,
 /// however long drawing it takes.
 pub fn draw_time() -> Instant {
+    if let Some(held) = held() {
+        return held;
+    }
     CLOCK.with_borrow(|clock| clock.drawn(Instant::now()))
 }
 
@@ -512,11 +544,12 @@ impl Kind {
 }
 
 /// How far a layer is drawn open, eased: its card and its dim, from 0 to
-/// 1, and the size its card grows from.
+/// 1, how much of its card shows, and the size that grows from.
 #[derive(Clone, Copy)]
 struct Drawn {
     card: f32,
     dim: f32,
+    shows: f32,
     from: f32,
 }
 
@@ -527,6 +560,7 @@ thread_local! {
         Cell::new(Drawn {
             card: 1.0,
             dim: 1.0,
+            shows: 1.0,
             from: FROM,
         })
     };
@@ -549,6 +583,11 @@ pub fn shown(start: Instant, now: Instant, duration: Duration) -> f32 {
 pub struct Open {
     card: f32,
     dim: f32,
+    /// How much of the card shows where things come in
+    /// ([`super::come::arrivals`]): all of it by two thirds of its way in,
+    /// and going, as much less as the card is. Whole for longer than the
+    /// dim round it, the window lit up for a frame or two as it closed.
+    shows: f32,
 }
 
 impl Open {
@@ -556,6 +595,7 @@ impl Open {
     pub const SHUT: Self = Self {
         card: 0.0,
         dim: 0.0,
+        shows: 0.0,
     };
 
     /// As far open as `part` of it, card and dim: one still seen going
@@ -564,6 +604,7 @@ impl Open {
         Self {
             card: part,
             dim: part,
+            shows: part,
         }
     }
 
@@ -584,9 +625,11 @@ impl Open {
         closing: bool,
     ) -> Self {
         if closing {
+            let left = 1.0 - shown(start, now, timing.close);
             return Self {
-                card: self.card * (1.0 - shown(start, now, timing.close)),
+                card: self.card * left,
                 dim: self.dim * (1.0 - shown(start, now, timing.dim_close)),
+                shows: self.shows * left,
             };
         }
         let card = if springs && !timing.open.is_zero() {
@@ -599,6 +642,7 @@ impl Open {
         Self {
             card: self.card + (1.0 - self.card) * card,
             dim: self.dim + (1.0 - self.dim) * dim,
+            shows: self.shows + (1.0 - self.shows) * (card * 1.5).min(1.0),
         }
     }
 }
@@ -624,10 +668,11 @@ impl<M> Motion<'_, M> {
         self.start.set(Some(start));
         let timing = self.timing;
         let closing = self.closed.is_some();
-        let Open { card, dim } = self.from.moved(start, now, timing, self.springs, closing);
+        let Open { card, dim, shows } = self.from.moved(start, now, timing, self.springs, closing);
         Drawn {
             card,
             dim,
+            shows,
             from: timing.from,
         }
     }
@@ -816,12 +861,18 @@ impl<M> Hooks<M> for Opens {
         };
         let timing = self.kind.timing();
         let springs = self.kind.springs();
-        let Open { card, dim } = Open::SHUT.moved(since, draw_time(), timing, springs, false);
+        let open = Open::SHUT.moved(since, draw_time(), timing, springs, false);
+        let Open { card, dim, shows } = open;
         if card <= 0.0 {
             return;
         }
         let from = timing.from;
-        let outer = DRAWN.replace(Drawn { card, dim, from });
+        let outer = DRAWN.replace(Drawn {
+            card,
+            dim,
+            shows,
+            from,
+        });
         child(renderer);
         DRAWN.set(outer);
     }
@@ -877,7 +928,7 @@ impl<M> Hooks<M> for Grow {
                 renderer.with_transformation(transformation, |renderer| child(renderer));
             };
             if super::come::arrivals() {
-                crate::renderer::faded((drawn.card * 1.5).min(1.0), grown);
+                crate::renderer::faded(drawn.shows, grown);
             } else {
                 grown();
             }
@@ -1061,10 +1112,19 @@ impl<M> Hooks<M> for Ground {
 
 /// `child`, a dialog's body on its step `step`: on another step it slides
 /// in over [`Kind::Step`]'s time, from the right for a later step and
-/// from the left for an earlier one, cut to its own bounds; at once
-/// unless Phoenix animations are on.
+/// from the left for an earlier one, cut to its own bounds, over the one
+/// before, which fades out where it was, so its room is never empty; at
+/// once unless Phoenix animations are on.
 pub fn slide<'a, M: 'a>(child: impl Into<Element<'a, M>>, step: u32) -> Element<'a, M> {
-    Wrap::new(child, Slide { step }).into()
+    let slides = Wrap::new(child, Slide { step });
+    super::ghost::swap(slides, before(Kind::Step, u64::from(step)))
+}
+
+/// What tells `key` from the one before it that fades out under it, for
+/// [`super::ghost::swap`]: always the same where a `kind` takes no time, so
+/// nothing fades.
+fn before(kind: Kind, key: u64) -> u64 {
+    if kind.timing().open.is_zero() { 0 } else { key }
 }
 
 /// What [`slide`] does to its child.
@@ -1173,11 +1233,13 @@ pub fn pop<'a, M: 'a>(
 
 /// `page`, rising the last few pixels into its place (fading in with it
 /// where things come in, [`super::come::arrivals`]) over
-/// [`Kind::Page`]'s time when it comes in place of another, by `key`. The
-/// first one shows as it is: the window it's in opens by itself.
+/// [`Kind::Page`]'s time when it comes in place of another, by `key`, which
+/// fades out under it, so the page never goes dark in between. The first one
+/// shows as it is: the window it's in opens by itself.
 pub fn enter<'a, M: 'a>(page: impl Into<Element<'a, M>>, key: u64) -> Element<'a, M> {
     let how = Come::Rise;
-    Wrap::new(page, Coming { key, how }).into()
+    let comes = Wrap::new(page, Coming { key, how });
+    super::ghost::swap(comes, before(Kind::Page, key))
 }
 
 /// How far below its place a page starts.
@@ -2386,10 +2448,7 @@ mod tests {
     fn a_popup_opened_again_as_it_closes_grows_on_from_where_it_was() {
         turned_back_halfway(Kind::Popup);
         let start = Instant::now();
-        let full = Open {
-            card: 1.0,
-            dim: 1.0,
-        };
+        let full = Open::part(1.0);
         // Closed all the way, it opens from the start.
         let gone = full.at(Some(start), start + DURATION, Kind::Popup, true);
         assert_eq!(gone, Open::SHUT);
@@ -2398,6 +2457,29 @@ mod tests {
             full,
             "not drawn yet"
         );
+    }
+
+    /// A card closing never stays whole as the dim round it goes: the window
+    /// lit up for a frame or two.
+    #[test]
+    fn a_card_closing_fades_from_its_first_frame() {
+        set_phoenix(true);
+        set_menus(true);
+        let start = Instant::now();
+        for kind in [Kind::Popup, Kind::Profile, Kind::Screen, Kind::Menu] {
+            let close = kind.timing().close;
+            let at = |part: f32| {
+                Open::part(1.0).at(Some(start), start + close.mul_f32(part), kind, true)
+            };
+            assert_eq!(at(0.0).shows, 1.0);
+            for part in [0.1, 0.3, 0.6, 0.9] {
+                let open = at(part);
+                assert!(open.shows < 1.0, "{kind:?} at {part}: {open:?}");
+                assert!((open.shows - open.card).abs() < 1e-3, "{kind:?}: {open:?}");
+            }
+        }
+        set_menus(false);
+        set_phoenix(false);
     }
 
     /// A layer of `kind` closed as it opens, and opened again as it closes,

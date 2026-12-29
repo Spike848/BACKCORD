@@ -60,7 +60,7 @@ pub fn sync(app: &mut App) {
     let prefs = &app.layout.prefs;
     let hidden = !prefs.taskbar_places.unwrap_or(true)
         || crate::app_lock::armed(prefs)
-        || app.stream_proof.active;
+        || app.stream_proof_on();
     // Windows keeps the last session's list until this one has places to
     // name; signed out, the account's go.
     if !hidden && !state.discord_online && (app.shell.jump.is_none() || state.discord_linked) {

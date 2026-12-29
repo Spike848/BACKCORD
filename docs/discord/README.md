@@ -173,6 +173,9 @@ BACKCORD follows the rules Discord documents for every client:
   other. Their newest batch goes first, in its order: rows on screen now
   come before rows scrolled past, and opening the emoji picker queues its
   pictures in the picker's order instead of asking for hundreds at once.
+  Moving pictures (not emoji) hold at most four of those eight turns together
+  with those fetched ahead, which hold two at most, so a still on screen never
+  waits for a large animation to end (`discord::Turns`).
   A start fetches the sticker picker's pictures ahead into the disk cache,
   which decodes none of them and holds none.
   One kept on disk shows without waiting for a turn. A file someone asked
@@ -475,8 +478,17 @@ Nothing is bought here; Nitro is, in [its own page](billing.md).
   each slot of the account's subscription, with the server its
   `premium_guild_subscription` boosts (none, or one that `ended`, is an
   unused boost), since the day that subscription's snowflake was made,
-  whether it's `canceled` (Pending Cancellation, with its `ends_at` when
-  Discord gives one) and its `cooldown_ends_at`. While the cooldown runs
+  whether it's `canceled` (Pending Cancellation) and its
+  `cooldown_ends_at`, from when it's free to move. Until when it lasts
+  (`inventory::Term`) is its `ends_at` when Discord gives one, else the
+  `current_period_end` of the subscription its `subscription_id` names in
+  `GET /users/@me/billing/subscriptions`: it ends then when the boost or
+  the subscription is canceled, renews then when the subscription is active,
+  and is paid until then when that has no payment method and no other store
+  bills it. With any other status, or no answer, the card says that Discord
+  doesn't say. The list is read again, once somebody read it, on
+  `USER_PREMIUM_GUILD_SUBSCRIPTION_SLOT_CREATE`, `_UPDATE`, `_DELETE` and
+  `USER_SUBSCRIPTIONS_UPDATE`. While the cooldown runs
   the boost can't move, which its card says as Discord's countdown does.
   Transfer Boost, or Select a Server for an unused one, lists the Discord
   servers this account is in, but the one it boosts, eight at a time with
@@ -486,9 +498,17 @@ Nothing is bought here; Nitro is, in [its own page](billing.md).
   `user_premium_guild_subscription_slot_ids` moves it; the list is read
   again after. Cancel Boost Subscription and Uncancel Boost Subscription
   ask, then `POST .../subscription-slots/{id}/cancel` or `/uncancel`, whose
-  answer is the slot as changed. Discord's cancel dialog also shows the
-  billing period's end and an invoice preview, which come from billing
-  calls BACKCORD doesn't make.
+  answer is the slot as changed. Discord's cancel dialog also shows an
+  invoice preview, which BACKCORD's doesn't.
+- **A boost about to end** (`boost_ends.rs` in the window) notifies 7 days
+  before and 1 day before, once each (`boost_warned` in `layout.json`), the
+  nearer alone when both passed; one that renews never does. For this the
+  list is read 20 seconds after connecting, an hour later if that failed,
+  and again before a notice when it's over an hour old. Then one timer waits
+  for the next notice, none with nothing ending. Power-ups with an end count
+  too, but only of servers whose Server Boosts page was opened since
+  BACKCORD started: no other server is asked. Off with Notifications' Warn
+  before a Boost ends.
 - **Gift Inventory.** `GET /users/@me/entitlements/gifts` (the gifts the
   account may give, `consumed` ones left out) and `GET
   /users/@me/entitlements/gift-codes` (the links it made), read together:
@@ -887,6 +907,8 @@ graphics card's device and pipelines were done (`-` on the processor), when the
 window opened, began its first frame and handed it to the screen, when the
 account as last saved went to it, and when the open chat first had messages,
 from the disk or from Discord. A start that shows no chat logs none.
+Settings › Performance shows the same marks as steps (`startup::report`), with
+the time Settings sync took when it's on.
 An account's HTTP client is made beside reading its saved files, at the start
 and when switching account (`Discord::start`). A first start, with no
 build number kept, reads Discord's page and its update server at once before

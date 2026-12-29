@@ -175,7 +175,9 @@ subscribed to (op 37) with `member_updates` beside `typing`, `activities`
 and `threads`, so Discord sends GUILD_MEMBER_ADD, GUILD_MEMBER_UPDATE and
 GUILD_MEMBER_REMOVE for everyone in it, not only for this account and the
 people it shares a DM with. GUILD_MEMBER_ADD teaches Names the member and
-counts them into the server's `member_count`; GUILD_MEMBER_REMOVE forgets
+counts them into the server's `member_count`, and passes on as
+`Live::ServerMemberJoined` for Moderator Board and Join Rush Warning
+([server settings](server-settings.md#moderator-board)); GUILD_MEMBER_REMOVE forgets
 them, counts them out, takes them out of its voice channels and passes on
 as `Live::ServerMemberLeft`, which takes them off an open Members in the
 server's settings and off the people found by name for mentions. Every
@@ -620,7 +622,9 @@ BACKCORD doesn't.
 
 The pill opens the server's Server Boosts page
 (`backcord-discord/src/boosts.rs`, `application/boosts.rs`), read as it opens
-and again when the count or level changes. `GET
+and again when the count or level changes, or on
+`GUILD_POWERUP_ENTITLEMENTS_CREATE` and `_DELETE` for that server, of which
+only the `guild_id` is read. `GET
 /guilds/{id}/premium/subscriptions?include_ended=true` gives who gave each
 boost, when (its snowflake) and when it ended or will (`ends_at`), for
 Recent Activity's latest 100 lines, named and coloured as the server's
@@ -628,7 +632,10 @@ members. `GET /guilds/{id}/powerups` gives what boosts are spent on, whose
 `sku.powerup_metadata.boost_price` add up to Spent; when one doesn't say, the
 levels' (2, 5, 7), the Server Tag's and Enhanced Role Styles' (3 each) known
 prices count instead, and with a perk whose price varies Spent and Available
-show a dash. `GET /guilds/{id}`'s `features` say what's unlocked: `GUILD_TAGS`,
+show a dash. A power-up whose entitlement has an `ends_at` shows until when
+it's valid. This account's own boosts there show their dates (see [Server
+Boosts and gifts](README.md#server-boosts-and-gifts)); of other people's
+Discord says only since when, and an end once it's set. `GET /guilds/{id}`'s `features` say what's unlocked: `GUILD_TAGS`,
 `GUILD_TAGS_BADGE_PACK_…`, `ENHANCED_ROLE_COLORS`, `GAME_SERVERS`. Unlocking a
 perk stays on Discord: no documentation lists the SKUs it takes. Discord's
 explainer video and its cards' art aren't shown; BACKCORD draws its own.

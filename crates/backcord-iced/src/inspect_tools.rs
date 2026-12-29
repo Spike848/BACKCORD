@@ -31,6 +31,8 @@ pub enum Event {
     CompareClose,
     /// Show Changes' and Message Compare's dialog (`message_changes.rs`).
     Words(crate::message_changes::Event),
+    /// Reply Chain's panel (`reply_chain.rs`).
+    Chain(crate::reply_chain::Event),
     /// Spotify Lyrics Status: its clock, and a song's words (by the
     /// song's key).
     /// System Media Controls: its dialog's clock, and a button of it.
@@ -52,6 +54,8 @@ pub struct State {
     pub compare: crate::image_compare::Compare,
     /// Message Compare's message picked, and its dialog and Show Changes'.
     pub words: crate::message_changes::State,
+    /// Reply Chain's messages, laid out.
+    pub chain: crate::reply_chain::State,
     /// Spotify Lyrics Status: the song followed and its words.
     pub lyrics: crate::lyrics_status::Lyrics,
 }
@@ -105,6 +109,7 @@ fn dialog_open(app: &App, plugin: InspectTools) -> bool {
 
 /// After each change: what they follow.
 pub fn sync(app: &mut App) {
+    crate::timeline::vim::follow(&app.layout.prefs);
     crate::regex_tester::set_on(on(&app.layout.prefs, InspectTools::RegexTester));
     crate::lyrics_status::sync(app);
     // Image Compare turned off lets its pictures go, and its dialog.
@@ -115,6 +120,7 @@ pub fn sync(app: &mut App) {
         app.inspect_tools.compare = crate::image_compare::Compare::default();
     }
     crate::message_changes::sync(app);
+    crate::reply_chain::sync(app);
     backcord_core::mpris::set_on(media(&app.layout.prefs));
 }
 
@@ -160,6 +166,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Words(event) => crate::message_changes::update(app, event),
+        Event::Chain(event) => crate::reply_chain::update(app, event),
         Event::MediaTick => Task::none(),
         Event::Media(control) => {
             if media(&app.layout.prefs) {

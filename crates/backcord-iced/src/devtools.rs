@@ -493,7 +493,7 @@ fn network_page(app: &App) -> Element<'_, Message> {
             (backcord_iced_kit::i18n::tr("Method").to_owned(), 1),
             (backcord_iced_kit::i18n::tr("Route").to_owned(), 6),
             (backcord_iced_kit::i18n::tr("Status").to_owned(), 1),
-            (backcord_iced_kit::i18n::tr("Time").to_owned(), 2),
+            (backcord_iced_kit::i18n::tr("Time##taken").to_owned(), 2),
             (backcord_iced_kit::i18n::tr("Size").to_owned(), 2),
             (backcord_iced_kit::i18n::tr("Rate limit").to_owned(), 2),
         ],

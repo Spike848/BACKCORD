@@ -784,6 +784,24 @@ impl<'a> View<'a> {
                     .into(),
             );
         }
+        // Image Markup: drawn on, for a reply to its message.
+        if crate::image_markup::draws_on(state, &self.cx.layout.prefs, &viewer.item, viewer.index) {
+            buttons.push(
+                self.cx
+                    .look
+                    .face_button(
+                        self.cx.look.glyph(Icon::Pencil, 20, Color::WHITE),
+                        32.0,
+                        backcord_iced_kit::i18n::tr("Draw and Reply"),
+                        crate::image_markup::message(crate::image_markup::Event::Draw(
+                            viewer.item.clone(),
+                            viewer.index,
+                        )),
+                    )
+                    .below()
+                    .into(),
+            );
+        }
         if !state.preview {
             buttons.push(
                 self.cx
@@ -1009,6 +1027,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
     crate::reply_extras::media_row(app, &mut rows, &item, index);
     crate::outside_services::ocr_row(&app.layout.prefs, &mut rows, index, video);
     crate::image_compare::rows(app, &mut rows, &item, index, video);
+    crate::image_markup::media_row(app, &mut rows, &item, index);
     crate::picker::gif_tags::media_row(app, &mut rows, &item, index);
     // A picture a click uncovered goes back under its cover.
     if !video
@@ -1125,6 +1144,11 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
         MenuAct::ImageCompareWith => {
             Task::batch([focus, crate::image_compare::with(app, &item, index)])
         }
+        // Image Markup: drawn on, for a reply to its message.
+        MenuAct::DrawAndReply => Task::batch([
+            focus,
+            crate::image_markup::update(app, crate::image_markup::Event::Draw(item, index)),
+        ]),
         // Image Colour Picker: the viewer, opened if it isn't, picking.
         MenuAct::SmallToolsPickColour => {
             let open = if app.client.state().viewer.is_none() {

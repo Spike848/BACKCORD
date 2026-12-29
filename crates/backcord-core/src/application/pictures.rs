@@ -188,6 +188,7 @@ impl Application {
             return;
         }
         let gone = self.state.shop.every_picture().collect();
+        self.state.shop.forget_late();
         self.let_go_unless_shown(gone);
     }
 

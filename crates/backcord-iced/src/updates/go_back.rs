@@ -118,6 +118,17 @@ pub fn ran_before(root: &std::path::Path, tag: &str) {
     crate::layout::flush_all();
 }
 
+/// Notes that the version `tag` was left by itself, as it kept failing
+/// (`src/update/trial.rs`): the one before, which reads this as it starts,
+/// takes it for skipped. Only these keys change, so what else the version left
+/// wrote stays for whichever reads it.
+pub fn left_behind(root: &std::path::Path, tag: &str) {
+    for key in ["skipped_update", "announced_update", "dismissed_update"] {
+        crate::layout::store(root, key, tag);
+    }
+    crate::layout::flush_all();
+}
+
 /// The page's part: the button, or the question it asks.
 pub fn part<'a>(theme: &Theme, state: &GoingBack) -> Element<'a, Message> {
     let tr = backcord_iced_kit::i18n::tr;
@@ -278,6 +289,28 @@ mod tests {
         ran_before(folder.path(), "v1.9.8");
         let prefs = crate::layout::Layout::read(folder.path()).prefs;
         assert_eq!(prefs.ran_before.as_deref(), Some("v1.9.8"));
+    }
+
+    /// What the version left wrote stays, and the one before reads it: a key
+    /// it doesn't know is no reason to lose the others.
+    #[test]
+    fn a_version_left_by_itself_is_skipped_and_the_settings_stay() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("layout.json");
+        std::fs::write(
+            &file,
+            r#"{"update_nightlies": true, "from_a_newer_version": {"a": [1]}}"#,
+        )
+        .unwrap();
+        left_behind(folder.path(), "v2.0.0");
+        let prefs = crate::layout::Layout::read(folder.path()).prefs;
+        assert_eq!(prefs.skipped_update.as_deref(), Some("v2.0.0"));
+        assert_eq!(prefs.announced_update.as_deref(), Some("v2.0.0"));
+        assert_eq!(prefs.dismissed_update.as_deref(), Some("v2.0.0"));
+        assert!(prefs.update_nightlies);
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["from_a_newer_version"]["a"][0], 1);
     }
 
     #[test]

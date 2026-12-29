@@ -71,7 +71,9 @@ changing a live topic, or End Stage's question, with the stage
   this account may not join or is in that call).
 - The command palette (`palette.rs`), as VS Code's and Raycast's: the
   quick switcher with a search starting with `>`, which Ctrl+Shift+K
-  opens (pressed again, it closes), always there, in the same layer. It
+  opens (pressed again, it closes), as does the keybind Toggle Command
+  Palette with any keys, from any app
+  ([keybinds](../keybinds.md)), always there, in the same layer. It
   lists what the app can do, each section headed before a search: the
   app's own actions (`palette::ACTS`, a table: mute and deafen with
   whether they're on, and out of a call how the next starts; in a call
@@ -79,8 +81,12 @@ changing a live topic, or End Stage's question, with the stage
   Friends, Direct Messages, the Inbox, New Message, Create or Join a
   Server, Mark All as Read with its question, with a conversation open
   the member list and its search, a custom status, Edit Profile, Add an
-  Account, Keyboard Combos, Restart BACKCORD), the four statuses with the
-  one set, every page of Settings in its column's order, every switch on
+  Account, Keyboard Combos, Restart BACKCORD), the keybinds' other
+  actions (`palette::KEYS`; Toggle Screen Share opens the share window, as
+  its button), what the menus of the server and the conversation open
+  offer that needs no place to open at (`palette::of_place`; each runs as
+  the menu's click, so leaving, deleting and the like ask first), the four
+  statuses with the one set, every page of Settings in its column's order, every switch on
   Plugins with whether it's on (gathered from the page itself,
   `settings::plugin_switches`, so a card added there is listed too) and
   the custom plugins, the themes with the one chosen, and the accounts
@@ -89,6 +95,14 @@ changing a live topic, or End Stage's question, with the stage
   and name) puts the best first; Up, Down and Tab move, and Enter or a
   click closes the palette and runs the command, a plugin's switch or a
   theme as Settings would with Settings closed (`App::settings_apply`).
+  Something typed finds the settings too (`palette::add_settings`), by
+  Settings' own search and so by either language and other words for them:
+  up to twelve, after the commands that have the words whole and before
+  those that only have their letters. A switch that only sets a preference
+  flips there and then and says whether it's on; any other setting opens
+  Settings at its place, as the search's result does. The pages are laid
+  out for it one at a time from the first letter typed
+  (`settings::Finder`, `palette::gather`), and let go as it closes.
   The commands are made once as it opens, and again when the accounts
   saved come; the core asks Discord for no people for a `>` search.
 - New message, from the DM list's pencil: the people the core finds for
@@ -216,8 +230,31 @@ Escape closes it.
   and Delete channel or category in red, which Delete Channel in the
   channel's settings opens too; Enter does what the button does, and the
   core says while it saves and why it couldn't.
-- Move People (`crowd.rs`), from a voice channel's menu: see
-  [the channel list](navigation.md).
+- Move People (`crowd.rs`), from a voice channel's menu, and before any move of
+  several with Preview Group Moves on: see [the channel list](navigation.md).
+- Channel Health (`channel_health.rs`, Plugins, off by default), from a
+  server's menu: its text channels by their newest message, the longest quiet
+  first, in parts of 90 days or more, 30 or more, and the last 30; one nobody
+  wrote in counts from when it was made. Then its voice channels: who is in
+  them now, or when each was last seen in use, from Voice Watch's log and the
+  days Voice Stats counted. The newest messages are those READY and the gateway
+  told of (`Discord::newest_messages`), so Discord isn't asked. It says first
+  what can't be known: how many messages there are, whether the last is still
+  there, what threads hold, and voice while BACKCORD was closed.
+- Channel Templates (`channel_templates.rs`, Plugins, off by default), from the
+  menu of a server where this account may create channels. A template is text,
+  a channel a line: `=` a category (alone, it ends one), `#` text, `>` voice,
+  `!` announcement, `*` stage, `?` forum, and `|` before a text channel's
+  topic. It's kept by name in `layout.json` (`mq8b_text`, `templates:NAME`),
+  or written from the server's own channels, those this account sees but
+  media channels. It holds no permissions, slowmode or limits, and says so.
+  Preview lists what would be made and what stops it: names over 100
+  characters, topics over 1024, announcement channels and stages outside a
+  Community server, over 50 channels in a category, over 500 in the server.
+  Its button makes them (`room_template.rs`, `POST /guilds/{id}/channels`),
+  500 to 750 ms apart, a category before its own, waiting out each 429. One
+  whose answer got lost isn't asked again, as it may have been made; the
+  channels of a category Discord refused aren't made. Stop leaves those made.
 - Leave a server or group, in red: a group's offers to leave without
   notifying its other members, and says how many of them this account
   blocked; Enter leaves.

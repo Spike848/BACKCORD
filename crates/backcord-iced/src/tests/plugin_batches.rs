@@ -66,7 +66,7 @@ fn every_plug_in_of_a_batch_has_its_card() {
 /// Renaming one loses what people have set, and nothing else would fail.
 #[test]
 fn the_names_batches_are_saved_under_stay() {
-    const SAVED: [(&str, &str, &str); 25] = [
+    const SAVED: [(&str, &str, &str); 26] = [
         ("text_extras_page", "mp2_on", "mp2_text"),
         ("view_extras_page", "mp3_on", "mp3_text"),
         ("call_rules_page", "mp4_on", "mp4_text"),
@@ -92,6 +92,7 @@ fn the_names_batches_are_saved_under_stay() {
         ("place_tools_page", "ms1_on", "ms1_text"),
         ("mute_topics_page", "mt1_on", "mt1_text"),
         ("inbox_to_do_page", "mi1_on", "mi1_text"),
+        ("ways_around_page", "mw1_on", "mw1_text"),
     ];
     let batches = listed();
     for (page, on, text) in SAVED {

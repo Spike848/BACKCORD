@@ -238,7 +238,11 @@ pub(crate) async fn picture(url: &str) -> Option<Vec<u8>> {
     }
     let (media, found) = find(url).or_else(|| find(&as_png(url)?))?;
     tokio::task::spawn_blocking(move || {
-        let data = KeptPicture::from(&found).read().ok()?;
+        let read = KeptPicture::from(&found).read();
+        if read.is_err() {
+            media::place::failed(&media);
+        }
+        let data = read.ok()?;
         // Shown lately, so pruning keeps it longer.
         media.shown(&found);
         Some(data)
@@ -385,6 +389,7 @@ pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
                 let _place = place;
                 if let Err(error) = write_picture(&media, address, &copy) {
                     tracing::warn!(%error, "could not keep a Discord picture");
+                    media::place::failed(&media);
                 }
             });
             return Some(data);
@@ -392,6 +397,9 @@ pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
     }
     let (data, written) = tokio::task::spawn_blocking(move || {
         let written = write_picture(&media, address, &data);
+        if written.is_err() {
+            media::place::failed(&media);
+        }
         (data, written)
     })
     .await

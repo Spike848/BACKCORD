@@ -363,7 +363,7 @@ impl Application {
                 }
                 effects.extend(self.started_events(&awaited));
                 effects.extend(self.ask_bookmarks(session));
-                self.load_scheduled();
+                effects.extend(self.load_scheduled());
                 effects.extend(self.send_pending_voice());
                 effects.extend(self.reopen_after_restart(Network::Discord));
                 return effects;
@@ -396,6 +396,7 @@ impl Application {
                     let now = self.state.messages.clone();
                     self.end_deleted(&room, &before, &now);
                     drop((before, now));
+                    self.follow_reply_chain();
                     self.show_sent_commands();
                     let mut effects = self.place_unread();
                     effects.extend(self.seek());
@@ -495,6 +496,7 @@ impl Application {
                 #[cfg(feature = "discord")]
                 return self.refresh_boosts();
             }
+            Event::BoostsChanged(server) => return self.boosts_changed(server.as_deref()),
             Event::Worn { kind, result } => {
                 self.shop_worn(kind, &result);
                 return self.worn(kind, result);
@@ -650,7 +652,11 @@ impl Application {
             }
             Event::InviteSent { user, room, result } => self.invite_sent(&user, &room, result),
             Event::InviteResolved { code, result } => return self.invite_resolved(code, result),
-            Event::LinkedMessage { id, result } => self.linked_message(&id, result),
+            Event::LinkedMessage { id, result } => {
+                let effects = self.chain_message(&id, &result);
+                self.linked_message(&id, result);
+                return effects;
+            }
             Event::JoinCaptcha { code, page } => return self.join_captcha(code, page),
             Event::ServerJoined { code, result } => return self.server_joined(code, result),
             Event::OAuthResolved { query, result } => return self.oauth_resolved(query, result),
@@ -712,6 +718,7 @@ impl Application {
                 if !self.paced_going() {
                     self.jobs_over();
                 }
+                return self.many_over(kind, done, total, &failures);
             }
             Event::ClosedFound {
                 hits,
@@ -857,12 +864,22 @@ impl Application {
                 server,
                 query,
                 result,
-            } => self.audit_log_loaded(server, query, result),
+            } => {
+                if self.board_asked(&server, &query) {
+                    return self.board_audited(&server, &query, result);
+                }
+                self.audit_log_loaded(server, query, result);
+            }
             Event::MembersFound {
                 server,
                 query,
                 result,
-            } => return self.members_found(server, query, result),
+            } => {
+                if self.board_searched(&server, &query) {
+                    return self.board_found(&server, result.map(|(found, _)| found));
+                }
+                return self.members_found(server, query, result);
+            }
             Event::MembersIndexing { server, query } => self.members_indexing(server, query),
             Event::ModViewLoaded {
                 server,
@@ -883,12 +900,16 @@ impl Application {
             Event::ChangesMade { went, failed } => {
                 self.sent_away(&went);
                 self.changes_made(&went, &failed);
+                self.many_answered(&went, &failed);
             }
             Event::MembersListed {
                 server,
                 entries,
                 result,
-            } => self.members_listed(server, &entries, result),
+            } => {
+                self.many_listed(&server, &entries, &result);
+                self.members_listed(server, &entries, result);
+            }
             Event::Pruned {
                 server,
                 days,
@@ -969,7 +990,28 @@ impl Application {
                 request.map(|request| *request),
                 created,
             ),
-            Event::MemberLeft { server, user } => self.member_left(&server, &user),
+            Event::MemberLeft { server, user } => {
+                self.member_left(&server, &user);
+                self.member_came(&server, user, None, None);
+            }
+            Event::MemberJoined {
+                server,
+                user,
+                name,
+                joined,
+            } => self.member_came(&server, user, Some(name), Some(joined)),
+            Event::Moderated { server, log } => self.board_entry(&server, *log),
+            Event::RoomsMade {
+                server,
+                done,
+                failed,
+                ended,
+            } => self.rooms_made(&server, done, failed, ended),
+            Event::ServerBackupDone {
+                server,
+                work,
+                result,
+            } => self.backup_done(&server, work, result),
             Event::RoleHolders {
                 server,
                 role,
@@ -1060,6 +1102,7 @@ impl Application {
                 self.state.notice = failed;
             }
             Event::ForYou(result) => self.for_you_came(result),
+            Event::Peeked { room, result } => self.peeked(&room, result),
             event @ (Event::Bookmarks(_)
             | Event::Bookmarked { .. }
             | Event::SavedMessage { .. }) => {
@@ -1401,6 +1444,8 @@ impl Application {
             }
             #[cfg(feature = "discord")]
             Event::KeptShelf { number, kept } => return self.shelf_came(number, kept),
+            #[cfg(feature = "discord")]
+            Event::KeptScheduled { number, kept } => self.scheduled_read(number, kept),
             #[cfg(feature = "discord")]
             Event::KeptToDo { number, kept } => return self.kept_to_do_came(number, kept),
             Event::DraftElsewhere { room, was, body } => {

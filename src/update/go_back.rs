@@ -71,6 +71,13 @@ pub fn earlier(
     Err(why.unwrap_or_else(|| NONE.into()))
 }
 
+/// The oldest version one on trial may go back to by itself
+/// ([`super::trial`]); none while any may. A release that closes a security
+/// hole says its own here, and so does every one after it: going back past it
+/// is then left to the person, who is asked. This version decides, whose
+/// program was signed, so nobody can lower it from outside.
+pub const LOWEST: Option<&str> = None;
+
 /// The version this start's update came from, from what the one before
 /// handed over (`install::UPDATED_FROM`): an older one's tag. The one that
 /// started again as the update failed, or anything else, isn't.

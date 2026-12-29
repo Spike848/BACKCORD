@@ -294,6 +294,12 @@ pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&scheduled_messages_file()?, "the scheduled messages")
 }
 
+/// Whether there's a queue to look for: a login's files are kept here. It
+/// doesn't read the disk.
+pub fn reads_scheduled() -> bool {
+    scheduled_messages_file().is_some()
+}
+
 /// [`scheduled_messages`], none kept being an empty queue, or none when there
 /// may be some that can't be read now.
 pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {

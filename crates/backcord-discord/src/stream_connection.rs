@@ -48,11 +48,16 @@ const BURST: usize = 8;
 const ECHOED: usize = 4;
 
 /// How long a stream whose connection Discord dropped tries to bring it
-/// back, resuming its session and then connecting again, before it ends.
+/// back, resuming its session and then connecting again, before it ends. A
+/// connection that came back and carried the stream for [`CARRIED`] gives
+/// its next drop as long again.
 const RECOVER_FOR: Duration = Duration::from_secs(30);
-/// How long a connection that came back holds before its next drop gets
-/// [`RECOVER_FOR`] afresh rather than counting with the one before.
+/// How long a connection that came back holds before its next drop starts
+/// the waits over rather than counting with the one before.
 const STEADY: Duration = Duration::from_secs(60);
+/// How long a connection that came back holds to count as back at all: a
+/// server that takes it and drops it at once still ends the stream.
+const CARRIED: Duration = Duration::from_secs(2);
 /// The wait before the second try to bring a connection back, doubling
 /// for each after, up to [`LONGEST_WAIT`]. The first goes at once.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -306,13 +311,14 @@ fn next(error: &anyhow::Error) -> Next {
 
 /// Brings a stream's connection back after Discord drops it, as its client
 /// does: resuming the voice gateway's session, then identifying again, with
-/// longer waits between tries, for up to [`RECOVER_FOR`] from the first
-/// drop. Sharing and watching go on meanwhile; frames that can't go out are
+/// longer waits between tries, for up to [`RECOVER_FOR`] without it. Sharing and watching go on meanwhile; frames that can't go out are
 /// dropped, and the next is a keyframe.
 struct Recovery {
     /// When the first drop of those not yet behind a steady connection
     /// came, and the tries since.
     since: Option<Instant>,
+    /// Since when no connection carried the stream.
+    away: Option<Instant>,
     tries: u32,
     /// When the connection last came back, while it's up.
     back: Option<Instant>,
@@ -322,6 +328,7 @@ impl Recovery {
     fn new() -> Self {
         Self {
             since: None,
+            away: None,
             tries: 0,
             back: None,
         }
@@ -348,8 +355,12 @@ impl Recovery {
             self.since = Some(now);
             self.tries = 0;
         }
+        // One that keeps coming back goes on, with its waits growing.
+        if fresh || self.back.is_some_and(|back| now - back >= CARRIED) {
+            self.away = Some(now);
+        }
         self.back = None;
-        let left = RECOVER_FOR.checked_sub(now - self.since?)?;
+        let left = RECOVER_FOR.checked_sub(now - self.away?)?;
         let wait = match self.tries {
             0 => Duration::ZERO,
             tries => (FIRST_WAIT * 2u32.saturating_pow(tries - 1)).min(LONGEST_WAIT),
@@ -2043,6 +2054,7 @@ mod tests {
         assert_eq!(recovery.dropped(&closed(Some(4014))), None);
         // Out of time.
         recovery.since = Instant::now().checked_sub(RECOVER_FOR);
+        recovery.away = recovery.since;
         assert_eq!(recovery.dropped(&cut()), None);
         // A connection that came back and held starts again.
         recovery.back = Instant::now().checked_sub(STEADY);
@@ -2055,7 +2067,7 @@ mod tests {
         assert_eq!(recovery.dropped(&cut()), Some((Next::Resume, seconds(1))));
     }
 
-    /// Dropped again after half a minute, a stream that had come back well
+    /// Dropped again after half a minute, a stream that had come back
     /// ended for good instead of coming back once more.
     #[test]
     fn a_stream_that_held_after_its_first_drop_is_brought_back_again() {
@@ -2063,6 +2075,7 @@ mod tests {
             let mut recovery = Recovery::new();
             recovery.dropped(&cut());
             recovery.since = Instant::now().checked_sub(RECOVER_FOR + STEADY / 2);
+            recovery.away = recovery.since;
             recovery.back = Instant::now().checked_sub(held);
             recovery.dropped(&cut())
         };
@@ -2070,7 +2083,12 @@ mod tests {
             drop_after(LONGEST_WAIT),
             Some((Next::Resume, Duration::ZERO))
         );
-        assert_eq!(drop_after(LONGEST_WAIT / 2), None, "it never held");
+        assert_eq!(
+            drop_after(CARRIED),
+            Some((Next::Resume, Duration::from_secs(1))),
+            "it carried the stream: the waits go on"
+        );
+        assert_eq!(drop_after(CARRIED / 2), None, "it never held");
     }
 
     #[test]

@@ -240,6 +240,7 @@ fn a_stream_popped_out_is_made_at_one_size_whichever_window_draws() {
             viewers: Vec::new(),
             quality: None,
             paused: false,
+            frozen: false,
         });
     });
     app.video.put("stream:bob", (64, 36));
@@ -272,6 +273,77 @@ fn a_stream_popped_out_is_made_at_one_size_whichever_window_draws() {
     let _ = popout_sized(&mut app, id, Size::new(1600.0, 900.0));
     let _ = crate::call::update(&mut app, Event::PopIn(id));
     assert_eq!(asked(&app, main, frame), large, "its tile's alone again");
+}
+
+/// Whether a call's tile has `words` on it: the channel list says LIVE by
+/// whoever streams too.
+fn on_a_tile(app: &App, words: &str) -> bool {
+    use iced_test::selector::Candidate;
+    let tile = iced::widget::Id::new(backcord_iced_kit::tile::TILE);
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (mut tiles, mut said) = (Vec::new(), Vec::new());
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        match candidate {
+            Candidate::Container {
+                id: Some(id),
+                bounds,
+                ..
+            } if *id == tile => tiles.push(bounds),
+            Candidate::Text {
+                content,
+                bounds,
+                visible_bounds: Some(_),
+                ..
+            } if content == words => said.push(bounds),
+            _ => {}
+        }
+        None::<()>
+    });
+    said.iter()
+        .any(|bounds| tiles.iter().any(|tile| tile.contains(bounds.center())))
+}
+
+/// A stream watched and frozen says so in LIVE's place on its tile, with the
+/// click back to live; its menu freezes it and saves its picture.
+#[test]
+fn a_frozen_stream_shows_the_way_back_to_live() {
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.streaming = true;
+        state.voice.participants.push(bob);
+        state.voice.watching.push(voice::Watching {
+            user: "bob".into(),
+            name: "Bob".into(),
+            opening: false,
+            frames: None,
+            viewers: Vec::new(),
+            quality: None,
+            paused: false,
+            frozen: false,
+        });
+    });
+    app.call.focus = Some(crate::call::Focus::Stream("bob".into()));
+    assert!(on_a_tile(&app, "LIVE"));
+    assert!(!shows(&app, "Back to Live"));
+    let _ = crate::call::update(&mut app, Event::StreamMenu("bob".into()));
+    let labels = |app: &App| -> Vec<String> {
+        let menu = app.win.menu.as_ref().expect("the stream's menu");
+        menu.rows.iter().map(|row| row.label.to_string()).collect()
+    };
+    assert!(labels(&app).iter().any(|label| label == "Freeze Picture"));
+    assert!(labels(&app).iter().any(|label| label == "Save Screenshot"));
+    app.win.menu = None;
+    super::change(&mut app, |state| state.voice.watching[0].frozen = true);
+    assert!(on_a_tile(&app, "Back to Live"));
+    assert!(!on_a_tile(&app, "LIVE"));
+    let _ = crate::call::update(&mut app, Event::StreamMenu("bob".into()));
+    assert!(labels(&app).iter().any(|label| label == "Back to Live"));
 }
 
 #[test]
@@ -958,6 +1030,7 @@ fn a_stream_ending_full_screen_doesnt_leave_the_next_tile_so() {
         viewers: Vec::new(),
         quality: None,
         paused: false,
+        frozen: false,
     };
     change(&mut app, |state| {
         for id in ["bob", "carl"] {
@@ -1003,6 +1076,7 @@ fn a_refused_watch_stream_is_forgotten_at_the_refusal() {
         viewers: Vec::new(),
         quality: None,
         paused: false,
+        frozen: false,
     };
     change(&mut app, |state| {
         for id in ["bob", "carl"] {
@@ -1512,6 +1586,7 @@ fn the_tiles_are_an_even_grid_until_one_is_clicked() {
             viewers: Vec::new(),
             quality: None,
             paused: false,
+            frozen: false,
         });
     });
     assert_eq!(app.call.focus, None, "a stream watched isn't made large");
@@ -1571,6 +1646,7 @@ fn the_tiles_are_an_even_grid_until_one_is_clicked() {
             viewers: Vec::new(),
             quality: None,
             paused: false,
+            frozen: false,
         });
     });
     assert_eq!(app.call.focus, large, "Watch Stream starts it large");
@@ -1820,6 +1896,7 @@ fn a_watched_streams_tile_says_how_it_comes() {
             viewers: Vec::new(),
             quality: None,
             paused: false,
+            frozen: false,
         });
     });
     let link = |height: u32| {

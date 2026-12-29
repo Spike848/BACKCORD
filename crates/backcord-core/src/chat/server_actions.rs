@@ -213,6 +213,9 @@ pub enum RoleAction {
     Delete(String),
     /// The members holding a role; [`Event::RoleHolders`] follows.
     Members(String),
+    /// The same, with how many hold it now, once many were given it or lost
+    /// it.
+    Recount(String),
     /// Members whose names start with a text, for Add Members;
     /// [`Event::RoleCandidates`] follows, or [`Event::RoleFindFailed`].
     FindMembers(String),

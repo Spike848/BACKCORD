@@ -55,6 +55,9 @@ pub enum Event {
     /// The command palette's command, by its place in `Quick::commands`:
     /// the switcher closes and the root runs it.
     Run(usize),
+    /// The next page of Settings laid out for the command palette's search,
+    /// by the root (`palette::gather`).
+    Gather,
     /// Find a conversation, above Friends: the switcher for people alone.
     FindConversation,
     Search(String),
@@ -108,6 +111,13 @@ pub struct Quick {
     /// `places` were found for among them.
     pub commands: Vec<crate::palette::Command>,
     commands_for: Option<String>,
+    /// How many of them were made as it opened: after those come the
+    /// settings the search found.
+    own_commands: usize,
+    /// What finds the settings, once something is typed there, and the
+    /// next page of them on its way.
+    pub finder: crate::settings::Finder,
+    pub gathering: Option<iced::task::Handle>,
 }
 
 /// A place the switcher found, as its row shows it.
@@ -179,8 +189,8 @@ impl Quick {
                 let top = self.update(Event::Search(">".to_owned()), cx);
                 return Task::batch([top, operation::focus(SWITCHER)]);
             }
-            // The root runs it.
-            Event::Run(_) => {}
+            // The root's.
+            Event::Run(_) | Event::Gather => {}
             Event::FindConversation => {
                 *self = Quick::default();
                 cx.dispatch(Action::FindConversation);
@@ -344,6 +354,8 @@ impl Quick {
         // Out of the command palette, its commands go.
         if self.commands_for.take().is_some() {
             self.commands = Vec::new();
+            self.finder = Default::default();
+            self.gathering = None;
         }
         let made_for = (
             query.clone(),
@@ -558,12 +570,33 @@ impl Quick {
     /// by `fresh` when it has none yet.
     pub fn show_commands(&mut self, query: &str, fresh: Option<Vec<crate::palette::Command>>) {
         if let Some(fresh) = fresh {
+            self.own_commands = fresh.len();
             self.commands = fresh;
         }
+        self.commands.truncate(self.own_commands);
         let rest = crate::palette::query(query).unwrap_or_default();
         self.places = crate::palette::found(&self.commands, rest);
+        crate::palette::add_settings(&mut self.commands, &mut self.places, rest, &self.finder);
         self.commands_for = Some(query.to_owned());
         self.made_for = None;
+    }
+
+    /// The places found again as more settings came, the row the keys went
+    /// to still lit.
+    pub fn find_commands_again(&mut self) {
+        let Some(query) = self.commands_for.clone() else {
+            return;
+        };
+        let named = |found: &Found| (found.name.clone(), found.place.clone());
+        let lit = (self.chosen > 0)
+            .then(|| self.places.get(self.chosen).map(named))
+            .flatten();
+        self.show_commands(&query, None);
+        if let Some(lit) = lit
+            && let Some(at) = self.places.iter().position(|found| named(found) == lit)
+        {
+            self.chosen = at;
+        }
     }
 
     /// The list scrolled so the row the keys light shows.
@@ -959,7 +992,7 @@ impl<'a> View<'a> {
         );
         body = body.push(
             text(backcord_iced_kit::i18n::tr(if commands {
-                "Enter runs the command lit. Without the > the switcher finds places."
+                "Enter runs the command or flips the setting lit. Without the > it finds places."
             } else {
                 "Protip: start searches with @ # ! * to narrow results."
             }))

@@ -212,6 +212,32 @@ impl Layer {
         }
     }
 
+    /// BACKCORD port: where its boxes, pictures, texts and shaders are drawn,
+    /// in units, for [`crate::tally`].
+    pub(crate) fn places(&self) -> [Vec<Rectangle>; 4] {
+        let mut texts = Vec::new();
+        for item in self.text.borrow().iter() {
+            if let text::Item::Group {
+                text,
+                transformation,
+            } = item
+            {
+                texts.extend(
+                    text.iter()
+                        .filter_map(reach)
+                        .map(|bounds| bounds * *transformation),
+                );
+            }
+        }
+        let shaders = self.primitives.iter();
+        [
+            self.quads.borrow().extents().collect(),
+            self.images.borrow().iter().map(image::extent).collect(),
+            texts,
+            shaders.map(|instance| instance.bounds).collect(),
+        ]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.quads.borrow().is_empty()
             && self.triangles.is_empty()

@@ -71,7 +71,7 @@ struct Unroll<'a, M> {
 }
 
 #[derive(Debug, Default)]
-struct State {
+pub(super) struct State {
     folds: Option<u64>,
     open: Option<bool>,
     /// The height shown, and the one it goes from, since when.
@@ -83,11 +83,16 @@ struct State {
 
 impl State {
     /// The height at `now` of a child `full` tall.
-    fn step(&mut self, open: bool, full: f32, now: Instant) -> f32 {
+    pub(super) fn step(&mut self, open: bool, full: f32, now: Instant) -> f32 {
         if self.open.replace(open).is_some_and(|before| before != open) && lively() {
             self.way = Some((self.height, now));
         }
         self.go(full, now, lasts(UNROLL))
+    }
+
+    /// Whether it's on its way.
+    pub(super) fn moves(&self) -> bool {
+        self.way.is_some()
     }
 
     /// The same for one that goes to each new height ([`eases`]).

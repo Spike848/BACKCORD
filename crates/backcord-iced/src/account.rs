@@ -333,6 +333,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let ground = theme.raised;
     let edge = seam(theme);
     let mut body = column![];
+    // First, so it stays the same one as the rest comes and goes.
+    if let Some(summary) = crate::call_summary::view(ctx, edge) {
+        body = body.push(summary);
+    }
     if let Some(suggestion) = crate::call::new_device::view(ctx) {
         body = body.push(suggestion).push(bar(edge, Length::Fill, 1));
     }

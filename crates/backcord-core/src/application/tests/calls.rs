@@ -673,6 +673,7 @@ fn streams_sound_as_others_start_and_stop_watching() {
                 viewers: viewers.iter().map(|&viewer| viewer.into()).collect(),
                 quality: None,
                 paused: false,
+                frozen: false,
             })
             .collect(),
         ..Default::default()
@@ -971,6 +972,14 @@ fn calls_sound_as_people_come_and_go_but_not_while_reconnecting_or_ringing() {
             Effect::Sound(Sound::Mute)
         ]
     ));
+    // Pause Camera, Mic and Stream makes no sound of it, either way.
+    for muted in [true, false] {
+        let effects = app.dispatch(Action::MuteQuietly(muted));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::Voice(voice::Command::Mute(told)))] if *told == muted
+        ));
+    }
     assert!(matches!(
         app.dispatch(Action::UnmuteOnJoin).as_slice(),
         [Effect::Backend(Command::Voice(voice::Command::Mute(false)))]

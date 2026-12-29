@@ -41,8 +41,7 @@ pub const PAGES: [Section; 8] = [
 /// Asked for every card, each time a page with cards is built.
 pub fn home(flip: &Pref) -> Option<Section> {
     Some(match flip {
-        Pref::CollapsibleUi(..)
-        | Pref::UnreadCountBadge(..)
+        Pref::UnreadCountBadge(..)
         | Pref::MessagePeek(..)
         | Pref::PlatformIndicators(..)
         | Pref::Look(look_plugins::Setting::On(

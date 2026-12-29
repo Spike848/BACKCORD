@@ -21,14 +21,11 @@ pub fn favorite_gifs() -> Option<Vec<crate::gifs::Favorite>> {
 pub fn pictures_kept() -> usize {
     match media() {
         Some(media) if media.ready() => media.usage().files as usize,
-        _ => [
-            file().map(|file| file.with_file_name("discord-media").join("small")),
-            pictures(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|folder| kept_in(&folder))
-        .sum(),
+        media => [media.map(|media| media.small()), pictures()]
+            .into_iter()
+            .flatten()
+            .map(|folder| kept_in(&folder))
+            .sum(),
     }
 }
 

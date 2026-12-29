@@ -98,16 +98,16 @@ impl Leave {
 /// playing, but always once they rest, and after a press, which may be
 /// what closes it.
 #[derive(Clone, Copy, Debug)]
-struct Turn {
+pub(super) struct Turn {
     began: Instant,
     taken: Instant,
     /// The next frame drawn takes it.
-    due: bool,
+    pub(super) due: bool,
 }
 
 impl Turn {
     /// First taken at `now`.
-    fn new(now: Instant) -> Self {
+    pub(super) fn new(now: Instant) -> Self {
         Self {
             began: now,
             taken: now,
@@ -118,7 +118,7 @@ impl Turn {
     /// A frame at `now`: when to ask for another, for a drawing this one
     /// doesn't take. Anything still moving comes before that and puts it
     /// off, so it's one frame as all of it rests.
-    fn frame(&mut self, now: Instant) -> Option<Instant> {
+    pub(super) fn frame(&mut self, now: Instant) -> Option<Instant> {
         self.due |= now < self.began + lasts(FRESH) || now >= self.taken + APART;
         if self.due {
             self.taken = now;
@@ -129,7 +129,7 @@ impl Turn {
 }
 
 /// Whether `event` is a press, which may close what's open.
-fn presses(event: &iced::Event) -> bool {
+pub(super) fn presses(event: &iced::Event) -> bool {
     matches!(event, iced::Event::Mouse(mouse::Event::ButtonPressed(_)))
 }
 
@@ -613,6 +613,13 @@ pub fn forget() {
     SLOTS.with_borrow_mut(HashMap::clear);
     GOING.with_borrow_mut(Vec::clear);
     PLACE.set(None);
+    super::hold::forget();
+}
+
+/// The frames of the window drawn so far, counted by [`host`]: none where
+/// there's no host.
+pub(super) fn frames() -> u64 {
+    FRAME.get()
 }
 
 /// After the view heard of the frame at `now`: what said nothing since the

@@ -21,6 +21,9 @@ pub struct BoostsPage {
     pub found: Option<ServerBoosts>,
     /// When the page opened, which its levels' lines fill from.
     pub opened: Instant,
+    /// What its boosts are spent on changed while it was being read: it's
+    /// read again after.
+    pub stale: bool,
 }
 
 impl BoostsPage {
@@ -95,6 +98,7 @@ impl Application {
             error: None,
             found: None,
             opened: Instant::now(),
+            stale: false,
         });
         if !self.state.nav_walking {
             self.state
@@ -104,18 +108,24 @@ impl Application {
         effects
     }
 
-    /// Asks Discord for the open page's boosts, unless it's asked already.
+    /// Asks Discord for the open page's boosts, unless it's asked already,
+    /// and for this account's, whose dates the page shows, when they aren't
+    /// read yet.
     pub(super) fn ask_boosts(&mut self) -> Vec<Effect> {
         let Some(page) = self.state.boosts_page.as_mut().filter(|page| !page.loading) else {
             return vec![];
         };
         page.loading = true;
         page.error = None;
-        vec![Effect::Backend(Command::Discord(
+        let mut effects = vec![Effect::Backend(Command::Discord(
             DiscordCommand::ServerBoosts {
                 server: page.server.clone(),
             },
-        ))]
+        ))];
+        if self.state.inventory.boosts.value.is_none() {
+            effects.extend(self.inventory_input(InventoryInput::LoadBoosts));
+        }
+        effects
     }
 
     pub(super) fn boosts_loaded(&mut self, server: &str, result: Result<ServerBoosts, String>) {
@@ -140,6 +150,9 @@ impl Application {
             Ok(found) if page.found.as_ref().is_some_and(|had| had.read > found.read) => {}
             Ok(found) => {
                 page.error.clone_from(&found.refused);
+                let known = &mut self.state.inventory.power_ups;
+                known.retain(|one| one.server != server);
+                known.extend(found.power_ups.iter().cloned());
                 page.found = Some(found);
             }
             Err(error) => page.error = Some(error),
@@ -189,7 +202,8 @@ impl Application {
         let Some(page) = self.state.boosts_page.as_mut().filter(|page| !page.loading) else {
             return vec![];
         };
-        if (page.total, page.tier) == (total, tier) {
+        let stale = std::mem::take(&mut page.stale);
+        if !stale && (page.total, page.tier) == (total, tier) {
             return vec![];
         }
         page.total = total;

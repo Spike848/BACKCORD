@@ -53,6 +53,9 @@ permission:
   what in the server.
 - [Bans](#bans), with Ban Members or View Audit Log, under Moderation: the
   server's bans, and revoking one, which takes Ban Members.
+- [Moderator Board](#moderator-board), under Moderation, BACKCORD's own,
+  with View Audit Log or any permission over members: joins, departures,
+  bans, kicks, timeouts and AutoMod on one page.
 - [Webhooks](#webhooks), with Manage Webhooks, under Apps, where Discord's
   Integrations is: the server's webhooks, the [channels it
   follows](#channels-followed) and, with Manage Server too, its [apps and
@@ -64,6 +67,8 @@ permission:
   Community, with Manage Server, on a Community server.
 - [Server Template](#server-template), after a line, with Manage Server:
   the server's template, made, synced, renamed and deleted, and its link.
+- [Server Backup](#server-backup), under it, BACKCORD's own, with Manage
+  Server: the server saved to a file, and what changed since.
 - [Server Insights](#server-insights), under Insights, with View Server
   Insights: how the server is doing.
 - [Delete Server](#delete-server-and-transfer-ownership), last, in red,
@@ -118,7 +123,9 @@ go to bots alone. While the page is open, it's fetched again three seconds
 on, once for all the changes made meanwhile, and once more if another came
 since; with no such page open nothing is asked. What was written on the
 page stays, and the rest follows; a webhook deleted elsewhere closes. A
-refusal leaves the page as it was.
+refusal leaves the page as it was. The entries of kicks, bans, timeouts
+and AutoMod pass on whole (`Live::ServerModerated`), for an open
+[Moderator Board](#moderator-board).
 
 Server Profile reads `GET /guilds/{id}/profile` and saves with `PATCH
 /guilds/{id}/profile`, as Discord's page does, with `name`,
@@ -326,6 +333,50 @@ Discord is asked only on the click: `member-ids` above, which lists at most
 says how many of how many it checked; @everyone's holders aren't listed, so
 only the role itself is looked at. A role changed by someone else meanwhile
 offers to check again.
+
+### Members from a List
+
+BACKCORD's own: Manage Members' "Give or take it from a list of people"
+(`many_members.rs`) takes up to 200 pasted ids or usernames, as Members' Select
+Members by List does, and asks the gateway who they are. It shows who would
+get the role, or lose it, who has it already or doesn't, and what matched
+nobody; nothing changes before its button. Then a paced job (`paced.rs`)
+sends one request a member, 300 to 450 ms apart, waiting out each 429 as long
+as Discord asks; Stop ends it. After it, each member Discord refused is named
+with why, and those Stop left out; Try Again sends only those left. It's
+offered only for a role this account may give.
+
+### Roles with a lot of power, and roles nobody uses
+
+Two lists over Roles (`role_report.rs`) that read what Roles and the server's
+snapshot hold already: no request goes, and nothing can be changed from them
+but by opening a role.
+
+- With a lot of power: Administrator; what changes the server (Manage
+  Server, Manage Roles, Manage Channels, Manage Webhooks); what acts on other
+  people (ban, kick, time out, Manage Messages, Manage Threads, @everyone),
+  each in words. Powers only a channel's permissions give are told with the
+  channels.
+- Nobody uses: held by nobody, with no channel naming them or with some; and
+  held, but with no colour, icon, place of their own, mention, channel or
+  permission @everyone lacks. Roles an app or Discord gives are only counted.
+  It says that a bot giving a role, AutoMod, onboarding, an emoji, a command
+  and its last use can't be known. "Channels nobody uses" opens Channel Health
+  ([Dialogs](../client/dialogs.md)).
+
+### Compare Roles
+
+Compare Roles, beside Roles' title, puts two roles side by side
+(`RoleInput::Compare`, `role_compare.rs` in the core and
+`roles/compare.rs` in the window), @everyone among them. First the
+permissions only one of them gives, then each channel and category whose
+overrides aren't the same for both, allowed, denied or not set; under
+them, in a line each, what both give, what neither gives and the channels
+with the same overrides. It's worked out from the roles the page has and
+the channels READY sent: Discord is asked nothing. Channels whose names
+Discord hides from this account are left out, and a role someone changes
+meanwhile shows as it is now. Administrator is said apart, as it gives
+everything whatever else is set.
 
 ### View Server As Role
 
@@ -933,6 +984,38 @@ in it, its oldest entry's id as a number, and its moderator as a place in
 the user filter's list, whose avatar its rows share; only the open row's
 lines are made for the screen.
 
+## Moderator Board
+
+Moderator Board (`application/server_settings/mod_board.rs`,
+`server_settings/mod_board.rs` in the window) is BACKCORD's own. It puts
+in one list, newest first, or one kind at a time:
+
+- bans, kicks, timeouts and what AutoMod did, from the audit log
+  (`GET /guilds/{id}/audit-logs` with `action_type` 22, 20, 24 and 143 to
+  145), with View Audit Log. Of 24, Update Member, only the entries that
+  change `communication_disabled_until` show;
+- joins, from the member search Members makes, by newest, 50 at a time,
+  with any permission over members;
+- departures, which Discord lists nowhere: those GUILD_MEMBER_REMOVE told
+  of while BACKCORD ran, up to 200 comings and goings for each server this
+  account moderates, in memory alone (`application/server_watch.rs`).
+
+It asks for one thing at a time, the next only once the last answered, and
+stops at a refusal until Try Again. Load More asks only for the kind known
+least far back, and rows older than that wait for it, so a gap never looks
+like a quiet day. While the page is open, GUILD_MEMBER_ADD,
+GUILD_MEMBER_REMOVE and GUILD_AUDIT_LOG_ENTRY_CREATE put what happens on
+top without another request. Nothing is done to anyone from here; a row of
+someone who joined or left opens their profile.
+
+### Join Rush Warning
+
+Join Rush Warning (Plugins, off by default) says in one line of the
+window, without a sound or a system notification, that many people joined
+a server this account moderates within a minute: 10 unless another count
+from 3 to 100 is written. It counts as each join comes, with no timer, and
+says nothing more of that server for ten minutes. It takes no action.
+
 ## Bans
 
 Bans is Discord's Server Ban List: the server's bans in Discord's order, 100
@@ -1118,6 +1201,25 @@ then sends `DELETE /guilds/{id}/templates/{code}`. Each acts at once, may
 wait for [two-factor authentication](#two-factor-authentication), and
 reads the list again. Discord's client does this in a dialog; BACKCORD
 gives it a page. Preview Template isn't offered.
+
+## Server Backup
+
+Server Backup (`backcord-discord/src/server_backup.rs`,
+`discord_text/server_backup.rs`) is BACKCORD's own, and only reads. Save a
+Backup asks `GET /guilds/{id}` and `GET /guilds/{id}/channels`, one after
+the other, and writes to the file chosen, as JSON: the server's settings,
+its roles with their permissions, and its categories and channels with
+their order, settings and overrides. Messages, members, invites and
+pictures aren't in it (a picture is only its hash), and a channel this
+account can't see is only its id. The file is written beside its place and
+then renamed, so an older backup stays whole if it can't be.
+
+Compare with a Backup reads such a file, refuses one of another server
+before anything is asked, asks the same two requests, and lists what was
+added, removed, moved or changed since, each setting with what it was and
+is. In an order only the fewest things that had to move are called moved.
+A channel that was or is hidden from this account is never called gone or
+new. There's no restore: nothing is ever sent to Discord.
 
 ## Community
 

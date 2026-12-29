@@ -392,7 +392,7 @@ pub fn dialog<'a>(
         ],
         Switch::StickerSize => {
             let at: usize = text(prefs, STICKER_SIZE).parse().unwrap_or(1);
-            let names = ["Tiny", "Small", "Medium", "Large"].map(tr);
+            let names = ["Tiny", "Small", "Medium##size", "Large"].map(tr);
             vec![
                 form::heading(theme, tr("STICKERS IN CHAT")),
                 choices(theme, &names, at.min(names.len() - 1), |at| {

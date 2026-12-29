@@ -46,9 +46,11 @@ use crate::{
     voice::{Resolution, StreamQuality, StreamStats},
 };
 
+mod areas;
 mod board;
 mod capture;
 mod glance;
+mod inset;
 mod job;
 mod over;
 mod playout;
@@ -57,11 +59,12 @@ mod showing;
 mod sink;
 mod worker;
 
-pub use crate::on_air::{INK_LASTS, Ink, MOST_VIEW, Still, View};
+pub use crate::on_air::{Area, Corner, INK_LASTS, Ink, Inset, MOST_AREAS, MOST_VIEW, Still, View};
 use board::Board;
 pub use board::{BOARD, PAPER};
 use capture::*;
 use glance::*;
+use inset::Filmed;
 pub use job::*;
 use over::Over;
 use playout::*;

@@ -146,6 +146,7 @@ unsafe extern "system" fn procedure(
     if message == WM_ENDSESSION && wparam != 0 {
         tracing::info!("Windows ends the session: saving");
         backcord_iced::save_last();
+        crate::update::trial::session_ends();
         return 0;
     }
     if message == QUIT {

@@ -263,6 +263,8 @@ pub(super) fn pictures_on_screen<'a>(
                     | server_settings::Page::Template(_)
                     | server_settings::Page::Official(_)
                     | server_settings::Page::Insights(_)
+                    | server_settings::Page::ModBoard(_)
+                    | server_settings::Page::Backup(_)
                     | server_settings::Page::Bans(_),
                 )
                 | None => (None, None),

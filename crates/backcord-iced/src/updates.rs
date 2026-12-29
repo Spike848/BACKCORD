@@ -4,7 +4,8 @@
 //! shows what it found, and tells of a newer release once in a
 //! notification that opens About. Nothing installs unless Update and
 //! restart is pressed, or an earlier release is gone back to
-//! (`updates/go_back.rs`), or another program is tried in this one's place
+//! (`updates/go_back.rs`; by itself too, before any window, where that's
+//! turned on: `src/update/trial.rs`), or another program is tried in this one's place
 //! (`updates/other.rs`); once the update is ready, the window ends so `main`
 //! can finish it, after the call if there's one. It runs with Settings closed; About only shows it
 //! (`settings/updates.rs`).
@@ -22,7 +23,7 @@ use crate::{
 
 mod go_back;
 mod other;
-pub use go_back::{GoingBack, part as go_back_part, ran_before};
+pub use go_back::{GoingBack, left_behind, part as go_back_part, ran_before};
 pub use other::{Compared, Trying, program_moved, shown as other_part};
 
 /// How long between looks while BACKCORD runs. GitHub allows an address 60
@@ -59,6 +60,7 @@ pub fn choices(layout: &Layout) -> UpdateChoices {
         nightlies: prefs.update_nightlies,
         skipped: prefs.skipped_update.clone(),
         ran_before: prefs.ran_before.clone(),
+        goes_back: prefs.update_goes_back,
     }
 }
 

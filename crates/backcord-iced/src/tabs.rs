@@ -5,14 +5,15 @@
 //! opens one; going somewhere puts it in the tab in front, or in a new
 //! tab after it when that one is pinned. A tab's menu pins it or closes
 //! it; Ctrl+W closes the one in front, Ctrl+Shift+P pins it, and Ctrl+Tab
-//! and Ctrl+Shift+Tab go round them. The + after them lists the tabs
+//! and Ctrl+Shift+Tab go round them. Dragging one puts it in another order,
+//! the pinned ones among themselves. The + after them lists the tabs
 //! closed lately, to open again. They're kept in `layout.json`.
 
 use iced::{
-    Alignment, Element, Length, Point, Task,
+    Alignment, Element, Length, Point, Size, Task,
     widget::{Space, button, column, container, mouse_area, row, text, tooltip},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,7 @@ use crate::{
     elide::elide,
     fonts::BOLD,
     pictures::Icon,
+    widgets::sorted::{Slots, Sorted, moved},
     window_bar,
 };
 
@@ -30,9 +32,15 @@ use crate::{
 pub const MOST: usize = 10;
 /// How many closed tabs Recently Closed remembers.
 const CLOSED: usize = 10;
-/// A tab's widest, and its height in the title bar.
+/// A tab's widest and narrowest, its height in the title bar, and the room
+/// between two. They share the bar's middle, all as wide.
 const TAB_WIDTH: f32 = 180.0;
+const TAB_LEAST: f32 = 32.0;
 const TAB_HEIGHT: f32 = 24.0;
+const TAB_GAP: f32 = 2.0;
+/// Narrower than this, only the tab in front has its x: a middle click
+/// closes any.
+const TAB_WITH_X: f32 = 72.0;
 /// The Recently Closed popout's width.
 const POPOUT_WIDTH: f32 = 280.0;
 
@@ -67,6 +75,8 @@ pub enum Event {
     Select(usize),
     /// A tab's x, its menu's Close Tab, or a middle click on it.
     Close(usize),
+    /// A tab dragged, from its place to another's.
+    Move(usize, usize),
     /// Its menu's Pin Tab or Unpin Tab.
     TogglePin(usize),
     /// A tab's menu, where the pointer was pressed.
@@ -92,6 +102,44 @@ impl Tabs {
         self.open.len() >= 2
     }
 
+    fn pinned(&self) -> usize {
+        self.open.iter().filter(|tab| tab.pinned).count()
+    }
+
+    /// Where a new tab goes: after the one in front, and after the pinned.
+    fn next_place(&self) -> usize {
+        (self.active + 1).min(self.open.len()).max(self.pinned())
+    }
+
+    /// Puts the tab at `from` at `to`, a pinned one among the pinned and
+    /// another after them; the same one stays in front. Whether it moved.
+    pub fn move_to(&mut self, from: usize, to: usize) -> bool {
+        let Some(tab) = self.open.get(from) else {
+            return false;
+        };
+        let pinned = self.pinned();
+        let to = if tab.pinned {
+            to.min(pinned - 1)
+        } else {
+            to.min(self.open.len() - 1).max(pinned)
+        };
+        if from == to {
+            return false;
+        }
+        moved(&mut self.open, from, to);
+        let active = self.active;
+        self.active = if active == from {
+            to
+        } else if from < active && active <= to {
+            active - 1
+        } else if to <= active && active < from {
+            active + 1
+        } else {
+            active
+        };
+        true
+    }
+
     /// The room in the tab in front.
     pub fn active_room(&self) -> Option<&str> {
         self.open.get(self.active).map(|tab| tab.room.as_str())
@@ -112,7 +160,7 @@ impl Tabs {
         match self.open.get_mut(self.active) {
             Some(tab) if !tab.pinned => room.clone_into(&mut tab.room),
             _ if count < MOST => {
-                let at = (self.active + 1).min(self.open.len());
+                let at = self.next_place();
                 self.open.insert(
                     at,
                     Tab {
@@ -157,7 +205,7 @@ impl Tabs {
         if self.open.len() >= MOST {
             return false;
         }
-        let at = (self.active + 1).min(self.open.len());
+        let at = self.next_place();
         self.open.insert(
             at,
             Tab {
@@ -207,7 +255,7 @@ impl Tabs {
         tab.pinned = !tab.pinned;
         let front = self.open.get(self.active).cloned();
         let tab = self.open.remove(index);
-        let pinned = self.open.iter().filter(|tab| tab.pinned).count();
+        let pinned = self.pinned();
         self.open.insert(pinned, tab);
         if let Some(front) = front {
             self.active = self.open.iter().position(|tab| *tab == front).unwrap_or(0);
@@ -329,6 +377,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let active = tabs.active;
             let front = tabs.close(active);
             show(app, front)
+        }
+        Event::Move(from, to) => {
+            if tabs.move_to(from, to) {
+                keep(app);
+            }
+            Task::none()
         }
         Event::TogglePin(index) => {
             tabs.toggle_pin(index);
@@ -465,70 +519,53 @@ fn name_of(app: &App, id: &str) -> (String, Icon, bool) {
 /// The tabs across the title bar's middle, then the + that lists those
 /// closed lately: none while fewer than two are open.
 pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
-    let tabs = &app.layout.channel_tabs;
-    if !tabs.shown() {
+    if !app.layout.channel_tabs.shown() {
         return None;
     }
+    Some(iced::widget::responsive(move |room| strip(app, room.width).into()).into())
+}
+
+/// The strip in `room`, its tabs as wide as it leaves them.
+fn strip(app: &App, room: f32) -> iced::widget::Container<'_, Message> {
+    let tabs = &app.layout.channel_tabs;
     let theme = &app.theme;
-    let mut strip = row![].spacing(2).align_y(Alignment::Center);
-    for (index, tab) in tabs.open.iter().enumerate() {
-        let front = index == tabs.active;
-        let (name, icon, direct) = name_of(app, &tab.room);
-        let said = name.clone();
-        let label = backcord_iced_kit::i18n::t(format!("Close tab, {name}"));
-        let ink = if front { theme.text } else { theme.secondary };
-        let mut face = row![].spacing(6).align_y(Alignment::Center);
-        if tab.pinned {
-            face = face.push(app.look().glyph(Icon::Pin, 12, ink).boxed(12.0));
+    let count = tabs.open.len() as f32;
+    let width = ((room - TAB_HEIGHT) / count - TAB_GAP)
+        .floor()
+        .clamp(TAB_LEAST, TAB_WIDTH);
+    let tile = Size::new(width, TAB_HEIGHT);
+    let slots = Slots {
+        columns: usize::MAX,
+        step: Size::new(width + TAB_GAP, TAB_HEIGHT),
+        tile,
+        top: 0.0,
+    };
+    let mut strip = row![].spacing(TAB_GAP).align_y(Alignment::Center);
+    // The pinned drag among themselves, and so do the others.
+    for pinned in [true, false] {
+        let places: Vec<usize> = (0..tabs.open.len())
+            .filter(|at| tabs.open[*at].pinned == pinned)
+            .collect();
+        if places.is_empty() {
+            continue;
         }
-        let picture: Element<'_, Message> = if direct {
-            let avatar = app
-                .client
-                .state()
-                .rooms
-                .iter()
-                .find(|room| room.id == tab.room)
-                .and_then(|room| room.avatar.as_deref());
-            app.ctx().avatar(avatar, &name, 16.0, 8.0, 1.0)
-        } else {
-            app.look().glyph(icon, 14, ink).boxed(14.0).into()
-        };
-        face = face
-            .push(picture)
-            .push(elide(name).size(12).font(BOLD).color(ink).shrink());
-        let close = button(
-            container(app.look().glyph(Icon::X, 10, theme.secondary).boxed(10.0))
-                .center(Length::Fill),
-        )
-        .padding(0)
-        .width(16)
-        .height(16)
-        .on_press(tab_message(Event::Close(index)))
-        .style(lit_style(None, theme.wash(0.12), 4.0))
-        .by_keys(label.as_str(), theme.text);
-        let close = tooltip(
-            close,
-            controls::tip(theme, label),
-            tooltip::Position::Bottom,
-        )
-        .gap(6);
-        let rest = front.then(|| theme.wash(0.12));
-        let body = button(
-            row![container(face).width(Length::Fill).clip(true), close]
-                .spacing(4)
-                .align_y(Alignment::Center),
-        )
-        .padding([0, 8])
-        .width(Length::Shrink)
-        .height(TAB_HEIGHT)
-        .on_press(tab_message(Event::Select(index)))
-        .style(lit_style(rest, theme.wash(0.08), 6.0))
-        .by_keys(said, theme.text);
-        let area = mouse_area(container(body).max_width(TAB_WIDTH))
-            .on_middle_press(tab_message(Event::Close(index)));
-        strip = strip.push(crate::widgets::RightPress::new(area, move |at| {
-            tab_message(Event::Menu(index, at))
-        }));
+        let mut tiles = Sorted::new(slots, places.len());
+        // A room may be in two tabs: each is known by which of them it is.
+        let mut again: HashMap<&str, usize> = HashMap::new();
+        for (place, index) in places.iter().copied().enumerate() {
+            let tab = &tabs.open[index];
+            let nth = again.entry(tab.room.as_str()).or_default();
+            let key = crate::app::key(&format!("{}/{nth}", tab.room));
+            *nth += 1;
+            tiles.push(key, place, tab_face(app, index, tab, width));
+        }
+        if places.len() > 1 {
+            tiles = tiles.on_move(places.len(), move |from, to| {
+                let at = |place: usize| places.get(place).copied().unwrap_or_default();
+                tab_message(Event::Move(at(from), at(to)))
+            });
+        }
+        strip = strip.push(tiles);
     }
     let plus = button(
         container(app.look().glyph(Icon::Add, 14, theme.secondary).boxed(14.0))
@@ -552,7 +589,70 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
         )
         .gap(6),
     );
-    Some(strip.into())
+    container(strip).center(Length::Fill)
+}
+
+/// The tab at `index`, `width` wide: what it shows, its x, a middle click
+/// that closes it and its menu.
+fn tab_face<'a>(app: &'a App, index: usize, tab: &'a Tab, width: f32) -> Element<'a, Message> {
+    let theme = &app.theme;
+    let front = index == app.layout.channel_tabs.active;
+    let (name, icon, direct) = name_of(app, &tab.room);
+    let said = name.clone();
+    let label = backcord_iced_kit::i18n::t(format!("Close tab, {name}"));
+    let ink = if front { theme.text } else { theme.secondary };
+    let mut face = row![].spacing(6).align_y(Alignment::Center);
+    if tab.pinned {
+        face = face.push(app.look().glyph(Icon::Pin, 12, ink).boxed(12.0));
+    }
+    let picture: Element<'_, Message> = if direct {
+        let avatar = app
+            .client
+            .state()
+            .rooms
+            .iter()
+            .find(|room| room.id == tab.room)
+            .and_then(|room| room.avatar.as_deref());
+        app.ctx().avatar(avatar, &name, 16.0, 8.0, 1.0)
+    } else {
+        app.look().glyph(icon, 14, ink).boxed(14.0).into()
+    };
+    face = face
+        .push(picture)
+        .push(elide(name).size(12).font(BOLD).color(ink).shrink());
+    let mut line = row![container(face).width(Length::Fill).clip(true)]
+        .spacing(4)
+        .align_y(Alignment::Center);
+    if front || width >= TAB_WITH_X {
+        let close = button(
+            container(app.look().glyph(Icon::X, 10, theme.secondary).boxed(10.0))
+                .center(Length::Fill),
+        )
+        .padding(0)
+        .width(16)
+        .height(16)
+        .on_press(tab_message(Event::Close(index)))
+        .style(lit_style(None, theme.wash(0.12), 4.0))
+        .by_keys(label.as_str(), theme.text);
+        line = line.push(
+            tooltip(
+                close,
+                controls::tip(theme, label),
+                tooltip::Position::Bottom,
+            )
+            .gap(6),
+        );
+    }
+    let rest = front.then(|| theme.wash(0.12));
+    let body = button(line)
+        .padding([0, if width >= TAB_WITH_X { 8 } else { 4 }])
+        .width(Length::Fill)
+        .height(TAB_HEIGHT)
+        .on_press(tab_message(Event::Select(index)))
+        .style(lit_style(rest, theme.wash(0.08), 6.0))
+        .by_keys(said, theme.text);
+    let area = mouse_area(body).on_middle_press(tab_message(Event::Close(index)));
+    crate::widgets::RightPress::new(area, move |at| tab_message(Event::Menu(index, at))).into()
 }
 
 fn tab_message(event: Event) -> Message {

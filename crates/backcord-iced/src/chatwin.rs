@@ -124,8 +124,11 @@ pub enum Event {
     /// A chat window opened again: the call it was in as the graphics card
     /// was lost, which it joins again.
     Rejoin(LostCall),
+    /// A chat window: every other window hides its chats, as this one asked
+    /// for the time numbered so.
+    Hidden(u64),
     /// The main window: a chat window said how the account was left there,
-    /// or lost the graphics card.
+    /// lost the graphics card, or shares.
     SaidLeft,
 }
 
@@ -185,6 +188,13 @@ enum Ask {
         room: String,
         turn: u64,
     },
+    /// The window of `room` shares a screen, or is about to, or no longer
+    /// does: every other window hides its chats too, and it hears once they
+    /// have ([`Event::Hidden`]).
+    Hide {
+        room: String,
+        proof: Proof,
+    },
 }
 
 /// What the chat windows said, until the window's thread takes it in.
@@ -198,6 +208,8 @@ struct Said {
     lost: Vec<(String, Option<LostCall>)>,
     /// The last time each hid its chats ([`Ask::Covered`]).
     covered: HashMap<String, u64>,
+    /// What those that share ask ([`Ask::Hide`]).
+    hides: BTreeMap<String, Proof>,
 }
 
 type Left = Mutex<Said>;
@@ -233,7 +245,7 @@ impl Ask {
             }
             Self::Untimed { channel } => is_snowflake(channel),
             Self::Command { text, .. } => text.trim_start().starts_with('/'),
-            Self::Covered { .. } => true,
+            Self::Covered { .. } | Self::Hide { .. } => true,
             Self::Hushed { user, .. } => is_snowflake(user) || user.starts_with('@'),
             Self::Calling { call, .. } => call
                 .as_ref()
@@ -277,6 +289,15 @@ impl Ask {
             // The main window looks for it while it waits.
             Self::Covered { room, turn } => {
                 said(left).covered.insert(room.clone(), *turn);
+            }
+            Self::Hide { room, proof } => {
+                let mut left = said(left);
+                if proof.active {
+                    left.hides.insert(room.clone(), *proof);
+                } else {
+                    left.hides.remove(room);
+                }
+                SAID_LEFT.notify_one();
             }
         }
     }
@@ -412,7 +433,7 @@ impl Guards {
 
 /// Stream Proof as it is in the main window, whose stream a chat window
 /// doesn't know of: it went on showing its messages to who watched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proof {
     pub active: bool,
     pub offered: bool,
@@ -421,6 +442,13 @@ pub struct Proof {
     /// Which time the chats are asked to hide, for the answer once they are.
     #[serde(default)]
     pub turn: u64,
+    /// Whoever says so takes what's asked by a window below; one of an
+    /// earlier version doesn't.
+    #[serde(default)]
+    pub listens: bool,
+    /// It's for a window that shares, not the main one.
+    #[serde(default)]
+    pub asked: bool,
 }
 
 impl Proof {
@@ -443,6 +471,10 @@ pub fn tell_proof(app: &App) {
 /// Whether every chat window has shown its chats hidden since the main
 /// window asked for the `turn`th time.
 pub fn all_covered(turn: u64) -> bool {
+    // A chat window opens none of its own.
+    if is_child() {
+        return true;
+    }
     WINDOWS.with_borrow_mut(|windows| {
         LEFT.with(|left| {
             let left = said(left);
@@ -459,6 +491,48 @@ pub fn say_covered(turn: u64) {
     if let Some(room) = child_room() {
         ask_main(&Ask::Covered { room, turn });
     }
+}
+
+/// A chat window asks the main one to have every other window hide its chats
+/// while this one shares, when that changed.
+pub fn tell_asks(app: &App) {
+    let Some(room) = child_room() else {
+        return;
+    };
+    let now = app.proof_asks();
+    let before = OWN.with_borrow_mut(|own| std::mem::replace(&mut own.asks, now));
+    if before != now && (before.active || now.active) && !ask_main(&Ask::Hide { room, proof: now })
+    {
+        tracing::warn!("the main window can't be told of a share");
+    }
+}
+
+/// What the chat windows open that share ask.
+pub fn asks() -> Vec<(String, Proof)> {
+    let mut asks: Vec<_> = LEFT.with(|left| {
+        let hides = &said(left).hides;
+        hides
+            .iter()
+            .map(|(room, ask)| (room.clone(), *ask))
+            .collect()
+    });
+    asks.retain(|(room, _)| is_open(room));
+    asks
+}
+
+/// Whether `room` has a window open.
+pub fn is_open(room: &str) -> bool {
+    WINDOWS.with_borrow_mut(|windows| windows.get_mut(room).is_some_and(Open::alive))
+}
+
+/// Tells the chat window of `room` that every other hides its chats, as it
+/// asked for the `turn`th time.
+pub fn say_heard(room: &str, turn: u64) {
+    WINDOWS.with_borrow_mut(|windows| {
+        if let Some(open) = windows.get_mut(room) {
+            open.tell(&json_line("hidden", &turn));
+        }
+    });
 }
 
 /// A line of `word` and `value`, which JSON keeps on one line. It always
@@ -804,6 +878,7 @@ fn told_line(line: &str) -> Option<Event> {
             return told.map(|(user, left)| Event::Hushed(user, left));
         }
         "rejoin" => return serde_json::from_str(json).ok().map(Event::Rejoin),
+        "hidden" => return json.parse().ok().map(Event::Hidden),
         _ => {}
     }
     let mut words = line.trim().splitn(3, ' ');
@@ -845,6 +920,8 @@ struct Own {
     place: Option<Place>,
     /// The custom plug-ins' commands, as the main window last told them.
     commands: Vec<String>,
+    /// What the main window was last asked for a share here.
+    asks: Proof,
 }
 
 thread_local! {
@@ -942,11 +1019,10 @@ pub fn layout(mut layout: Layout) -> Layout {
     layout
 }
 
-/// A chat window's layout: the conversation alone (Focus View with
-/// Collapsible UI's channel list and account card hidden), and nothing
-/// that acts by itself, which stays the main window's: keybinds (but push
-/// to talk's), the
-/// automations, the presence and status plug-ins, the tools that listen,
+/// A chat window's layout: the conversation alone, without the
+/// server list, the channel list and the account card, and nothing that
+/// acts by itself, which stays the main window's: keybinds (but push to
+/// talk's), the automations, the presence and status plug-ins, the tools that listen,
 /// scheduled messages, Message Logger's log, the update check, sounds,
 /// Gift Auto Redeem and Auto-Save Files, Channel Bridge and Giveaway
 /// Joiner, and the "mq" plug-ins that drive the desktop or a device
@@ -955,7 +1031,7 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// What changes how a message is written or sent stays as it is: Secret
 /// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
-    layout.focus_view = true;
+    layout.conversation_alone = true;
     // Push to talk's stay: a call held here has only this window to hear
     // them, and without one it would send, or stay muted, all along.
     layout.keybinds.retain(|binding| binding.action.talks());
@@ -966,9 +1042,6 @@ fn chat_layout(layout: &mut Layout) {
     layout.last_voice = None;
     layout.lost_call = None;
     let prefs = &mut layout.prefs;
-    prefs.collapsible_ui = Some(true);
-    prefs.collapse_channels = Some(true);
-    prefs.collapse_card = Some(true);
     prefs.chatwin = Some(false);
     prefs.split_chat = Some(false);
     prefs.risky_on.clear();
@@ -1231,6 +1304,7 @@ fn spawn(root: &Path, room: &str, preview: bool, on_cpu: bool) -> std::io::Resul
     if let Some(told) = child.stdout.take() {
         let (focused, calling) = (focused.clone(), calling.clone());
         let left = LEFT.with(Arc::clone);
+        let room = room.to_owned();
         let heard = std::thread::Builder::new()
             .name("backcord-chatwin".into())
             .stack_size(256 * 1024)
@@ -1241,6 +1315,10 @@ fn spawn(root: &Path, room: &str, preview: bool, on_cpu: bool) -> std::io::Resul
                 hear(told, &word, window, &focused, &calling, &left);
                 focused.store(false, Ordering::Relaxed);
                 calling.store(false, Ordering::Relaxed);
+                // It shares nothing any more.
+                if said(&left).hides.remove(&room).is_some() {
+                    SAID_LEFT.notify_one();
+                }
                 // What it armed and never sent mustn't take a later message.
                 std::thread::sleep(LAST_SENT);
                 disarm_timed_for(window, None);
@@ -1587,7 +1665,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             prefs.stream_proof = Some(proof.offered);
             prefs.stream_proof_blur = Some(proof.blur);
             prefs.stream_proof_blackout = Some(proof.blackout);
+            app.stream_proof.above = proof.listens;
             app.told_stream_proof(proof.active, proof.turn)
+        }
+        Event::Hidden(turn) if is_child() => {
+            app.stream_proof.heard = Some(turn);
+            Task::none()
         }
         Event::Commands(commands) if is_child() => {
             OWN.with_borrow_mut(|own| own.commands = commands);
@@ -1601,8 +1684,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.shell.lost_call = Some(lost);
             app.sync()
         }
-        Event::SaidLeft if !is_child() => app.sync(),
+        Event::SaidLeft if !is_child() => {
+            let asks = app.hear_asks();
+            Task::batch([asks, app.sync()])
+        }
         Event::SaidLeft
+        | Event::Hidden(_)
         | Event::Front
         | Event::ParentGone
         | Event::Close

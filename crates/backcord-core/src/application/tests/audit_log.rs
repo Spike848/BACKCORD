@@ -100,11 +100,15 @@ fn asked(effects: &[Effect]) -> Option<&AuditQuery> {
 }
 
 #[test]
-fn audit_log_opens_with_view_audit_log_before_bans() {
+fn audit_log_opens_with_view_audit_log_before_bans_and_the_board() {
     let mut app = open();
     assert_eq!(
         app.settings_sections(SERVER),
-        [SettingsSection::AuditLog, SettingsSection::Bans]
+        [
+            SettingsSection::AuditLog,
+            SettingsSection::Bans,
+            SettingsSection::ModBoard
+        ]
     );
     assert!(app.state.server_settings.as_ref().unwrap().immediate());
     // The first page comes as the section's.

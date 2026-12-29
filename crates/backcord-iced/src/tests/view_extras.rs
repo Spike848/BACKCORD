@@ -147,6 +147,58 @@ fn chat_bubbles_keep_every_message_where_it_was() {
 }
 
 #[test]
+fn a_bubbles_shape_is_chosen_in_its_settings_and_kept() {
+    use crate::settings::view_extras_page::bubble_corners;
+    let (mut app, folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    turn_on(&mut app, ViewExtras::ChatBubbles);
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::ViewExtras(
+        ViewExtras::ChatBubbles,
+    )))));
+    assert_eq!(bubble_corners(&app.layout.prefs), [12.0; 4]);
+    interact(&mut app, |ui| {
+        ui.click("Leaf").expect("the shape");
+    });
+    assert_eq!(stored(&folder)["mp3_text"]["bubble_shape"], "leaf");
+    assert_eq!(bubble_corners(&app.layout.prefs), [18.0, 3.0, 18.0, 3.0]);
+    assert!(
+        !shows(&app, "Top left"),
+        "only one's own has corners to set"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Your own").expect("the shape");
+    });
+    assert!(shows(&app, "Top left") && shows(&app, "Yours looks like this."));
+}
+
+#[test]
+fn the_key_dims_what_is_beside_an_open_chat_and_is_kept() {
+    use crate::{shortcuts::Shortcut, view_extras::dims};
+    use backcord_core::application::{Action, DmScreen, Navigation};
+    let (mut app, folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    assert!(shows(&app, text) && !dims(&app), "off until turned on");
+    let letter = keyboard::Key::Character("d".into());
+    let held = keyboard::Modifiers::CTRL | keyboard::Modifiers::ALT;
+    assert_eq!(crate::shortcuts::of(&letter, held), Some(Shortcut::ChatDim));
+    let _ = app.shortcut(Shortcut::ChatDim);
+    assert!(dims(&app));
+    assert_eq!(stored(&folder)["mp3_on"]["chat_dim"], true);
+    assert!(shows(&app, text));
+    // No chat is read in Friends, which opens from the direct messages.
+    let direct = Action::Navigate(Navigation::DirectMessages);
+    app.client.dispatch(direct);
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let _ = app.sync();
+    assert!(crate::friends::dm_screen(&app).is_some());
+    assert!(!dims(&app));
+    let _ = app.shortcut(Shortcut::ChatDim);
+    assert_eq!(stored(&folder)["mp3_on"]["chat_dim"], false);
+}
+
+#[test]
 fn colour_labels_are_chosen_in_a_places_menu_and_kept() {
     let (mut app, folder) = super::server::discord_server(0, |_, _| {});
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(80.0, 44.0), false);

@@ -116,6 +116,7 @@ fn told_lit<M>(lit: &mut bool, now: bool, event: &iced::Event, shell: &mut Shell
     }
 }
 
+pub mod aside;
 mod autoscroll;
 pub mod beside;
 pub mod blend;
@@ -129,6 +130,7 @@ mod fold;
 pub mod frost;
 pub mod ghost;
 pub mod hide;
+pub mod hold;
 mod layers;
 pub(crate) mod level;
 mod live;

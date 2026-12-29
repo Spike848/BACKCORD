@@ -704,6 +704,16 @@ fn friendly_name(device: &IMMDevice) -> Option<String> {
     property(device, &NAME)
 }
 
+/// Whether `device` is a Bluetooth headset's hands-free side.
+fn hands_free(device: &IMMDevice) -> bool {
+    // PKEY_Device_EnumeratorName: "USB", "HDAUDIO", "BTHENUM", "BTHHFENUM".
+    const ENUMERATOR: PROPERTYKEY = PROPERTYKEY {
+        fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 24,
+    };
+    property(device, &ENUMERATOR).is_some_and(|name| super::is_hands_free(&name))
+}
+
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     com();
     // SAFETY: a plain COM call on this thread's apartment.
@@ -740,6 +750,7 @@ pub fn list_endpoints() -> Result<super::Endpoints> {
                     name: friendly_name(device).unwrap_or_else(|| id.clone()),
                     card: hardware.clone(),
                     hardware,
+                    hands_free: flow == eCapture && hands_free(device),
                     id,
                 })
             })
@@ -748,11 +759,15 @@ pub fn list_endpoints() -> Result<super::Endpoints> {
     Ok(super::Endpoints {
         microphones: listed(eCapture)?,
         speakers: listed(eRender)?,
+        // SAFETY: a plain COM call. With no microphone there's no default.
+        default_microphone: unsafe { enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) }
+            .ok()
+            .and_then(|device| endpoint_id(&device)),
     })
 }
 
 /// Windows telling `changed` of endpoints added, removed, enabled or
-/// disabled, until dropped.
+/// disabled, and of another default microphone, until dropped.
 pub struct Watch {
     enumerator: IMMDeviceEnumerator,
     client: IMMNotificationClient,
@@ -777,8 +792,8 @@ impl Drop for Watch {
     }
 }
 
-/// Passes on each endpoint coming, going or changing state; Windows calls
-/// it on threads of its own.
+/// Passes on each endpoint coming, going or changing state, and another
+/// microphone made the default; Windows calls it on threads of its own.
 #[implement(IMMNotificationClient)]
 struct Notified(std::sync::mpsc::Sender<()>);
 
@@ -800,10 +815,13 @@ impl IMMNotificationClient_Impl for Notified_Impl {
 
     fn OnDefaultDeviceChanged(
         &self,
-        _: EDataFlow,
-        _: ERole,
+        flow: EDataFlow,
+        role: ERole,
         _: &PCWSTR,
     ) -> windows::core::Result<()> {
+        if (flow, role) == (eCapture, eConsole) {
+            let _ = self.0.send(());
+        }
         Ok(())
     }
 

@@ -258,6 +258,17 @@ impl Worker {
         self.control(&Control::View(view))
     }
 
+    /// Has these areas of what's shared go out smeared, and no other.
+    pub fn areas(&mut self, areas: Vec<Area>) -> Result<()> {
+        self.control(&Control::Areas(areas))
+    }
+
+    /// Shows this account's camera, whose pictures come through the frames at
+    /// this path, over what's shared, or no more.
+    pub fn camera(&mut self, camera: Option<(PathBuf, Inset)>) -> Result<()> {
+        self.control(&Control::Camera(camera))
+    }
+
     /// Tells a sharing worker what's drawn over what's shared.
     pub fn ink(&mut self, ink: Ink) -> Result<()> {
         self.control(&Control::Ink(ink))
@@ -308,6 +319,12 @@ impl Worker {
     /// while people talk, 0 once they don't.
     pub fn lower(&mut self, by: u8) -> Result<()> {
         self.control(&Control::Lower(by))
+    }
+
+    /// Has a watching worker keep the picture it shows, its sound going on,
+    /// or show the stream live again.
+    pub fn freeze(&mut self, on: bool) -> Result<()> {
+        self.control(&Control::Freeze(on))
     }
 
     /// Hands the worker the server Discord started the stream on.

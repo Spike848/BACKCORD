@@ -38,6 +38,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         gpu_banner(ctx),
         settings_banner(ctx),
         crash_banner(ctx),
+        went_back_banner(ctx),
         crate::signin::verify_banner(ctx),
         required_banner(ctx),
         update_banner(ctx),
@@ -280,6 +281,18 @@ pub fn settings_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
     })
 }
 
+/// That a new version kept failing, so the one before is back
+/// (`main`'s `update::trial`), until dismissed.
+pub fn went_back_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    ctx.went_back.map(|words| {
+        banner(
+            ctx,
+            words,
+            Message::Shell(crate::shell::Event::DismissWentBack),
+        )
+    })
+}
+
 /// What the banner that BACKCORD closed unexpectedly says.
 pub const CRASHED: &str = "BACKCORD closed unexpectedly last time.";
 
@@ -323,7 +336,8 @@ pub fn crash_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>
 }
 
 /// The crash banner's buttons: the report's folder opened, the report
-/// copied (as it is, read now), or the banner gone.
+/// copied (as it is, read now, off the window's thread as the disk may be
+/// slow), or the banner gone.
 pub fn crash_report(app: &mut App, act: crate::shell::CrashReport) -> iced::Task<Message> {
     let Some(path) = app.shell.crash_report.clone() else {
         return iced::Task::none();
@@ -335,13 +349,23 @@ pub fn crash_report(app: &mut App, act: crate::shell::CrashReport) -> iced::Task
             }
             iced::Task::none()
         }
-        crate::shell::CrashReport::Copy => match std::fs::read_to_string(&path) {
-            Ok(report) => iced::clipboard::write(report),
-            Err(error) => {
-                tracing::warn!(%error, "could not read the crash report to copy it");
-                iced::Task::none()
-            }
-        },
+        crate::shell::CrashReport::Copy => {
+            let read = async move {
+                tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()))
+                    .map_err(|error| error.to_string())
+            };
+            iced::Task::perform(read, |report| report).then(|report| match report {
+                Ok(report) => iced::clipboard::write(report),
+                Err(error) => {
+                    tracing::warn!(%error, "could not read the crash report to copy it");
+                    iced::Task::done(Message::RiskyNotice(backcord_iced_kit::i18n::t(format!(
+                        "Couldn't read the file: {error}"
+                    ))))
+                }
+            })
+        }
         crate::shell::CrashReport::Dismiss => {
             app.shell.crash_report = None;
             iced::Task::none()

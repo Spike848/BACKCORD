@@ -66,6 +66,8 @@ pub fn gone_virtual(id: &str) -> bool {
 /// and of Camera Image, which the window sets in its own process.
 const VIRTUAL_ENV: &str = "BACKCORD_VIRTUAL_CAMERA";
 const IMAGE_ENV: &str = "BACKCORD_CAMERA_IMAGE";
+/// The cameras' own looks, as JSON: each camera's id and its look as kept.
+const LOOKS_ENV: &str = "BACKCORD_CAMERA_LOOKS";
 
 /// What [`from_env`] reads in a stream worker started with these variables.
 pub fn for_worker() -> Vec<(&'static str, std::ffi::OsString)> {
@@ -75,7 +77,30 @@ pub fn for_worker() -> Vec<(&'static str, std::ffi::OsString)> {
     }
     let (exposure, saturation) = crate::camera_image::get();
     set.push((IMAGE_ENV, format!("{exposure} {saturation}").into()));
+    let own = crate::camera_image::own();
+    if !own.is_empty() {
+        set.push((LOOKS_ENV, looks_written(&own).into()));
+    }
     set
+}
+
+type Looks = std::collections::BTreeMap<String, crate::camera_image::Look>;
+
+/// The cameras' own looks as a worker is told them, and read back.
+fn looks_written(looks: &Looks) -> String {
+    let written: serde_json::Map<_, _> = looks
+        .iter()
+        .map(|(id, look)| (id.clone(), look.written().into()))
+        .collect();
+    serde_json::Value::Object(written).to_string()
+}
+
+fn looks_read(written: &str) -> Looks {
+    let kept: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(written).unwrap_or_default();
+    kept.into_iter()
+        .filter_map(|(id, look)| Some((id, crate::camera_image::Look::read(&look)?)))
+        .collect()
 }
 
 /// A stream worker: the camera's settings as the window that started it
@@ -90,6 +115,27 @@ pub fn from_env() {
     {
         crate::camera_image::set(exposure, saturation);
     }
+    if let Ok(looks) = std::env::var(LOOKS_ENV) {
+        crate::camera_image::set_own(looks_read(&looks));
+    }
+}
+
+/// The camera that films when `id` is the one chosen, among those `listed`:
+/// the Virtual Camera while it has a file, else the one chosen, or the first
+/// where it isn't there.
+pub fn filming<'d>(id: Option<&str>, listed: &'d [Device]) -> Option<&'d Device> {
+    let find = |id: &str| listed.iter().find(|device| device.id == id);
+    let sent_instead = is_virtual().then(|| find(VIRTUAL_CAMERA)).flatten();
+    sent_instead
+        .or_else(|| id.and_then(find))
+        .or_else(|| listed.first())
+}
+
+/// `sink`, given the pictures of the camera `id` as they're shown and sent.
+fn changed(id: &str, sink: Sink) -> Sink {
+    // Camera Image: the camera's crop, exposure and saturation, on every
+    // picture. Hide My Eyes: the eyes covered, before that.
+    crate::hide_eyes::hiding(crate::camera_image::adjusting(id, sink))
 }
 
 /// One of the virtual camera's pictures, as I420 planes, and how long it shows.
@@ -586,18 +632,14 @@ impl Camera {
         if let Some(why) = crate::hardening::refusal(crate::hardening::Device::Camera) {
             bail!(why);
         }
-        // Camera Image: its exposure and saturation, on every picture.
-        let sink = crate::camera_image::adjusting(sink);
-        // Hide My Eyes: the eyes covered, before the exposure is changed.
-        let sink = crate::hide_eyes::hiding(sink);
         if let Some(file) = virtual_file() {
-            return Self::virtual_camera(&file, size, sink);
+            return Self::virtual_camera(&file, size, changed(VIRTUAL_CAMERA, sink));
         }
         let devices = list();
-        let device = id.and_then(|id| devices.iter().find(|device| device.id == id));
-        let Some(device) = device.or_else(|| devices.first()) else {
+        let Some(device) = filming(id, &devices) else {
             bail!("No camera found. Connect one and try again.");
         };
+        let sink = changed(&device.id, sink);
         if device.id == TEST_PATTERN {
             let delay = std::env::var("BACKCORD_CAMERA_TEST_DELAY_MS").ok();
             if let Some(delay) = delay.and_then(|delay| delay.parse().ok()) {
@@ -940,6 +982,38 @@ mod tests {
         // One that doesn't say its rate is taken at the rate asked.
         let modes = [mode(640, 360, 30, false), mode(1280, 720, 0, false)];
         assert_eq!(choose_mode(&modes, (1280, 720, 30)), Some(1));
+    }
+
+    #[test]
+    fn a_worker_is_told_each_cameras_look() {
+        let looks: Looks = [
+            (
+                "\\\\?\\usb#vid \"one\"".to_owned(),
+                crate::camera_image::Look {
+                    zoom: 150,
+                    exposure: -10,
+                    ..Default::default()
+                },
+            ),
+            ("two".to_owned(), crate::camera_image::Look::default()),
+        ]
+        .into();
+        assert_eq!(looks_read(&looks_written(&looks)), looks);
+        assert_eq!(looks_read("nothing"), Looks::new());
+    }
+
+    #[test]
+    fn the_camera_chosen_films_or_else_the_first() {
+        let device = |id: &str| Device {
+            id: id.into(),
+            name: id.into(),
+        };
+        let listed = [device("a"), device("b")];
+        let films = |id| filming(id, &listed).map(|device| device.id.as_str());
+        assert_eq!(films(Some("b")), Some("b"));
+        assert_eq!(films(Some("gone")), Some("a"));
+        assert_eq!(films(None), Some("a"));
+        assert_eq!(filming(Some("b"), &[]), None);
     }
 
     #[test]

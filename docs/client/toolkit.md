@@ -45,7 +45,7 @@ reaction's ring, the typing line, the Dynamic Island's glow, a ringing call's
 pulse, what plays' bar, a song's on a profile, a field's caret, the rings of
 those speaking, the microphone's level in the input menu and in Voice's
 settings, a flowing name's letters, the bones of what loads, a camera's cubes,
-the bar of files being sent, Audio Scope's trace, Snowfall's flakes, Cursor
+the bar of files being sent, Audio Scope's trace, Snowfall's flakes and the other seasons', Cursor
 Buddy, confetti, Idle Games' pictures, a Custom Icon that moves (`Pic`), a
 notice's time left, the light on what Settings' search found)
 draws them with `widgets::parts` of the kit,

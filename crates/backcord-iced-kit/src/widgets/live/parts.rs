@@ -18,6 +18,7 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    panic::Location,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -59,6 +60,8 @@ struct Part {
     key: usize,
     /// How the renderer knows it.
     number: u64,
+    /// Whose it is, for what it costs ([`cost`]).
+    who: &'static str,
     shapes: Arc<[Shape]>,
     paint: Paint,
 }
@@ -67,7 +70,7 @@ impl Part {
     /// Painted again at `at`: when it's next due, and its shapes if they
     /// changed; none if the window must be drawn whole.
     fn again(&mut self, at: Instant) -> Option<(Instant, Option<New>)> {
-        let painted = (self.paint)(at);
+        let painted = cost::timed(self.who, || (self.paint)(at));
         #[cfg(any(test, feature = "test-fixtures"))]
         rehearsal::painted();
         let due = painted.due?;
@@ -274,7 +277,20 @@ pub fn due(now: Instant, request: RedrawRequest) -> Option<Instant> {
 /// Draws `shapes`, what the part of `key` is now, within the layer and
 /// the transformation `renderer` is at; `paint` gives how to paint it
 /// later, if it asked for a frame of its own.
+#[track_caller]
 pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl FnOnce() -> Paint) {
+    draw_as(Location::caller().file(), key, renderer, shapes, paint);
+}
+
+/// [`draw`], for the part of `who`: what a file with more than one kind, or
+/// that draws for others, calls it in what it costs.
+pub fn draw_as(
+    who: &'static str,
+    key: &Key,
+    renderer: &mut Renderer,
+    shapes: Vec<Shape>,
+    paint: impl FnOnce() -> Paint,
+) {
     let Some(id) = drawing(key) else {
         swap::draw(renderer, &shapes);
         return;
@@ -283,6 +299,7 @@ pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl 
     let part = Part {
         key: key.id(),
         number: swap::draw_part(renderer, &shapes),
+        who,
         shapes,
         paint: paint(),
     };
@@ -291,6 +308,7 @@ pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl 
     });
 }
 
+pub mod cost;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod rehearsal;
 
@@ -334,6 +352,7 @@ mod tests {
         window.drawn.push(Part {
             key,
             number: key as u64,
+            who: "a test's",
             shapes: quads(2, 1.0).into(),
             paint: Rc::new(move |now| {
                 own.asked.borrow_mut().push(now);

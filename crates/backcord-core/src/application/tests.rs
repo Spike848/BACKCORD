@@ -371,6 +371,8 @@ mod media_wall;
 mod mentions;
 mod menus;
 #[cfg(feature = "discord")]
+mod mod_board;
+#[cfg(feature = "discord")]
 mod mod_undo;
 #[cfg(feature = "discord")]
 mod moderation;
@@ -397,7 +399,11 @@ mod registration;
 #[cfg(feature = "discord")]
 mod relationships;
 #[cfg(feature = "discord")]
+mod reply_chain;
+#[cfg(feature = "discord")]
 mod reporting;
+#[cfg(feature = "discord")]
+mod role_lists;
 #[cfg(feature = "discord")]
 mod saved_replies;
 #[cfg(feature = "discord")]

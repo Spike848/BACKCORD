@@ -9,7 +9,13 @@
 //! the new size's corner until the next comes: a still picture of the
 //! monitor covers that for those few frames. What was around the window, the
 //! desktop, would go and come back in one frame with it: so the picture
-//! fades out, once Windows shows the window at its new size.
+//! fades out, once Windows shows the window at its new size. While Stream
+//! Proof hides the chats, captures leave the picture out: it may show them as
+//! they were a moment before.
+//!
+//! The same picture has the windows beside the main one come and go softly:
+//! it covers a window's place just before it shows, or closes, and fades out
+//! over it ([`comes`], [`goes`]).
 
 use std::{
     cell::{Cell, RefCell},
@@ -31,12 +37,13 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_STYLE, GetClientRect,
-        GetWindowDisplayAffinity, GetWindowLongW, GetWindowPlacement, IsIconic, IsZoomed,
-        KillTimer, PostMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongW, SetWindowPlacement, SetWindowPos,
-        ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_APP, WNDCLASSW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-        WS_MAXIMIZE, WS_POPUP,
+        GetWindowDisplayAffinity, GetWindowLongW, GetWindowPlacement, GetWindowRect, IsIconic,
+        IsZoomed, KillTimer, PostMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowDisplayAffinity, SetWindowLongW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow,
+        WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOWPLACEMENT, WM_APP, WNDCLASSW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZE,
+        WS_POPUP,
     },
 };
 
@@ -50,6 +57,8 @@ const FADE: Duration = Duration::from_millis(160);
 const SETTLED: usize = 2;
 /// How round Windows 11 draws a window's corners, at most, in pixels at 200%.
 const CORNER: i32 = 16;
+/// How far around a window its shadow reaches, in pixels at 200%.
+const SHADOW: i32 = 80;
 /// To the still picture: the window's own place shows the window from now on.
 const OPENS: u32 = WM_APP + 1;
 /// To the still picture: it has faded out.
@@ -71,6 +80,48 @@ thread_local! {
     static CURTAIN: Cell<Option<Still>> = const { Cell::new(None) };
     /// The one fading out.
     static FADING: Cell<Option<Still>> = const { Cell::new(None) };
+    /// The chats hide: captures leave the still picture out.
+    static HIDES: Cell<bool> = const { Cell::new(false) };
+    /// App Lock shuts BACKCORD: there's no still picture.
+    static SHUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// App Lock shuts BACKCORD, or was opened. A still picture there already shows
+/// what the lock covers, so it goes at once, and none is made until it's open:
+/// the window's last frame before the lock would be in it.
+pub fn shut(shut: bool) {
+    SHUT.set(shut);
+    if shut {
+        for there in [&CURTAIN, &FADING] {
+            drop_still(there.take());
+        }
+    }
+}
+
+/// The chats hide from here on, or no longer do. A still picture there already
+/// may show them: captures leave it out at once, also as it fades, or it goes.
+pub fn hide(hidden: bool) {
+    HIDES.set(hidden);
+    if !hidden {
+        return;
+    }
+    for there in [&CURTAIN, &FADING] {
+        if there.get().is_some_and(|still| !left_out(still.window)) {
+            drop_still(there.take());
+        }
+    }
+}
+
+/// Has captures leave `still` out; whether they do. One that already is stays
+/// so.
+fn left_out(still: HWND) -> bool {
+    let mut affinity = WDA_NONE;
+    // SAFETY: a window of this thread's; only the number passed is written.
+    unsafe {
+        SetWindowDisplayAffinity(still, WDA_EXCLUDEFROMCAPTURE) != 0
+            && GetWindowDisplayAffinity(still, &mut affinity) != 0
+            && affinity != WDA_NONE
+    }
 }
 
 /// The rectangle of the monitor `window` is on.
@@ -207,6 +258,48 @@ pub fn uncover(window: HWND) {
         // gave it.
         unsafe { SetWindowPlacement(window, &placement) };
         still(window, false);
+    }
+}
+
+/// Just before `window`, hidden till now, shows: a picture of what's in its
+/// place covers it until [`lift`], and Windows' own animation of a window
+/// opening is left out until [`came`].
+pub fn comes(window: HWND) {
+    if let Some(area) = around(window) {
+        draw_curtain(window, area, None);
+    }
+    still(window, true);
+}
+
+/// The window that came shows: Windows animates it again.
+pub fn came(window: HWND) {
+    still(window, false);
+}
+
+/// Just before `window` closes: a picture of it covers its place until
+/// [`lift`].
+pub fn goes(window: HWND) {
+    if let Some(area) = around(window) {
+        draw_curtain(window, area, None);
+        still(window, true);
+    }
+}
+
+/// Where `window` is on the screen, its shadow with it; none minimized.
+fn around(window: HWND) -> Option<RECT> {
+    let mut frame = RECT::default();
+    // SAFETY: these only read the window's state and place, into what's
+    // passed.
+    let read = unsafe { IsIconic(window) == 0 && GetWindowRect(window, &mut frame) != 0 };
+    read.then(|| shadowed(frame))
+}
+
+fn shadowed(frame: RECT) -> RECT {
+    RECT {
+        left: frame.left - SHADOW,
+        top: frame.top - SHADOW,
+        right: frame.right + SHADOW,
+        bottom: frame.bottom + SHADOW,
     }
 }
 
@@ -370,7 +463,9 @@ fn draw_curtain(window: HWND, area: RECT, hole: Option<RECT>) {
     // One there already stays until this one is over it: it's in the picture
     // as the person sees it.
     let before = [CURTAIN.take(), FADING.take()];
-    draw_still(window, area, hole);
+    if !SHUT.get() {
+        draw_still(window, area, hole);
+    }
     before.into_iter().for_each(drop_still);
 }
 
@@ -445,7 +540,8 @@ fn draw_still(window: HWND, area: RECT, hole: Option<RECT>) {
                 &opacity(255),
                 ULW_ALPHA,
             ) != 0;
-            if drawn && SetTimer(curtain, 1, LONGEST, Some(expired)) != 0 {
+            let safe = !HIDES.get() || left_out(curtain);
+            if drawn && safe && SetTimer(curtain, 1, LONGEST, Some(expired)) != 0 {
                 CURTAIN.set(Some(Still {
                     window: curtain,
                     hole,
@@ -496,6 +592,68 @@ mod tests {
         assert!(hole.is_none());
         let (area, _) = covered(SCREEN, &place([0, 0], [3440, 1440]));
         assert!(area.is_none(), "it has the screen already");
+    }
+
+    /// A window in a still picture's place, never shown.
+    fn made() -> Option<Still> {
+        // SAFETY: a window of a class Windows has, of this thread's.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                8,
+                8,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        Some(Still { window, hole: None })
+    }
+
+    /// There or fading as App Lock shuts, it goes, and a window that closes
+    /// for the lock leaves none.
+    #[test]
+    fn no_still_picture_outlives_app_lock() {
+        CURTAIN.set(made());
+        FADING.set(made());
+        shut(true);
+        assert!(CURTAIN.get().is_none() && FADING.get().is_none());
+        let closes = made();
+        goes(closes.expect("a window").window);
+        assert!(CURTAIN.get().is_none());
+        drop_still(closes);
+        shut(false);
+    }
+
+    /// Made before the chats hid, and there or fading as they do: captures
+    /// leave each out, or it goes.
+    #[test]
+    fn captures_never_show_a_still_picture_once_the_chats_hide() {
+        CURTAIN.set(made());
+        FADING.set(made());
+        hide(true);
+        for there in [&CURTAIN, &FADING] {
+            if let Some(still) = there.get() {
+                assert!(left_out(still.window));
+            }
+        }
+        hide(false);
+        for there in [&CURTAIN, &FADING] {
+            drop_still(there.take());
+        }
+    }
+
+    #[test]
+    fn a_windows_place_is_covered_with_its_shadow() {
+        let area = sides(shadowed(SCREEN));
+        assert_eq!(area, [20, -80, 3620, 1520]);
     }
 
     #[test]

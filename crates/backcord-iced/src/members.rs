@@ -33,6 +33,7 @@ use crate::{
     theme::rgb,
     widgets::{
         Pic, PlateRow, RightPress, Rows,
+        hold::hold,
         press::{Listed, Role, press},
     },
 };
@@ -350,10 +351,12 @@ pub fn summary_height(state: &AppState) -> f32 {
 }
 
 /// Closes what shows in the member list's place, each as its own Close
-/// does: the search, then the New Thread form, which asks first when
+/// does: a web page, the search, then the New Thread form, which asks first when
 /// something is written in it, and the thread or conversation beside.
 fn uncover(app: &mut App) -> Task<Message> {
     let mut tasks = Vec::new();
+    crate::web_extras::close_beside();
+    crate::reply_chain::close(app);
     if crate::search::beside(app) {
         let mut cx = crate::ctx::cx!(app);
         tasks.push(app.searching.update(crate::search::Event::Clear, &mut cx));
@@ -441,10 +444,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Toggle => {
             // In a search's or a thread's place it shows, rather than be
             // hidden, and stay so, out of sight.
-            let covered = crate::search::beside(app) || crate::thread::aside_shown(app);
+            let covered = crate::web_extras::beside(app)
+                || crate::reply_chain::beside(app)
+                || crate::search::beside(app)
+                || crate::thread::aside_shown(app);
             let uncovered = if covered { uncover(app) } else { Task::none() };
             if crate::conversation::side_alone(app.window.width, &app.layout) {
                 app.roster.over = covered || !app.roster.over;
+            } else if app.layout.reading.on {
+                // For as long as it's read: what's kept stays.
+                app.layout.reading.members = covered || !app.layout.reading.members;
             } else {
                 app.roster.hidden = !covered && !app.roster.hidden;
                 app.layout.members_hidden = app.roster.hidden;
@@ -933,6 +942,10 @@ impl<'a> View<'a> {
             .width(fitted(self.cx.look.window.width, self.cx.layout))
             .height(Length::Fill)
             .style(move |_| fill(ground));
+        // The list before stays the moment the next one takes to come.
+        let state = self.cx.state;
+        let room = key(state.selected.as_deref().unwrap_or_default());
+        let list = hold(list, "members", room, state.members.is_none());
         // Its edge drags it wider or narrower, over the line.
         let theme = self.cx.look.theme;
         let splitter = crate::widgets::Splitter::new(

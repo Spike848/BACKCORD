@@ -70,7 +70,8 @@ impl App {
         // On a desktop that isn't shown, or with the display off, what moves
         // redraws for nobody.
         use backcord_iced_kit::widgets::{unseen::unseen, veil::veiled};
-        let whole = veiled(self.whole(), self.theme_veil.as_ref().map(|turn| turn.veil));
+        let veil = self.theme_veil.as_ref().map(|turn| turn.veil);
+        let whole = veiled(self.whole(), veil.or_else(|| crate::reading::veil(self)));
         unseen(whole, self.shell.unseen)
     }
 
@@ -181,13 +182,14 @@ impl App {
             (true, true) => row![sidebar_fill(), rail_room],
             (false, _) => row![sidebar_fill()],
         };
-        // Focus Mode hides the rail: only the server you're in.
-        let rail_view = (!layout.focus_view).then(|| -> Element<'_, Message> {
-            container(crate::rail::view(&self.rail, self.ctx()))
-                .height(Length::Fill)
-                .style(move |_| crate::style::fill(rail_ground))
-                .into()
-        });
+        // A conversation alone has no rail beside it.
+        let rail_view =
+            (!crate::conversation::hides_channels(layout)).then(|| -> Element<'_, Message> {
+                container(crate::rail::view(&self.rail, self.ctx()))
+                    .height(Length::Fill)
+                    .style(move |_| crate::style::fill(rail_ground))
+                    .into()
+            });
         let sidebar_view = crate::sidebar::view(&self.sidebar, self.ctx());
         let (mut lists, rail_apart) = if together {
             let lists = if rail_right {
@@ -200,7 +202,6 @@ impl App {
             (row![sidebar_view], rail_view)
         };
         lists = lists.height(Length::Fill);
-        // Collapsible UI may hide the account card in Focus View.
         let card = (!crate::conversation::hides_card(layout))
             .then(|| stack![crate::account::view(self.ctx())].push_under(grounds));
         let navigation_column = if crate::free_layout::card_top(layout) {
@@ -257,8 +258,10 @@ impl App {
                     .into(),
             )
         });
-        let navigation: Element<'_, Message> = navigation.into();
-        // Collapsible UI may hide the channel list in Focus View.
+        // Dim Around the Chat: all but the chat under a shade.
+        let navigation = crate::view_extras::beside_chat(self, navigation.into());
+        let rail_apart = rail_apart.map(|rail| crate::view_extras::beside_chat(self, rail));
+        // A chat window's and Reading mode's conversation has no lists.
         let conversation = crate::conversation::conversation(self);
         let base: Element<'_, Message> = if crate::conversation::hides_channels(layout) {
             row![conversation]
@@ -631,6 +634,9 @@ impl App {
         {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
+        if let Some(dialog) = crate::split_cuts::view(self.split_cuts.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::SplitCuts), dialog));
+        }
         if let Some(dialog) = crate::file_view::view(self.file_view.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
@@ -732,6 +738,10 @@ impl App {
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
             layers = layers.push(crate::web_video::cover(drop));
         }
+        // Channel Peek's card, over the chat.
+        if let Some(card) = crate::ways_around::view(self) {
+            layers = layers.push(card);
+        }
         // Undo Moderation Actions' bar.
         if let Some(bar) = crate::mod_undo::view(self) {
             layers = layers.push(bar);
@@ -760,6 +770,8 @@ impl App {
         .telling(self.keyed.is_some().then_some(Message::Nothing));
         // Fingers, and presses just beside a control.
         let content = crate::widgets::near::Near::new(content);
+        // Mouse Gestures: the right button's strokes, before its presses.
+        let content = crate::widgets::Strokes::new(content, crate::ways_around::strokes(self));
         // A middle click scrolls the list under it towards the pointer.
         let theme = &self.theme;
         let arrow = |icon| {
@@ -830,6 +842,7 @@ impl App {
         // Past the inbox too, whose buttons Tab goes among.
         layers = layers.push(container(Space::new()).id(iced::widget::Id::new(super::focus::END)));
         if let Some(bar) = crate::window_bar::window_bar(self) {
+            let bar = crate::view_extras::beside_chat(self, bar);
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }
         // Parla con Loquendo's panel, floating over the rest.
@@ -1036,16 +1049,41 @@ impl App {
     /// what shows is already right; one for the hour's or Windows' theme
     /// goes on.
     pub fn lift_needless_veil(&mut self) -> Task<Message> {
+        let waits = crate::backdrop::waits(self);
         let Some(turn) = &mut self.theme_veil else {
             return Task::none();
         };
-        if turn.next.is_some() || turn.veil.lifting() {
+        if turn.next.is_some() || turn.veil.lifting() || waits {
             return Task::none();
         }
         let (back, left) = turn.veil.turned_back();
         turn.veil = back;
         turn.early = true;
         veil_in(left)
+    }
+
+    /// Shows the background made for the place just entered
+    /// (`server_wallpapers.rs`) under the same veil, the one coming down for
+    /// its theme if there's one; at once where nothing moves or nobody sees.
+    pub fn veil_next(&mut self) -> Task<Message> {
+        if !crate::backdrop::waits(self) {
+            return Task::none();
+        }
+        if self.shell.unseen || self.lock.locked || !veil::moves() {
+            return crate::backdrop::take_next(self);
+        }
+        if self.theme_veil.is_some() {
+            // Down, it takes the background too; lifting, it's asked again
+            // at its end.
+            return Task::none();
+        }
+        self.theme_veil = Some(ThemeVeil {
+            veil: veil::Veil::falls(crate::access::theme_ground(&self.theme_solid)),
+            from: self.themes.chosen_id().to_owned(),
+            next: None,
+            early: false,
+        });
+        veil_in(veil::FALLS)
     }
 
     /// `id` in the window at once, over the theme chosen, or none.
@@ -1074,8 +1112,9 @@ impl App {
             return Task::none();
         }
         if turn.veil.lifting() {
-            // Another server entered as it lifted has its turn now.
-            return crate::server_themes::follow(self);
+            // Another server entered as it lifted has its turn now, and a
+            // background made meanwhile.
+            return Task::batch([crate::server_themes::follow(self), self.veil_next()]);
         }
         let here = crate::server_themes::wanted(self);
         let moved = self.themes.here != here;
@@ -1090,11 +1129,12 @@ impl App {
         } else if moved {
             self.show_here(here);
         }
+        let background = crate::backdrop::take_next(self);
         self.theme_veil = Some(ThemeVeil {
             veil: turn.veil.lifts(),
             ..turn
         });
-        veil_in(veil::LIFTS)
+        Task::batch([background, veil_in(veil::LIFTS)])
     }
 
     /// The face of the text the theme shown takes: Discord Phoenix's own,

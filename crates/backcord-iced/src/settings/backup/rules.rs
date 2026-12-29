@@ -282,7 +282,6 @@ const SAFE: &[&str] = &[
     "server_themes",
     "colour_theme",
     "members_hidden",
-    "focus_view",
     "developer_mode",
     "deafen_on_join",
     "collapse_long",
@@ -322,6 +321,9 @@ const SAFE: &[&str] = &[
     "microphone_bits",
     "stream_without_sound",
     "stream_pause_heard",
+    "stream_pause_locked",
+    "stream_camera_corner",
+    "stream_camera_size",
     "stream_ink_tool",
     "stream_ink_colour",
     "stream_ink_width",
@@ -448,11 +450,13 @@ const SAFE: &[&str] = &[
     "easy_font",
     "group_space",
     "list_space",
+    "shape_own",
     "touch_areas",
     "notice_time",
     "speak_notifications",
     "read_new_messages",
     "taskbar_places",
+    "boost_ending",
     "detailed_logs",
     "smaller_previews",
     "flaming_buttons",
@@ -619,6 +623,7 @@ const SAFE: &[&str] = &[
     "ui_card_top",
     "ui_voice_apart",
     "icon_pack",
+    "icon_weight",
     "keyboard_switch",
     "keyboard_volume",
     "moyai",
@@ -673,9 +678,6 @@ const SAFE: &[&str] = &[
     "bigger_stream_preview",
     "voice_buttons",
     "favorite_media",
-    "collapsible_ui",
-    "collapse_channels",
-    "collapse_card",
     "status_presets_on",
     "status_presets",
     "timezones",
@@ -772,6 +774,7 @@ const SAFE: &[&str] = &[
     "night_theme",
     "day_from",
     "night_from",
+    "seasons",
     "quote_image",
     "quick_reply",
     "reply_ping_control",
@@ -795,6 +798,7 @@ const SAFE: &[&str] = &[
     "backy_activity_button",
     "role_colors_everywhere",
     "code_colours",
+    "fold_blocks",
     "markdown_tables",
     "show_me_your_name",
     "name_format",
@@ -919,11 +923,13 @@ const ASK: &[&str] = &[
     "opsec",
     "check_for_updates",
     "update_nightlies",
+    "update_goes_back",
     "skip_call_prompt",
     "skip_switch_prompt",
     "unmute_on_join",
     "input_mode",
     "camera_preview",
+    "stream_camera",
     "rejoin_voice",
     "instant_screenshare",
     "clips",
@@ -1015,7 +1021,8 @@ const ASK: &[&str] = &[
 /// Those that stay on this computer: what verified a person here, a
 /// picture's place on it, the addresses its own keys are sent to, the
 /// programs let send game invites, the Activities let use an account, and
-/// what it downloaded this month.
+/// what it downloaded this month, and the servers' wallpapers, files of this
+/// computer's.
 /// App Lock's too: a file that turned it off or put it further away would do
 /// so without its password.
 const HERE: &[&str] = &[
@@ -1027,6 +1034,7 @@ const HERE: &[&str] = &[
     "file_host_field",
     "file_host_link",
     "image_framings",
+    "server_wallpapers",
     "rpc_inviters",
     "activity_grants",
     "data_month",
@@ -1298,6 +1306,8 @@ mod tests {
     fn every_plugins_setting_is_named() {
         const OTHERS: &[&str] = &[
             "mq2_places",
+            // The calls kept, a setting of their own the page can clear.
+            "call_summaries",
             // Columns of Member Export, and fields of Discord's answers.
             "server_id",
             "display_name",

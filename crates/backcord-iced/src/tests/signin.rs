@@ -197,6 +197,27 @@ fn log_in_with_token_opens_its_field_and_links_with_the_token() {
     assert!(shows(&app, "Back"));
 }
 
+/// A portable BACKCORD on a PC it wasn't signed in on says the login stayed on
+/// the other; anywhere else nothing is said.
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn a_portable_backcord_says_its_login_stayed_on_the_other_pc() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let words = "This portable BACKCORD has your settings, but a login can't move to another PC: it stays protected on the one where you signed in. Sign in again here.";
+    let _ = app.sync();
+    assert_eq!(app.sign_in.elsewhere, Some(false), "it isn't portable");
+    assert!(!shows(&app, words));
+    std::fs::write(folder.path().join("discord-account.json"), "{}").expect("an account");
+    assert!(signin::signed_in_elsewhere(folder.path(), true));
+    assert!(!signin::signed_in_elsewhere(folder.path(), false));
+    app.sign_in.elsewhere = Some(true);
+    assert!(shows(&app, words));
+    app.client.app.state.account = Some("1".into());
+    let _ = app.sync();
+    assert_eq!(app.sign_in.elsewhere, Some(false), "signed in here");
+}
+
 #[test]
 #[cfg(not(feature = "matrix"))]
 fn a_pasted_token_goes_once_the_account_is_linked() {
@@ -364,6 +385,49 @@ fn the_window_says_backcord_closed_unexpectedly_with_its_report_until_dismissed(
     });
     assert!(!shows(&app, crate::banners::CRASHED));
     assert_eq!(app.shell.crash_report, None);
+}
+
+/// The words `main`'s `update::trial` hands over, Italian too.
+#[test]
+fn the_window_says_the_version_before_is_back_until_dismissed() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let words = "BACKCORD v2.0.0 didn't start as it should several times in a row, so v1.9.9 is back. Your settings stay. That version isn't offered again.";
+    app.shell.went_back = Some(words.to_owned());
+    assert!(shows(&app, words), "over the sign-in card");
+    {
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        let said = backcord_iced_kit::i18n::t(words);
+        assert!(said.contains("v2.0.0") && said.contains("è tornata la v1.9.9"));
+    }
+    interact(&mut app, |ui| {
+        ui.click("Dismiss").expect("Dismiss");
+    });
+    assert_eq!(app.shell.went_back, None);
+}
+
+/// The crash report on a disk that doesn't answer, here a pipe nobody writes
+/// to: Copy report leaves the window going.
+#[cfg(target_os = "linux")]
+#[test]
+fn copying_a_crash_report_waits_for_no_slow_disk() {
+    let folder = tempfile::tempdir().expect("test folder");
+    let report = folder.path().join("crash-20261204-120000.txt");
+    let made = std::process::Command::new("mkfifo").arg(&report).status();
+    assert!(made.expect("mkfifo runs").success());
+    let (done, waited) = std::sync::mpsc::channel();
+    // An App stays on the thread it's made on.
+    std::thread::spawn(move || {
+        let folder = tempfile::tempdir_in(local()).expect("test folder");
+        let mut app = start(&folder, false);
+        app.shell.crash_report = Some(report);
+        let _ = app.update(crate::app::Message::Shell(
+            crate::shell::Event::CrashReport(crate::shell::CrashReport::Copy),
+        ));
+        done.send(()).ok();
+    });
+    let copied = waited.recv_timeout(std::time::Duration::from_secs(60));
+    assert!(copied.is_ok(), "the window waited for the disk");
 }
 
 #[test]

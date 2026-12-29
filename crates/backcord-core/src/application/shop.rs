@@ -26,9 +26,13 @@ const FRESH_MS: u64 = 5 * 60_000;
 /// opening: about two screens of cards.
 pub const PRECACHED_PICTURES: usize = 48;
 /// How many of the products after those in view, in the Shop's order, have
-/// the pictures their previews play fetched to the disk cache while it
-/// shows, behind every picture shown: about a screen of cards, so those
-/// scrolled to play at once, without waiting for the network.
+/// their stills fetched to the disk cache while it shows, behind every
+/// picture shown: about two screens of cards. The whole catalog's were some
+/// 250 MB, most never looked at.
+pub const PRECACHED_STILLS: usize = 48;
+/// How many of those have the pictures their previews play fetched too, after
+/// the stills: about a screen, so those scrolled to play at once, without
+/// waiting for the network.
 pub const PRECACHED_MOVING: usize = 24;
 
 /// Whether `text` has `word`, a lowercase one, in it, whatever `text`'s
@@ -221,9 +225,14 @@ pub struct Shop {
     pub precached: bool,
     /// The products whose cards are in view, by SKU, whose previews play.
     pub in_view: Vec<String>,
-    /// The previews' stills of the cards in view, then of those a screen
+    /// The previews' stills of the cards in view, and of those a screen
     /// away, kept while they are.
     near: Vec<String>,
+    away: Vec<String>,
+    /// The stills among those that were long in coming
+    /// ([`ShopInput::Late`]), each with what shows in its place until it
+    /// does ([`ShopProduct::stand_ins`]); none once the Shop closes.
+    late: HashMap<String, Vec<String>>,
     /// The moving pictures of the previews playing (the cards' in view, the
     /// details' and the checkout's), kept while they play.
     playing: Vec<String>,
@@ -252,21 +261,43 @@ pub struct ShopSection<'a> {
 
 impl Shop {
     /// The pictures the Shop shows while `shown`, which stay meanwhile: the
-    /// stills of the cards in view and a screen away, then what plays; and,
-    /// shown or not, a wishlist's. A catalog's all at once would be hundreds
-    /// of large pictures, those in view waiting behind the rest.
+    /// stills of the cards in view, then what plays, then the stills a screen
+    /// away, each late one with what stands in for it; and, shown or not, a
+    /// wishlist's. They're asked for in this order. A catalog's all at once
+    /// would be hundreds of large pictures, those in view waiting behind the
+    /// rest.
     pub fn pictures(&self, shown: bool) -> impl Iterator<Item = &str> {
-        self.near
-            .iter()
+        self.with_late(&self.near)
             .chain(&self.playing)
+            .chain(self.with_late(&self.away))
             .filter(move |_| shown)
             .chain(&self.wished)
             .map(String::as_str)
     }
 
-    /// Whether `cards` and `near` are what [`ShopInput::InView`] said last.
-    pub fn shows(&self, cards: &[String], near: &[String]) -> bool {
-        self.in_view == cards && self.near == near
+    /// `urls`, each late one followed by what stands in for it.
+    fn with_late<'a>(&'a self, urls: &'a [String]) -> impl Iterator<Item = &'a String> {
+        urls.iter().flat_map(move |url| {
+            std::iter::once(url).chain(self.late.get(url).into_iter().flatten())
+        })
+    }
+
+    /// Whether `cards`, `near` and `away` are what [`ShopInput::InView`]
+    /// said last.
+    pub fn shows(&self, cards: &[String], near: &[String], away: &[String]) -> bool {
+        self.in_view == cards && self.near == near && self.away == away
+    }
+
+    /// The stills of the cards in view and a screen away, and their
+    /// categories' banners.
+    pub fn stills(&self) -> impl Iterator<Item = &String> {
+        self.near.iter().chain(&self.away)
+    }
+
+    /// Whether the still at `url` was long in coming, so a card shows
+    /// another of its product's pictures until it does.
+    pub fn is_late(&self, url: &str) -> bool {
+        self.late.contains_key(url)
     }
 
     /// Every picture its cards may have shown: what goes as it closes.
@@ -285,6 +316,12 @@ impl Shop {
                 });
                 category.banner.clone().into_iter().chain(products)
             })
+            .chain(self.late.values().flatten().cloned())
+    }
+
+    /// The Shop closed: opened again, its stills are waited for afresh.
+    pub(super) fn forget_late(&mut self) {
+        self.late.clear();
     }
 
     /// `products` with one of each group of variants, where its first was:
@@ -426,7 +463,12 @@ pub enum ShopInput {
     InView {
         cards: Vec<String>,
         near: Vec<String>,
+        away: Vec<String>,
     },
+    /// These stills, of cards in view or near, didn't come in the time one
+    /// takes: they're asked for once more, and what else shows their
+    /// products is asked for too, to show meanwhile.
+    Late(Vec<String>),
     /// Open the Shop on a product, by its SKU: its details show as soon as
     /// a catalog has it.
     Open(String),
@@ -510,11 +552,12 @@ impl Application {
     }
 
     /// What the Shop plays may have changed: the moving pictures of the
-    /// previews playing are kept while they play; and the pictures of the
-    /// cards after those in view, then every other card's still, go to the
-    /// disk cache ahead, each once a session, so what's scrolled to, or
-    /// what a filter finds, shows and plays at once. Nothing while the Shop
-    /// doesn't show, nor in the preview.
+    /// previews playing are kept while they play; and the stills of the
+    /// cards after those in view, then what the first of them play, go to
+    /// the disk cache ahead, each once a session, so what's scrolled to
+    /// shows and plays at once. Nothing while the Shop doesn't show, in the
+    /// preview, nor in a call, which with what's streamed in it needs the
+    /// line more.
     pub(super) fn shop_moved(&mut self) -> Vec<Effect> {
         self.show_wanted();
         let shown = self.state.shop_shown();
@@ -524,7 +567,7 @@ impl Application {
             .playing_products()
             .flat_map(ShopProduct::moving_pictures)
             .collect();
-        let ahead: Vec<String> = if shown && !self.state.preview {
+        let ahead: Vec<String> = if shown && !self.state.preview && !self.line_is_busy() {
             let sections = shop.sections(nitro);
             let products = || sections.iter().flat_map(|section| section.products.iter());
             // From the first card in view on, or from the Shop's top.
@@ -534,23 +577,10 @@ impl Application {
                 .and_then(|sku| products().position(|product| product.sku == *sku))
                 .unwrap_or(0);
             let mut seen = std::collections::HashSet::new();
-            products()
-                .skip(first)
-                .take(shop.in_view.len() + PRECACHED_MOVING)
-                .flat_map(|product| {
-                    product
-                        .preview_picture()
-                        .map(str::to_owned)
-                        .into_iter()
-                        .chain(product.moving_pictures())
-                })
-                .chain(
-                    shop.catalog
-                        .value
-                        .iter()
-                        .flat_map(ShopCatalog::pictures)
-                        .map(str::to_owned),
-                )
+            let next = |more: usize| products().skip(first).take(shop.in_view.len() + more);
+            next(PRECACHED_STILLS)
+                .filter_map(|product| product.preview_picture().map(str::to_owned))
+                .chain(next(PRECACHED_MOVING).flat_map(|product| product.moving_pictures()))
                 .filter(|url| !shop.sent_ahead.contains(url) && seen.insert(url.clone()))
                 .collect()
         } else {
@@ -565,6 +595,11 @@ impl Application {
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::PrefetchPictures(ahead),
         ))]
+    }
+
+    /// Whether a call is on, or a stream watched in it.
+    fn line_is_busy(&self) -> bool {
+        self.state.voice.room.is_some()
     }
 
     /// The product [`ShopInput::Open`] waits for shows its details once the
@@ -598,7 +633,10 @@ impl Application {
     }
 
     fn shop_input_now(&mut self, input: ShopInput) -> Vec<Effect> {
-        if !matches!(input, ShopInput::InView { .. } | ShopInput::Wished(_)) {
+        if !matches!(
+            input,
+            ShopInput::InView { .. } | ShopInput::Late(_) | ShopInput::Wished(_)
+        ) {
             self.state.shop.not_sold = false;
         }
         match input {
@@ -621,10 +659,41 @@ impl Application {
                 self.let_go_unless_shown(gone);
                 vec![]
             }
-            ShopInput::InView { cards, near } => {
+            ShopInput::InView { cards, near, away } => {
                 self.state.shop.in_view = cards;
                 self.state.shop.near = near;
+                self.state.shop.away = away;
                 vec![]
+            }
+            ShopInput::Late(urls) => {
+                let pictures = &self.state.pictures;
+                let shop = &mut self.state.shop;
+                let late: Vec<String> = urls
+                    .into_iter()
+                    .filter(|url| !pictures.contains_key(url))
+                    .filter(|url| shop.stills().any(|still| still == url))
+                    .collect();
+                if late.is_empty() {
+                    return vec![];
+                }
+                tracing::info!(
+                    pictures = late.len(),
+                    "the Shop's pictures are late: asking for them again"
+                );
+                for url in &late {
+                    let stand_ins: Vec<String> = shop
+                        .catalog
+                        .value
+                        .iter()
+                        .flat_map(|catalog| &catalog.categories)
+                        .flat_map(|category| &category.products)
+                        .find(|product| product.preview_picture() == Some(url.as_str()))
+                        .map(|product| product.stand_ins().map(str::to_owned).collect())
+                        .unwrap_or_default();
+                    shop.late.insert(url.clone(), stand_ins);
+                }
+                // One still on its way moves ahead; one lost goes again.
+                self.load_pictures_first(late)
             }
             ShopInput::Load | ShopInput::Reload => {
                 let fresh = matches!(input, ShopInput::Load)
@@ -994,7 +1063,7 @@ impl Application {
             .map(str::to_owned)
             .collect();
         shop.catalog.value = Some(catalog);
-        if self.state.shop_shown() || urls.is_empty() {
+        if self.state.shop_shown() || urls.is_empty() || self.line_is_busy() {
             return vec![];
         }
         vec![Effect::Backend(Command::Discord(

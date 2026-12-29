@@ -115,8 +115,9 @@ pub(crate) fn pop_out_at(
     let mut settings = app.window_settings();
     settings.size = size;
     settings.min_size = Some(LEAST);
-    // One with a place shows once it's there.
-    settings.visible = at.is_none();
+    // One with a place shows once it's there, and one that comes softly once
+    // its place is covered.
+    settings.visible = crate::video_windows::made_visible(at);
     settings.decorations = true;
     settings.position = if at.is_none() && app.call.popouts.is_empty() {
         window::Position::Centered
@@ -141,12 +142,10 @@ pub(crate) fn pop_out_at(
         focused: false,
     });
     crate::call::stage::place_videos(app);
-    let opened = app.hide_opened(opened);
-    let opened = match at {
-        Some(at) => opened.chain(crate::video_windows::put(id, at)),
-        None => opened,
-    };
-    opened.chain(App::read_scale(id))
+    app.hide_opened(opened)
+        .chain(crate::video_windows::shows(id, at))
+        .chain(App::read_scale(id))
+        .chain(crate::video_windows::settles(id, false))
 }
 
 /// The popped out window `id` closes and its video is back in the call
@@ -156,7 +155,7 @@ pub fn pop_in(app: &mut App, id: window::Id) -> Task<Message> {
         return Task::none();
     }
     closed(app, id);
-    window::close(id)
+    crate::video_windows::goes(id)
 }
 
 /// The popped out window `id`.

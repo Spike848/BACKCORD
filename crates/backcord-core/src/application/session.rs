@@ -121,6 +121,10 @@ impl Application {
                 return;
             }
             // Read once there is a backend.
+            Command::Discord(DiscordCommand::KeptScheduled(_)) => {
+                self.scheduled_read_stopped();
+                return;
+            }
             Command::Discord(
                 DiscordCommand::KeptBookmarks(_)
                 | DiscordCommand::KeptShelf(_)
@@ -205,6 +209,7 @@ impl Application {
             Command::Discord(DiscordCommand::Paced { kind, steps }) => {
                 self.paced_done(*kind, 0, steps.len(), &[STOPPED.into()], false);
             }
+            Command::Discord(DiscordCommand::MakeRooms { .. }) => self.rooms_unanswered(),
             Command::Discord(DiscordCommand::Mass { .. }) => self.mass_stopped(),
             Command::Discord(DiscordCommand::WipeDms(_)) => self.wipe_stopped(),
             Command::Discord(
@@ -416,6 +421,7 @@ impl Application {
         self.profile_editor_stopped();
         self.server_dialogs_stopped();
         self.link_cards_stopped();
+        self.scheduled_read_stopped();
         let state = &mut self.state;
         // Asked as a server was joined, it never showed: nothing says so.
         state
@@ -486,6 +492,8 @@ impl Application {
         state.quests.busy.clear();
         state.quests.auto_enroll.current = None;
         state.inventory.boosts.stopped();
+        state.inventory.boosts_stale = false;
+        state.inventory.boosts_read = 0;
         state.inventory.gifts.stopped();
         state.inventory.making.clear();
         state.billing.stopped();
@@ -522,6 +530,11 @@ impl Application {
         }
         if std::mem::take(&mut state.inbox.loading) {
             state.inbox.error = Some(STOPPED.into());
+        }
+        if let Some(peek) = &mut state.peek
+            && peek.messages.is_none()
+        {
+            peek.messages = Some(Err(STOPPED.into()));
         }
         if let Some(threads) = &mut state.threads {
             threads.stopped();
@@ -602,6 +615,7 @@ impl Application {
             let _ = self.edit_refused(Some(sent));
         }
         self.send_dropped();
+        self.chosen_cuts = None;
         self.state.loading_history = false;
         self.state.loading_later = false;
         // The messages around one never come: waiting on them would leave
@@ -624,6 +638,7 @@ impl Application {
             crate::discord_text::stop_paced_now();
         }
         self.forget_paced();
+        self.rooms_unanswered();
         self.mod_undo.unanswered();
         self.export_stopped();
         self.scheduled_unanswered();

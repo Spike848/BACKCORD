@@ -161,7 +161,7 @@ fn after_place(now: Place, forward: bool, shown: impl Fn(Place) -> bool) -> Plac
 
 /// The messages of an open conversation show, rather than a screen, a call
 /// or a lock in their place.
-fn messages_shown(app: &App) -> bool {
+pub(crate) fn messages_shown(app: &App) -> bool {
     !app.timeline.messages.is_empty()
         && crate::friends::dm_screen(app).is_none()
         && !crate::call::stage::voice_selected(app)
@@ -172,8 +172,9 @@ fn messages_shown(app: &App) -> bool {
         && app.client.state().forum().is_none()
 }
 
-/// One of the window's lists shows, with rows for the keys to be on: Focus
-/// View hides the servers, and Messenger Skin's buddies may be none.
+/// One of the window's lists shows, with rows for the keys to be on: a
+/// chat window and Reading mode hide the servers and the channels, and
+/// Messenger Skin's buddies may be none.
 pub(crate) fn list_shown(app: &App, list: Listed) -> bool {
     match list {
         Listed::Servers => crate::rail::shown(&app.layout) > 0.0,

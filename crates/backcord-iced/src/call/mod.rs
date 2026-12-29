@@ -21,7 +21,13 @@
 //! - `microphone_notice.rs`, the dock's word on a microphone that gives
 //!   nothing, or whose noise suppression is too much for the computer;
 //! - `new_device.rs`, the account card's suggestion to switch to an audio
-//!   device just plugged in.
+//!   device just plugged in;
+//! - `headset_notice.rs`, the dock's word on a Bluetooth headset used as the
+//!   microphone;
+//! - `stream_words.rs`, a title and a note for the stream, and posting them;
+//! - `moments.rs`, the moments of this account's stream marked while live;
+//! - `pause_all.rs`, the camera, the microphone and the stream off at once,
+//!   and back.
 //!
 //! The tiles are the kit's [`crate::tile`]; a frame is drawn by
 //! [`crate::video`].
@@ -36,14 +42,18 @@ pub mod details;
 pub mod dm;
 pub mod dock;
 pub(crate) mod flight;
+pub mod headset_notice;
 pub mod lights;
 pub mod microphone_notice;
+pub mod moments;
 pub mod new_device;
 pub mod on_air;
+pub mod pause_all;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
 pub mod stage_channel;
+pub mod stream_words;
 pub mod viewing;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -135,6 +145,12 @@ pub struct Call {
     pub board: board::Board,
     /// What's drawn over anything else it shares.
     pub drawing: stage::draw::Drawing,
+    /// The parts of it nobody watching can read.
+    pub areas: stage::areas::Areas,
+    /// Since when it's live, and how many of its moments were marked.
+    pub live: moments::Live,
+    /// The stream paused as the PC was locked, until it goes on.
+    pub lock_paused: Option<std::sync::Weak<backcord_core::frames::Frames>>,
     /// The applications listed to share a screen's sound from, while the
     /// list is open in the live menu.
     pub stream_apps: Option<Vec<String>>,
@@ -241,6 +257,8 @@ pub struct Call {
     /// run; Toggle Screen Share's keybind goes live with it too.
     pub notify_friends: bool,
     pub listings: u64,
+    /// The title and note written for the stream.
+    pub stream_words: stream_words::Words,
     /// Where the corner picture was left and how large, once moved or
     /// resized; how far it's dragged, and the edges a resize holds.
     pub pip: Option<Rectangle>,
@@ -314,6 +332,12 @@ pub struct Call {
     pub new_devices: new_device::NewDevices,
     /// The word on the microphone put away for this call.
     pub microphone_dismissed: Option<microphone_notice::Notice>,
+    /// The Bluetooth headset, by its microphone's id, the dock has a word on.
+    pub headset: Option<String>,
+    /// What Pause Camera, Mic and Stream turned off, until undone.
+    pub paused_all: Option<pause_all::Paused>,
+    /// Call Summary's call going on, and its card.
+    pub summary: crate::call_summary::Summaries,
     /// "Ready to video chat?", its camera filming, while it's open.
     pub camera_preview: Option<camera_preview::CameraPreview>,
     /// The call's channel as last seen, and whether an Activity ran there.
@@ -406,6 +430,11 @@ pub enum Event {
     WatchOnly(String),
     /// A watched stream's sound muted or back, by its streamer.
     MuteStream(String),
+    /// A watched stream frozen here alone on the picture it shows, its sound
+    /// going on, or live again, by its streamer.
+    Freeze(String),
+    /// The picture a watched stream shows saved as a PNG, by its streamer.
+    Still(String),
     /// A watched stream's menu, by its streamer, at the press.
     StreamMenu(String),
     /// A watched stream's menu, from a right click on its tile, there.
@@ -431,6 +460,10 @@ pub enum Event {
     NewDevice(new_device::Event),
     /// The dock's word on the call's microphone.
     Microphone(microphone_notice::Event),
+    /// Its word on a Bluetooth headset put away.
+    KeepHeadset,
+    /// The camera and the microphone off and the stream paused, or back.
+    PauseAll,
     /// Fake mute (the microphone's menu) or fake deafen (the speaker's)
     /// on or off: others see this account muted or deafened, and it still
     /// talks or hears.
@@ -460,6 +493,10 @@ pub enum Event {
     Board(board::Event),
     /// Something drawn over this account's stream, or its pen.
     Draw(stage::draw::Event),
+    /// The parts of it nobody watching can read.
+    Areas(stage::areas::Event),
+    /// This moment of it is marked.
+    Mark,
     /// On room mode's square.
     Room(popups::room::RoomEvent),
     /// The limit on the cameras and streams received, from its menu.
@@ -683,6 +720,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             microphone_notice::update(app, &event);
             return app.sync();
         }
+        Event::KeepHeadset => {
+            app.call.headset = None;
+            return app.sync();
+        }
+        Event::PauseAll => return pause_all::press(app),
         Event::Join(room) => {
             backcord_core::backcord_discord::devtools::event(
                 backcord_core::backcord_discord::devtools::Kind::Event,
@@ -807,6 +849,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::OnAir(event) => return on_air::update(app, event),
         Event::Board(event) => return board::update(app, event),
         Event::Draw(event) => return stage::draw::update(app, event),
+        Event::Areas(event) => return stage::areas::update(app, event),
+        Event::Mark => return moments::mark(app),
         Event::ReceiveLimit(limit) => {
             app.layout.voice.receive_height = limit.height;
             app.layout.voice.receive_fps = limit.fps;
@@ -1280,6 +1324,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             mute_stream(app, &key, muted);
             return Task::none();
         }
+        Event::Freeze(user) => {
+            let on = !frozen(app, &user);
+            Action::Voice(Command::Freeze(user, on))
+        }
+        Event::Still(user) => return crate::clips::still(app, user),
         Event::StreamMenu(user) => return open_stream_menu(app, user),
         Event::StreamMenuAt(user, at) => {
             app.pressed.set(at);
@@ -1362,6 +1411,8 @@ pub fn call_sync(app: &mut App) {
     // Upscale, AI Upscale and AI Smoothness end with their video's viewing.
     viewing::follow(app);
     stage::draw::follow(app);
+    stage::areas::follow(app);
+    moments::follow(app);
     // As Voice's test: joined, or undeafened by hand, the mic test ends
     // rather than play the microphone into a call that hears.
     if app.call.mic_test.is_some() {
@@ -1491,6 +1542,10 @@ pub fn call_sync(app: &mut App) {
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
     microphone_notice::follow(app);
+    headset_notice::follow(app);
+    pause_all::follow(app);
+    stream_words::follow(app);
+    crate::call_summary::follow(app);
     crate::call_tools::say_direct(app);
     crate::call::dock::time_people(app);
     ring(app);
@@ -1667,11 +1722,11 @@ pub(crate) fn follow_left(app: &mut App, user: &str, left: crate::layout::Hushed
     }
 }
 
-/// Tells the core how the next call starts, so its microphone's processing
-/// loads meanwhile only when it starts unmuted.
+/// Tells the core how the next call starts: it joins as such, and its
+/// microphone's processing loads meanwhile only when it starts unmuted.
 pub(crate) fn tell_start(app: &App) {
     let (unmuted, deafened) = crate::account::joins(app);
-    backcord_core::discord_audio::set_joins_talking(unmuted && !deafened);
+    backcord_core::discord_audio::set_joins(unmuted, deafened);
 }
 
 /// Tells the core which sounds push to talk's key makes now, and how the
@@ -1696,9 +1751,17 @@ fn talk_sounds(app: &App) {
     }));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The sounds asked of [`play`] on this test's thread.
+    pub(crate) static ASKED: std::cell::RefCell<Vec<Sound>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One of BACKCORD's sounds, as loud as Voice's settings say, unless a
 /// call is deafened or every sound is off.
 pub(crate) fn play(app: &App, sound: Sound) {
+    #[cfg(test)]
+    ASKED.with_borrow_mut(|asked| asked.push(sound));
     if !audible(app, sound) {
         return;
     }
@@ -1738,6 +1801,12 @@ pub(crate) fn disable_all_sounds(
 /// connects, that one, which starts so once it has. Unmuting undeafens, as
 /// in a call.
 pub fn toggle_on_join(app: &mut App, deafen: bool) {
+    let sound = toggle_on_join_quietly(app, deafen);
+    play(app, sound);
+}
+
+/// The same without the sound, which it says.
+fn toggle_on_join_quietly(app: &mut App, deafen: bool) -> Sound {
     crate::chatwin::take_hushed(app);
     let (unmuted, deafened) = crate::account::joins(app);
     let user = crate::account::whose(app.client.state()).map(str::to_owned);
@@ -1770,7 +1839,7 @@ pub fn toggle_on_join(app: &mut App, deafen: bool) {
     let root = app.client.root();
     crate::layout::store(root, "deafen_on_join", app.layout.deafen_on_join);
     crate::layout::store(root, "unmute_on_join", app.layout.unmute_on_join);
-    play(app, sound);
+    sound
 }
 
 /// The large tile full screen takes the whole screen: the window goes
@@ -1979,6 +2048,24 @@ pub(crate) fn mute_stream(app: &mut App, key: &str, muted: bool) {
     crate::layout::store(app.client.root(), "stream_muted_people", &*people);
 }
 
+/// Whether `user`'s stream, watched, is frozen here.
+pub fn frozen(app: &App, user: &str) -> bool {
+    let watching = &app.client.state().voice.watching;
+    watching
+        .iter()
+        .any(|shown| shown.user == user && shown.frozen)
+}
+
+/// What freezing `user`'s stream, or its button back, is called.
+pub fn freeze_label(app: &App, user: &str) -> &'static str {
+    use backcord_iced_kit::i18n::tr;
+    if frozen(app, user) {
+        tr("Back to Live")
+    } else {
+        tr("Freeze Picture")
+    }
+}
+
 /// A watched stream's menu, where its "..." was pressed: Stop Watching,
 /// Mute, its volume.
 fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
@@ -2001,6 +2088,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
     ))
     .round() as u32;
     let user_id = user.clone();
+    let freeze = freeze_label(app, &user);
     let video = format!("stream:{user}");
     let [upscale, ai_upscale] =
         crate::call::popups::person::upscale_rows(app, &video, (tr("Upscale"), tr("AI Upscale")));
@@ -2024,6 +2112,15 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
         upscale,
         ai_upscale,
         smooth,
+        MenuRow {
+            key: user_id.clone(),
+            separated: true,
+            ..MenuRow::plain(MenuAct::FreezeStream, freeze)
+        },
+        MenuRow {
+            key: user_id.clone(),
+            ..MenuRow::plain(MenuAct::StillOfStream, tr("Save Screenshot"))
+        },
         MenuRow {
             key: format!("stream:{user_id}"),
             ..MenuRow::plain(MenuAct::PopOut, tr("Pop Out Stream"))

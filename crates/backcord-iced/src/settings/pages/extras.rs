@@ -98,7 +98,6 @@ pub enum Extra {
     BlockKeywords,
     CustomUserColors,
     Timezones,
-    CollapsibleUi,
     ClientBlock,
     QuickReactions,
     ContentWarning,
@@ -168,9 +167,6 @@ const UNIVERSAL_LEVELS: [u32; 7] = [25, 50, 75, 100, 125, 150, 200];
 
 /// Client Side Block's card and dialog text.
 const CLIENT_BLOCK_ABOUT: &str = "Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.";
-
-/// Collapsible UI's card and dialog text.
-const COLLAPSIBLE_ABOUT: &str = "Focus View (the meditating person by the Inbox) hides more than the server list: the channel list, or your account card, as you choose here. Click it again to bring them back.";
 
 /// Timezones' card and dialog text.
 const TIMEZONES_ABOUT: &str = "Shows, beside a message's time, what time it was for its author where they live, for the people you give a timezone.";
@@ -856,7 +852,6 @@ impl PluginGroup {
             | Pref::HideMedia(..)
             | Pref::StickerBlocker(..)
             | Pref::TriggerWarning(..)
-            | Pref::CollapsibleUi(..)
             | Pref::BlockKeywords(..)
             | Pref::NewUserIndicator(..)
             | Pref::Moyai(..)

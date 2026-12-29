@@ -6,6 +6,11 @@
 //! call and off again right after it: nothing is written to the registry and
 //! no other program is told. Left alone with BACKCORD's own animations off
 //! (Phoenix animations, Reduce motion).
+//!
+//! Snapping with Win and an arrow isn't among them: Windows sends the window
+//! no command before it, as it does for the three above, only the moves
+//! themselves, already on their way (WM_WINDOWPOSCHANGING). The setting would
+//! have to be on beforehand, all the time, for every program.
 
 use std::cell::Cell;
 

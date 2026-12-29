@@ -136,7 +136,6 @@ impl<'a> Page<'a> {
         let block_keywords = prefs.block_keywords.unwrap_or(false);
         let custom_user_colors = prefs.custom_user_colors.unwrap_or(false);
         let timezones = prefs.timezones.unwrap_or(false);
-        let collapsible_ui = prefs.collapsible_ui.unwrap_or(false);
         let client_block = prefs.client_block.unwrap_or(false);
         let force_mono = prefs.force_mono.unwrap_or(false);
         let solo_audio = prefs.solo_audio.unwrap_or(false);
@@ -921,13 +920,6 @@ impl<'a> Page<'a> {
                 status_presets_on,
                 Pref::StatusPresets(!status_presets_on),
                 None,
-            ),
-            self.plugin(
-                tr("Collapsible UI"),
-                tr(COLLAPSIBLE_ABOUT),
-                collapsible_ui,
-                Pref::CollapsibleUi(!collapsible_ui),
-                Some(Extra::CollapsibleUi),
             ),
             self.plugin(
                 tr("Profile Sets"),

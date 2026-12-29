@@ -585,6 +585,17 @@ impl Discord {
         Ok(ids)
     }
 
+    /// The server's settings, roles, categories and channels as Discord has
+    /// them now, for a backup: two requests, and nothing is changed.
+    pub async fn server_backup(&self, guild: &str) -> Result<crate::server_backup::ServerBackup> {
+        let settings = self.api.guild(guild).await?;
+        let channels = self.api.guild_channels(guild).await?;
+        let taken = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        crate::server_backup::ServerBackup::read(&settings, &channels, taken)
+    }
+
     /// What `ask` would do, before it's made: Discord is asked who holds the
     /// role, up to 100, and for the roles of those not known yet. `bits` are
     /// the permissions looked at, by number.
@@ -708,11 +719,30 @@ impl Discord {
         Ok(crate::insights::read(tab, &answers))
     }
 
-    /// This account's Server Boosts, used or not.
+    /// This account's Server Boosts, used or not, each with until when it
+    /// lasts, as far as Discord says.
     pub async fn boost_slots(&self) -> Result<Vec<crate::inventory::BoostSlot>> {
-        Ok(crate::inventory::boost_slots(
-            &self.api.boost_slots().await?,
-        ))
+        let mut slots = crate::inventory::boost_slots(&self.api.boost_slots().await?);
+        self.date_boosts(&mut slots).await;
+        Ok(slots)
+    }
+
+    /// Dates boosts by the subscriptions that pay for them. Without those
+    /// the boosts still show, their dates unknown.
+    async fn date_boosts(&self, slots: &mut [crate::inventory::BoostSlot]) {
+        if slots
+            .iter()
+            .all(|slot| slot.term != crate::inventory::Term::Unknown)
+        {
+            return;
+        }
+        match self.api.subscriptions().await {
+            Ok(found) => crate::inventory::date(slots, &crate::billing::subscriptions(&found)),
+            Err(error) => tracing::warn!(
+                error = format!("{error:#}"),
+                "could not read until when the boosts last"
+            ),
+        }
     }
 
     /// A server's boosts: who gave them, and how many are spent. Without
@@ -724,9 +754,9 @@ impl Discord {
             self.guild_settings(guild)
         );
         let settings = settings?;
-        let spent = perks
-            .ok()
-            .and_then(|perks| crate::boosts::spent(&perks))
+        let perks = perks.unwrap_or_default();
+        let ending = crate::boosts::ending(&perks);
+        let spent = crate::boosts::spent(&perks)
             .filter(|spent| *spent > 0)
             .or_else(|| crate::boosts::spent_on(settings.premium_tier, &settings.features));
         let (given, refused) = match given {
@@ -738,6 +768,7 @@ impl Discord {
             refused,
             features: settings.features,
             spent,
+            ending,
         })
     }
 
@@ -755,7 +786,10 @@ impl Discord {
         cancel: bool,
     ) -> Result<crate::inventory::BoostSlot> {
         let answer = self.api.cancel_boost_slot(slot, cancel).await?;
-        crate::inventory::boost_slot(&answer).context("Discord's answer had no boost")
+        let mut changed =
+            crate::inventory::boost_slot(&answer).context("Discord's answer had no boost")?;
+        self.date_boosts(std::slice::from_mut(&mut changed)).await;
+        Ok(changed)
     }
 
     /// Sets the nickname of `user` in a server, this account's own included;

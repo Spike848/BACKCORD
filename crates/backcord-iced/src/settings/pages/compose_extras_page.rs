@@ -1,6 +1,6 @@
-//! Seven plug-ins other clients have, in Plugins: Auto Code Block, Remember
-//! Reading Position, JSON Tree, LaTeX Preview, BUZZ!, Image Folder and GIF
-//! Converter (`compose_extras.rs` and the `compose_extras_*.rs` beside it do their work). Each is
+//! Nine plug-ins, in Plugins: Auto Code Block, Remember Reading Position,
+//! JSON Tree, LaTeX Preview, BUZZ!, Image Folder, GIF Converter, Paste Tables
+//! and Answer Tray (`compose_extras.rs` and the `compose_extras_*.rs` beside it do their work). Each is
 //! off unless turned on. Their switches and settings are kept in
 //! `layout.json` as `mq2_on` and `mq2_text`, by key.
 
@@ -27,10 +27,13 @@ pub enum ComposeExtras {
     Buzz,
     ImageFolder,
     GifConverter,
+    PasteTables,
+    PasteSize,
+    AnswerTray,
 }
 
 impl ComposeExtras {
-    pub const ALL: [ComposeExtras; 7] = [
+    pub const ALL: [ComposeExtras; 10] = [
         ComposeExtras::AutoCodeBlock,
         ComposeExtras::ReadingPlace,
         ComposeExtras::JsonTree,
@@ -38,6 +41,9 @@ impl ComposeExtras {
         ComposeExtras::Buzz,
         ComposeExtras::ImageFolder,
         ComposeExtras::GifConverter,
+        ComposeExtras::PasteTables,
+        ComposeExtras::PasteSize,
+        ComposeExtras::AnswerTray,
     ];
 
     /// Its key in `mq2_on`.
@@ -50,6 +56,9 @@ impl ComposeExtras {
             ComposeExtras::Buzz => "buzz",
             ComposeExtras::ImageFolder => "image_folder",
             ComposeExtras::GifConverter => "gif_converter",
+            ComposeExtras::PasteTables => "paste_tables",
+            ComposeExtras::PasteSize => "paste_size",
+            ComposeExtras::AnswerTray => "answer_tray",
         }
     }
 
@@ -62,6 +71,9 @@ impl ComposeExtras {
             ComposeExtras::Buzz => "BUZZ!",
             ComposeExtras::ImageFolder => "Image Folder",
             ComposeExtras::GifConverter => "GIF Converter",
+            ComposeExtras::PasteTables => "Paste Tables",
+            ComposeExtras::PasteSize => "Paste Size",
+            ComposeExtras::AnswerTray => "Answer Tray",
         }
     }
 
@@ -89,12 +101,24 @@ impl ComposeExtras {
             ComposeExtras::GifConverter => {
                 "Convert to GIF in the composer's + menu makes a picture or a video of this PC into a GIF and attaches it to your message."
             }
+            ComposeExtras::PasteTables => {
+                "Cells copied from Excel, LibreOffice or a web page are pasted as they are, and a bar over the composer then offers them as a table: lined up in a code block, or as a Markdown table, which others see as one only where their app draws them."
+            }
+            ComposeExtras::PasteSize => {
+                "A picture you paste opens Modify Attachment at once, to choose its size and format before it goes. Without it, a pasted picture waits as ever, and the pencil on its tile has the same choices."
+            }
+            ComposeExtras::AnswerTray => {
+                "Add to Answer Tray in a message's menu gathers messages over the composer: write an answer to each, drag them into order, and Send sends them all as one message with short quotes."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            ComposeExtras::AutoCodeBlock => PluginGroup::Writing,
+            ComposeExtras::AutoCodeBlock
+            | ComposeExtras::PasteTables
+            | ComposeExtras::PasteSize
+            | ComposeExtras::AnswerTray => PluginGroup::Writing,
             ComposeExtras::ReadingPlace | ComposeExtras::JsonTree | ComposeExtras::MathPreview => {
                 PluginGroup::Reading
             }
@@ -117,6 +141,9 @@ impl BatchPlugin for ComposeExtras {
             Safe,
             &[("gif_side", Safe), ("gif_fps", Safe)],
         ),
+        ("paste_tables", Safe, &[]),
+        ("paste_size", Safe, &[]),
+        ("answer_tray", Safe, &[]),
     ];
 
     fn has_settings(self) -> bool {
@@ -137,7 +164,10 @@ impl BatchPlugin for ComposeExtras {
             | ComposeExtras::MathPreview
             | ComposeExtras::Buzz
             | ComposeExtras::ImageFolder
-            | ComposeExtras::GifConverter => None,
+            | ComposeExtras::GifConverter
+            | ComposeExtras::PasteTables
+            | ComposeExtras::PasteSize
+            | ComposeExtras::AnswerTray => None,
         }
     }
 }
@@ -288,8 +318,12 @@ impl<'a> Page<'a> {
                     tr("A video gives at most its first minute. A larger side or more frames make a larger file, which Discord may refuse."),
                 ));
             }
-            ComposeExtras::AutoCodeBlock | ComposeExtras::JsonTree | ComposeExtras::MathPreview => {
-            }
+            ComposeExtras::AutoCodeBlock
+            | ComposeExtras::JsonTree
+            | ComposeExtras::MathPreview
+            | ComposeExtras::PasteTables
+            | ComposeExtras::PasteSize
+            | ComposeExtras::AnswerTray => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

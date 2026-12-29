@@ -147,6 +147,8 @@ pub const FX_SHOW: &str = "fx_show";
 pub const FX_BUDGET: &str = "fx_budget";
 pub const FX_FPS: &str = "fx_fps";
 pub const FX_CPU: &str = "fx_cpu";
+/// Its Follow the music ("on"), off unless turned on.
+pub const FX_MUSIC: &str = "fx_music";
 /// Messenger Skin: the nudge's sound and shake ("off" turns one off), the
 /// classic DM list shown in place of the buddies ("on"), and conversations
 /// in the main window rather than windows of their own ("off"), and its
@@ -294,6 +296,19 @@ impl<'a> Page<'a> {
                         tr("Frames a second (empty: the screen's own)"),
                     )
                     .into(),
+                );
+                let music = text_of(prefs, FX_MUSIC) == "on";
+                options.push(
+                    switch(
+                        tr("Follow the music"),
+                        music,
+                        Some(pref(Pref::FunExtras(Setting::Text(
+                            FX_MUSIC,
+                            if music { String::new() } else { "on".into() },
+                        )))),
+                    )
+                    .description(tr("The pack moves and lights up as loud as the sound BACKCORD plays: songs, videos, streams you watch, music bots and what your shared screen sends. Silent, it stands still. It never opens a microphone, nor listens to other programs by itself."))
+                    .view(self.cx.look),
                 );
                 options.push(form::heading(theme, tr("TIME LIMIT")));
                 options.push(

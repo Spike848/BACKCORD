@@ -61,7 +61,10 @@ devices new since the one before, as Discord Phoenix does (see
 [calls](client/calls.md)); the first listing is what was there at the
 start. Each device says the sound card it's on (Windows' adapter name,
 PulseAudio's card index), so a headset's microphone and speakers come as
-one. Tests list nothing.
+one. Each microphone says whether it's a Bluetooth headset's hands-free one
+(`Endpoint::hands_free`: Windows' device enumerator `BTHHFENUM`, PulseAudio's
+`device.bus`), and on Windows the listing says which microphone is the
+default, listed again as that changes. Tests list nothing.
 
 With an order of devices (Voice & Video in Advanced mode, Device order:
 `microphone_order` and `speaker_order` in `layout.json`, each device's id

@@ -377,7 +377,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `widgets::sorted::Sorted`: tiles in rows that dragging puts in another
   order (a board's games, one's own wishlist), on the rail's springs: the one
   held follows the pointer, the others open its gap, and where it's let go it
-  says from where to where; its owner changes the order.
+  says from where to where; its owner changes the order. With `grip`, a tile
+  drags only by its first pixels, as Answer Tray's, which hold a field.
 - `widgets::unroll::unroll`: what goes to its new height over 280 ms as it
   opens or closes, uncovered from its top (a profile's roles), and
   `unroll::fold`, what folds away wholly as smoothly (Settings' column and
@@ -418,6 +419,10 @@ and the app uses them with its one `Message`, so nothing is mapped:
   moment after the view no longer has it; `swap` fades the one before in a
   place under the next; `place` marks a picture the viewer goes back to;
   `tip` pops a tooltip, which `controls::tip` already does.
+- `widgets::hold::hold`: a list that waits for what it shows keeps the last
+  one's drawing in its place for 120 ms at most (the messages, the thread
+  beside, the member list), only if the frame before showed it. What it
+  keeps is taken anew as `ghost` takes its own.
 - `style::good`: the colour of what's well (online, allowed, connected): the
   theme's `live`, orange in BACKDOOR, or Discord's green where `live` is
   another red or a pink. `style::green`: a green that's the same in every

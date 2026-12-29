@@ -34,8 +34,8 @@ memory.
 It differs from the main window in what `chatwin.rs` changes at its start:
 
 - It shows the conversation alone: no server list, channel list or account
-  card (Focus View with Collapsible UI's channels and card hidden, set in
-  the layout it reads, `chatwin::layout`). The header's member list button
+  card (`Layout::conversation_alone`, set in the layout it reads by
+  `chatwin::layout` and never written). The header's member list button
   works as ever.
 - Its frame is the desktop's, titled with the conversation's name.
 - It takes the size, place and Stay on Top kept for its conversation in
@@ -120,6 +120,9 @@ its standard output:
   (`chatwin::tell_hushed`): a call begun in the window starts so;
 - `rejoin`, with a call as JSON (`layout::LostCall`), has a window opened again
   after a graphics card was lost join the call it was in (below);
+- `hidden`, with a number, says that every other window hides its chats, as
+  the window asked for the time numbered so (`Hide`, below): it may share a
+  screen;
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -143,8 +146,11 @@ its standard output:
   plug-in's command typed here (`Command`), and a timed message about to be
   sent or not sent after all (`Timed`, `Untimed`), and how a call here left
   the account muted and deafened (`Hushed`), which the main window keeps and
-  tells the other windows, the Discord call the window is in (`Calling`), and
-  that it lost the graphics card for good (`Lost`). A line without the word,
+  tells the other windows, the Discord call the window is in (`Calling`),
+  that it lost the graphics card for good (`Lost`), that its chats are hidden
+  (`Covered`), and that it shares a screen or is about to, or no longer does,
+  so the other windows hide theirs (`Hide`; see Stream Proof in
+  [Settings](settings.md)). A line without the word,
   past 64 KB, or with anything but a channel's id and a time Timed Messages offers, or an
   account's id, does nothing.
 

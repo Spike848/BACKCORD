@@ -103,7 +103,7 @@ impl Look {
                 "The member list stops jumping as people come online or go offline: each stays where they were, their status dot changing, until you open the channel again."
             }
             Look::LivingAccent => {
-                "While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops."
+                "While Spotify plays on your account, the window's accent turns softly into the colour of the song's cover, as light or dark as the theme needs to show it; the theme's comes back when it stops."
             }
             Look::PanelLayout => {
                 "Chooses the buttons of your account and call panels, at the foot of the lists: Mute, Deafen, Camera, Share Screen, Activities and Soundboard shown or hidden, and Settings last or first."

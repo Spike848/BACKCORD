@@ -1,5 +1,6 @@
 # English with a count of one: a key of i18n.tsv whose code has only the form
 # for several, and that key with both, as docs/client/languages.md says.
+Message {} · {} characters	Message {0} · {1} {1#character|characters}
 {} characters remaining	{0} {0#character|characters} remaining
 {} characters left	{0} {0#character|characters} left
 {} characters too many	{0} {0#character|characters} too many
@@ -164,3 +165,7 @@ Copy to {} channels	Copy to {0} {0#channel|channels}
 {} of {} channels changed. Not done: {}	{0} of {1} {1#channel|channels} changed. Not done: {2}
 Stopped: {} of {} channels changed.	Stopped: {0} of {1} {1#channel|channels} changed.
 Stopped: {} of {} channels changed. Not done: {}	Stopped: {0} of {1} {1#channel|channels} changed. Not done: {2}
+{} drops	{0} {0#drop|drops}
+{} reconnections	{0} {0#reconnection|reconnections}
+{} settings from your other PCs come when BACKCORD restarts:	{0} {0#setting|settings} from your other PCs {0#comes|come} when BACKCORD restarts:
+{} settings to choose. Both stay as they are until you do:	{0} {0#setting|settings} to choose. Both stay as they are until you do:

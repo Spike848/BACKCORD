@@ -362,8 +362,18 @@ const PARALLEL_DECODES: usize = 4;
 /// number of cached pictures ahead of the four decoders.
 #[cfg(feature = "discord")]
 const PARALLEL_BUFFERS: usize = PARALLEL_DOWNLOADS + PARALLEL_DECODES;
-/// Background cache-fill workers, shared across every prefetch call, enough
-/// to use all network slots when no foreground picture is waiting.
+/// The most of [`PARALLEL_DOWNLOADS`] that moving pictures and those fetched
+/// ahead hold together: often a megabyte each, they had all eight for many
+/// seconds on a busy line, and the stills on screen had to wait for one to
+/// end. The rest are only the stills' that are shown.
+#[cfg(feature = "discord")]
+const HEAVY_DOWNLOADS: usize = 4;
+/// The most of [`HEAVY_DOWNLOADS`] that pictures fetched ahead hold, so the
+/// moving ones on screen never wait behind them alone.
+#[cfg(feature = "discord")]
+const AHEAD_DOWNLOADS: usize = 2;
+/// Background cache-fill workers, shared across every prefetch call: more
+/// than [`AHEAD_DOWNLOADS`], as most only look whether the disk has theirs.
 #[cfg(feature = "discord")]
 const PREFETCH_WORKERS: usize = PARALLEL_DOWNLOADS;
 /// Tries per picture whose download may work later, before its initial
@@ -422,6 +432,11 @@ pub fn sender_user(sender: &str) -> Option<&str> {
 pub fn parse_room(id: &str) -> Option<(&str, &str)> {
     id.strip_prefix(PREFIX)?.split_once(':')
 }
+
+/// Before a server's id, the key a read of the newest message of each of its
+/// channels comes back under: a JSON object of ids by channel id, from what
+/// BACKCORD knows (`Action::ChannelExtrasRead`).
+pub const NEWEST_MESSAGES: &str = "newest:";
 
 /// Where Forward To sends to a Discord user with no DM listed: the DM
 /// BACKCORD opens with them first, as `@me` and `@` with their id.
@@ -2078,15 +2093,75 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// to bottom.
 #[cfg(feature = "discord")]
 pub(crate) struct Turns {
+    /// The most [`Lane::Moving`] and [`Lane::Ahead`] hold together, and the
+    /// most [`Lane::Ahead`] does.
+    heavy: usize,
+    ahead: usize,
     state: Mutex<TurnState>,
+}
+
+/// What a turn is for, which says how many of its like may hold one.
+#[cfg(feature = "discord")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lane {
+    /// A still someone waits to see: any turn.
+    Still,
+    Moving,
+    /// Fetched ahead (batch 0), for nobody to see yet.
+    Ahead,
+}
+
+#[cfg(feature = "discord")]
+impl Lane {
+    fn of(batch: u64, moves: bool) -> Self {
+        match (batch, moves) {
+            (0, _) => Self::Ahead,
+            (_, true) => Self::Moving,
+            (_, false) => Self::Still,
+        }
+    }
 }
 
 #[cfg(feature = "discord")]
 struct TurnState {
     free: usize,
+    /// The turns held in the two lanes that may not hold them all.
+    moving: usize,
+    ahead: usize,
     /// With their batch, which can move to a newer one while it waits, in
     /// the order they came.
     waiting: Vec<TurnWaiter>,
+}
+
+#[cfg(feature = "discord")]
+impl TurnState {
+    fn may(&self, lane: Lane, turns: &Turns) -> bool {
+        let heavy = self.moving + self.ahead < turns.heavy;
+        self.free > 0
+            && match lane {
+                Lane::Still => true,
+                Lane::Moving => heavy,
+                Lane::Ahead => heavy && self.ahead < turns.ahead,
+            }
+    }
+
+    fn give(&mut self, lane: Lane) {
+        self.free -= 1;
+        match lane {
+            Lane::Still => {}
+            Lane::Moving => self.moving += 1,
+            Lane::Ahead => self.ahead += 1,
+        }
+    }
+
+    fn back(&mut self, lane: Lane) {
+        self.free += 1;
+        match lane {
+            Lane::Still => {}
+            Lane::Moving => self.moving -= 1,
+            Lane::Ahead => self.ahead -= 1,
+        }
+    }
 }
 
 #[cfg(feature = "discord")]
@@ -2095,6 +2170,7 @@ struct TurnWaiter {
     /// alone, even if another for the same batch has since been registered.
     identity: Arc<()>,
     batch: Arc<AtomicU64>,
+    moves: bool,
     ready: tokio::sync::oneshot::Sender<Turn>,
 }
 
@@ -2115,18 +2191,29 @@ impl Drop for QueuedTurn {
     }
 }
 
-/// A turn to download, passed on to the newest waiting when dropped.
+/// A turn to download, with the lane it was given in, passed on to the
+/// newest waiting that may have one when dropped.
 /// An undelivered handoff can be disarmed without forgetting its Arc or
 /// recursively returning the turn while its scheduler is locked.
 #[cfg(feature = "discord")]
-pub(crate) struct Turn(Option<Arc<Turns>>);
+pub(crate) struct Turn(Option<(Arc<Turns>, Lane)>);
 
 #[cfg(feature = "discord")]
 impl Turns {
     pub(crate) fn new(turns: usize) -> Arc<Self> {
+        Self::shared(turns, turns, turns)
+    }
+
+    /// `turns`, of which moving pictures and those fetched ahead hold at
+    /// most `heavy` together, and the latter at most `ahead`.
+    fn shared(turns: usize, heavy: usize, ahead: usize) -> Arc<Self> {
         Arc::new(Self {
+            heavy,
+            ahead,
             state: Mutex::new(TurnState {
                 free: turns,
+                moving: 0,
+                ahead: 0,
                 waiting: Vec::new(),
             }),
         })
@@ -2138,18 +2225,59 @@ impl Turns {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Gives the free turns to those waiting that may have one, the newest
+    /// batch first, each in the order they came.
+    fn hand_out(self: &Arc<Self>, state: &mut TurnState) {
+        while state.free > 0 {
+            let next = state
+                .waiting
+                .iter()
+                .enumerate()
+                .map(|(at, waiting)| {
+                    let batch = waiting.batch.load(Ordering::Relaxed);
+                    (at, batch, Lane::of(batch, waiting.moves))
+                })
+                .filter(|(_, _, lane)| state.may(*lane, self))
+                .min_by_key(|(at, batch, _)| (std::cmp::Reverse(*batch), *at));
+            let Some((at, _, lane)) = next else { return };
+            let waiting = state.waiting.remove(at);
+            state.give(lane);
+            // Cancellation raced the handoff: disarm the undelivered copy,
+            // releasing its Arc, and try the next wait without re-locking
+            // the scheduler.
+            if let Err(mut turn) = waiting.ready.send(Turn(Some((self.clone(), lane)))) {
+                drop(turn.0.take());
+                state.back(lane);
+            }
+        }
+    }
+
+    /// A wait may have moved to another batch, and so to another lane: a
+    /// turn kept from the old one may be free for it.
+    fn moved(self: &Arc<Self>) {
+        self.hand_out(&mut self.state());
+    }
+
     pub(crate) async fn take(self: &Arc<Self>, batch: &Arc<AtomicU64>) -> Option<Turn> {
+        self.take_for(batch, false).await
+    }
+
+    /// [`Self::take`], for a picture that `moves` or a still.
+    async fn take_for(self: &Arc<Self>, batch: &Arc<AtomicU64>, moves: bool) -> Option<Turn> {
         let (queued, waiting) = {
             let mut state = self.state();
-            if state.free > 0 {
-                state.free -= 1;
-                return Some(Turn(Some(self.clone())));
+            // Whoever waits already may not have one of those free.
+            let lane = Lane::of(batch.load(Ordering::Relaxed), moves);
+            if state.may(lane, self) {
+                state.give(lane);
+                return Some(Turn(Some((self.clone(), lane))));
             }
             let (ready, waiting) = tokio::sync::oneshot::channel();
             let identity = Arc::new(());
             state.waiting.push(TurnWaiter {
                 identity: identity.clone(),
                 batch: batch.clone(),
+                moves,
                 ready,
             });
             (
@@ -2172,27 +2300,12 @@ impl Turns {
 #[cfg(feature = "discord")]
 impl Drop for Turn {
     fn drop(&mut self) {
-        let Some(turns) = self.0.take() else { return };
+        let Some((turns, lane)) = self.0.take() else {
+            return;
+        };
         let mut state = turns.state();
-        let batch = |waiting: &TurnWaiter| waiting.batch.load(Ordering::Relaxed);
-        while let Some(newest) = state.waiting.iter().map(batch).max() {
-            let next = state
-                .waiting
-                .iter()
-                .position(|waiting| batch(waiting) == newest)
-                .expect("the newest batch waits");
-            let waiting = state.waiting.remove(next);
-            match waiting.ready.send(Turn(Some(turns.clone()))) {
-                Ok(()) => return,
-                // Cancellation raced the handoff. This drop still owns the
-                // turn: disarm the undelivered copy, releasing its Arc, and
-                // try the next wait without re-locking the scheduler.
-                Err(mut turn) => {
-                    drop(turn.0.take());
-                }
-            }
-        }
-        state.free += 1;
+        state.back(lane);
+        turns.hand_out(&mut state);
     }
 }
 
@@ -2378,7 +2491,7 @@ impl Pictures {
 impl PictureLoads {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            turns: Turns::new(PARALLEL_DOWNLOADS),
+            turns: Turns::shared(PARALLEL_DOWNLOADS, HEAVY_DOWNLOADS, AHEAD_DOWNLOADS),
             buffers: Turns::new(PARALLEL_BUFFERS),
             decodes: Turns::new(PARALLEL_DECODES),
             backoff: Mutex::default(),
@@ -2423,6 +2536,8 @@ impl PictureLoads {
             if events.is_some() {
                 waiting.batch.store(batch, Ordering::Relaxed);
                 waiting.events = events;
+                drop(pending);
+                self.turns.moved();
             }
             return None;
         }
@@ -2449,6 +2564,20 @@ impl PictureLoads {
         ))
     }
 
+    /// Downloads `pending`'s picture from `url`, in its turn.
+    async fn get(&self, discord: &Discord, pending: &Pending, url: &str) -> Result<Vec<u8>, bool> {
+        let moves = moves(&pending.url);
+        download(
+            discord,
+            url,
+            moves,
+            &self.turns,
+            &pending.batch,
+            &self.backoff,
+        )
+        .await
+    }
+
     async fn fetch(&self, discord: &Discord, pending: Pending) {
         // Bound encoded data before reading the disk cache, and before
         // decoding what came, so the disk isn't read far ahead of the four
@@ -2460,31 +2589,33 @@ impl PictureLoads {
         let Some(reading) = self.buffers.take(&pending.batch).await else {
             return;
         };
-        let (data, buffer) = match discord
-            .kept_picture(&pending.url, most_bytes(&pending.url))
-            .await
-        {
+        // One kept whole, from before it was asked for smaller, will do.
+        let smaller = smaller(&pending.url);
+        let mut kept = None;
+        for url in smaller.iter().chain([&pending.url]) {
+            kept = discord.kept_picture(url, most_bytes(url)).await;
+            if kept.is_some() {
+                break;
+            }
+        }
+        let (data, buffer) = match kept {
             Some(kept) => {
                 tracing::trace!(url = %logged(&pending.url), bytes = kept.len(), "read a Discord picture from cache");
                 (kept, Some(reading))
             }
             None => {
                 drop(reading);
-                let mut came = download(
-                    discord,
-                    &pending.url,
-                    &self.turns,
-                    &pending.batch,
-                    &self.backoff,
-                )
-                .await;
+                let url = smaller.as_ref().unwrap_or(&pending.url);
+                let mut came = self.get(discord, &pending, url).await;
+                if matches!(came, Err(true)) && smaller.is_some() {
+                    came = self.get(discord, &pending, &pending.url).await;
+                }
                 // The shop's path has no such decoration: its preset, which
                 // its wearers name, shows at the same address.
                 if matches!(came, Err(true))
                     && let Some(preset) = backcord_discord::collectibles::preset(&pending.url)
                 {
-                    came = download(discord, &preset, &self.turns, &pending.batch, &self.backoff)
-                        .await;
+                    came = self.get(discord, &pending, &preset).await;
                 }
                 match came {
                     Ok(data) => {
@@ -2632,7 +2763,8 @@ impl Prefetch {
                 // rest asked for ahead was read whole only to be let go of.
                 let url = pending.url.clone();
                 let kept = tokio::task::spawn_blocking(move || {
-                    backcord_discord::cache::picture_is_kept(&url)
+                    use backcord_discord::cache::picture_is_kept;
+                    smaller(&url).is_some_and(|url| picture_is_kept(&url)) || picture_is_kept(&url)
                 });
                 if pending.ahead_done(kept.await.unwrap_or(false)) {
                     continue;
@@ -2681,16 +2813,20 @@ impl Pending {
 
     /// Cancellation and replacement may happen while a blocking decode runs.
     /// Keep the identity check and send under the same lock as cancellation.
+    /// The job ends there too: one asked for again from then on is another,
+    /// rather than joining this one, which has nothing more to show.
     fn show(&self, picture: chat::Picture) {
-        let pending = locked(&self.pending);
-        if let Some(waiting) = pending.get(&self.url)
-            && Arc::ptr_eq(&waiting.batch, &self.batch)
-            && let Some(events) = &waiting.events
-        {
+        let mut pending = locked(&self.pending);
+        let events = pending
+            .get(&self.url)
+            .filter(|waiting| Arc::ptr_eq(&waiting.batch, &self.batch))
+            .and_then(|waiting| waiting.events.clone());
+        if let Some(events) = events {
             let _ = events.send(Event::Picture {
                 url: self.url.clone(),
                 picture: Arc::new(picture),
             });
+            pending.remove(&self.url);
         }
     }
 }
@@ -2708,11 +2844,45 @@ impl Drop for Pending {
     }
 }
 
+/// Whether the picture at `url` moves, and so is often large. Not an emoji:
+/// those are small, and a picker shows a hundred at once.
+#[cfg(feature = "discord")]
+fn moves(url: &str) -> bool {
+    !url.contains("/emojis/")
+        && (url.contains("animated=true")
+            || url.contains("passthrough=true")
+            || url.contains(".gif")
+            || url.ends_with("/animated")
+            || url.contains("/collectibles-shop/bundle-fg-video/")
+            || url.ends_with(chat::EFFECT_PICTURE)
+            || url.ends_with(chat::PREVIEW_EFFECT_PICTURE))
+}
+
+/// Where Discord's CDN has the picture at `url` smaller, still lossless: a
+/// bundle's art at twice [`BUNDLE_SIZE`], a third of the bytes. Only with
+/// both `width` and `height`, which it stretches the picture to, so only
+/// where its shape is known: every bundle's is 1024 by 512. Decorations and
+/// nameplates are small as they are, and effects' and frames' shapes vary.
+/// The picture goes by `url` everywhere but on the way and on the disk.
+#[cfg(feature = "discord")]
+fn smaller(url: &str) -> Option<String> {
+    let (_, name) = url.split_once("/collectibles-shop/")?;
+    let (kind, sku) = name.split_once('/')?;
+    (matches!(kind, "bundle-fg-static" | "bundle-bg-static")
+        && !sku.is_empty()
+        && sku.bytes().all(|byte| byte.is_ascii_digit()))
+    .then(|| {
+        let (width, height) = BUNDLE_SIZE;
+        format!("{url}?width={}&height={}", width * 2, height * 2)
+    })
+}
+
 /// Waits out the shared backoff without holding a network turn. A request
 /// may have queued before another download failed, so it must check again
 /// after getting its turn, not just before joining the queue.
 #[cfg(feature = "discord")]
 async fn download_turn(
+    moves: bool,
     turns: &Arc<Turns>,
     batch: &Arc<AtomicU64>,
     backoff: &Mutex<Backoff>,
@@ -2727,7 +2897,7 @@ async fn download_turn(
             wait_out(until, &mut back).await;
             continue;
         }
-        let turn = turns.take(batch).await?;
+        let turn = turns.take_for(batch, moves).await?;
         back.mark_unchanged();
         let until = locked(backoff).until(Instant::now());
         if let Some(until) = until {
@@ -2749,6 +2919,7 @@ async fn download_turn(
 async fn download(
     discord: &Discord,
     url: &str,
+    moves: bool,
     turns: &Arc<Turns>,
     batch: &Arc<AtomicU64>,
     backoff: &Mutex<Backoff>,
@@ -2760,7 +2931,9 @@ async fn download(
         if let Some(until) = own.until(Instant::now()) {
             wait_out(until, &mut back).await;
         }
-        let turn = download_turn(turns, batch, backoff).await.ok_or(false)?;
+        let turn = download_turn(moves, turns, batch, backoff)
+            .await
+            .ok_or(false)?;
         let started = Instant::now();
         let result = discord.download_now(url, most_bytes(url)).await;
         match result {
@@ -2926,6 +3099,7 @@ mod tests {
             turns.state().waiting.push(TurnWaiter {
                 identity: Arc::new(()),
                 batch: batch.clone(),
+                moves: false,
                 ready,
             });
         }
@@ -2947,7 +3121,7 @@ mod tests {
         let batch = Arc::new(AtomicU64::new(1));
         let backoff = Mutex::new(Backoff::default());
         let held = turns.take(&batch).await.unwrap();
-        let mut downloading = Box::pin(download_turn(&turns, &batch, &backoff));
+        let mut downloading = Box::pin(download_turn(false, &turns, &batch, &backoff));
         assert!(futures_util::poll!(&mut downloading).is_pending());
         assert_eq!(turns.state().waiting.len(), 1);
 
@@ -2966,6 +3140,70 @@ mod tests {
         assert_eq!(Arc::strong_count(&turns), 1);
     }
 
+    /// Large moving pictures and those fetched ahead held every turn, and
+    /// the stills on screen waited until one ended.
+    #[tokio::test]
+    async fn stills_shown_never_wait_behind_moving_pictures_or_those_ahead() {
+        let turns = Turns::shared(4, 2, 1);
+        let batch = |batch| Arc::new(AtomicU64::new(batch));
+        let (ahead, shown) = (batch(0), batch(1));
+        let first = turns.take_for(&ahead, false).await.unwrap();
+        let mut second = Box::pin(turns.take_for(&ahead, false));
+        assert!(futures_util::poll!(&mut second).is_pending(), "one ahead");
+        let moving = turns.take_for(&shown, true).await.unwrap();
+        let mut waiting = Box::pin(turns.take_for(&shown, true));
+        assert!(futures_util::poll!(&mut waiting).is_pending(), "two heavy");
+        // Both others are for stills, whoever waits.
+        let still = turns.take_for(&shown, false).await.unwrap();
+        let other = turns.take_for(&shown, false).await.unwrap();
+        assert_eq!(turns.state().free, 0);
+        drop((still, other));
+        assert_eq!(turns.state().free, 2, "and stay theirs");
+        // The one shown goes before the one ahead, though that came first.
+        drop(first);
+        let waited = waiting.await.unwrap();
+        assert!(futures_util::poll!(&mut second).is_pending());
+        drop((moving, waited));
+        drop(second.await.unwrap());
+        let state = turns.state();
+        assert_eq!((state.free, state.moving, state.ahead), (4, 0, 0));
+    }
+
+    /// A still fetched ahead that comes into view while it waits takes a
+    /// turn free for it at once, not as another ends.
+    #[tokio::test]
+    async fn a_still_ahead_that_shows_takes_a_turn_at_once() {
+        let loads = PictureLoads::new();
+        let mut held = Vec::new();
+        for _ in 0..AHEAD_DOWNLOADS {
+            held.push(loads.turns.take(&Arc::default()).await.unwrap());
+        }
+        let (pending, _registration) = loads.register("picture".into(), 0, None).unwrap();
+        let mut waiting = Box::pin(loads.turns.take(&pending.batch));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        let (events, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        assert!(loads.register("picture".into(), 1, Some(events)).is_none());
+        assert!(futures_util::poll!(&mut waiting).is_ready());
+    }
+
+    #[test]
+    fn only_a_bundles_art_is_asked_for_smaller() {
+        let cdn = "https://cdn.discordapp.com/media/v1/collectibles-shop";
+        assert_eq!(
+            smaller(&format!("{cdn}/bundle-fg-static/12")),
+            Some(format!("{cdn}/bundle-fg-static/12?width=512&height=256"))
+        );
+        for plain in ["12/static", "12/34/static", "bundle-fg-video/ab", "ab12"] {
+            assert_eq!(smaller(&format!("{cdn}/{plain}")), None, "{plain}");
+        }
+        assert!(moves(&format!("{cdn}/bundle-fg-video/ab")));
+        assert!(moves(&format!("{cdn}/12/animated")));
+        assert!(!moves(&format!("{cdn}/12/static")));
+        assert!(!moves(
+            "https://cdn.discordapp.com/emojis/1.webp?size=48&animated=true"
+        ));
+    }
+
     /// Downloads waiting out a failure go as soon as the connection is back,
     /// rather than up to five minutes later.
     #[tokio::test]
@@ -2974,7 +3212,7 @@ mod tests {
         let batch = Arc::new(AtomicU64::new(1));
         let backoff = Mutex::new(Backoff::default());
         locked(&backoff).until = Some(Instant::now() + Duration::from_secs(3600));
-        let mut downloading = Box::pin(download_turn(&turns, &batch, &backoff));
+        let mut downloading = Box::pin(download_turn(false, &turns, &batch, &backoff));
         assert!(futures_util::poll!(&mut downloading).is_pending());
         locked(&backoff).came_back();
         let turn = tokio::time::timeout(Duration::from_secs(10), downloading)
@@ -3300,6 +3538,26 @@ mod tests {
         );
         drop(foreground);
         assert!(locked(&loads.pending).is_empty());
+    }
+
+    /// A picture let go of and asked for again just as it was shown joined
+    /// the job already over, and never came.
+    #[test]
+    fn a_picture_asked_for_again_as_it_shows_gets_a_job_of_its_own() {
+        let loads = PictureLoads::new();
+        let url = "picture".to_owned();
+        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (shown, _registration) = loads
+            .register(url.clone(), 1, Some(events.clone()))
+            .unwrap();
+        shown.show(chat::Picture::default());
+        assert!(receiver.try_recv().is_ok());
+        let again = loads.register(url, 2, Some(events));
+        assert!(again.is_some(), "not lost with the one that ended");
+        drop(shown);
+        let (again, _registration) = again.unwrap();
+        again.show(chat::Picture::default());
+        assert!(receiver.try_recv().is_ok());
     }
 
     #[tokio::test]

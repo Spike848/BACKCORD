@@ -21,6 +21,7 @@ use iced_wgpu::swap::Shape;
 use crate::{
     app::{App, Message},
     layout::Prefs,
+    seasons::Motif,
     widgets::parts::{self, Painted},
 };
 
@@ -361,13 +362,16 @@ pub fn heard(app: &mut App) {
 /// How many snowflakes fall.
 const FLAKES: usize = 70;
 
-/// Snowfall's flakes, drawn over the window without taking its clicks, each
-/// frame of theirs with nothing else of it updated or drawn
-/// ([`parts`]).
+/// Snowfall's flakes, or what a season has fall (`seasons.rs`), drawn over
+/// the window without taking its clicks, each frame of theirs with nothing
+/// else of it updated or drawn ([`parts`]).
 #[derive(Clone, Copy)]
 struct Snow {
+    what: Motif,
     /// White, or a cold blue on a light theme, where white wouldn't show.
     ink: Color,
+    /// Whether the theme is dark, for what isn't snow.
+    dark: bool,
 }
 
 /// The time of the frame being drawn. The snow falls by the window's own
@@ -383,6 +387,9 @@ impl Snow {
     /// The flakes over `bounds` at `now`.
     fn shapes(self, bounds: Rectangle, now: Instant) -> Vec<Shape> {
         let seconds = crate::video::loop_time(now).as_secs_f64();
+        if self.what != Motif::Snow {
+            return self.what.shapes(bounds, seconds, self.dark);
+        }
         let shown = |n: usize| {
             let (at, radius) = flake(n, seconds, bounds.size());
             let quad = renderer::Quad {
@@ -406,7 +413,7 @@ impl Snow {
 }
 
 /// A number from 0 to 1, the same each time for `n` and `salt`.
-fn unit(n: usize, salt: u32) -> f32 {
+pub fn unit(n: usize, salt: u32) -> f32 {
     let mut x = (n as u32).wrapping_mul(0x9E37_79B9) ^ salt.wrapping_mul(0x85EB_CA6B);
     x ^= x >> 16;
     x = x.wrapping_mul(0x7FEB_352D);
@@ -683,7 +690,8 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         let follows = tree.state.downcast_ref::<Follows>();
         let (body, still) = (self.body, self.still);
         let shapes = follows.way.get().shapes(body);
-        parts::draw(&follows.key, renderer, shapes, || {
+        // Snowfall is this file's other.
+        parts::draw_as("Cursor Buddy", &follows.key, renderer, shapes, || {
             let way = follows.way.clone();
             Rc::new(move |now| {
                 let mut next = way.get();
@@ -702,19 +710,29 @@ impl Widget<Message, Theme, Renderer> for Buddy {
     }
 }
 
-/// What the window draws over everything for Snowfall and Cursor Buddy,
-/// while either is on; neither takes a click.
+/// What the window draws over everything for Snowfall, the season's look and
+/// Cursor Buddy, while they're on; none takes a click.
 pub fn overlays<'a>(app: &'a App) -> Vec<Element<'a, Message>> {
     let prefs: &Prefs = &app.layout.prefs;
     let mut layers: Vec<Element<'a, Message>> = Vec::new();
+    let season = crate::seasons::motif(prefs);
+    // It snows once, whoever asks for it.
+    let snow = on(prefs.snowfall).then_some(Motif::Snow);
+    let falls = snow
+        .into_iter()
+        .chain(season.filter(|season| Some(*season) != snow));
     // Not while moving pictures are still (Reduced Motion and the like).
-    if on(prefs.snowfall) && crate::pictures::plays(app) {
+    for what in falls.filter(|_| crate::pictures::plays(app)) {
         let ink = if app.theme.dark {
             Color::WHITE
         } else {
             Color::from_rgb8(0x7d, 0x9c, 0xc6)
         };
-        layers.push(Element::new(Snow { ink }));
+        layers.push(Element::new(Snow {
+            what,
+            ink,
+            dark: app.theme.dark,
+        }));
     }
     if on(prefs.cursor_buddy) {
         let accent = app.theme.accent;
@@ -824,23 +842,33 @@ mod tests {
         }
     }
 
-    /// The snow falls at every frame with nothing else of the window drawn.
+    /// The snow falls at every frame with nothing else of the window drawn,
+    /// and so does what the other seasons have.
     #[test]
     fn the_snow_falls_with_no_whole_frame() {
         use crate::widgets::parts::rehearsal::Rehearsal;
-        let snow: Element<'_, Message> = Element::new(Snow { ink: Color::WHITE });
-        let mut window = Rehearsal::default();
-        let drawn = window.draws(snow, Size::new(800.0, 600.0), None);
-        assert_eq!(drawn.whole, window::RedrawRequest::Wait);
-        assert!(drawn.parts.is_some(), "it falls");
-        for frame in 1..=3 {
-            // A frame drawn just before a beat waits for the one after it: a
-            // quarter more than the screen's 17 ms.
-            let now = drawn.now + std::time::Duration::from_millis(22) * frame;
-            let (new, next) = window.frame(now).expect("no whole frame");
-            assert_eq!(new.len(), 1);
-            assert_eq!(new[0].len(), FLAKES);
-            assert!(next.is_some(), "it goes on");
+        for what in crate::seasons::SEASONS.iter().map(|season| season.motif) {
+            let snow: Element<'_, Message> = Element::new(Snow {
+                what,
+                ink: Color::WHITE,
+                dark: true,
+            });
+            let mut window = Rehearsal::default();
+            let drawn = window.draws(snow, Size::new(800.0, 600.0), None);
+            assert_eq!(drawn.whole, window::RedrawRequest::Wait);
+            assert!(drawn.parts.is_some(), "it falls");
+            let mut pieces = None;
+            for frame in 1..=3 {
+                // A frame drawn just before a beat waits for the one after
+                // it: a quarter more than the screen's 17 ms.
+                let now = drawn.now + std::time::Duration::from_millis(22) * frame;
+                let (new, next) = window.frame(now).expect("no whole frame");
+                assert_eq!(new.len(), 1);
+                let count = *pieces.get_or_insert(new[0].len());
+                assert_eq!(new[0].len(), count, "{what:?}");
+                assert!(what != Motif::Snow || count == FLAKES);
+                assert!(next.is_some(), "it goes on");
+            }
         }
     }
 

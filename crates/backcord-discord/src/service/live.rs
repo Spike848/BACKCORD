@@ -11,6 +11,20 @@ use crate::{
     ready::PRIVATE,
 };
 
+/// Whether an audit log's entry is one Moderator Board lists: a kick, a ban,
+/// a timeout given or ended, or something AutoMod did.
+fn moderated(entry: &Value) -> bool {
+    match entry["action_type"].as_u64() {
+        Some(20 | 22 | 143..=145) => true,
+        Some(24) => entry["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|change| change["key"] == "communication_disabled_until"),
+        _ => false,
+    }
+}
+
 /// The live message events in one gateway event, learning the names it carries.
 /// `message` is the message a MESSAGE_CREATE or MESSAGE_UPDATE carries,
 /// parsed once by the caller. `session` is this gateway session's, which
@@ -129,6 +143,34 @@ pub(super) fn live_events(
             .map(|(guild, list)| Live::SettingsListStale {
                 guild: guild.to_owned(),
                 list,
+            })
+            .or_else(|| {
+                moderated(data).then(|| Live::ServerModerated {
+                    guild: data["guild_id"].as_str().unwrap_or_default().to_owned(),
+                    entry: Box::new(data.clone()),
+                })
+            })
+            .into_iter()
+            .collect(),
+        Event::GuildMemberAdd => data["guild_id"]
+            .as_str()
+            .zip(data["user"]["id"].as_str())
+            .filter(|(_, user)| *user != me)
+            .map(|(guild, user)| {
+                let named = |key: &str| data["user"][key].as_str().filter(|name| !name.is_empty());
+                Live::ServerMemberJoined {
+                    guild: guild.to_owned(),
+                    user: user.to_owned(),
+                    name: named("global_name")
+                        .or_else(|| named("username"))
+                        .unwrap_or(user)
+                        .to_owned(),
+                    joined: data["joined_at"]
+                        .as_str()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                        .and_then(|at| u64::try_from(at.timestamp_millis()).ok())
+                        .unwrap_or_default(),
+                }
             })
             .into_iter()
             .collect(),
@@ -432,6 +474,17 @@ pub(super) fn live_events(
                 .as_str()
                 .map(str::to_owned),
         )],
+        Event::BoostSlotCreate
+        | Event::BoostSlotUpdate
+        | Event::BoostSlotDelete
+        | Event::UserSubscriptionsUpdate => vec![Live::BoostsChanged],
+        Event::GuildPowerupEntitlementsCreate | Event::GuildPowerupEntitlementsDelete => {
+            data["guild_id"]
+                .as_str()
+                .map(|guild| Live::PowerUpsChanged(guild.to_owned()))
+                .into_iter()
+                .collect()
+        }
         Event::StreamDelete => data["stream_key"]
             .as_str()
             .map(|key| Live::StreamEnded {
@@ -463,6 +516,31 @@ mod tests {
     }
 
     #[test]
+    fn a_change_to_the_boosts_passes_on_whose_it_is() {
+        let names = RwLock::default();
+        let live = |event: Event, data: Value| live_events("1", None, &names, &event, &data, None);
+        for event in [
+            Event::BoostSlotCreate,
+            Event::BoostSlotUpdate,
+            Event::BoostSlotDelete,
+            Event::UserSubscriptionsUpdate,
+        ] {
+            assert!(matches!(&live(event, json!({}))[..], [Live::BoostsChanged]));
+        }
+        for event in [
+            Event::GuildPowerupEntitlementsCreate,
+            Event::GuildPowerupEntitlementsDelete,
+        ] {
+            let data = json!({"guild_id": "10", "entitlements": [{"id": "9"}]});
+            assert!(matches!(
+                &live(event.clone(), data)[..],
+                [Live::PowerUpsChanged(guild)] if guild == "10"
+            ));
+            assert!(live(event, json!({"entitlements": []})).is_empty());
+        }
+    }
+
+    #[test]
     fn a_settings_list_changed_elsewhere_passes_on_by_its_kind() {
         let names = RwLock::default();
         let stale = |event: Event, data: Value| {
@@ -487,8 +565,53 @@ mod tests {
         };
         assert_eq!(entry(42), Some(SettingsList::Invites));
         assert_eq!(entry(141), Some(SettingsList::AutoMod));
-        // AutoMod blocking a message changes no rule.
-        assert_eq!(entry(143), None);
+        // A role made is in no list of these.
+        assert_eq!(entry(30), None);
+    }
+
+    #[test]
+    fn what_moderators_and_automod_do_passes_on_whole_and_a_nickname_doesnt() {
+        let names = RwLock::default();
+        let live = |action: u64, key: &str| {
+            let entry = json!({"guild_id": "10", "id": "7", "action_type": action,
+                               "changes": [{"key": key, "new_value": "x"}]});
+            let event = Event::GuildAuditLogEntryCreate;
+            live_events("1", None, &names, &event, &entry, None)
+        };
+        for (action, key) in [
+            (20, ""),
+            (22, ""),
+            (24, "communication_disabled_until"),
+            (143, ""),
+            (145, ""),
+        ] {
+            assert!(
+                matches!(
+                    &live(action, key)[..],
+                    [Live::ServerModerated { guild, entry }]
+                        if guild == "10" && entry["action_type"] == action
+                ),
+                "{action}"
+            );
+        }
+        assert!(live(24, "nick").is_empty());
+        assert!(live(10, "").is_empty());
+    }
+
+    #[test]
+    fn someone_joining_a_server_passes_on_but_not_this_account() {
+        let names = RwLock::default();
+        let joins = |user: &str| {
+            let data = json!({"guild_id": "10", "joined_at": "2026-12-29T10:00:00.500000+00:00",
+                              "user": {"id": user, "username": "bob", "global_name": null}});
+            live_events("1", None, &names, &Event::GuildMemberAdd, &data, None)
+        };
+        assert!(matches!(
+            &joins("2")[..],
+            [Live::ServerMemberJoined { guild, user, name, joined }]
+                if guild == "10" && user == "2" && name == "bob" && joined % 1000 == 500
+        ));
+        assert!(joins("1").is_empty());
     }
 
     #[test]

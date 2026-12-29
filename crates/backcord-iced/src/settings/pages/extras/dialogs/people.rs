@@ -170,34 +170,6 @@ impl<'a> Page<'a> {
         )
     }
 
-    pub(super) fn collapsible_ui_dialog(self) -> Options<'a> {
-        let look = self.cx.look;
-        let prefs = &self.cx.layout.prefs;
-        let tr = backcord_iced_kit::i18n::tr;
-        let channels = prefs.collapse_channels.unwrap_or(true);
-        let card = prefs.collapse_card.unwrap_or(false);
-        (
-            tr("Collapsible UI"),
-            tr(COLLAPSIBLE_ABOUT),
-            vec![
-                switch(
-                    tr("Hide the channel list"),
-                    channels,
-                    Some(pref(Pref::CollapseChannels(!channels))),
-                )
-                .description(tr("The channels and your account card go too: only the chat and the member list stay."))
-                .view(look),
-                switch(
-                    tr("Hide your account card"),
-                    card,
-                    Some(pref(Pref::CollapseCard(!card))),
-                )
-                .description(tr("The card at the foot of the channel list, with your mic and headphones, while the channels stay."))
-                .view(look),
-            ],
-        )
-    }
-
     pub(super) fn timezones_dialog(self) -> Options<'a> {
         let theme = self.cx.look.theme;
         let prefs = &self.cx.layout.prefs;

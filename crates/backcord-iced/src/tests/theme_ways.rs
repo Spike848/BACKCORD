@@ -322,3 +322,80 @@ fn a_shared_picture_reads_back_scaled_down_too() {
     std::fs::write(&file, &code).expect("written");
     read("as a text file");
 }
+
+/// Themes in a folder: each theme file is a tile, a click tries it on the
+/// window without keeping it, and another click keeps it with its look.
+#[test]
+fn a_folders_themes_are_tried_and_kept_by_clicks() {
+    use crate::settings::{
+        appearance::Ways,
+        theme_gallery::{self, Event as Gallery},
+    };
+    super::install_fonts();
+    let (mut app, folder) = preview();
+    assert!(app.choose_theme("discord"));
+    let themes = folder.path().join("themes");
+    std::fs::create_dir(&themes).expect("a folder");
+    let put = |name: &str, text: &str| std::fs::write(themes.join(name), text).expect("a file");
+    put(
+        "b.JSON",
+        r##"{"name": "Sea", "colours": {"chat": "#101820", "accent": "#33aaff"},
+            "appearance": {"corners": 40}}"##,
+    );
+    put(
+        "a.json",
+        r##"[{"name": "One", "colours": {"chat": "#202020"}},
+            {"name": "Two", "colours": {"chat": "#303030"}}]"##,
+    );
+    put("words.json", "no theme");
+    put("other.json", r#"{"version": 1}"#);
+    put("sea.txt", r##"{"colours": {"chat": "#101820"}}"##);
+    let gallery = |event| appearance_event(ThemeEvent::Folder(event));
+    let trying = |app: &App| app.win.settings.get().expect("open").gallery.trying();
+
+    open(&mut app, Section::Appearance);
+    tall(&mut app);
+    let _ = app.update(appearance_event(ThemeEvent::Ways(Ways::Folder)));
+    let found = std::sync::Arc::new(theme_gallery::read(&themes));
+    // One of an ask since given up on doesn't show.
+    let ask = app.win.settings.get().expect("open").theme_ask;
+    let _ = app.update(gallery(Gallery::Found(ask + 1, Some(found.clone()))));
+    assert!(!present(&app, "Sea"));
+    let _ = app.update(gallery(Gallery::Found(ask, Some(found))));
+    assert!(["One", "Two", "Sea"].iter().all(|name| present(&app, name)));
+
+    // Tried: on the window at once, kept nowhere.
+    let (before, had) = (app.theme.accent, stored(&folder)["theme"].clone());
+    let _ = app.update(gallery(Gallery::Press(2)));
+    assert_eq!(app.theme.accent, crate::style::hex(0x33_aa_ff));
+    assert!(app.themes.custom.is_empty());
+    assert_eq!(stored(&folder)["theme"], had);
+    assert!(present(&app, "Click again to keep it"));
+    // Another, then one's own again.
+    let _ = app.update(gallery(Gallery::Press(0)));
+    assert_eq!(crate::theme::rgb(app.theme.chat), 0x20_20_20);
+    let _ = app.update(gallery(Gallery::Stop));
+    assert_eq!((app.theme.accent, trying(&app)), (before, None));
+    // Leaving the page lets go of it too.
+    let _ = app.update(gallery(Gallery::Press(2)));
+    open(&mut app, Section::Accessibility);
+    assert_eq!((app.theme.accent, trying(&app)), (before, None));
+
+    // Kept by another click, with the look beside its colours.
+    open(&mut app, Section::Appearance);
+    let _ = app.update(gallery(Gallery::Press(2)));
+    let task = app.update(gallery(Gallery::Press(2)));
+    bring(&mut app, task, |message| {
+        matches!(
+            message,
+            Message::Settings(Event::Theme(ThemeEvent::Folder(Gallery::Kept(..))))
+        )
+    });
+    assert_eq!(app.themes.custom.len(), 1);
+    assert_eq!(app.themes.custom[0].name, "Sea");
+    assert_eq!(app.theme.accent, crate::style::hex(0x33_aa_ff));
+    assert_eq!(app.layout.prefs.corners, Some(40));
+    assert_eq!(stored(&folder)["theme"], "custom:1");
+    assert_eq!(trying(&app), None);
+    backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
+}

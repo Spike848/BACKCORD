@@ -24,6 +24,8 @@ const WARNS: Duration = Duration::from_secs(60);
 #[derive(Clone, Debug)]
 pub enum Event {
     Tick,
+    /// Call Summary's card.
+    Summary(crate::call_summary::Event),
 }
 
 /// Call Sleep Timer's clock.
@@ -323,6 +325,7 @@ fn due(room: Option<&str>) -> bool {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Tick => tick(app),
+        Event::Summary(event) => crate::call_summary::update(app, event),
     }
 }
 

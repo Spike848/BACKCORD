@@ -29,7 +29,7 @@ fn measured(rounds: usize, mut work: impl FnMut()) -> (Duration, Duration) {
 
 /// The crowded account with 300 messages in the open conversation, each
 /// a little different, as a busy channel's are.
-fn busy() -> (App, tempfile::TempDir) {
+pub(super) fn busy() -> (App, tempfile::TempDir) {
     let (mut app, folder) = crowded();
     change(&mut app, |state| {
         let last = (**state.messages.last().expect("a message")).clone();

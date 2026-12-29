@@ -4,12 +4,21 @@
 //! monitor. Kept on Windows, which says where a window
 //! is, one place for each kind, with nothing of whose video it was.
 
-use iced::{Size, Task, window};
+//!
+//! Each comes and goes softly where the desktop can see to it, as Windows
+//! does ([`softly`]): a still picture of the screen covers its place, the
+//! window shows or closes under it, and the picture fades out
+//! (`Desktop::window_comes`, `Desktop::window_goes`).
+
+use std::time::Duration;
+
+use iced::{Element, Size, Task, advanced::Shell, window};
 
 use crate::{
     app::{App, Message},
     desktop,
     panel_windows::Panel,
+    widgets::{At, Hooks, Inner, Wrap},
 };
 
 /// The key of [`Places`] in `layout.json`.
@@ -17,6 +26,13 @@ const KEY: &str = "video_windows";
 
 /// The largest side a window opens with, whatever the file says.
 const MOST: u32 = 16_384;
+
+/// The longest a window's first frame is waited for before the picture over
+/// its place fades out anyway, and how long until it's gone.
+const FIRST_FRAME: Duration = Duration::from_millis(350);
+const FADED: Duration = Duration::from_millis(250);
+/// How long a window takes to be off the screen once it's closed.
+const CLOSED: Duration = Duration::from_millis(50);
 
 /// Where each kind's window was, as `layout.json` has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -66,13 +82,124 @@ pub fn opens(app: &App, kept: Option<Place>, least: Size) -> Option<(Size, [i32;
     Some((size, place.position))
 }
 
-/// Puts the window `id`, made hidden, at its place, and shows it.
-pub fn put(id: window::Id, at: [i32; 2]) -> Task<Message> {
-    window::run(id, move |window| {
-        desktop::desktop().put_window(window, at);
-    })
-    .discard()
-    .chain(window::set_mode(id, window::Mode::Windowed))
+/// Whether these windows come and go softly: with Phoenix animations and
+/// without Reduce motion, on a desktop that can.
+pub fn softly() -> bool {
+    backcord_iced_kit::widgets::come::arrivals() && desktop::desktop().covers_screens()
+}
+
+/// Whether a window with the place `at`, if it has one, is made visible: one
+/// that goes there, or comes softly, is shown by [`shows`].
+pub fn made_visible(at: Option<[i32; 2]>) -> bool {
+    at.is_none() && !softly()
+}
+
+/// Puts the window `id` at its place, if it has one, and shows it, if it
+/// was made hidden ([`made_visible`]).
+pub fn shows(id: window::Id, at: Option<[i32; 2]>) -> Task<Message> {
+    shows_so(id, at, softly())
+}
+
+fn shows_so(id: window::Id, at: Option<[i32; 2]>, softly: bool) -> Task<Message> {
+    if at.is_none() && !softly {
+        return Task::none();
+    }
+    let put = window::run(id, move |window| {
+        if let Some(at) = at {
+            desktop::desktop().put_window(window, at);
+        }
+        if softly {
+            desktop::desktop().window_comes(window);
+        }
+    });
+    let shown = put
+        .discard()
+        .chain(window::set_mode(id, window::Mode::Windowed));
+    if softly {
+        shown.chain(window::run(id, |window| desktop::desktop().window_came(window)).discard())
+    } else {
+        shown
+    }
+}
+
+/// After all that's asked of the window `id` as it opens: the picture over
+/// its place goes, should no frame of it have said so ([`told`]), and one to
+/// be `on_top` goes there only then, as it would be over the picture.
+pub fn settles(id: window::Id, on_top: bool) -> Task<Message> {
+    settles_so(id, on_top, softly())
+}
+
+fn settles_so(id: window::Id, on_top: bool, softly: bool) -> Task<Message> {
+    if !softly {
+        return Task::none();
+    }
+    let lifted = crate::after(FIRST_FRAME, uncovers());
+    if !on_top {
+        return lifted;
+    }
+    lifted
+        .chain(crate::after(FADED, Message::Nothing))
+        .chain(window::set_level(id, window::Level::AlwaysOnTop))
+}
+
+/// Closes the window `id`, fading out where it was.
+pub fn goes(id: window::Id) -> Task<Message> {
+    goes_so(id, softly())
+}
+
+fn goes_so(id: window::Id, softly: bool) -> Task<Message> {
+    if !softly {
+        return window::close(id);
+    }
+    window::run(id, |window| desktop::desktop().window_goes(window))
+        .discard()
+        .chain(window::close(id))
+        .chain(crate::after(CLOSED, uncovers()))
+}
+
+fn uncovers() -> Message {
+    Message::Shell(crate::shell::Event::Uncover)
+}
+
+/// `view`, all of such a window: its first frame says it's drawn, so the
+/// picture over its place fades out.
+pub fn told<'a>(view: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let word = softly().then(uncovers);
+    Wrap::new(view, Tells { word }).into()
+}
+
+struct Tells {
+    word: Option<Message>,
+}
+
+/// Whether its first frame was told of.
+#[derive(Default)]
+struct Told(bool);
+
+impl Hooks<Message> for Tells {
+    type State = Told;
+
+    fn update(
+        &mut self,
+        state: &mut Told,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        if !state.0
+            && matches!(
+                event,
+                iced::Event::Window(window::Event::RedrawRequested(_))
+            )
+        {
+            state.0 = true;
+            if let Some(word) = self.word.take() {
+                shell.publish(word);
+            }
+        }
+        child.update(shell);
+    }
 }
 
 /// The desktop says the window `id` is at `position`, which it doesn't while
@@ -184,6 +311,62 @@ mod tests {
         let lost = app.shell.lost.as_ref().expect("lost");
         let kept: Vec<_> = lost.popouts.iter().map(|popout| popout.at).collect();
         assert_eq!(kept, places);
+    }
+
+    /// What `task` asks of a window, in order, and the messages it sends.
+    fn asked(task: Task<Message>) -> Vec<&'static str> {
+        use iced::futures::StreamExt;
+        use iced_runtime::{Action, window::Action as Asked};
+        let Some(mut actions) = iced_runtime::task::into_stream(task) else {
+            return Vec::new();
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime");
+        let mut asked = Vec::new();
+        runtime.block_on(async {
+            while let Some(action) = actions.next().await {
+                match action {
+                    Action::Window(Asked::Run(..)) => asked.push("desktop"),
+                    Action::Window(Asked::SetMode(..)) => asked.push("shows"),
+                    Action::Window(Asked::SetLevel(..)) => asked.push("on top"),
+                    Action::Window(Asked::Close(..)) => asked.push("closes"),
+                    Action::Output(Message::Shell(crate::shell::Event::Uncover)) => {
+                        asked.push("uncovers");
+                    }
+                    _ => {}
+                }
+            }
+        });
+        asked
+    }
+
+    /// The picture is there before the window shows or closes, and goes
+    /// after; on top only once it's gone.
+    #[test]
+    fn a_window_shows_and_closes_under_a_still_picture() {
+        let id = window::Id::unique();
+        let shown = ["desktop", "shows", "desktop"];
+        assert_eq!(asked(shows_so(id, None, true)), shown);
+        assert_eq!(asked(shows_so(id, Some([1, 2]), true)), shown);
+        assert_eq!(asked(settles_so(id, false, true)), ["uncovers"]);
+        assert_eq!(asked(settles_so(id, true, true)), ["uncovers", "on top"]);
+        let gone = ["desktop", "closes", "uncovers"];
+        assert_eq!(asked(goes_so(id, true)), gone);
+    }
+
+    /// Without animations, or on another desktop, it's as it always was.
+    #[test]
+    fn without_animations_a_window_shows_and_closes_at_once() {
+        assert!(!softly(), "the tests have no desktop");
+        assert!(made_visible(None) && !made_visible(Some([1, 2])));
+        let id = window::Id::unique();
+        assert!(asked(shows_so(id, None, false)).is_empty());
+        let put = asked(shows_so(id, Some([1, 2]), false));
+        assert_eq!(put, ["desktop", "shows"]);
+        assert!(asked(settles_so(id, true, false)).is_empty());
+        assert_eq!(asked(goes_so(id, false)), ["closes"]);
     }
 
     #[test]

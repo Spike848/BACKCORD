@@ -37,7 +37,7 @@ use crate::{
     style::{corners, rounded},
     sync::MARGIN,
     timeline::{ASIDE, Edge, Marks, RowLook},
-    widgets::{Found, Rows, Watch},
+    widgets::{Found, Rows, Watch, hold::hold},
 };
 
 /// The panel's header, its least and most width, and the width it opens at.
@@ -1203,16 +1203,17 @@ pub fn aside_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
             .icon_button(Icon::X, close, Message::Thread(Event::Close))
             .below(),
     ];
-    let body = column![
-        panel_head(ctx, head),
-        aside_list(ctx, aside),
-        aside_composer(ctx, aside),
-    ];
+    // Another thread's opened from the last: those messages stay until its
+    // own are read.
+    let waits = aside.messages.is_empty() && !aside.ready && !aside.failed;
+    let list = hold(aside_list(ctx, aside), "aside", key(&aside.room), waits);
+    let body = column![panel_head(ctx, head), list, aside_composer(ctx, aside),];
     Some(panel(ctx, body.into()))
 }
 
-/// The panel's frame: the edge on its left, its ground.
-fn panel<'a>(ctx: crate::ctx::Ctx<'a>, body: Element<'a, Message>) -> Element<'a, Message> {
+/// The panel's frame: the edge on its left, its ground. A web page beside
+/// the chat (`web_extras.rs`) has it too.
+pub fn panel<'a>(ctx: crate::ctx::Ctx<'a>, body: Element<'a, Message>) -> Element<'a, Message> {
     let ground = ctx.look.theme.chat;
     let theme = ctx.look.theme;
     // Its edge drags it wider or narrower.
@@ -1284,7 +1285,14 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
     let (first, last) = aside.in_view(MARGIN);
     // As the timeline's: read earlier, the row at the view's top and those
     // after it keep their tops as they're measured.
-    let pivot = aside.top_row().map(|index| index.saturating_sub(first));
+    let held = (first..last).find(|&index| {
+        let item = &aside.messages[index].item;
+        ctx.lanes.timeline.holds_foot(item)
+    });
+    let pivot = aside.top_row().map(|index| {
+        let index = held.map_or(index, |held| index.max(held + 1));
+        index.saturating_sub(first)
+    });
     let mut rows = Rows::new(aside.total_height()).measured(
         |heights| Message::Thread(Event::Measured(heights)),
         aside.found.clone(),
@@ -1379,7 +1387,9 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
     for bar in over.into_iter().flatten() {
         bars = bars.push(container(bar).padding(Padding::ZERO.left(12).right(12)));
     }
-    column![bars, composer.view(ctx)].into()
+    let gathered = container(crate::composer::gathered_bars(ctx, Writing::Aside))
+        .padding(Padding::ZERO.left(12).right(12));
+    column![bars, gathered, composer.view(ctx)].into()
 }
 
 /// Discord's New Thread form, beside the channel.

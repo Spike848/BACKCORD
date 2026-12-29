@@ -59,10 +59,19 @@ pub struct Named {
     pub button: bool,
 }
 
+/// A switch laid out while [`listing_switches`] runs: its label, whether
+/// it's on, and the message its click sends, whatever its type.
+pub struct Flip {
+    pub words: String,
+    pub on: bool,
+    pub message: Box<dyn std::any::Any>,
+}
+
 /// What [`listing`] gathers, and whether it asked for everything.
 struct Listing {
     all: bool,
     names: Vec<Named>,
+    flips: Vec<Flip>,
 }
 
 thread_local! {
@@ -75,14 +84,20 @@ thread_local! {
 /// a setting added to one is found with nothing else to write. `all` asks
 /// the pages for their advanced settings too ([`listing_all`]).
 pub fn listing(all: bool, lay_out: impl FnOnce()) -> Vec<Named> {
+    listing_switches(all, lay_out).0
+}
+
+/// [`listing`], with the switches that can be flipped now beside the names.
+pub fn listing_switches(all: bool, lay_out: impl FnOnce()) -> (Vec<Named>, Vec<Flip>) {
     NAMES.set(Some(Listing {
         all,
         names: Vec::new(),
+        flips: Vec::new(),
     }));
     lay_out();
     NAMES
         .take()
-        .map(|listing| listing.names)
+        .map(|listing| (listing.names, listing.flips))
         .unwrap_or_default()
 }
 
@@ -104,6 +119,19 @@ fn gather(words: &str, about: Option<&str>, button: bool) {
                 words: words.to_owned(),
                 about: about.map(Into::into),
                 button,
+            });
+        }
+    });
+}
+
+/// Gathers what a switch's click sends for [`listing_switches`].
+fn gather_flip<M: Clone + 'static>(words: &str, on: bool, message: &M) {
+    NAMES.with_borrow_mut(|names| {
+        if let Some(listing) = names {
+            listing.flips.push(Flip {
+                words: words.to_owned(),
+                on,
+                message: Box::new(message.clone()),
             });
         }
     });
@@ -313,7 +341,7 @@ pub fn switch<'a, M: Clone + 'a>(
     }
 }
 
-impl<'a, M: Clone + 'a> Switch<'a, M> {
+impl<'a, M: Clone + 'static> Switch<'a, M> {
     pub fn description(mut self, words: impl Into<Cow<'a, str>>) -> Self {
         let words = words.into();
         self.description = (!words.is_empty()).then_some(words);
@@ -335,6 +363,9 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
 
     pub fn view(self, look: Look<'_>) -> Element<'a, M> {
         gather(&self.label, self.description.as_deref(), false);
+        if let Some(message) = &self.message {
+            gather_flip(&self.label, self.on, message);
+        }
         let theme = look.theme;
         let enabled = self.message.is_some();
         let key = {

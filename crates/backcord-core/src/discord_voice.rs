@@ -203,13 +203,14 @@ fn ask_clip(
     watches: &mut [Watch],
     share: &mut Option<Share>,
     path: std::path::PathBuf,
+    own: bool,
 ) {
     let number = CLIPS_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     let watched = watches
         .iter_mut()
         .rev()
         .find_map(|watch| watch.worker.as_mut().map(|(worker, _)| worker));
-    let worker = match watched {
+    let worker = match watched.filter(|_| !own) {
         Some(worker) => Some(worker),
         None => share.as_mut().map(|going| &mut going.worker),
     };
@@ -221,6 +222,21 @@ fn ask_clip(
             Some(Err(error)) => ClipNote::Failed(number, format!("{error:#}"), path),
             None => ClipNote::Failed(number, "Stream to Start Clipping".into(), path),
         }
+    });
+}
+
+/// Asks `user`'s stream, watched, to save the picture it shows at `path`,
+/// and notes it as a clip: with clipping off too, as it keeps nothing.
+fn ask_still(state: &mut State, watches: &mut [Watch], user: &str, path: std::path::PathBuf) {
+    let number = CLIPS_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let worker = watches
+        .iter_mut()
+        .find(|watch| watch.user == user)
+        .and_then(|watch| watch.worker.as_mut());
+    state.clip = Some(match worker.map(|(worker, _)| worker.clip(path.clone())) {
+        Some(Ok(())) => ClipNote::Saving(number, path),
+        Some(Err(error)) => ClipNote::Failed(number, format!("{error:#}"), path),
+        None => ClipNote::Failed(number, "The stream isn't shown any more".into(), path),
     });
 }
 
@@ -261,6 +277,11 @@ struct Share {
     sound: (bool, u32),
     /// Hide My Eyes as its worker last heard it.
     eyes: crate::hide_eyes::Eyes,
+    /// The camera over it as its worker last heard: the frames it comes
+    /// through, none where they couldn't be made, and its place.
+    camera: Option<(Option<crate::stream_camera::Tap>, stream_worker::Inset)>,
+    /// It shows nothing, for a second account to watch: no camera either.
+    blank: bool,
     /// Discord couldn't be asked to start it, the gateway being away: it's
     /// asked once the gateway is back.
     interrupted: bool,
@@ -365,6 +386,8 @@ impl Share {
             notify,
             sound,
             eyes,
+            camera: None,
+            blank,
             interrupted: false,
             asked: 0,
             done: 0,
@@ -426,6 +449,37 @@ impl Share {
             );
         }
         self.eyes = chosen;
+    }
+
+    /// Has the camera show over the stream while the call films (`filming`)
+    /// and that's chosen, and takes it away once either ends.
+    fn follow_camera(&mut self, filming: bool) {
+        let shows = filming && !self.blank;
+        let chosen = shows.then(crate::stream_camera::chosen).flatten();
+        if chosen == self.camera.as_ref().map(|(_, inset)| *inset) {
+            return;
+        }
+        let kept = self.camera.take().and_then(|(tap, _)| tap);
+        let mut told = None;
+        if let Some(inset) = chosen {
+            let tap = kept.map_or_else(crate::stream_camera::Tap::open, Ok);
+            let tap = tap.inspect_err(|error| {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "the camera can't show over the stream"
+                );
+            });
+            let tap = tap.ok();
+            let path = tap.as_ref().and_then(crate::stream_camera::Tap::path);
+            told = path.map(|path| (path, inset));
+            self.camera = Some((tap, inset));
+        }
+        if let Err(error) = self.worker.camera(told) {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "could not tell the stream worker of the camera"
+            );
+        }
     }
 
     /// Uploads a preview of the stream, in place of one still uploading.
@@ -594,6 +648,10 @@ fn connect<'a>(
     })
 }
 
+/// How long after a call connected Discord is told how it really started,
+/// where that isn't as it joined.
+const STARTS_WAIT: Duration = Duration::from_secs(1);
+
 /// Following a call Discord or someone moved: the voice server it's on now,
 /// and whether to say again that this account isn't muted. Failed, why the
 /// call ends, or nothing where it may still be told where it moved.
@@ -654,16 +712,11 @@ impl Moving {
         self.moved || self.went_back
     }
 
-    /// Whether a call without a connection, which last asked for a server
-    /// `lately`, asks for one. One moved, or refused by the server it had,
-    /// asks once: Discord may end the old connection before it says of the
-    /// move.
-    fn asks(&mut self, lately: bool) -> bool {
-        if self.has_none() {
-            !std::mem::replace(&mut self.tried, true)
-        } else {
-            !lately
-        }
+    /// Whether a call without a connection asks for one. One moved, or
+    /// refused by the server it had, asks once: Discord may end the old
+    /// connection before it says of the move.
+    fn asks(&mut self) -> bool {
+        !self.has_none() || !std::mem::replace(&mut self.tried, true)
     }
 }
 
@@ -695,17 +748,21 @@ async fn follow_server(
 
 /// Connects the call, whose old connection Discord ended, in the channel
 /// someone moved it to: on the server `named` before, or the one Discord
-/// names when asked where this account is now, as its client asks.
+/// names when asked where this account is now, as its client asks: muted and
+/// deafened as `silent` says, for the others to see nothing else there.
 async fn follow_channel(
     mover: Mover,
     discord: Discord,
     guild: String,
     channel: String,
     named: Option<VoiceServer>,
+    silent: (bool, bool),
 ) -> Result<(VoiceServer, bool), Option<&'static str>> {
     let next = match named {
         Some(next) => next,
-        None => match tokio::time::timeout(MOVE_TIMEOUT, discord.join(&guild, &channel)).await {
+        None => match tokio::time::timeout(MOVE_TIMEOUT, discord.join_as(&guild, &channel, silent))
+            .await
+        {
             Ok(Ok(next)) => next,
             Ok(Err(error)) => {
                 tracing::warn!(
@@ -719,8 +776,7 @@ async fn follow_channel(
     };
     tracing::info!("following the call to the channel it was moved to");
     match tokio::time::timeout(MOVE_TIMEOUT, mover.move_to(&next, &channel)).await {
-        // Asking where the call is joins muted, as every join does: others
-        // would hear this account as muted in the new channel.
+        // Muted, deafened or filming since it asked, the others are shown it.
         Ok(Ok(())) => Ok((next, true)),
         Ok(Err(error)) => {
             tracing::warn!(
@@ -980,6 +1036,7 @@ impl Watch {
             viewers: vec![],
             quality: None,
             paused: false,
+            frozen: false,
         });
         let (discord, asked) = (discord.clone(), key.clone());
         let last = stopping.until(&key).map(|until| (discord.live(), until));
@@ -1037,6 +1094,30 @@ impl Watch {
             .find(|shown| shown.user == self.user)
         {
             shown.opening = true;
+            shown.frozen = false;
+        }
+    }
+
+    /// Freezes `user`'s stream on the picture it shows, or shows it live
+    /// again. One that shows no picture yet isn't frozen.
+    fn freeze(watches: &mut [Self], user: &str, on: bool, state: &mut State) {
+        let watch = watches.iter_mut().find(|watch| watch.user == user);
+        let shown = state.watching.iter_mut().find(|shown| shown.user == user);
+        let (Some(watch), Some(shown)) = (watch, shown) else {
+            return;
+        };
+        let Some((worker, _)) = watch.worker.as_mut() else {
+            return;
+        };
+        if shown.frozen == on || (on && shown.opening) {
+            return;
+        }
+        match worker.freeze(on) {
+            Ok(()) => shown.frozen = on,
+            Err(error) => tracing::warn!(
+                error = format!("{error:#}"),
+                "could not tell the stream worker"
+            ),
         }
     }
 
@@ -1067,6 +1148,8 @@ impl Watch {
             .find(|shown| shown.user == self.user)
         {
             shown.frames = Some(Arc::new(frames));
+            // A new worker shows it live.
+            shown.frozen = false;
         }
         Ok(())
     }
@@ -1216,10 +1299,17 @@ pub(crate) async fn call(
     let mut live = discord.live();
     let asked = std::time::Instant::now();
     let asked_look = look();
+    // Muted and deafened as the window will ask once it connects: said only
+    // then, it would name this channel to Discord again, which takes the
+    // account back out of one a bot that makes rooms just moved it to.
+    let starts = discord_audio::joins_silent();
     let mut joining: Joining<'_> = Box::pin(async {
         // The key this account shows in end-to-end encryption is ready
         // before the voice server asks for it.
-        let (server, ()) = tokio::join!(discord.join(guild, channel), discord.prepare_dave_key());
+        let (server, ()) = tokio::join!(
+            discord.join_as(guild, channel, starts),
+            discord.prepare_dave_key()
+        );
         let server = server.map_err(|error| (Step::Asking, error))?;
         tracing::info!(
             ms = asked.elapsed().as_millis() as u64,
@@ -1240,6 +1330,8 @@ pub(crate) async fn call(
     let mut channel = channel.to_owned();
     let deadline = tokio::time::sleep(Duration::from_secs(35));
     tokio::pin!(deadline);
+    // Cut off while it connected, and waiting to hear where it was moved.
+    let mut cut_off = false;
     let joined = loop {
         tokio::select! {
             biased;
@@ -1276,8 +1368,32 @@ pub(crate) async fn call(
                 discord.leave(guild);
                 bail!("Discord voice took too long to connect. Try again.");
             }
-            result = &mut joining => break result,
+            result = &mut joining => match result {
+                // As a bot moves this account the old voice server ends the
+                // connection first, and Discord names the new one some 40 ms
+                // later: leaving now would take it out of the new channel.
+                Err((Step::Connecting, error))
+                    if !cut_off && backcord_discord::voice::cut_off(&error) =>
+                {
+                    tracing::info!(
+                        error = format!("{error:#}"),
+                        "cut off while the call connected; waiting to hear where it was moved"
+                    );
+                    cut_off = true;
+                    joining = Box::pin(async move {
+                        tokio::time::sleep(MOVE_GRACE).await;
+                        Err((Step::Connecting, error))
+                    });
+                }
+                result => break result,
+            },
             Ok(event) = live.recv() => match event {
+                // Not moved, then, but disconnected. Joining says so of the
+                // channel before too, but no connection was cut off then.
+                Live::VoiceLeft { guild: left } if left == guild && cut_off => {
+                    tracing::info!("disconnected from the voice channel while the call connected");
+                    bail!("You were disconnected from the voice channel.");
+                }
                 // Joined on another client meanwhile, which has the call now.
                 Live::VoiceElsewhere { .. } => {
                     tracing::info!("joined voice on another client while the call connected");
@@ -1293,6 +1409,8 @@ pub(crate) async fn call(
                 // way would end in Discord's "session is no longer valid".
                 Live::VoiceMoved { guild: moved, server } if moved == guild => {
                     tracing::info!("Discord moved the call while it connected");
+                    // This server may be a stale one, which cuts it off too.
+                    cut_off = false;
                     joining = connect(server, guild, channel.clone(), hearing.clone());
                 }
                 _ => {}
@@ -1328,11 +1446,14 @@ pub(crate) async fn call(
         state.unmute_on_undeafen = false;
         snapshots.send_replace(state.clone());
     }
-    // Unmuted or deafened while it connected: Discord joined it muted and
-    // hearing.
+    // Unmuted or deafened while it connected, which Discord may not have
+    // been told as it joined.
     if (state.muted, state.deafened) != (true, false) {
         discord.set_self(guild, &channel, state.muted, state.deafened, false);
     }
+    // The window mutes and deafens it as it starts in a moment; should it
+    // start any other way, Discord hears of that then.
+    let mut starts_said = Some(tokio::time::Instant::now() + STARTS_WAIT);
     // On a stage nobody speaks before Discord says they're a speaker.
     let mut was_audience = {
         let now = discord_states.borrow();
@@ -1522,8 +1643,8 @@ pub(crate) async fn call(
         let mut following: Following = None;
         let lost = tokio::time::sleep(MOVE_GRACE);
         tokio::pin!(lost);
-        // When the call last asked for a voice server because it had none.
-        let mut asked_again: Option<tokio::time::Instant> = None;
+        // How lately the call asked for a voice server because it had none.
+        let mut asking = Asking::default();
         // The gateway's connection dropped: the call ends once `gateway_lost`
         // comes, unless the gateway is back meanwhile.
         let mut gateway_away = false;
@@ -1634,6 +1755,7 @@ pub(crate) async fn call(
                         rejoin = false;
                         let (mover, discord) = (call.mover(), discord.clone());
                         let (to, room) = (guild.to_owned(), channel.clone());
+                        let silent = (state.muted, state.deafened);
                         following = Some(if in_call(&now, &channel, &me) && !moving.has_none() {
                             moving.goes_back();
                             Box::pin(return_to(mover, room, server.clone()))
@@ -1644,7 +1766,7 @@ pub(crate) async fn call(
                             // asking for one once that's refused, as asking
                             // may get no answer where it named one already.
                             let named = moving.named.take();
-                            Box::pin(follow_channel(mover, discord, to, room, named))
+                            Box::pin(follow_channel(mover, discord, to, room, named, silent))
                         });
                     }
                     AfterSleep::Returns | AfterSleep::Waits => {}
@@ -1679,6 +1801,7 @@ pub(crate) async fn call(
                             guild.to_owned(),
                             channel.clone(),
                             named,
+                            (state.muted, state.deafened),
                         ))
                     } else {
                         moving.goes_back();
@@ -1695,6 +1818,7 @@ pub(crate) async fn call(
                         guild.to_owned(),
                         channel.clone(),
                         None,
+                        (state.muted, state.deafened),
                     )));
                 } else {
                     // Resumed: what was muted, deafened or filmed on the
@@ -1772,6 +1896,7 @@ pub(crate) async fn call(
             if let Some(going) = share.as_mut() {
                 going.follow_sound();
                 going.follow_eyes();
+                going.follow_camera(filming.is_some());
             }
             let late = std::mem::take(&mut *late_clips());
             if !late.is_empty() {
@@ -1867,6 +1992,18 @@ pub(crate) async fn call(
                 speakers_retry = None;
                 speakers_opening = open_discord_speakers(state, &played);
             }
+            if starts_said.is_some_and(|at| at <= tokio::time::Instant::now()) {
+                starts_said = None;
+                if woke.is_none() {
+                    discord.set_self(
+                        guild,
+                        &channel,
+                        state.muted,
+                        state.deafened,
+                        state.camera_phase == CameraPhase::On,
+                    );
+                }
+            }
             let speaking = hearing.speaking();
             // Auto Clips: a lively moment of the call, while a stream is up.
             if let Some(folder) = crate::clips::auto_folder()
@@ -1885,7 +2022,7 @@ pub(crate) async fn call(
                 let path = crate::clips::unused(
                     folder.join(crate::clips::auto_name(chrono::Local::now())),
                 );
-                ask_clip(state, &mut watches, &mut share, path);
+                ask_clip(state, &mut watches, &mut share, path, false);
                 snapshots.send_replace(state.clone());
             }
             let participants = discord_participants(
@@ -2238,6 +2375,15 @@ pub(crate) async fn call(
                                 }
                             }
                         }
+                        Some(Command::StreamAreas(areas)) => {
+                            if let Some(going) = share.as_mut() {
+                                // One uploading may show what's hidden now.
+                                going.drop_preview();
+                                if let Err(error) = going.worker.areas(areas) {
+                                    tracing::warn!(error = format!("{error:#}"), "could not hide a part of the stream");
+                                }
+                            }
+                        }
                         Some(Command::Board(edit)) => {
                             let shared = state.sharing.as_ref().is_some_and(|sharing| sharing.showing.board);
                             if let Some(going) = share.as_mut()
@@ -2404,7 +2550,19 @@ pub(crate) async fn call(
                             continue;
                         }
                         // The stream watched last, else this account's own.
-                        Some(Command::Clip(path)) => ask_clip(state, &mut watches, &mut share, path),
+                        Some(Command::Clip(path)) => ask_clip(state, &mut watches, &mut share, path, false),
+                        Some(Command::ClipOwn(path)) => ask_clip(state, &mut watches, &mut share, path, true),
+                        // Nothing of either is told to Discord.
+                        Some(Command::Still(user, path)) => {
+                            ask_still(state, &mut watches, &user, path);
+                            snapshots.send_replace(state.clone());
+                            continue;
+                        }
+                        Some(Command::Freeze(user, on)) => {
+                            Watch::freeze(&mut watches, &user, on, state);
+                            snapshots.send_replace(state.clone());
+                            continue;
+                        }
                     }
                     // Not before a call slept through is back, which says it
                     // then: Discord would take this for joining it.
@@ -2999,6 +3157,7 @@ pub(crate) async fn call(
                             guild.to_owned(),
                             channel.clone(),
                             named,
+                            (state.muted, state.deafened),
                         )));
                     }
                 }
@@ -3066,21 +3225,30 @@ pub(crate) async fn call(
                     // Discord still counts this account in the call, so its
                     // voice server gave the session up (4006), or the network
                     // was away: the call goes back to its server, or asks for
-                    // one again, as Discord's client does. Once in a while only, and not after being
+                    // one again, as Discord's client does. Not after being
                     // disconnected, which takes the account out of the call.
-                    let lately = asked_again.is_some_and(|at| at.elapsed() < ASK_AGAIN);
                     // Moved, its events say where it is, before the snapshot.
                     let there = moving.moved || in_call(&discord_states.borrow(), &channel, &me);
-                    if !moving.asks(lately) || !there {
+                    // Lost again soon after it came back, it waits longer
+                    // each time, reconnecting, rather than hammer Discord.
+                    if there && !moving.has_none() && let Some(until) = asking.waits_until(tokio::time::Instant::now()) {
+                        lost.as_mut().reset(until);
+                        continue;
+                    }
+                    if !there || !moving.asks() {
                         bail!(refused.unwrap_or(VOICE_LOST));
                     }
                     tracing::info!("the voice connection is lost; asking for the call again");
-                    asked_again = Some(tokio::time::Instant::now());
+                    // Refused by the server it had, it's the same loss still.
+                    if !moving.has_none() {
+                        asking.asks(tokio::time::Instant::now());
+                    }
                     let (mover, discord) = (call.mover(), discord.clone());
                     let (guild, channel) = (guild.to_owned(), channel.clone());
+                    let silent = (state.muted, state.deafened);
                     // Moved, its old channel's server is no place for it.
                     following = Some(if moving.has_none() {
-                        Box::pin(follow_channel(mover, discord, guild, channel, None))
+                        Box::pin(follow_channel(mover, discord, guild, channel, None, silent))
                     } else {
                         moving.goes_back();
                         Box::pin(return_to(mover, channel, server.clone()))
@@ -3167,9 +3335,38 @@ const NO_SPEAKERS: &str =
 const SPEAKERS_NOT_SWITCHED: &str =
     "Could not switch speakers. Refresh devices and choose another.";
 
-/// How long after a call that lost its voice server asked for one the next
-/// loss ends it, rather than asking again.
-const ASK_AGAIN: Duration = Duration::from_secs(60);
+/// How long after a call that lost its voice server asked for one it may ask
+/// again, doubling with each ask up to [`ASK_LONGEST`].
+const ASK_AGAIN: Duration = Duration::from_secs(8);
+/// The longest wait between two asks, shorter than a call without a
+/// connection waits for its next (`call_connection.rs`, 90 s). After twice
+/// this without one, the waits start over.
+const ASK_LONGEST: Duration = Duration::from_secs(60);
+
+/// How a call that keeps losing its voice server spaces out its asks for one.
+#[derive(Default)]
+struct Asking {
+    last: Option<tokio::time::Instant>,
+    in_a_row: u32,
+}
+
+impl Asking {
+    /// When the call may ask again; none when it may now.
+    fn waits_until(&self, now: tokio::time::Instant) -> Option<tokio::time::Instant> {
+        let doubled = 1 << self.in_a_row.saturating_sub(1).min(8);
+        let until = self.last? + ASK_AGAIN.saturating_mul(doubled).min(ASK_LONGEST);
+        (until > now).then_some(until)
+    }
+
+    /// Counts an ask, made now.
+    fn asks(&mut self, now: tokio::time::Instant) {
+        if self.last.is_some_and(|at| now - at >= ASK_LONGEST * 2) {
+            self.in_a_row = 0;
+        }
+        self.in_a_row += 1;
+        self.last = Some(now);
+    }
+}
 
 /// How long connecting to the voice server a call moved to may take.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(15);

@@ -106,14 +106,28 @@ impl Discord {
         crate::dave_keys::prepare(self.api.clone(), user).await;
     }
 
-    /// Asks Discord to join a voice channel, muted like every BACKCORD call at
-    /// first, and waits for the voice server it assigns.
+    /// Asks Discord to join a voice channel, muted, and waits for the voice
+    /// server it assigns.
     pub async fn join(&self, guild: &str, channel: &str) -> Result<VoiceServer> {
+        self.join_as(guild, channel, (true, false)).await
+    }
+
+    /// Joins a voice channel muted, and deafened, or not from the first: said
+    /// a moment after joining, it names the channel again, which takes the
+    /// account back out of one a bot has just moved it to.
+    pub async fn join_as(
+        &self,
+        guild: &str,
+        channel: &str,
+        (mute, deaf): (bool, bool),
+    ) -> Result<VoiceServer> {
         let (reply, answer) = oneshot::channel();
         self.requests
             .send(Request::Join {
                 guild: guild.into(),
                 channel: channel.into(),
+                mute,
+                deaf,
                 reply,
             })
             .map_err(|_| anyhow!("Discord isn't connected. Restart BACKCORD and try again."))?;

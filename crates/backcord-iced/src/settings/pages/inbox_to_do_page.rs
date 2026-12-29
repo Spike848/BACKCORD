@@ -1,6 +1,6 @@
-//! Four plug-ins of the inbox's To do, in Plugins: Read Later, Message
-//! Tasks, Drafts Page and Waiting for You (`inbox_to_do.rs` does their
-//! work). Each is off unless turned on, and the inbox has its To do tab
+//! Five plug-ins of the inbox's To do, in Plugins: Today Page, Read Later,
+//! Message Tasks, Drafts Page and Waiting for You (`inbox_to_do.rs` does
+//! their work). Each is off unless turned on, and the inbox has its To do tab
 //! while any is on. Their switches are kept in `layout.json` as `mi1_on`,
 //! by key; `mi1_text` is theirs too, for settings none has yet.
 
@@ -16,6 +16,7 @@ use crate::{app::Message, form, layout::Prefs};
 /// One of them, in the order the tab lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InboxToDo {
+    Today,
     ReadLater,
     Tasks,
     Drafts,
@@ -23,7 +24,8 @@ pub enum InboxToDo {
 }
 
 impl InboxToDo {
-    pub const ALL: [InboxToDo; 4] = [
+    pub const ALL: [InboxToDo; 5] = [
+        InboxToDo::Today,
         InboxToDo::ReadLater,
         InboxToDo::Tasks,
         InboxToDo::Drafts,
@@ -33,6 +35,7 @@ impl InboxToDo {
     /// Its key in `mi1_on`.
     pub fn key(self) -> &'static str {
         match self {
+            InboxToDo::Today => "today_page",
             InboxToDo::ReadLater => "read_later",
             InboxToDo::Tasks => "message_tasks",
             InboxToDo::Drafts => "drafts_page",
@@ -42,6 +45,7 @@ impl InboxToDo {
 
     pub fn name(self) -> &'static str {
         match self {
+            InboxToDo::Today => "Today Page",
             InboxToDo::ReadLater => "Read Later",
             InboxToDo::Tasks => "Message Tasks",
             InboxToDo::Drafts => "Drafts Page",
@@ -52,6 +56,9 @@ impl InboxToDo {
     /// What it does.
     pub fn about(self) -> &'static str {
         match self {
+            InboxToDo::Today => {
+                "One page in the Inbox's To do with what today has: your servers' events, reminders, scheduled messages, birthdays and tasks. A click opens each. It only gathers what BACKCORD already has, and never notifies."
+            }
             InboxToDo::ReadLater => {
                 "Read later, in a chat's menu, puts the chat in the Inbox's To do. Continue there opens it at the message you had reached. Kept on this PC, encrypted."
             }
@@ -69,7 +76,7 @@ impl InboxToDo {
 
     pub fn group(self) -> PluginGroup {
         match self {
-            InboxToDo::ReadLater | InboxToDo::Tasks => PluginGroup::Reading,
+            InboxToDo::Today | InboxToDo::ReadLater | InboxToDo::Tasks => PluginGroup::Reading,
             InboxToDo::Drafts => PluginGroup::Writing,
             InboxToDo::Waiting => PluginGroup::People,
         }
@@ -78,6 +85,7 @@ impl InboxToDo {
 
 impl BatchPlugin for InboxToDo {
     const BACKUP: &'static [Backed] = &[
+        ("today_page", Safe, &[]),
         ("read_later", Safe, &[]),
         ("message_tasks", Safe, &[]),
         ("drafts_page", Safe, &[]),

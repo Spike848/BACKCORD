@@ -30,7 +30,7 @@ use iced::{
 };
 use iced_runtime::pictures::{self, Frame, Painter, Phase};
 
-use crate::widgets::parts;
+use crate::widgets::parts::{self, cost};
 
 /// The longest a window goes without being drawn whole while its pictures
 /// move.
@@ -43,6 +43,11 @@ const WHOLE: Duration = Duration::from_secs(1);
 const EARLY: Duration = Duration::from_millis(6);
 /// And no more than one part in this many of the time its last one showed.
 const SHARE: u32 = 4;
+
+/// What moves here, as Settings' Performance lists it among what else does.
+pub const PICTURES: &str = "Avatars, emoji and GIFs";
+pub const VIDEOS: &str = "Cameras, streams and videos";
+pub const BACKGROUND: &str = "Animated Background";
 
 /// What moves, however many times a window draws it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +63,27 @@ pub enum Name {
 }
 
 impl Name {
+    /// What it's among, in what each thing that moves costs.
+    fn who(&self) -> &'static str {
+        match self {
+            Self::Player(..) | Self::Own(_) => PICTURES,
+            Self::Video(_) => VIDEOS,
+            Self::Background => BACKGROUND,
+        }
+    }
+
+    /// Moves it on through `does`, whose time it costs
+    /// (`widgets::parts::cost`).
+    fn costs<T>(&self, does: impl FnOnce() -> T) -> T {
+        if !cost::counts() {
+            return does();
+        }
+        let started = Instant::now();
+        let done = does();
+        cost::add(self.who(), 0, started.elapsed());
+        done
+    }
+
     /// How the renderer's recordings know it.
     fn number(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -218,9 +244,10 @@ impl Window {
         }
         for (name, asked) in &mut self.asked {
             let step = match self.drawn.get(name) {
-                Some(Drawn::Alone { source, .. }) => source.step(now),
+                Some(Drawn::Alone { source, .. }) => name.costs(|| source.step(now)),
                 Some(Drawn::Shader(step)) => {
-                    let (step, moved) = step(now);
+                    let (step, moved) = name.costs(|| step(now));
+                    cost::add(name.who(), u32::from(moved), Duration::ZERO);
                     self.moved |= moved;
                     step
                 }
@@ -238,9 +265,10 @@ impl Window {
             if self.asked.contains_key(name) {
                 continue;
             }
-            let (Step::Next(due), moved) = step(now) else {
+            let (Step::Next(due), moved) = name.costs(|| step(now)) else {
                 return None;
             };
+            cost::add(name.who(), u32::from(moved), Duration::ZERO);
             self.moved |= moved;
             // From then on it asks by itself.
             if due.is_some() {
@@ -318,6 +346,7 @@ impl Window {
             new.push((name.clone(), *id, shown));
         }
         for (name, _, handle) in &new {
+            cost::add(name.who(), 1, Duration::ZERO);
             if let Some(Drawn::Alone { source, id, .. }) = self.drawn.get_mut(name) {
                 *id = handle.id();
                 source.taken(handle);

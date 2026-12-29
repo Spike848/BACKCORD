@@ -23,12 +23,31 @@ use crate::{
     ready::PRIVATE,
     rtp,
     service::VoiceServer,
-    voice_connection::{Identity, lock},
+    voice_connection::{Closed, Identity, lock},
 };
 
 /// How long a call whose voice connection Discord ended waits for Discord
 /// to say where it moved the call, before the call ends.
 pub const MOVE_GRACE: Duration = Duration::from_secs(5);
+
+/// Whether a call that couldn't connect was cut off by its voice server, as
+/// Discord does to a call it moves, rather than unable to reach it.
+pub fn cut_off(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, UnexpectedEof};
+    use tokio_tungstenite::tungstenite::Error as Socket;
+    error.downcast_ref::<Closed>().is_some()
+        || error.chain().any(|cause| {
+            cause.downcast_ref::<std::io::Error>().is_some_and(|cause| {
+                matches!(
+                    cause.kind(),
+                    ConnectionAborted | ConnectionReset | UnexpectedEof
+                )
+            }) || matches!(
+                cause.downcast_ref(),
+                Some(Socket::ConnectionClosed | Socket::AlreadyClosed | Socket::Protocol(_))
+            )
+        })
+}
 
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Received audio is interleaved stereo.

@@ -44,9 +44,23 @@ connection closed with 4022 can't resume or identify again (Discord answers
 90 s for the move, as Discord closes it so too when the main gateway's
 session was dropped, and a new one must open first; being disconnected from
 voice gets no new server, and the call's owner ends it after five seconds. Where Discord hasn't named the new
-server, BACKCORD asks with a voice state update, which joins muted as
-every join does; once the call follows, it sends the account's own mute,
-deafen and camera again, or others would see it muted in the new channel.
+server, BACKCORD asks with a voice state update, muted and deafened as the
+account is; once the call follows, it says so again where that changed
+meanwhile.
+
+A call joins as it starts: the voice state update that asks for the channel
+says already whether this account is muted and deafened
+(`discord_audio::set_joins`, `Discord::join_as`), as Discord's client does.
+Joined muted and unmuted once connected, as BACKCORD did, it named the channel
+a second time some 450 ms after the first. A bot that makes rooms (join to
+create) moves the account at that very moment, Discord took the second one
+for going back to the channel it left, and the bot, its new room empty,
+disconnected the account. What Discord was told already isn't said again for
+the same reason (`Said::already`), and a call that starts another way than it
+joined says so a second later. Moved while the first connection still opens,
+the old server cuts it off before the new one is named: the call waits five
+seconds for that rather than leaving (`voice::cut_off`).
+
 Discord may also name the new server before the old call ends, and that
 server then answers 4006 (Session is no longer valid) once the move has
 ended the old call: the call keeps waiting, goes on to the newest server
@@ -79,7 +93,7 @@ To another server, a stream moves the same way, with a new `STREAM_CREATE` and
 75 s for it when the old connection of a live stream ends (the gateway may
 need a new session first), and watching connects again.
 A stream's connection Discord only drops resumes or connects again on its
-own for up to 30 s, as [Go Live](go-live.md#when-discord-drops-the-connection)
+own, for up to 30 s without one, as [Go Live](go-live.md#when-discord-drops-the-connection)
 says.
 
 A voice channel at its user limit is full for an account that may not move
@@ -420,8 +434,10 @@ from scratch if resuming fails. If that fails too, it tries again, up to
 three times in a row, waiting longer each time, then waits five seconds for
 Discord to move the call. With no move, and Discord still counting the account
 in the channel, the call asks for a voice server again, as Discord's client
-does, at most once a minute (`ASK_AGAIN`); it ends when that fails, or when
-someone disconnected the account. Leaving, or a move to another
+does. Lost again soon after, it stays "Reconnecting voice..." and asks after 8
+seconds, then 16, 32 and at most 60 (`Asking`), starting over once two minutes
+passed without an ask; it ends when Discord names no server that takes it, or
+when someone disconnected the account. Leaving, or a move to another
 voice server, doesn't wait for a try to end, a call's first one neither.
 Devices open on a thread of their own, so a slow headset holds up nothing.
 While no speakers open, the call goes on, says so, and tries again every five
@@ -1592,6 +1608,19 @@ speaking with priority, the others play at a quarter of their volume
 (`backcord_discord::priority::DUCK`) on top of their own volume. Someone not
 heard here, muted for this account or silenced by Solo Audio or Stereo Guard,
 turns nobody down.
+
+### Why nobody can be talked to alone in a call
+
+BACKCORD has no key to talk to one person of a call while the others hear
+silence, as nothing documented can do it. A call's sound goes to Discord's
+voice server once, which hands it to everyone in the channel: no op names who
+gets it (op 5 has three flags, voice, soundshare and priority; op 15 is each
+receiver's own choice of what it wants). DAVE doesn't tell them apart either:
+everyone in the group derives every sender's key. Sound encrypted a second time
+for one person would still reach the others, as broken packets rather than
+silence, and an account is in one voice channel at a time, so a second channel
+means leaving the first. Voice Relay only changes the way packets take to the
+same server, and Double Call is a second account in another channel.
 
 ## Call tools in Plugins (`call_tools`)
 

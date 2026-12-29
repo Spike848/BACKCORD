@@ -346,6 +346,10 @@ pub struct Endpoint {
     /// The hardware's own name, where the system says it (Windows' sound
     /// card's, "Arctis 7"), which its microphone and speakers share.
     pub hardware: Option<String>,
+    /// A Bluetooth headset's microphone: while it records, the system puts
+    /// the whole headset in its hands-free mode, and what it plays drops to
+    /// call quality. Said of microphones only.
+    pub hands_free: bool,
 }
 
 /// The system's connected microphones and speakers.
@@ -353,6 +357,25 @@ pub struct Endpoint {
 pub struct Endpoints {
     pub microphones: Vec<Endpoint>,
     pub speakers: Vec<Endpoint>,
+    /// The id of the microphone a call with none chosen opens, where the
+    /// system says it (Windows).
+    pub default_microphone: Option<String>,
+}
+
+/// Whether `bus`, what the system says a sound device hangs from, is
+/// Bluetooth's hands-free profile: on Windows its device enumerator's name,
+/// where Bluetooth's music profile has another, on Linux PulseAudio's
+/// `device.bus`, whose Bluetooth microphones are all hands-free ones.
+#[cfg_attr(
+    not(any(windows, target_os = "linux", test)),
+    allow(dead_code, reason = "no sound devices are listed elsewhere")
+)]
+fn is_hands_free(bus: &str) -> bool {
+    bus.eq_ignore_ascii_case(if cfg!(windows) {
+        "BTHHFENUM"
+    } else {
+        "bluetooth"
+    })
 }
 
 /// How often the devices are listed where the system doesn't say they
@@ -731,6 +754,17 @@ pub fn playing_apps() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_headsets_hands_free_side_is_hands_free() {
+        let (headset, others) = if cfg!(windows) {
+            ("BTHHFENUM", ["BTHENUM", "USB", "HDAUDIO"])
+        } else {
+            ("bluetooth", ["usb", "pci", ""])
+        };
+        assert!(is_hands_free(headset));
+        assert!(!others.into_iter().any(is_hands_free));
+    }
 
     #[test]
     fn a_streams_health_counts_its_openings_and_first_sound() {

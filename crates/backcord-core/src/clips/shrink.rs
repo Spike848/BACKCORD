@@ -90,6 +90,117 @@ pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
     bail!("the picture doesn't fit even made smaller")
 }
 
+/// What a picture waiting to go can be written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+    WebP,
+}
+
+impl Format {
+    pub const ALL: [Self; 3] = [Self::Png, Self::Jpeg, Self::WebP];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::WebP => "WebP",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::WebP => "webp",
+        }
+    }
+
+    /// What a file's name says it is.
+    pub fn of(name: &str) -> Option<Self> {
+        let (_, extension) = name.rsplit_once('.')?;
+        match extension.to_lowercase().as_str() {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "webp" => Some(Self::WebP),
+            _ => None,
+        }
+    }
+}
+
+/// How large the picture at `path` is, as it shows; none for a file that
+/// isn't one of [`Format`]'s, or that moves, which would stop.
+pub fn measured(path: &Path) -> Option<(u32, u32)> {
+    use image::{ImageDecoder as _, metadata::Orientation};
+    let open = || File::open(path).ok().map(BufReader::new);
+    let format = image::ImageReader::new(open()?)
+        .with_guessed_format()
+        .ok()?
+        .format()?;
+    let moves = match format {
+        image::ImageFormat::Png => image::codecs::png::PngDecoder::new(open()?)
+            .ok()?
+            .is_apng()
+            .ok()?,
+        image::ImageFormat::WebP => image::codecs::webp::WebPDecoder::new(open()?)
+            .ok()?
+            .has_animation(),
+        image::ImageFormat::Jpeg => false,
+        _ => return None,
+    };
+    if moves {
+        return None;
+    }
+    let mut decoder = image::ImageReader::with_format(open()?, format)
+        .into_decoder()
+        .ok()?;
+    let (width, height) = decoder.dimensions();
+    let on_its_side = matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    );
+    Some(if on_its_side {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// `percent` of a side, at least a pixel.
+pub fn scaled((width, height): (u32, u32), percent: u32) -> (u32, u32) {
+    let side = |side: u32| (u64::from(side) * u64::from(percent) / 100).max(1) as u32;
+    (side(width), side(height))
+}
+
+/// A picture written again at `percent` of its sides, as `format`: upright
+/// and in sRGB, as neither is said in what's written.
+pub fn rewritten(data: &[u8], percent: u32, format: Format) -> Result<Vec<u8>> {
+    let mut picture = crate::still::whole(data).context("not a picture BACKCORD can read")?;
+    let to = scaled(picture.dimensions(), percent);
+    if to != picture.dimensions() {
+        let filter = image::imageops::FilterType::Lanczos3;
+        picture = image::imageops::resize(&picture, to.0, to.1, filter);
+    }
+    let mut out = Vec::new();
+    match format {
+        Format::Jpeg => image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&on_white(&picture)),
+        Format::Png => {
+            picture.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        }
+        Format::WebP => picture.write_to(
+            &mut std::io::Cursor::new(&mut out),
+            image::ImageFormat::WebP,
+        ),
+    }
+    .context("could not write the picture")?;
+    Ok(out)
+}
+
 /// The video at `path` as an MP4 of at most `budget` bytes: tried at 90% of
 /// what fits, then less, as the encoder can go over. It's read from the disk
 /// as it decodes, never whole: a recording can be of gigabytes.
@@ -233,6 +344,34 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    /// A picture written again has the size and the format chosen; its clear
+    /// parts go white in a JPEG and stay clear in the others.
+    #[test]
+    fn a_picture_is_written_at_the_size_and_format_chosen() {
+        let clear = image::RgbaImage::from_pixel(40, 21, image::Rgba([0, 0, 0, 0]));
+        let mut png = Vec::new();
+        clear
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        for format in Format::ALL {
+            let made = rewritten(&png, 50, format).unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join(format!("a.{}", format.extension()));
+            std::fs::write(&path, &made).unwrap();
+            assert_eq!(measured(&path), Some((20, 10)), "{format:?}");
+            assert_eq!(Format::of("a.b.PNG"), Some(Format::Png));
+            let pixel = image::load_from_memory(&made).unwrap().into_rgba8();
+            let [red, .., alpha] = pixel.get_pixel(5, 5).0;
+            if format == Format::Jpeg {
+                assert!(red > 250 && alpha == 255);
+            } else {
+                assert_eq!(alpha, 0, "{format:?}");
+            }
+        }
+        assert_eq!(scaled((3, 1), 25), (1, 1));
+        assert!(rewritten(b"text", 100, Format::Png).is_err());
+    }
 
     #[test]
     fn a_picture_gets_under_its_budget() {

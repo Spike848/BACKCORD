@@ -306,6 +306,22 @@ impl Discord {
         result
     }
 
+    /// The channels of a server whose newest message is known, by id, each
+    /// with that message's snowflake: what READY said and the gateway brought
+    /// since, so Discord isn't asked. The message may be gone by now.
+    pub async fn newest_messages(&self, guild: &str) -> Result<Vec<(String, u64)>> {
+        let (reply, answer) = oneshot::channel();
+        self.requests
+            .send(Request::NewestMessages {
+                guild: guild.into(),
+                reply,
+            })
+            .map_err(|_| anyhow!("Discord isn't connected. Restart BACKCORD and try again."))?;
+        answer
+            .await
+            .context("Discord isn't connected yet. Try again in a moment.")
+    }
+
     /// Deletes a server's channel or category for good.
     pub async fn delete_channel(&self, channel: &str) -> Result<()> {
         self.api.delete_channel(channel).await

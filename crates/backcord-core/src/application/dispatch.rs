@@ -413,6 +413,10 @@ impl Application {
                 description,
                 spoiler,
             } => self.modify_staged_in(room, index, &name, description, spoiler),
+            Action::SplitAt { room, text, cuts } => {
+                self.chosen_cuts = Some((room, text, cuts));
+                vec![]
+            }
             Action::ZipStaged { room, index, job } => {
                 if let Some(file) = self
                     .state
@@ -501,6 +505,7 @@ impl Application {
             }
             Action::Later => self.later(),
             Action::JumpToPresent => self.jump_to_present(),
+            Action::ReplyChain(input) => self.reply_chain_input(input),
             Action::LoadPictures(urls) => self.load_pictures(urls),
             Action::LoadPicturesFirst(urls) => self.load_pictures_first(urls),
             Action::UnloadEmojiPictures => self.unload_emoji_pictures(),
@@ -889,6 +894,7 @@ impl Application {
                 roles,
                 all_servers,
             } => self.load_inbox(mentions, everyone, roles, all_servers),
+            Action::Peek(room) => self.peek(room),
             Action::MarkMentionRead(message) => self.mark_mention_read(message),
             Action::ForYou(input) => self.for_you_input(input),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
@@ -1042,6 +1048,9 @@ impl Application {
             Action::Bans(input) => self.ban_input(input),
             Action::Automod(input) => self.automod_input(input),
             Action::AuditLog(input) => self.audit_log_input(input),
+            Action::ModBoard(input) => self.board_input(input),
+            Action::ServerBackup(input) => self.backup_input(input),
+            Action::RoomTemplate(input) => self.room_template_input(input),
             Action::CloseServerSettings => self.close_server_settings(),
             Action::ChooseMfa(method) => self.choose_mfa(method),
             Action::WriteMfa(code) => {
@@ -1737,6 +1746,10 @@ impl Application {
                 vec![]
             }
             Action::ModUndo(input) => self.mod_undo_input(input),
+            Action::JoinRush(joins) => {
+                self.warn_of_rushes(joins);
+                vec![]
+            }
             Action::AutoUnmute(on) => {
                 self.state.auto_unmute = on;
                 self.unmuted_at = 0;
@@ -1918,6 +1931,11 @@ impl Application {
             Action::Voice(voice::Command::Join(id)) => self.dispatch(Action::RequestJoinVoice(id)),
             Action::LeaveCallByItself => self.leave_call_by_itself(),
             Action::Voice(command) => self.voice_command(command),
+            Action::MuteQuietly(muted) => {
+                let mut effects = self.voice_command(voice::Command::Mute(muted));
+                effects.retain(|effect| !matches!(effect, Effect::Sound(_)));
+                effects
+            }
             Action::StreamPreview { room, user } => vec![Effect::Backend(Command::Discord(
                 DiscordCommand::StreamPreview { room, user },
             ))],

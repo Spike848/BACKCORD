@@ -591,6 +591,7 @@ impl App {
             // bookmarks), which the lists' key doesn't count.
             crate::window_bar::inbox_sync(self);
         }
+        crate::ways_around::sync(self);
         let state = self.client.state();
         // In the Favorites, a server's channel open is in its server.
         self.server = match state.navigation {
@@ -619,7 +620,11 @@ impl App {
             crate::mermaid::sync(self),
             crate::shop::follow(self),
             crate::profile::wishlist::follow(self),
-            // The lists are the new server's by now: its theme comes after.
+            // The season's theme, over which a server's own shows.
+            crate::seasons::follow(self),
+            // The lists are the new server's by now: its background and its
+            // theme come after.
+            crate::server_wallpapers::follow(self),
             crate::server_themes::follow(self),
         ];
         if let Some(offset) = kept_offset {
@@ -1724,6 +1729,9 @@ impl App {
         }
         follow.set(all);
         for url in crate::window_bar::inbox_pictures(self) {
+            want(Some(&url));
+        }
+        for url in crate::ways_around::pictures(self) {
             want(Some(&url));
         }
         for url in crate::reactions::pictures(self.client.state()) {

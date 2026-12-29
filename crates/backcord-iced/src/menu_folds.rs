@@ -211,6 +211,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::ForwardSelection
         | MenuAct::ServerArchive
         | MenuAct::MessageWords(_)
+        | MenuAct::ReplyChain
         | MenuAct::CopySelection
         | MenuAct::SearchWeb(_)
         | MenuAct::CopyWords
@@ -226,6 +227,8 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::UsedCommand
         | MenuAct::UseCommand
         | MenuAct::MuteStream
+        | MenuAct::FreezeStream
+        | MenuAct::StillOfStream
         | MenuAct::SideBySide
         | MenuAct::Upscale
         | MenuAct::AiUpscale
@@ -255,6 +258,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::OutsideServicesReadText
         | MenuAct::ImageComparePick
         | MenuAct::ImageCompareWith
+        | MenuAct::DrawAndReply
         | MenuAct::GifTag
         | MenuAct::SaveAllAttachments
         | MenuAct::QuoteImage
@@ -263,7 +267,10 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::TextTool(_)
         | MenuAct::PersonWall
         | MenuAct::CheckLinks => Fold::Media,
-        MenuAct::CopyTextLink | MenuAct::OpenTextLink | MenuAct::DownloadVideo => Fold::Link,
+        MenuAct::CopyTextLink
+        | MenuAct::OpenTextLink
+        | MenuAct::PreviewPage
+        | MenuAct::DownloadVideo => Fold::Link,
         MenuAct::CopyLink | MenuAct::CopyId => Fold::Copy,
         MenuAct::Delete
         | MenuAct::DeleteNow

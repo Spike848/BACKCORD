@@ -35,10 +35,12 @@ pub enum InspectTools {
     LyricStatus,
     MediaControls,
     Archive,
+    VimKeys,
+    ReplyChain,
 }
 
 impl InspectTools {
-    pub const ALL: [InspectTools; 9] = [
+    pub const ALL: [InspectTools; 11] = [
         InspectTools::RegexTester,
         InspectTools::ApiExplorer,
         InspectTools::BotStats,
@@ -48,6 +50,8 @@ impl InspectTools {
         InspectTools::LyricStatus,
         InspectTools::MediaControls,
         InspectTools::Archive,
+        InspectTools::VimKeys,
+        InspectTools::ReplyChain,
     ];
 
     /// Its key in mq5_on.
@@ -62,6 +66,8 @@ impl InspectTools {
             InspectTools::LyricStatus => "lyric_status",
             InspectTools::MediaControls => "media_controls",
             InspectTools::Archive => "archive",
+            InspectTools::VimKeys => "vim_keys",
+            InspectTools::ReplyChain => "reply_chain",
         }
     }
 
@@ -76,6 +82,8 @@ impl InspectTools {
             InspectTools::LyricStatus => "Spotify Lyrics Status",
             InspectTools::MediaControls => "System Media Controls",
             InspectTools::Archive => "Server Archive",
+            InspectTools::VimKeys => "Vim Keys",
+            InspectTools::ReplyChain => "Reply Chain",
         }
     }
 
@@ -109,6 +117,12 @@ impl InspectTools {
             InspectTools::Archive => {
                 "Keeps a channel of a server of yours as a personal archive: choose it in this card's gear, then Save to Archive in a message's menu forwards the message there, files and all, in one click, and leaves you where you were."
             }
+            InspectTools::VimKeys => {
+                "Moves in the chat with letters, once it has the keys (a click on it, F6, or Shift+Tab from the message box): J and K to the next and previous message, G and Shift+G to the oldest loaded and the newest, N and Shift+N to the next and previous search result or unread conversation, R replies, E edits, I goes back to writing. Never while you type."
+            }
+            InspectTools::ReplyChain => {
+                "Show Reply Chain, in a message's menu, puts the whole chain of replies it's part of in order beside the chat. Those not loaded are asked of Discord one at a time, 50 at most, then only as you ask for more."
+            }
         }
     }
 
@@ -119,7 +133,9 @@ impl InspectTools {
             | InspectTools::BotStats
             | InspectTools::MessageCompare
             | InspectTools::ChangedWords
-            | InspectTools::Archive => PluginGroup::Tools,
+            | InspectTools::Archive
+            | InspectTools::VimKeys
+            | InspectTools::ReplyChain => PluginGroup::Tools,
             InspectTools::ImageCompare => PluginGroup::Media,
             InspectTools::LyricStatus | InspectTools::MediaControls => PluginGroup::Activity,
         }
@@ -145,6 +161,8 @@ impl BatchPlugin for InspectTools {
         ),
         ("media_controls", Safe, &[]),
         ("archive", Ask, &[("archive_room", Ask)]),
+        ("vim_keys", Safe, &[]),
+        ("reply_chain", Safe, &[]),
     ];
 
     fn has_settings(self) -> bool {
@@ -154,6 +172,8 @@ impl BatchPlugin for InspectTools {
                 | InspectTools::ImageCompare
                 | InspectTools::MessageCompare
                 | InspectTools::ChangedWords
+                | InspectTools::VimKeys
+                | InspectTools::ReplyChain
         )
     }
 
@@ -164,7 +184,9 @@ impl BatchPlugin for InspectTools {
             | InspectTools::BotStats
             | InspectTools::MessageCompare
             | InspectTools::ChangedWords
-            | InspectTools::Archive => Some(Section::Tools),
+            | InspectTools::Archive
+            | InspectTools::VimKeys
+            | InspectTools::ReplyChain => Some(Section::Tools),
             InspectTools::ImageCompare
             | InspectTools::LyricStatus
             | InspectTools::MediaControls => None,
@@ -285,7 +307,9 @@ impl<'a> Page<'a> {
             InspectTools::RegexTester
             | InspectTools::ImageCompare
             | InspectTools::MessageCompare
-            | InspectTools::ChangedWords => {}
+            | InspectTools::ChangedWords
+            | InspectTools::VimKeys
+            | InspectTools::ReplyChain => {}
             InspectTools::ApiExplorer => {
                 options.push(form::heading(theme, tr("BOT TOKEN")));
                 options.push(

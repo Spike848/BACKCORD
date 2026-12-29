@@ -76,6 +76,11 @@ fn summed(file: File) -> std::io::Result<String> {
     Ok(read.sum())
 }
 
+/// The SHA-256 of the file at `path`.
+pub fn sum_of(path: &Path) -> std::io::Result<String> {
+    opened(path).and_then(summed)
+}
+
 /// Sums what's read through it.
 struct Summed<R> {
     from: R,
@@ -106,9 +111,7 @@ impl<R: Read> Read for Summed<R> {
 /// Whether `program`'s file is still what was looked at. Read again even while
 /// it's held: only Windows keeps others from it.
 pub fn as_looked(program: &Program) -> bool {
-    opened(Path::new(&program.path))
-        .and_then(summed)
-        .is_ok_and(|sum| sum == program.sum)
+    sum_of(Path::new(&program.path)).is_ok_and(|sum| sum == program.sum)
 }
 
 /// What the file at `path` is, without running it, or why it isn't one to try,

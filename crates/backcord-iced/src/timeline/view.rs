@@ -18,7 +18,7 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Face, Icon},
     style::{corners, rounded},
-    widgets::{Corner, Pointed, RightPress, Rows, Settle, Watch},
+    widgets::{Corner, Pointed, RightPress, Rows, Settle, Watch, hold::hold},
 };
 
 use super::{
@@ -58,7 +58,22 @@ pub fn unread_label(unread: &[Arc<ChatMessage>], more: bool) -> String {
     }
 }
 
+/// The open conversation's messages. While another's are read from the disk,
+/// a frame or two, the ones before stay ([`hold`]).
 pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let edge = &ctx.lanes.timeline.edge;
+    let room = ctx.state.selected.as_deref();
+    let waits =
+        room.is_some() && !edge.ready && !edge.failed && ctx.lanes.timeline.messages.is_empty();
+    hold(
+        messages(ctx),
+        "timeline",
+        key(room.unwrap_or_default()),
+        waits,
+    )
+}
+
+fn messages<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if ctx.lanes.timeline.messages.is_empty() {
         return conversation_start(ctx);
     }
@@ -68,6 +83,12 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     // measured.
     let pivot = (!ctx.lanes.timeline.at_end).then(|| {
         let (anchor, _) = ctx.lanes.timeline.anchor_row();
+        // One that folds is held by its foot: those after it stay.
+        let held = (first..last).find(|&index| {
+            let item = &ctx.lanes.timeline.messages[index].item;
+            ctx.lanes.timeline.holds_foot(item)
+        });
+        let anchor = held.map_or(anchor, |held| anchor.max(held + 1));
         anchor.saturating_sub(first).min(last - first)
     });
     let mut rows = Rows::new(ctx.lanes.timeline.total_height()).measured(

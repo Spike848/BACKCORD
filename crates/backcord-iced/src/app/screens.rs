@@ -95,6 +95,10 @@ impl App {
                     crate::picker::Tab::Emoji,
                 );
             }
+            Event::RoleLocal(crate::server_settings::roles::Event::Health(ref server)) => {
+                crate::channel_extras::open_health(self, server);
+                return self.sync();
+            }
             Event::BoostServer => return self.boost_from_server_settings(),
             _ => {}
         }
@@ -206,6 +210,10 @@ impl App {
     /// and an answer's emoji opens the picker beside it.
     pub fn switcher_event(&mut self, event: crate::switcher::Event) -> Task<Message> {
         use crate::switcher::Event;
+        // A keybind on the palette's own keys toggles it once, not twice.
+        if matches!(event, Event::Commands) && self.keybinds.palette_twice(false) {
+            return Task::none();
+        }
         // Enter in the command palette runs the command lit.
         let event = match event {
             Event::Go => self.quick.chosen_run().map_or(Event::Go, Event::Run),
@@ -234,6 +242,13 @@ impl App {
                 let mut cx = cx!(self);
                 let close = self.quick.update(Event::Close, &mut cx);
                 Task::batch([close, crate::palette::run(self, run)])
+            }
+            Event::Gather => crate::palette::gather(self),
+            Event::Search(query) => {
+                let mut cx = cx!(self);
+                let searched = self.quick.update(Event::Search(query), &mut cx);
+                self.quick.gathering = None;
+                Task::batch([searched, crate::palette::gathers(self)])
             }
             Event::PollEmoji(index) => {
                 let at = self.pressed.get();

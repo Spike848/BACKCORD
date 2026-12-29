@@ -1,11 +1,14 @@
-//! Seven plug-ins in Plugins: Channel Statistics, Channel Preview,
-//! Conversation Summaries, Server Hub, Local Roles, Profile Music and Undo
-//! Moderation Actions (`channel_extras.rs`, `profile_music.rs` and
-//! `mod_undo.rs` do their work). Each is
+//! Eleven plug-ins in Plugins: Channel Statistics, Channel Preview,
+//! Conversation Summaries, Server Hub, Local Roles, Profile Music, Undo
+//! Moderation Actions, Channel Health, Preview Group Moves, Join Rush
+//! Warning and Channel Templates
+//! (`channel_extras.rs`, `channel_templates.rs`, `profile_music.rs`, `mod_undo.rs`,
+//! `channel_health.rs`, `crowd.rs` and the core's `server_watch.rs` do their
+//! work). Each is
 //! off unless turned on. Their switches and settings are kept in
 //! `layout.json` as `mq8b_on` and `mq8b_text`, by key.
 
-use backcord_core::application::{Action, ModUndoInput};
+use backcord_core::application::{Action, ModUndoInput, RUSH_JOINS, RUSH_LEAST, RUSH_MOST};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
@@ -33,10 +36,14 @@ pub enum ChannelExtras {
     LocalRoles,
     ProfileMusic,
     ModUndo,
+    ChannelHealth,
+    MovePreview,
+    JoinRush,
+    ChannelTemplates,
 }
 
 impl ChannelExtras {
-    pub const ALL: [ChannelExtras; 7] = [
+    pub const ALL: [ChannelExtras; 11] = [
         ChannelExtras::ChannelStats,
         ChannelExtras::ChannelPreview,
         ChannelExtras::Summaries,
@@ -44,6 +51,10 @@ impl ChannelExtras {
         ChannelExtras::LocalRoles,
         ChannelExtras::ProfileMusic,
         ChannelExtras::ModUndo,
+        ChannelExtras::ChannelHealth,
+        ChannelExtras::MovePreview,
+        ChannelExtras::JoinRush,
+        ChannelExtras::ChannelTemplates,
     ];
 
     /// Its key in `mq8b_on`.
@@ -56,6 +67,10 @@ impl ChannelExtras {
             ChannelExtras::LocalRoles => "local_roles",
             ChannelExtras::ProfileMusic => "profile_music",
             ChannelExtras::ModUndo => "mod_undo",
+            ChannelExtras::ChannelHealth => "channel_health",
+            ChannelExtras::MovePreview => "move_preview",
+            ChannelExtras::JoinRush => "join_rush",
+            ChannelExtras::ChannelTemplates => "channel_templates",
         }
     }
 
@@ -68,6 +83,10 @@ impl ChannelExtras {
             ChannelExtras::LocalRoles => "Local Roles",
             ChannelExtras::ProfileMusic => "Profile Music",
             ChannelExtras::ModUndo => "Undo Moderation Actions",
+            ChannelExtras::ChannelHealth => "Channel Health",
+            ChannelExtras::MovePreview => "Preview Group Moves",
+            ChannelExtras::JoinRush => "Join Rush Warning",
+            ChannelExtras::ChannelTemplates => "Channel Templates",
         }
     }
 
@@ -95,14 +114,30 @@ impl ChannelExtras {
             ChannelExtras::ModUndo => {
                 "After something you do to members or to channels' permissions in BACKCORD, a bar offers Undo for ten seconds, and the server's menu keeps it for the last one. Kicks, prunes and disconnects can't be undone."
             }
+            ChannelExtras::ChannelHealth => {
+                "Channel Health in a server's menu: which text channels nobody writes in any more, and when BACKCORD last saw each voice channel in use. It asks Discord nothing, and says what it can't know."
+            }
+            ChannelExtras::MovePreview => {
+                "Moving several people at once to another voice channel, by dragging them, from a menu or bringing them back, shows first who would go where: nobody moves until you press Move. A time set to bring people back waits for your click too."
+            }
+            ChannelExtras::JoinRush => {
+                "When many people join a server you moderate within a minute, one quiet line in BACKCORD says so, at most once every ten minutes for each server. It makes no sound and does nothing to anyone."
+            }
+            ChannelExtras::ChannelTemplates => {
+                "Channel Templates in the menu of a server where you may create channels: a set of channels written once and kept on this PC, made in one go after a preview that holds it against the server's limits."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            ChannelExtras::ChannelStats | ChannelExtras::ServerHub | ChannelExtras::ModUndo => {
-                PluginGroup::Servers
-            }
+            ChannelExtras::ChannelStats
+            | ChannelExtras::ServerHub
+            | ChannelExtras::ModUndo
+            | ChannelExtras::ChannelHealth
+            | ChannelExtras::MovePreview
+            | ChannelExtras::JoinRush
+            | ChannelExtras::ChannelTemplates => PluginGroup::Servers,
             ChannelExtras::ChannelPreview | ChannelExtras::Summaries => PluginGroup::Reading,
             ChannelExtras::LocalRoles | ChannelExtras::ProfileMusic => PluginGroup::Profile,
         }
@@ -117,6 +152,10 @@ impl BatchPlugin for ChannelExtras {
         ("server_hub", Safe, &[]),
         ("local_roles", Safe, &[("roles:*", Safe)]),
         ("mod_undo", Safe, &[]),
+        ("channel_health", Safe, &[]),
+        ("move_preview", Safe, &[]),
+        ("join_rush", Safe, &[("join_rush_count", Safe)]),
+        ("channel_templates", Safe, &[("templates:*", Safe)]),
         (
             "profile_music",
             Safe,
@@ -133,7 +172,10 @@ impl BatchPlugin for ChannelExtras {
     fn has_settings(self) -> bool {
         matches!(
             self,
-            ChannelExtras::ChannelPreview | ChannelExtras::LocalRoles | ChannelExtras::ProfileMusic
+            ChannelExtras::ChannelPreview
+                | ChannelExtras::LocalRoles
+                | ChannelExtras::ProfileMusic
+                | ChannelExtras::JoinRush
         )
     }
 }
@@ -148,9 +190,19 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
     prefs.mq8b_text.get(key).map_or("", String::as_str)
 }
 
-/// Channel Preview's count of messages; Profile Music's file or address,
+/// How many joins in a minute Join Rush Warning speaks of; none while it's
+/// off.
+pub fn join_rush(prefs: &Prefs) -> Option<usize> {
+    is_on(prefs, ChannelExtras::JoinRush).then(|| {
+        let written = text_of(prefs, JOIN_RUSH_COUNT).trim().parse();
+        written.unwrap_or(RUSH_JOINS).clamp(RUSH_LEAST, RUSH_MOST)
+    })
+}
+
+/// Join Rush Warning's count; Channel Preview's count of messages; Profile Music's file or address,
 /// volume, start, fade and "off" when it plays once; Local Roles' roles
 /// of a server are kept under `ROLES` and the server's id.
+pub const JOIN_RUSH_COUNT: &str = "join_rush_count";
 pub const PREVIEW_COUNT: &str = "preview_count";
 pub const MUSIC_SOURCE: &str = "music_source";
 pub const MUSIC_VOLUME: &str = "music_volume";
@@ -158,6 +210,9 @@ pub const MUSIC_START: &str = "music_start";
 pub const MUSIC_FADE: &str = "music_fade";
 pub const MUSIC_LOOP: &str = "music_loop";
 pub const ROLES: &str = "roles:";
+/// Before a template's name, the key it's kept under; and before a server's
+/// id, its menu row's.
+pub const TEMPLATES: &str = "templates:";
 
 /// A setting changed.
 #[derive(Clone, Debug)]
@@ -175,14 +230,21 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             if plugin == ChannelExtras::ModUndo {
                 cx.dispatch(Action::ModUndo(ModUndoInput::On(on)));
             }
+            if plugin == ChannelExtras::JoinRush {
+                cx.dispatch(Action::JoinRush(join_rush(&cx.layout.prefs)));
+            }
         }
         Setting::Text(key, written) => {
+            let rush = key == JOIN_RUSH_COUNT;
             if written.is_empty() {
                 prefs.mq8b_text.remove(&key);
             } else {
                 prefs.mq8b_text.insert(key, written);
             }
             cx.keep("mq8b_text", &cx.layout.prefs.mq8b_text);
+            if rush {
+                cx.dispatch(Action::JoinRush(join_rush(&cx.layout.prefs)));
+            }
         }
     }
 }
@@ -196,6 +258,7 @@ fn field<'a>(
 ) -> iced::widget::TextInput<'a, Message> {
     let id: &'static str = match key.as_str() {
         PREVIEW_COUNT => PREVIEW_COUNT,
+        JOIN_RUSH_COUNT => JOIN_RUSH_COUNT,
         MUSIC_SOURCE => MUSIC_SOURCE,
         MUSIC_VOLUME => MUSIC_VOLUME,
         MUSIC_START => MUSIC_START,
@@ -227,6 +290,14 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("From 1 to 15. The messages are those BACKCORD keeps of channels opened before: a channel never opened shows nothing."),
+                ));
+            }
+            ChannelExtras::JoinRush => {
+                options.push(form::heading(theme, tr("PEOPLE JOINING IN A MINUTE")));
+                options.push(field(theme, prefs, JOIN_RUSH_COUNT.to_owned(), "10").into());
+                options.push(form::note(
+                    theme,
+                    tr("From 3 to 100. It counts only joins Discord tells BACKCORD of while it's open, in servers where you can kick, ban, time out or manage members, or see the audit log."),
                 ));
             }
             ChannelExtras::LocalRoles => {
@@ -324,7 +395,10 @@ impl<'a> Page<'a> {
             ChannelExtras::ChannelStats
             | ChannelExtras::Summaries
             | ChannelExtras::ServerHub
-            | ChannelExtras::ModUndo => {}
+            | ChannelExtras::ModUndo
+            | ChannelExtras::ChannelHealth
+            | ChannelExtras::MovePreview
+            | ChannelExtras::ChannelTemplates => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

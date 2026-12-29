@@ -91,6 +91,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 spellcheck = "spellcheck",
                 spellcheck_languages = "spellcheck_languages",
                 code_colours = "code_colours",
+                fold_blocks = "fold_blocks",
                 markdown_tables = "markdown_tables",
                 boost_gems = "boost_gems",
                 reply_ping = "reply_ping",
@@ -129,6 +130,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 notice_time = "notice_time",
                 speak_notifications = "speak_notifications",
                 taskbar_places = "taskbar_places",
+                boost_ending = "boost_ending",
                 friend_games = "friend_games",
                 new_servers = "new_servers",
             );

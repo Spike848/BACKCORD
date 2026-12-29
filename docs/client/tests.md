@@ -43,6 +43,9 @@ Five of them hold for what is added later too:
   that contrast with their ground (4.5:1, 3:1 for a page's title, less a tenth
   for the letters' soft edges). What is dimmed on purpose isn't measured: muted
   channels, people offline, buttons that are off.
+- `screen_cost.rs`, ignored unless asked for by name, prints what each main
+  screen has the graphics card draw ([how to read
+  it](../measurements/README.md#what-each-screen-draws)).
 - `frame_guard.rs` runs the main screens' animations frame by frame as the GPU
   shows them, with no GPU (a channel with GIFs, in front and behind other
   windows, a DM, Friends, three pages of Settings, the preview's call, a
@@ -55,6 +58,17 @@ Five of them hold for what is added later too:
   Only layout nodes are counted for the whole window's words, not how often they
   are shaped; a call's network and sound are the practice call's (below). A
   timer quicker than 250 ms needs its reason in `TIMERS`.
+- `flicker.rs` hunts flickers: it plays what moves frame by frame at 60 and 144
+  Hz on a clock it steps itself (`motion::hold_time`) and looks at the CPU
+  renderer's pixels. It fails when a frame is empty, when brightness or place
+  jumps and is back within 50 ms, or when an animation doesn't start and end at
+  its still looks. It plays the kit's animations with Phoenix animations on
+  (popups of each kind opening, closing and shutting, menus, tooltips, switches,
+  pages, notices, rows folding, what comes in and goes, call tiles, the server
+  rail), then another channel, a DM, Friends, Settings opening, changing page and
+  closing, a profile card, and the large camera and the call over the whole
+  screen and back. A new animation of the kit gets a `case` there. Endless ones,
+  what follows the hand, shaders and what Windows draws aren't played.
 
 What to know when writing one:
 
@@ -139,6 +153,24 @@ and on. They wait for things to happen, for up to 20 s, and never measure how
 long they took, but for the practice call below. The pictures are no real video: what a tile shows after a
 camera went off and on is tested in `discord_video.rs` of the core, with
 real H264.
+
+### A call cut a hundred times
+
+`a_call_cut_a_hundred_times_comes_back_each_time`
+(`tests/fake_server/calls/network_cuts.rs`, run by `scripts/test-fake-discord
+hundred_times`, some four minutes) speaks and films in the fake's Lounge,
+watches Bob's camera, shares a screen and watches Bob's stream, and cuts them a
+hundred times between them: the call's connection just after it came back,
+later, again while it comes back, with its session gone (4006) or its server
+away; each stream's, one time in four with its session gone; and the gateway's.
+After each cut what was cut has to go through again. Then only the connections
+in use may be open (`/_control/voice-open`) and, on Linux, have threads, with
+memory and files as after the first third; once she leaves, none.
+
+A full disk, one that answers late, a folder that can't be written to and a
+lost graphics card have their tests beside what they'd break: `layout/disk.rs`,
+the service's `kept_file.rs` and `cache/own_files.rs`, and
+`tests/signin.rs` and `tests/shell.rs` of the window.
 
 ### The practice call
 

@@ -1519,6 +1519,7 @@ impl Application {
         self.state.role = None;
         self.state.permissions = None;
         self.state.pins = None;
+        self.state.reply_chain = None;
         // A server's search stays open in its channels.
         if self.state.search.is_some() && self.state.search_shown().is_none() {
             self.state.search = None;
@@ -1739,6 +1740,7 @@ impl Application {
         self.state.role = None;
         self.state.permissions = None;
         self.state.pins = None;
+        self.state.reply_chain = None;
         self.state.add_people = None;
         self.state.selection_version = self.state.selection_version.wrapping_add(1);
         if !self.state.preview {

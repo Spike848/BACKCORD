@@ -1565,3 +1565,64 @@ fn role_colours_read_on_a_light_theme() {
     assert_eq!(crate::access::role(Some(deep)), Some(deep));
     crate::access::follow(&app.theme);
 }
+
+/// SPACING AND CORNERS: one click sets the corners and both spacings, each
+/// still its own setting, and Custom brings the mix made by hand back.
+#[test]
+fn a_preset_sets_corners_and_spacing_and_custom_brings_ones_own_back() {
+    use crate::settings::shape_presets::{OWN, place};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    let choose = |app: &mut App, at: usize| {
+        let event = crate::settings::ThemeEvent::Shape(at);
+        let _ = app.update(crate::settings::appearance_event(event));
+    };
+    let now = |app: &App| {
+        let prefs = &app.layout.prefs;
+        (prefs.corners, prefs.group_space, prefs.list_space)
+    };
+    assert_eq!(place(&app.layout.prefs), 1, "Normal, as it first is");
+    choose(&mut app, OWN);
+    assert_eq!(now(&app), (None, None, None), "nothing made by hand yet");
+    choose(&mut app, 0);
+    assert_eq!(now(&app), (Some(60), Some(0), Some(0)));
+    let kept = stored(&folder);
+    assert_eq!(
+        (&kept["corners"], &kept["list_space"]),
+        (&60.into(), &0.into())
+    );
+    choose(&mut app, 2);
+    assert_eq!(place(&app.layout.prefs), 2);
+    // A slider moved makes it one's own; a preset, then Custom again.
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    let _ = app.update(pref(crate::settings::Pref::Corners(20, true)));
+    assert_eq!(place(&app.layout.prefs), OWN);
+    choose(&mut app, 1);
+    assert_eq!(now(&app), (None, Some(1), Some(1)));
+    choose(&mut app, OWN);
+    assert_eq!(now(&app), (Some(20), Some(2), Some(2)));
+    assert_eq!(stored(&folder)["shape_own"], serde_json::json!([20, 2, 2]));
+    choose(&mut app, 1);
+    crate::access::apply(&crate::layout::Prefs::default());
+}
+
+/// Icon weight is kept, applies at once, and Normal leaves nothing behind.
+#[test]
+fn icon_weight_is_chosen_kept_and_put_back() {
+    use backcord_iced_kit::icons::{Weight, weight};
+    let (mut app, folder) = preview();
+    let choose = |app: &mut App, key: &str| {
+        let event = crate::icon_skins::Event::Weight(key.into());
+        let _ = app.update(Message::IconSkins(event));
+    };
+    assert_eq!(weight(), Weight::Normal);
+    choose(&mut app, "bold");
+    assert_eq!(weight(), Weight::Bold);
+    assert_eq!(stored(&folder)["icon_weight"], "bold");
+    // Another theme draws at it too.
+    assert!(app.choose_theme("frost-blue"));
+    assert_eq!(weight(), Weight::Bold);
+    choose(&mut app, "normal");
+    assert_eq!(weight(), Weight::Normal);
+    assert!(stored(&folder)["icon_weight"].is_null());
+}

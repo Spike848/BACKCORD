@@ -460,6 +460,58 @@ mod tests {
         assert_eq!(std::fs::read(&taken).unwrap(), b"51");
     }
 
+    /// While the disk takes its time over a write, changing a file kept and
+    /// reading it wait for nothing; the last change is what's written.
+    #[test]
+    fn a_very_slow_disk_holds_up_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("drafts.json");
+        std::fs::write(&file, b"0").unwrap();
+        // Held by a write under way, for as long as the disk takes.
+        let writing = lock(&WRITING_WAITING);
+        let (done, waited) = std::sync::mpsc::channel();
+        let theirs = file.clone();
+        std::thread::spawn(move || {
+            for step in 1..=50 {
+                keep_own(&theirs, step.to_string().into_bytes());
+            }
+            done.send(read_own(&theirs)).unwrap();
+        });
+        let read = waited.recv_timeout(Duration::from_secs(10));
+        assert_eq!(read.expect("held up").as_deref(), Some(&b"50"[..]));
+        assert_eq!(std::fs::read(&file).unwrap(), b"0", "whole meanwhile");
+        drop(writing);
+        write_waiting();
+        assert_eq!(std::fs::read(&file).unwrap(), b"50");
+    }
+
+    /// In a folder that can't be written to, what's kept stays whole, the
+    /// change waits, reads back, and is written once it can be.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_only_folder_loses_no_draft() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("drafts.json");
+        std::fs::write(&file, b"1").unwrap();
+        let mode = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(folder.path(), mode).unwrap();
+        };
+        mode(0o555);
+        // Root writes anywhere: nothing to test as it.
+        if std::fs::write(folder.path().join("probe"), "").is_err() {
+            keep_own(&file, b"2".to_vec());
+            write_waiting();
+            assert_eq!(std::fs::read(&file).unwrap(), b"1");
+            assert_eq!(read_own(&file).as_deref(), Some(&b"2"[..]));
+        }
+        mode(0o755);
+        keep_own(&file, b"3".to_vec());
+        write_waiting();
+        assert_eq!(std::fs::read(&file).unwrap(), b"3");
+    }
+
     /// A chat window and the main one each wrote their whole copy, erasing
     /// what the other had kept since.
     #[test]

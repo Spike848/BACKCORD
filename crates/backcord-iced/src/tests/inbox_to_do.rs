@@ -75,7 +75,7 @@ fn offers(app: &mut App, label: &str) -> bool {
 }
 
 #[test]
-fn the_four_start_off_and_the_tab_comes_with_any() {
+fn they_start_off_and_the_tab_comes_with_any() {
     let (mut app, folder) = preview();
     let _ = app.update(Message::Bar(window_bar::Event::Inbox));
     assert!(shows(&app, "Bookmarks") && !shows(&app, "To do"));
@@ -389,4 +389,145 @@ fn what_goes_to_the_to_do_is_told_with_a_card_that_opens_it() {
     // The same with the inbox opened by hand.
     open(&mut app);
     assert!(!app.shell.notices.tells_to_do());
+}
+
+/// #general's server with an event under way and one two days off, a
+/// reminder due, one due in two days, and a message scheduled for now.
+fn with_today() -> (App, tempfile::TempDir) {
+    use backcord_core::{
+        application::ScheduledMessage,
+        chat::{Bookmark, InboxMessage, ServerEvent},
+        clock,
+    };
+    const DAY: u64 = 86_400_000;
+    let (mut app, folder) = in_general();
+    let now = clock::now_ms();
+    let event = |id: &str, name: &str, active| ServerEvent {
+        id: id.into(),
+        name: name.into(),
+        start: i64::try_from((now + 2 * DAY) / 1000).expect("a time"),
+        active,
+        ..ServerEvent::default()
+    };
+    let reminder = |item: &str, words: &str, due| Bookmark {
+        room: GENERAL.into(),
+        item: item.into(),
+        saved_at: 1,
+        due_at: Some(due),
+        message: Some(InboxMessage {
+            id: item.into(),
+            room: GENERAL.into(),
+            text: words.into(),
+            ..InboxMessage::default()
+        }),
+    };
+    change(&mut app, |state| {
+        let server = state.servers.iter_mut().find(|one| one.id == "discord:10");
+        Arc::make_mut(server.expect("its server")).events =
+            vec![event("901", "Picnic", true), event("902", "Quiz", false)];
+        state.bookmarks.list = vec![
+            reminder("d:7", "Call the bakery", now),
+            reminder("d:8", "Renew the pass", now + 2 * DAY),
+        ];
+        state.scheduled.list = vec![ScheduledMessage {
+            id: 1,
+            room: GENERAL.into(),
+            place: "general".into(),
+            text: "Good morning".into(),
+            wired: None,
+            silent: false,
+            due_ms: now,
+            maybe_sent: false,
+        }];
+    });
+    app.layout.prefs.scheduled_messages = Some(true);
+    turn(&mut app, InboxToDo::Today, true);
+    open(&mut app);
+    (app, folder)
+}
+
+#[test]
+fn today_lists_what_the_day_has_and_nothing_of_the_next() {
+    use backcord_core::{
+        application::{Birthday, ShelfInput},
+        calendar,
+    };
+    let (mut app, _folder) = with_today();
+    for words in ["Picnic", "Call the bakery", "Good morning"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Quiz") && !shows(&app, "Renew the pass"));
+    assert!(!shows(&app, "Birthdays") && !shows(&app, "Tasks"));
+    app.layout.prefs.scheduled_messages = Some(false);
+    assert!(!shows(&app, "Good morning"), "only while they're on");
+
+    // A birthday and a task, with the rest gone.
+    change(&mut app, |state| {
+        for server in &mut state.servers {
+            Arc::make_mut(server).events.clear();
+        }
+        state.bookmarks.list.clear();
+    });
+    let nothing = "Nothing for today. Your servers' events, reminders, scheduled messages, birthdays and tasks show up here on their day.";
+    assert!(shows(&app, nothing));
+    let written = calendar::now().date().format("%d/%m").to_string();
+    app.client.dispatch(Action::Shelf(ShelfInput::Birthday {
+        user: "77001".into(),
+        day: Birthday::parse(&written),
+    }));
+    app.client
+        .dispatch(Action::ToDo(ToDoInput::TaskTyped("Buy milk".into())));
+    assert!(shows(&app, nothing), "each with its own plug-in");
+    app.layout
+        .prefs
+        .people_plus
+        .insert("birthdays".into(), true);
+    app.layout.prefs.mi1_on.insert("message_tasks".into(), true);
+    assert!(shows(&app, "77001") && shows(&app, "Birthday"));
+    assert!(shows(&app, "Buy milk"));
+    super::interact(&mut app, |ui| {
+        let _ = ui.click("Buy milk").expect("the task");
+    });
+    assert!(shows(&app, "Add"), "it opens among the tasks");
+}
+
+#[test]
+fn a_row_of_today_opens_its_thing() {
+    let (mut app, _folder) = with_today();
+    let click = |app: &mut App, words: &'static str| {
+        if app.inbox.is_none() {
+            open(app);
+        }
+        super::interact(app, |ui| {
+            let _ = ui.click(words).expect("its row");
+        });
+        assert!(app.inbox.is_none(), "{words}: the inbox closes");
+    };
+    click(&mut app, "Picnic");
+    let dialog = app.client.state().events_dialog.as_ref();
+    assert_eq!(
+        dialog.map(|dialog| dialog.server.as_str()),
+        Some("discord:10")
+    );
+    let _ = app.update(Message::Key(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+        iced::keyboard::Modifiers::default(),
+    ));
+    click(&mut app, "Good morning");
+    let dialog = app.client.state().scheduled.dialog.as_ref();
+    assert_eq!(dialog.and_then(|dialog| dialog.editing), Some(1));
+}
+
+/// Password Protect's places stay out of today too.
+#[test]
+fn a_locked_server_has_nothing_today() {
+    let (mut app, _folder) = with_today();
+    let prefs = &mut app.layout.prefs;
+    prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    prefs.look_on.insert("password_protect".into(), true);
+    prefs.look_text.insert("locked_places".into(), "10".into());
+    for words in ["Picnic", "Call the bakery", "Good morning"] {
+        assert!(!shows(&app, words), "{words}");
+    }
+    app.layout.prefs.look_on.remove("password_protect");
 }

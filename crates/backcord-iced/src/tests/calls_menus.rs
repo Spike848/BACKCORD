@@ -304,6 +304,7 @@ fn the_bars_stream_menu_is_of_the_stream_shown_large() {
                 viewers: Vec::new(),
                 quality: None,
                 paused: false,
+                frozen: false,
             });
         }
     });
@@ -674,7 +675,7 @@ fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
 }
 
 /// Go Live's window as it opens in a call, with a screen to share.
-fn going_live(app: &mut App) {
+pub(super) fn going_live(app: &mut App) {
     use crate::call::popups::Share;
     app.call.share = Some(Share {
         screens: vec![("Entire screen".into(), None)],
@@ -1031,12 +1032,14 @@ fn a_headset_plugged_in_is_offered_and_switched_to() {
         name: name.into(),
         card: Some(if id.starts_with("arctis") { "5" } else { "1" }.into()),
         hardware: None,
+        hands_free: false,
     };
     let listed = |app: &mut App, microphones: Vec<Endpoint>, speakers: Vec<Endpoint>| {
         let _ = app.update(crate::app::Message::Call(Event::NewDevice(
             Suggestion::Listed(Endpoints {
                 microphones,
                 speakers,
+                default_microphone: None,
             }),
         )));
     };
@@ -1101,6 +1104,7 @@ fn ranked_devices_are_taken_without_a_question() {
         name: name.into(),
         card: Some(if id.starts_with("arctis") { "5" } else { "1" }.into()),
         hardware: None,
+        hands_free: false,
     };
     let ranked = |id: &str, name: &str| RankedDevice {
         id: id.into(),
@@ -1115,6 +1119,7 @@ fn ranked_devices_are_taken_without_a_question() {
             Suggestion::Listed(Endpoints {
                 microphones: microphones.to_vec(),
                 speakers: speakers.to_vec(),
+                default_microphone: None,
             }),
         )));
         app.client.state().voice.microphone.clone()

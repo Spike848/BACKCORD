@@ -47,6 +47,21 @@ impl Said {
         self.voice = Some(voice);
     }
 
+    /// Whether Discord was last told just this mute, deafening and camera in
+    /// the server, and shows it, or was `asked` for the channel and hasn't
+    /// shown it yet.
+    pub(super) fn already(&self, voice: &Voice, tracker: &Tracker, asked: bool) -> bool {
+        let as_said = (voice.mute, voice.deaf, voice.video);
+        self.voice.as_ref().is_some_and(|last| {
+            last.guild == voice.guild
+                && last.channel.is_some()
+                && (last.mute, last.deaf, last.video) == as_said
+        }) && (asked
+            || tracker
+                .own_voice(&voice.guild)
+                .is_some_and(|(_, shown)| shown == as_said))
+    }
+
     /// Notes that this account left `guild`, where Discord doesn't show this
     /// session, so nothing was sent.
     pub(super) fn left(&mut self, guild: String) {
@@ -169,6 +184,12 @@ impl VoiceJoin {
         self.pending.is_some()
     }
 
+    /// Whether a channel of `guild` was asked for and Discord doesn't show
+    /// this account there yet.
+    pub(super) fn asks_in(&self, guild: &str) -> bool {
+        self.asked.as_ref().is_some_and(|(asked, _)| asked == guild)
+    }
+
     /// Whether a voice server update is the one this join waits for, rather
     /// than one moving a call under way.
     pub(super) fn awaits(&self, data: &Value) -> bool {
@@ -233,7 +254,7 @@ impl VoiceJoin {
     /// Discord shows this session nowhere: naming a channel would join it,
     /// as after a moderator disconnected this account.
     pub(super) fn place(&self, tracker: &Tracker, guild: &str, channel: String) -> Option<String> {
-        if self.asked.as_ref().is_some_and(|(asked, _)| asked == guild) {
+        if self.asks_in(guild) {
             return Some(channel);
         }
         let (at, _) = tracker.own_voice(guild)?;
@@ -333,6 +354,54 @@ mod tests {
         let (reply, _answer) = oneshot::channel();
         join.start(PRIVATE.into(), "20".into(), reply);
         assert_eq!(place(&join, &tracker, PRIVATE, "20"), "20", "a DM's");
+    }
+
+    /// Joined unmuted, saying so again tells Discord nothing, wherever a bot
+    /// moved the account meanwhile; another mute does, and one Discord
+    /// doesn't show.
+    #[test]
+    fn what_discord_was_told_already_isnt_said_again() {
+        let tracker = |channel: &str, muted: bool| {
+            let mut tracker = Tracker::from_ready(
+                "1".into(),
+                &json!({"session_id": "here", "user": {"id": "1"}, "guilds": [
+                    {"id": "10", "properties": {"name": "Test"}, "channels": []},
+                ]}),
+                Default::default(),
+            );
+            let state = json!({"guild_id": "10", "user_id": "1", "channel_id": channel, "session_id": "here", "self_mute": muted});
+            tracker.apply(&Event::VoiceStateUpdate, &state);
+            tracker
+        };
+        let voice = |channel: &str, mute: bool| Voice {
+            guild: "10".into(),
+            channel: Some(channel.into()),
+            mute,
+            deaf: false,
+            video: false,
+        };
+        let mut said = Said::default();
+        let open = tracker("11", false);
+        assert!(
+            !said.already(&voice("11", false), &open, true),
+            "never said"
+        );
+        said.voice(voice("11", false));
+        assert!(said.already(&voice("11", false), &open, false));
+        assert!(
+            said.already(&voice("12", false), &tracker("12", false), false),
+            "moved"
+        );
+        assert!(
+            !said.already(&voice("11", true), &open, false),
+            "muted since"
+        );
+        let muted = tracker("11", true);
+        assert!(
+            said.already(&voice("11", false), &muted, true),
+            "on its way"
+        );
+        assert!(!said.already(&voice("11", false), &muted, false), "lost");
     }
 
     /// Left while Discord showed this session nowhere, it leaves once more

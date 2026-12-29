@@ -207,6 +207,12 @@ pub fn command(
     let Some(command) = super::audit_log::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::server_backup::command(command, discord, events) else {
+        return;
+    };
+    let Some(command) = super::room_template::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::automod::command(command, discord, events) else {
         return;
     };
@@ -963,7 +969,9 @@ pub fn finished(
                 (Err(error), channel) => {
                     if let Some(channel) = channel {
                         match load {
-                            Load::Latest | Load::Early => {}
+                            // What comes live shows without it.
+                            Load::Latest => channel.awaited = false,
+                            Load::Early => {}
                             Load::Earlier => channel.loading_earlier = false,
                             Load::Later => channel.loading_later = false,
                             // What showed shows on.
@@ -1174,6 +1182,14 @@ pub fn live(
         let _ = events.send(Event::Quests(crate::quests::QuestAnswer::Blocked(until)));
         return;
     }
+    if let Ok(Live::BoostsChanged) = &event {
+        let _ = events.send(Event::BoostsChanged(None));
+        return;
+    }
+    if let Ok(Live::PowerUpsChanged(guild)) = &event {
+        let _ = events.send(Event::BoostsChanged(Some(discord::server_id(guild))));
+        return;
+    }
     if let Ok(Live::MfaRequired { id, methods }) = &event {
         let methods = methods
             .iter()
@@ -1261,6 +1277,29 @@ pub fn live(
         let _ = events.send(Event::MemberLeft {
             server: discord::server_id(guild),
             user: user.clone(),
+        });
+        return;
+    }
+    if let Ok(Live::ServerMemberJoined {
+        guild,
+        user,
+        name,
+        joined,
+    }) = &event
+    {
+        let _ = events.send(Event::MemberJoined {
+            server: discord::server_id(guild),
+            user: user.clone(),
+            name: name.clone(),
+            joined: *joined,
+        });
+        return;
+    }
+    if let Ok(Live::ServerModerated { guild, entry }) = &event {
+        let log = serde_json::json!({ "audit_log_entries": [entry] });
+        let _ = events.send(Event::Moderated {
+            server: discord::server_id(guild),
+            log: Box::new(super::audit_log::parse(&log)),
         });
         return;
     }

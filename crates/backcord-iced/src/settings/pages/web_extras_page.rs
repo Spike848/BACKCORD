@@ -106,7 +106,7 @@ impl BatchPlugin for WebExtras {
             ],
         ),
         ("youtube_ad_block", Safe, &[]),
-        ("page_preview", Ask, &[]),
+        ("page_preview", Ask, &[("page_beside", Safe)]),
     ];
 
     fn home(self) -> Option<Section> {
@@ -140,6 +140,8 @@ pub const SHARE_PORT: &str = "share_port";
 pub const SHARE_KEY: &str = "share_key";
 pub const SHARE_PASSWORD: &str = "share_password";
 pub const SHARE_FPS: &str = "share_fps";
+/// Page Preview: "on" to show pages beside the chat.
+pub const PAGE_BESIDE: &str = "page_beside";
 
 /// A setting changed.
 #[derive(Clone, Debug)]
@@ -359,6 +361,22 @@ impl<'a> Page<'a> {
                 ));
             }
             WebExtras::PagePreview => {
+                let beside = text_of(prefs, PAGE_BESIDE) == "on";
+                options.push(
+                    form::switch(
+                        tr("Show pages beside the chat"),
+                        beside,
+                        Some(pref(Pref::WebExtras(Setting::Text(
+                            PAGE_BESIDE,
+                            if beside { "" } else { "on" }.to_owned(),
+                        )))),
+                    )
+                    .view(self.cx.look),
+                );
+                options.push(form::note(
+                    theme,
+                    tr("Preview Page then opens in a panel beside the chat, where a thread opens, with more of the page to read, and a link's menu has it too. Nothing is fetched before you click."),
+                ));
                 options.push(form::note(
                     theme,
                     tr("BACKCORD can't show a live web page, so it reads one: Preview Page under a link fetches the page once, over HTTPS, with no cookies or account, and shows its title, site, picture, description and first paragraphs. Its scripts, styles and frames are never run. The site sees your IP address, as it would if you opened the link."),

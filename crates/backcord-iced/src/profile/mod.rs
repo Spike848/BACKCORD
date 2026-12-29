@@ -659,6 +659,17 @@ impl Profiles {
                 self.card = None;
                 cx.dispatch(Action::EditProfile);
             }
+            Event::TogglePanel if cx.layout.reading.on => {
+                // For as long as it's read: what's kept stays.
+                let hidden = !cx.state().profile_panel;
+                let reading = &mut cx.layout.reading;
+                reading.profile = hidden || !reading.profile;
+                if hidden {
+                    reading.panel_raised = true;
+                    cx.dispatch(Action::ShowProfilePanel(true));
+                }
+                cx.touch();
+            }
             Event::TogglePanel => {
                 let shown = !cx.state().profile_panel;
                 cx.keep("profile_panel_hidden", !shown);
@@ -1436,6 +1447,7 @@ pub fn panel_shown(app: &App) -> bool {
     app.header.profile_available
         && !app.panels.is_out(crate::panel_windows::Panel::Profile)
         && app.profiles.panel.is_some()
+        && (!app.layout.reading.on || app.layout.reading.profile)
         && !crate::conversation::side_alone(app.window.width, &app.layout)
 }
 

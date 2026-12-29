@@ -290,6 +290,7 @@ fn amys_stream(opening: bool) -> backcord_core::voice::Watching {
         viewers: Vec::new(),
         quality: None,
         paused: false,
+        frozen: false,
     }
 }
 

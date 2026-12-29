@@ -6,7 +6,7 @@
 use backcord_discord::inventory;
 
 use super::*;
-use crate::chat::{BoostSlot, Gift, GiftLink, InventoryAnswer, InventoryAsk};
+use crate::chat::{BoostSlot, BoostTerm, Gift, GiftLink, InventoryAnswer, InventoryAsk};
 
 /// Carries out a command of Server Boost or Gift Inventory, or gives back
 /// any other.
@@ -120,7 +120,12 @@ fn boost_slot(found: inventory::BoostSlot) -> BoostSlot {
         server: found.guild.as_deref().map(discord::server_id),
         since: found.since,
         canceled: found.canceled,
-        ends: found.ends,
+        term: match found.term {
+            inventory::Term::Unknown => BoostTerm::Unknown,
+            inventory::Term::Renews(at) => BoostTerm::Renews(at),
+            inventory::Term::Ends(at) => BoostTerm::Ends(at),
+            inventory::Term::Paid(at) => BoostTerm::Paid(at),
+        },
         cooldown: found.cooldown,
     }
 }
@@ -171,9 +176,11 @@ mod tests {
             guild: Some("42".into()),
             since: None,
             canceled: false,
-            ends: None,
+            term: inventory::Term::Renews(5),
             cooldown: None,
+            subscription: None,
         });
         assert_eq!(slot.server, Some(discord::server_id("42")));
+        assert_eq!(slot.term, BoostTerm::Renews(5));
     }
 }

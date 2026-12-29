@@ -59,7 +59,11 @@ const COLOURS: [(u32, &str); 7] = [
 
 /// In thousandths of the picture's height, each with its dot's size in the
 /// bar.
-const WIDTHS: [(u16, f32, &str); 3] = [(4, 5.0, "Thin"), (9, 10.0, "Medium"), (22, 16.0, "Thick")];
+const WIDTHS: [(u16, f32, &str); 3] = [
+    (4, 5.0, "Thin"),
+    (9, 10.0, "Medium##size"),
+    (22, 16.0, "Thick"),
+];
 /// How many times wider the eraser is than a pen as thick.
 const RUBBER: u16 = 4;
 

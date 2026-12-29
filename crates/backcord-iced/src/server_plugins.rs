@@ -531,7 +531,7 @@ pub fn invite_note(prefs: &Prefs, preview: &InvitePreview, now_ms: u64) -> Optio
     }
     parts.push(match preview.expires {
         None => tr("Never expires").to_owned(),
-        Some(when) if when <= now_ms => tr("Expired").to_owned(),
+        Some(when) if when <= now_ms => tr("Expired##link").to_owned(),
         Some(when) => {
             let left = (when - now_ms) / 1000;
             let (count, unit) = if left >= 86_400 {

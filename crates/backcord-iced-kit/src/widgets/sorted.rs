@@ -92,6 +92,7 @@ pub struct Sorted<'a, M> {
     places: Vec<usize>,
     tiles: Vec<Element<'a, M>>,
     movable: usize,
+    grip: Option<f32>,
     on_move: Option<Box<dyn Fn(usize, usize) -> M + 'a>>,
     on_lift: Option<Box<dyn Fn(Option<usize>) -> M + 'a>>,
     on_edge: Option<Box<dyn Fn(f32) -> M + 'a>>,
@@ -118,6 +119,7 @@ impl<'a, M> Sorted<'a, M> {
             places: Vec::new(),
             tiles: Vec::new(),
             movable: 0,
+            grip: None,
             on_move: None,
             on_lift: None,
             on_edge: None,
@@ -137,6 +139,13 @@ impl<'a, M> Sorted<'a, M> {
     pub fn on_move(mut self, count: usize, on_move: impl Fn(usize, usize) -> M + 'a) -> Self {
         self.movable = count;
         self.on_move = Some(Box::new(on_move));
+        self
+    }
+
+    /// A tile drags only by its first `width` pixels, as one that holds a
+    /// field does, where dragging selects its words.
+    pub fn grip(mut self, width: f32) -> Self {
+        self.grip = Some(width);
         self
     }
 
@@ -451,17 +460,22 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Sorted<'_, M> {
                 && cursor.is_over(layout.bounds())
                 && let Some(at) = pointer
             {
+                let grip = Size::new(
+                    self.grip.unwrap_or(self.slots.tile.width),
+                    self.slots.tile.height,
+                );
                 state.held = self.keys.iter().zip(&self.places).find_map(|(key, place)| {
                     let way = state.ways.get(key)?;
                     let from = Point::new(way.x.value, way.y.value);
-                    (*place < self.movable && Rectangle::new(from, self.slots.tile).contains(at))
-                        .then_some(Held {
+                    (*place < self.movable && Rectangle::new(from, grip).contains(at)).then_some(
+                        Held {
                             key: *key,
                             from: *place,
                             grab: at - from,
                             pressed: at,
                             over: None,
-                        })
+                        },
+                    )
                 });
             }
         }
@@ -741,6 +755,36 @@ mod tests {
         let last = Point::new(120.0, 70.0);
         assert!(drag(last, first).is_empty());
         assert_eq!(drag(first, last)[1], Said::Move(0, 4));
+    }
+
+    /// With a grip, a tile drags by that part alone.
+    #[test]
+    fn a_tile_with_a_grip_drags_only_by_it() {
+        let drag = |from: Point| {
+            let mut sorted = Sorted::new(SLOTS, 3).on_move(3, Said::Move).grip(10.0);
+            for place in 0..3 {
+                let face = iced::widget::Space::new().width(40).height(40);
+                sorted.push(place as u64, place, face);
+            }
+            let mut ui = Simulator::with_size(
+                iced::Settings::default(),
+                Size::new(200.0, 200.0),
+                Element::from(sorted),
+            );
+            ui.point_at(from);
+            ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))]);
+            let to = from + Vector::new(50.0, 0.0);
+            ui.point_at(to);
+            ui.simulate([
+                iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+                iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ]);
+            ui.into_messages().collect::<Vec<Said>>()
+        };
+        assert_eq!(drag(Point::new(5.0, 20.0)), [Said::Move(0, 1)]);
+        assert!(drag(Point::new(25.0, 20.0)).is_empty());
     }
 
     /// Let go far under the last row, a tile goes there in the column it's

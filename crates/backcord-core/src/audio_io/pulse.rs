@@ -221,6 +221,8 @@ struct Listed {
     index: u32,
     /// The card it's on, which a headset's sink and source share.
     card: Option<u32>,
+    /// What it hangs from: "usb", "pci", "bluetooth".
+    bus: Option<String>,
 }
 
 /// The sinks and sources, by the ids WebRTC gives them: `name:` and their
@@ -233,6 +235,7 @@ pub fn list_endpoints() -> Result<super::Endpoints> {
                 id: format!("{NAMED}{}", found.description),
                 card: found.card.map(|card| card.to_string()),
                 hardware: None,
+                hands_free: !sinks && found.bus.as_deref().is_some_and(super::is_hands_free),
                 name: found.description,
             })
             .collect())
@@ -240,6 +243,7 @@ pub fn list_endpoints() -> Result<super::Endpoints> {
     Ok(super::Endpoints {
         microphones: listed(false)?,
         speakers: listed(true)?,
+        default_microphone: None,
     })
 }
 
@@ -286,6 +290,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
                         description: description.to_string(),
                         index: info.index,
                         card: info.card,
+                        bus: info.proplist.get_str("device.bus"),
                     });
                 }
             }
@@ -303,6 +308,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
                         description: description.to_string(),
                         index: info.index,
                         card: info.card,
+                        bus: info.proplist.get_str("device.bus"),
                     });
                 }
             }

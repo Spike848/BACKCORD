@@ -100,16 +100,29 @@ impl ShopProduct {
     }
 
     /// The picture its card and dialogs preview it by: a bundle's own
-    /// art, as Discord's Shop shows a bundle, else its first item's still.
+    /// art, as Discord's Shop shows a bundle, else the still of its first
+    /// item that has one.
     pub fn preview_picture(&self) -> Option<&str> {
         let own = self.picture.as_deref();
         if self.kind == ShopKind::Bundle && own.is_some() {
             return own;
         }
         self.items
-            .first()
-            .and_then(|item| item.picture.as_deref())
+            .iter()
+            .find_map(|item| item.picture.as_deref())
             .or(own)
+    }
+
+    /// What may show in place of [`Self::preview_picture`] when that
+    /// doesn't come: the stills of what it gives, in Discord's order, then
+    /// its own art.
+    pub fn stand_ins(&self) -> impl Iterator<Item = &str> {
+        let preview = self.preview_picture();
+        self.items
+            .iter()
+            .filter_map(|item| item.picture.as_deref())
+            .chain(self.picture.as_deref())
+            .filter(move |url| Some(*url) != preview)
     }
 
     /// The moving version of [`Self::preview_picture`], which plays while
@@ -123,8 +136,8 @@ impl ShopProduct {
         let still = self.preview_picture()?;
         let Some(item) = self
             .items
-            .first()
-            .filter(|item| item.picture.as_deref() == Some(still))
+            .iter()
+            .find(|item| item.picture.as_deref() == Some(still))
         else {
             return self.animated.clone();
         };

@@ -218,3 +218,98 @@ fn a_chat_window_leaves_the_browser_share_off() {
         WebExtras::PagePreview
     ));
 }
+
+/// With Show pages beside the chat, a link's page opens in a panel in the
+/// members' place, only once it's asked for; it goes by its X, by Escape's
+/// layer and with its room, and the page stays read.
+#[test]
+fn a_page_shows_beside_the_chat_and_goes_with_its_room() {
+    let (mut app, _folder) = preview();
+    app.shell.frame = iced::Size::new(1600.0, 900.0);
+    crate::window_bar::fit_window(&mut app);
+    app.client
+        .dispatch(backcord_core::application::Action::Open("general".into()));
+    let _ = app.sync();
+    let link = "https://blog.example.com/beside";
+    change(&mut app, |state| {
+        let messages = std::sync::Arc::make_mut(&mut state.messages);
+        let message = messages.last_mut().expect("a message");
+        std::sync::Arc::make_mut(message).body = link.into();
+    });
+    let press = |app: &mut App| {
+        let _ = app.update(Message::WebExtras(WebExtrasEvent::Beside(link.into())));
+    };
+    set(&mut app, Setting::On(WebExtras::PagePreview, true));
+    press(&mut app);
+    assert!(!crate::web_extras::beside(&app), "off until chosen");
+    set(
+        &mut app,
+        Setting::Text(web_extras_page::PAGE_BESIDE, "on".into()),
+    );
+    assert!(shows(&app, "Preview Page: blog.example.com"));
+    assert!(
+        !crate::web_extras::reading(link),
+        "nothing is asked for before a click"
+    );
+    press(&mut app);
+    assert!(crate::web_extras::beside(&app) && crate::web_extras::reading(link));
+    assert!(shows(&app, "Reading the page…"));
+    assert!(!crate::header::members_shown(&app));
+    assert_eq!(
+        crate::conversation::side_width(&app),
+        crate::thread::aside_width(&app)
+    );
+    crate::web_extras::set_read(
+        link,
+        backcord_core::page_preview::PagePreview {
+            title: "A Post".into(),
+            site: "Not the site".into(),
+            description: "What it's about.".into(),
+            paragraphs: (0..6).map(|at| format!("Paragraph {at}.")).collect(),
+            picture: None,
+        },
+    );
+    assert!(shows(&app, "blog.example.com"), "the link's own site");
+    assert!(shows(&app, "A Post") && shows(&app, "Paragraph 5."));
+    // The same link again closes it.
+    press(&mut app);
+    assert!(!crate::web_extras::beside(&app));
+    press(&mut app);
+    assert!(shows(&app, "A Post"), "read already");
+    assert!(!crate::web_extras::reading(link));
+    let _ = app.update(Message::WebExtras(WebExtrasEvent::CloseBeside));
+    assert!(!crate::web_extras::beside(&app));
+    // It goes with its room, and doesn't come back with it.
+    press(&mut app);
+    for room in ["games", "general"] {
+        app.client
+            .dispatch(backcord_core::application::Action::Open(room.into()));
+        let _ = app.sync();
+        crate::web_extras::settle(&app);
+        assert!(!crate::web_extras::beside(&app), "{room}");
+    }
+    set(&mut app, Setting::On(WebExtras::PagePreview, false));
+}
+
+/// A link's menu has Preview Page with pages beside the chat alone.
+#[test]
+fn a_links_menu_has_preview_page_with_pages_beside() {
+    use crate::menus::MenuAct;
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(WebExtras::PagePreview, true));
+    let has = |app: &mut App, link: &str| {
+        app.win.menu = Some(crate::menus::Menu::new(iced::Point::ORIGIN, Vec::new()));
+        crate::menus::add_link_rows(app, link);
+        crate::menu_folds::unfold_all(app);
+        let menu = app.win.menu.take().expect("the menu");
+        menu.rows.iter().any(|row| row.act == MenuAct::PreviewPage)
+    };
+    assert!(!has(&mut app, "https://example.org/"), "as it was");
+    set(
+        &mut app,
+        Setting::Text(web_extras_page::PAGE_BESIDE, "on".into()),
+    );
+    assert!(has(&mut app, "https://example.org/"));
+    assert!(!has(&mut app, "https://example.org/a.png"), "no page");
+    set(&mut app, Setting::On(WebExtras::PagePreview, false));
+}

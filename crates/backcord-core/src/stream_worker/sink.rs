@@ -216,6 +216,10 @@ impl Sink {
                 self.draw_preview(&mut blurred(picture));
             } else {
                 let view = self.showing.part_drawn();
+                if !self.hidden_in(picture, view) {
+                    *hidden = None;
+                    return;
+                }
                 self.showing.over.lay(picture, view, Instant::now());
                 self.draw_preview(picture);
                 self.showing.over.lift(picture);

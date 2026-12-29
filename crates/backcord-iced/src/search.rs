@@ -137,6 +137,11 @@ pub(crate) fn step_result(app: &mut App, by: i32) -> Task<Message> {
     iced::advanced::widget::operate(ShowKeyed::default()).discard()
 }
 
+/// Whether a search's results show, for Vim Keys to go through.
+pub(crate) fn has_results(app: &App) -> bool {
+    search_shown(app) && !app.searching.results.is_empty()
+}
+
 /// Enter in the box over the results: goes to the one the arrows are on;
 /// none while they're on none.
 pub(crate) fn choose_result(app: &App) -> Option<Message> {

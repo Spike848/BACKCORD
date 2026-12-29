@@ -10,7 +10,7 @@
 //! page shows. Nothing is bought here.
 
 use backcord_core::application::{BoostNotice, BoostQuestion, InventoryInput, NitroSquad};
-use backcord_core::chat::{BoostSlot, Gift, GiftLink};
+use backcord_core::chat::{BoostSlot, BoostTerm, Gift, GiftLink};
 use iced::{
     Alignment, Element, Length,
     widget::{button, column, container, row, text},
@@ -235,9 +235,9 @@ impl<'a> Page<'a> {
         form::page(parts)
     }
 
-    /// A boost's card: the server it's on, since when, its cooldown or
-    /// cancellation, and what can be done with it; for an unused one, a
-    /// new home to choose.
+    /// A boost's card: the server it's on, since when, when it renews or
+    /// ends, from when it can move, and what can be done with it; for an
+    /// unused one, a new home to choose.
     fn boost_card(self, slot: &'a BoostSlot, now: u64) -> Element<'a, Message> {
         let look = self.cx.look;
         let theme = look.theme;
@@ -266,18 +266,22 @@ impl<'a> Page<'a> {
                 tr("Looks like this Boost could use a new home!").to_owned(),
             ),
         };
-        let line = if slot.canceled {
-            slot.ends.map_or_else(
-                || tr("Pending Cancellation").to_owned(),
-                |ends| t(format!("Pending Cancellation: {}", day(ends))),
-            )
-        } else if let Some(until) = slot.cooldown.filter(|_| cooling) {
-            t(format!("Cooldown until {}", day(until)))
-        } else if let Some(since) = slot.since {
-            t(format!("Since {}", day(since)))
-        } else {
-            String::new()
-        };
+        let since = slot
+            .since
+            .map(|since| (t(format!("Since {}", day(since))), theme.muted));
+        let canceled = slot
+            .canceled
+            .then(|| (tr("Pending Cancellation").to_owned(), theme.danger_text));
+        let term = (
+            crate::boost_ends::term_words(slot, now),
+            if matches!(slot.term, BoostTerm::Ends(_) | BoostTerm::Paid(_)) {
+                theme.danger_text
+            } else {
+                theme.muted
+            },
+        );
+        let moves = crate::boost_ends::move_words(slot, now).map(|words| (words, theme.muted));
+        let lines = [since, canceled, Some(term), moves].into_iter().flatten();
         let mut words = column![
             text(name)
                 .size(16)
@@ -286,12 +290,8 @@ impl<'a> Page<'a> {
                 .wrapping(text::Wrapping::WordOrGlyph)
         ]
         .spacing(2);
-        if !line.is_empty() {
-            words = words.push(text(line).size(14).color(if slot.canceled {
-                theme.danger_text
-            } else {
-                theme.muted
-            }));
+        for (line, ink) in lines {
+            words = words.push(text(line).size(14).color(ink));
         }
         let head = row![picture, container(words).width(Length::Fill).clip(true)]
             .spacing(12)

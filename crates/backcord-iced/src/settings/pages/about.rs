@@ -93,7 +93,7 @@ impl<'a> Page<'a> {
 
     /// Beside the version: whether a newer one is out, Update and restart or
     /// Check for updates, how far an update has got, the automatic look, and
-    /// Go back one version where this copy replaces itself.
+    /// going back, by itself or by hand, where this copy replaces itself.
     fn updates_card(self) -> Option<Element<'a, Message>> {
         use crate::{desktop::UpdateStatus, updates::Event as Updates};
         let shown = crate::updates::shown(self.cx.layout)?;
@@ -208,6 +208,22 @@ impl<'a> Page<'a> {
             ))
             .view(self.cx.look),
         );
+        if shown.can_go_back {
+            let back = self.cx.layout.prefs.update_goes_back;
+            body = body.push(
+                form::switch(
+                    tr("Go back if a new version doesn't start"),
+                    back,
+                    Some(Message::Settings(Event::Pref(super::Pref::UpdateGoesBack(
+                        !back,
+                    )))),
+                )
+                .description(tr(
+                    "If a new version crashes or doesn't open three times in a row, the one before comes back by itself. Until the new one has run for three minutes, BACKCORD keeps the old program beside it.",
+                ))
+                .view(self.cx.look),
+            );
+        }
         if shown.can_go_back && !shown.installing {
             body = body
                 .push(form::rule(theme))

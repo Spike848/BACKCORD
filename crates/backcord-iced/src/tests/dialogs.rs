@@ -274,6 +274,88 @@ fn the_command_palette_finds_a_command_and_runs_it() {
     assert!(app.quick.places.iter().all(|found| found.run.is_none()));
 }
 
+/// What's typed in the command palette, with all of Settings laid out for it.
+fn command_search(app: &mut App, words: &str) {
+    if app.client.state().switcher.is_none() {
+        let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    }
+    let search = SwitcherEvent::Search(format!(">{words}"));
+    let _ = app.update(Message::Switcher(search));
+    while !app.quick.finder.is_whole(app.client.state()) {
+        let _ = app.update(Message::Switcher(SwitcherEvent::Gather));
+    }
+}
+
+/// The place the command palette lists called `name`, and what's beside it.
+fn command_place(app: &App, name: &str) -> Option<(usize, String)> {
+    let mut places = app.quick.places.iter().enumerate();
+    let (at, found) = places.find(|(_, found)| found.name == name)?;
+    Some((at, found.detail.clone()))
+}
+
+/// The command palette finds a single setting: Enter flips a plain switch
+/// with Settings closed, and opens any other at its page.
+#[test]
+fn the_command_palette_flips_a_setting_or_opens_it() {
+    let (mut app, _folder) = preview();
+    // Nothing is laid out before a word is typed.
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert!(!app.quick.finder.begun() && app.quick.gathering.is_none());
+    let _ = app.update(Message::Switcher(SwitcherEvent::Search(">show".into())));
+    assert!(app.quick.gathering.is_some(), "the first page is coming");
+    let seconds = app.layout.prefs.clock_seconds;
+    let said = |on: bool| if on { "On" } else { "Off" };
+    command_search(&mut app, "show seconds");
+    assert_eq!(
+        command_place(&app, "Show seconds"),
+        Some((0, said(seconds).to_owned()))
+    );
+    press(&mut app, key::Named::Enter);
+    assert!(app.client.state().switcher.is_none(), "it closes");
+    assert!(!app.win.settings.is_open(), "with Settings closed");
+    assert_eq!(app.layout.prefs.clock_seconds, !seconds);
+    // Closed, it keeps nothing of Settings.
+    assert!(!app.quick.finder.begun() && app.quick.gathering.is_none());
+    command_search(&mut app, "show seconds");
+    assert_eq!(
+        command_place(&app, "Show seconds"),
+        Some((0, said(!seconds).to_owned()))
+    );
+    // One that's no switch opens its page.
+    command_search(&mut app, "speaker volume");
+    assert_eq!(
+        command_place(&app, "Speaker volume"),
+        Some((0, String::new()))
+    );
+    press(&mut app, key::Named::Enter);
+    assert!(app.win.settings.is_open());
+    assert_eq!(app.win.settings_section, crate::settings::Section::Voice);
+}
+
+/// Toggle Command Palette, a keybind of any keys, opens it and closes it;
+/// on the palette's own keys too, one press toggles it once.
+#[test]
+fn a_keybind_opens_the_command_palette_once() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action;
+    let (mut app, _folder) = preview();
+    let keybind = |app: &mut App| {
+        let told = Told::Toggled(Action::ToggleCommandPalette);
+        let count = app.keybinds.count;
+        let _ = app.update(Message::Keybinds(count, told));
+    };
+    let search = |app: &App| app.client.state().switcher.clone();
+    keybind(&mut app);
+    assert_eq!(search(&app).as_deref(), Some(">"));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert_eq!(search(&app).as_deref(), Some(">"), "the same press");
+    // The other way round, the window's keys first.
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    keybind(&mut app);
+    assert_eq!(search(&app).as_deref(), Some(">"), "the same press");
+}
+
 #[test]
 fn the_quick_switcher_finds_a_place_and_goes_there() {
     let (mut app, _folder) = preview();
@@ -433,15 +515,20 @@ fn a_dialog_open_keeps_the_switchers_and_the_tabs_keys_out() {
     assert!(app.layout.channel_tabs.open.len() > open);
 }
 
-/// F6 passes over the servers while Focus View hides them: it would stay at
-/// a list with no rows.
+/// F6 passes over the servers and the channels where the conversation is
+/// alone, in a chat window and in Reading mode: it would stay at a list with
+/// no rows.
 #[test]
-fn f6_passes_over_the_servers_focus_view_hides() {
+fn f6_passes_over_the_lists_a_conversation_alone_hides() {
     use crate::{app::focus::list_shown, widgets::press::Listed};
     let (mut app, _folder) = preview();
-    assert!(list_shown(&app, Listed::Servers));
-    app.layout.focus_view = true;
-    assert!(!list_shown(&app, Listed::Servers));
+    let lists = [Listed::Servers, Listed::Channels];
+    assert!(lists.iter().all(|list| list_shown(&app, *list)));
+    app.layout.conversation_alone = true;
+    assert!(!lists.iter().any(|list| list_shown(&app, *list)));
+    app.layout.conversation_alone = false;
+    app.layout.reading.on = true;
+    assert!(!lists.iter().any(|list| list_shown(&app, *list)));
 }
 
 /// The title bar's buttons are among those F6 and Tab reach, each with its

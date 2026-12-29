@@ -42,6 +42,8 @@ pub enum Setting {
     /// in the taskbar's menu".
     SpeakNotifications(bool),
     TaskbarPlaces(bool),
+    /// Its "Warn before a Boost ends".
+    BoostEnding(bool),
 }
 
 /// A choice the system makes until it's made here.
@@ -127,6 +129,10 @@ pub(super) fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::TaskbarPlaces(on) => {
             prefs.taskbar_places = Some(on);
             cx.keep("taskbar_places", on);
+        }
+        Setting::BoostEnding(on) => {
+            prefs.boost_ending = Some(on);
+            cx.keep("boost_ending", on);
         }
         Setting::UnderlineLinks(on) => {
             prefs.underline_links = Some(on);

@@ -21,6 +21,12 @@
 //! Stream Proof goes the same way ([`Told::Proof`]): an account's window has
 //! chats of its own on the screen the main one shares. It answers in a file
 //! in its folder once they're hidden, as the pipe goes one way only.
+//!
+//! One that shares a screen itself leaves what it asks in its folder
+//! ([`ASKS`]) and says so to the main window ([`Told::Asks`]), which listens
+//! the same way, hides its chats, has the other accounts' windows hide theirs,
+//! and answers in that folder too ([`HEARD`]). With the main window closed it
+//! tells the others itself ([`speak_for`]).
 
 use std::{
     cell::{Cell, RefCell},
@@ -68,6 +74,10 @@ const PROOF: &str = "stream-proof.json";
 /// In an account's window's folder: the last time it hid its chats, as the
 /// main window counts them.
 const COVERED: &str = "stream-proof.done";
+/// There too while that window shares a screen: how every other is to hide.
+const ASKS: &str = "stream-proof.asks";
+/// And the last time every other had, as that window counts them.
+const HEARD: &str = "stream-proof.heard";
 
 /// What the main window tells, each with App Lock's settings there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +92,9 @@ pub enum Told {
     Unlock(LockSet),
     /// Whether the chats hide there, and how.
     Proof(Proof),
+    /// To the main window: an account's window left what it asks in its
+    /// folder, or took it away; or it's only seen whether anybody listens.
+    Asks,
     /// This window couldn't hear the main one for a while, or not what it
     /// said: that may have been a lock.
     #[serde(skip)]
@@ -97,6 +110,13 @@ thread_local! {
     static PREVIEWED: Cell<bool> = const { Cell::new(false) };
     /// Stream Proof as the accounts' windows were last told it.
     static PROVED: Cell<Option<Proof>> = const { Cell::new(None) };
+    /// What this account's window last asked, and whether it told the others
+    /// itself, the main window being closed.
+    static ASKED: Cell<(Proof, bool)> = Cell::new(Default::default());
+    /// This window has, or had, accounts' windows, which it listens to.
+    static LISTENS: Cell<bool> = const { Cell::new(false) };
+    /// The folders nobody listened in at the last look.
+    static SILENT: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The App Lock a window on `root` without one of its own is under: the
@@ -207,10 +227,14 @@ fn borrow(app: &mut App, set: LockSet) {
 /// which may open again while it's still locked.
 pub fn start(app: &mut App) {
     PREVIEWED.set(app.client.state().preview);
-    if !chatwin::is_child()
-        && let Some(proof) = main_of(app.client.root()).and_then(proof_of)
-    {
-        app.start_lent(proof);
+    if !chatwin::is_child() {
+        let root = app.client.root();
+        LISTENS.set(LISTENS.get() || root.join(WINDOWS).is_dir());
+        let lent = main_of(root).and_then(proof_of);
+        // One that crashed may have left its own.
+        let mut asks = asks(root);
+        asks.retain(|(folder, _)| !marks_in(folder).is_empty());
+        app.start_lent(lent, asks);
     }
     if !app_lock::armed(&app.layout.prefs)
         && let Some(set) = over(app.client.root(), &usual(app))
@@ -258,6 +282,13 @@ pub fn make_own() -> bool {
 
 /// An account's window hears the main one.
 pub fn hear(app: &mut App, told: Told) -> Task<Message> {
+    if told == Told::Asks {
+        return app.hear_asks();
+    }
+    // The main window listens for that alone.
+    if main_of(app.client.root()).is_none() {
+        return Task::none();
+    }
     if let Told::Proof(proof) = told {
         return app.lent_stream_proof(proof);
     }
@@ -381,12 +412,18 @@ fn proof_of(root: &Path) -> Option<Proof> {
 /// Whether every account's window open under `root` has shown its chats
 /// hidden since it was asked for the `turn`th time.
 pub fn all_covered(root: &Path, turn: u64) -> bool {
-    chatwin::is_child()
-        || marks(root).iter().all(|mark| {
-            mark.parent()
-                .and_then(|folder| std::fs::read_to_string(folder.join(COVERED)).ok())
-                .is_some_and(|done| done.trim() == turn.to_string())
-        })
+    chatwin::is_child() || folders(root).iter().all(|folder| hidden_in(folder, turn))
+}
+
+/// Whether the window on `folder`, if one is open, said so.
+fn hidden_in(folder: &Path, turn: u64) -> bool {
+    marks_in(folder).is_empty() || said(folder, COVERED, turn)
+}
+
+/// A later time does as well: whoever counts them goes by the clock.
+fn said(folder: &Path, file: &str, turn: u64) -> bool {
+    std::fs::read_to_string(folder.join(file))
+        .is_ok_and(|said| said.trim().parse().is_ok_and(|said: u64| said >= turn))
 }
 
 /// This account's window, on `root`, shows its chats hidden, as the main one
@@ -397,14 +434,183 @@ pub fn say_covered(root: &Path, turn: u64) {
     }
 }
 
-#[cfg(not(test))]
+/// This window opened an account's: it listens to it from now on.
+pub fn opened() {
+    LISTENS.set(true);
+}
+
+/// This account's window has every other hide its chats while it shares, when
+/// that changed: through the main window, or by itself with that one closed,
+/// also once it closes while a share waits for its answer.
+pub fn tell_asks(app: &App) {
+    let root = app.client.root();
+    let Some(main) = main_of(root).filter(|_| !chatwin::is_child()) else {
+        return;
+    };
+    let now = app.proof_asks();
+    let (before, spoke) = ASKED.get();
+    let same = before == now || (!before.active && !now.active);
+    if same && (!now.active || spoke || !app.hiding_waited()) {
+        return;
+    }
+    let doors = marks_in(main);
+    if same && !doors.is_empty() {
+        return;
+    }
+    let speaks = doors.is_empty();
+    ASKED.set((now, speaks));
+    if !same {
+        keep_asks(root, now);
+    }
+    if speaks {
+        speak_for(main, root, now.turn);
+    } else {
+        send_to(doors, &Told::Asks);
+    }
+}
+
+/// Leaves what this account's window, on `root`, asks for whoever is told.
+fn keep_asks(root: &Path, asks: Proof) {
+    let place = root.join(ASKS);
+    let kept = if asks.active {
+        // Whole or not there, for who reads it meanwhile.
+        let beside = root.join(format!("{ASKS}.tmp"));
+        serde_json::to_vec(&asks)
+            .map_err(std::io::Error::other)
+            .and_then(|json| std::fs::write(&beside, json))
+            .and_then(|()| std::fs::rename(&beside, &place))
+    } else {
+        std::fs::remove_file(&place)
+    };
+    if let Err(error) = kept
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "the other windows can't be asked to hide their chats");
+    }
+}
+
+/// What the accounts' windows under `root` that share ask, by folder.
+pub fn asks(root: &Path) -> Vec<(PathBuf, Proof)> {
+    if chatwin::is_child() {
+        return Vec::new();
+    }
+    let read = |folder: PathBuf| {
+        let json = std::fs::read(folder.join(ASKS)).ok()?;
+        let asks: Proof = serde_json::from_slice(&json).ok()?;
+        asks.active.then_some((folder, asks))
+    };
+    folders(root).into_iter().filter_map(read).collect()
+}
+
+/// With the main window, on `main`, closed, the account's window on `own`
+/// tells each of the others what all but that one ask.
+fn speak_for(main: &Path, own: &Path, turn: u64) {
+    let asks = asks(main);
+    let but = |folder: Option<&Path>| {
+        let mut all = Proof {
+            offered: true,
+            turn,
+            asked: true,
+            ..Proof::default()
+        };
+        for (_, ask) in asks.iter().filter(|(of, _)| Some(of.as_path()) != folder) {
+            all.active = true;
+            all.blur |= ask.blur;
+            all.blackout |= ask.blackout;
+            // The last one asked waits for its own.
+            all.turn = all.turn.max(ask.turn);
+        }
+        all
+    };
+    keep_proof(main, but(None));
+    for folder in folders(main) {
+        if folder.file_name() != own.file_name() {
+            send_to(marks_in(&folder), &Told::Proof(but(Some(&folder))));
+        }
+    }
+}
+
+/// Whether every window but those of the account's on `root` hides its chats,
+/// as it asked for the `turn`th time.
+pub fn above_covered(root: &Path, turn: u64) -> bool {
+    let Some(main) = main_of(root) else {
+        return true;
+    };
+    if !marks_in(main).is_empty() {
+        return said(root, HEARD, turn);
+    }
+    let others = folders(main).into_iter();
+    ASKED.get().1
+        && others
+            .filter(|folder| folder.file_name() != root.file_name())
+            .all(|folder| hidden_in(&folder, turn))
+}
+
+/// Tells the account's window on `folder` that every other hides its chats, as
+/// it asked for the `turn`th time.
+pub fn say_heard(folder: &Path, turn: u64) {
+    if let Err(error) = std::fs::write(folder.join(HEARD), turn.to_string()) {
+        tracing::warn!(%error, "an account's window can't be told that the chats are hidden");
+    }
+}
+
+/// Whether a window listens in `folder`, asked now for the next look: a file
+/// left by one that ended goes as it's written to. One that just closed its
+/// pipe to open another isn't gone yet.
+fn listened(folder: &Path) -> bool {
+    let marks = marks_in(folder);
+    let silent = marks.is_empty();
+    send_to(marks, &Told::Asks);
+    SILENT.with_borrow_mut(|before| {
+        let again = before.iter().any(|of| of == folder);
+        before.retain(|of| of != folder);
+        if silent {
+            before.push(folder.to_owned());
+        }
+        !(silent && again)
+    })
+}
+
+/// Takes away what the accounts' windows under `root` that ended ask.
+pub fn forget_gone(root: &Path) {
+    for (folder, _) in asks(root) {
+        if !listened(&folder) {
+            tracing::info!("an account's window that shared a screen ended");
+            std::fs::remove_file(folder.join(ASKS)).ok();
+        }
+    }
+}
+
+/// Whether the main window of the account's on `root`, or another of its
+/// windows that shares, still runs, so its chats hide for something.
+pub fn still_asked(root: &Path) -> bool {
+    let Some(main) = main_of(root) else {
+        return false;
+    };
+    let mut there = listened(main);
+    for (folder, _) in asks(main) {
+        if folder.file_name() != root.file_name() {
+            there |= listened(&folder);
+        }
+    }
+    if !there {
+        std::fs::remove_file(main.join(WINDOWS).join(PROOF)).ok();
+    }
+    there
+}
+
 fn send(root: &Path, told: &Told) {
-    hand_out(root, told);
+    send_to(marks(root), told);
+}
+
+#[cfg(not(test))]
+fn send_to(marks: Vec<PathBuf>, told: &Told) {
+    hand_to(marks, told);
 }
 
 /// The tests keep what's told, and tell nobody.
 #[cfg(test)]
-fn send(_root: &Path, told: &Told) {
+fn send_to(_marks: Vec<PathBuf>, told: &Told) {
     TOLD.with_borrow_mut(|all| all.push(told.clone()));
 }
 
@@ -420,14 +626,21 @@ pub fn forget_window() {
     OWN.set(None);
     SET.set(None);
     PREVIEWED.set(false);
+    ASKED.set(Default::default());
+    LISTENS.set(false);
+    SILENT.set(Vec::new());
     TOLD.set(Vec::new());
 }
 
-/// Writes `told` to each window listening under `root`, on a thread for
-/// each: in order, and with none waiting for another that doesn't answer.
+/// Writes `told` to each window listening under `root`.
 fn hand_out(root: &Path, told: &Told) {
+    hand_to(marks(root), told);
+}
+
+/// Writes `told` to each window that left one of `marks`, on a thread for
+/// each: in order, and with none waiting for another that doesn't answer.
+fn hand_to(marks: Vec<PathBuf>, told: &Told) {
     static LINKS: Mutex<BTreeMap<PathBuf, mpsc::Sender<String>>> = Mutex::new(BTreeMap::new());
-    let marks = marks(root);
     if marks.is_empty() {
         return;
     }
@@ -450,13 +663,34 @@ fn hand_out(root: &Path, told: &Told) {
 
 /// The files the accounts' windows under `root` left, each where it listens.
 fn marks(root: &Path) -> Vec<PathBuf> {
+    folders(root)
+        .iter()
+        .flat_map(|folder| marks_in(folder))
+        .collect()
+}
+
+/// The folders of the accounts' windows under `root`, in order.
+fn folders(root: &Path) -> Vec<PathBuf> {
     let Ok(windows) = std::fs::read_dir(root.join(WINDOWS)) else {
         return Vec::new();
     };
-    windows
+    // Beside them is what the main window left for one that starts ([`PROOF`]).
+    let mut folders: Vec<PathBuf> = windows
         .flatten()
-        .filter_map(|window| std::fs::read_dir(window.path()).ok())
-        .flat_map(Iterator::flatten)
+        .map(|window| window.path())
+        .filter(|window| window.is_dir())
+        .collect();
+    folders.sort_unstable();
+    folders
+}
+
+/// The file the window on `folder` left, if it listens.
+fn marks_in(folder: &Path) -> Vec<PathBuf> {
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    files
+        .flatten()
         .filter(|file| {
             file.file_name()
                 .to_str()
@@ -542,12 +776,13 @@ fn write_to(place: &str, line: &str) -> std::io::Result<()> {
     socket.write_all(line.as_bytes())
 }
 
-// The account's window's part.
+// The part of the window that listens.
 
-/// An account's window hears the main one, now or once it starts again.
+/// An account's window hears the main one, now or once it starts again; one
+/// that has accounts' windows hears when they share.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let root = app.client.root();
-    if chatwin::is_child() || main_of(root).is_none() {
+    if chatwin::is_child() || (main_of(root).is_none() && !LISTENS.get()) {
         return None;
     }
     Some(
@@ -802,8 +1037,8 @@ mod tests {
             active: true,
             offered: true,
             blur: true,
-            blackout: false,
             turn: 5,
+            ..Proof::default()
         };
         keep_proof(root, proof);
         assert_eq!(proof_of(root), Some(proof));
@@ -850,9 +1085,10 @@ mod tests {
                     active: true,
                     offered: true,
                     blur: true,
-                    blackout: false,
                     turn: 5,
+                    ..Proof::default()
                 }),
+                Told::Asks,
             ];
             for told in &told {
                 hand_out(root, told);

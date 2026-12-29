@@ -195,6 +195,69 @@ fn a_cards_picture_is_made_once_each_time_it_shows() {
     assert!(app.client.state().pictures.contains_key(ART));
 }
 
+/// A bundle whose own art doesn't come shows a picture of what it gives
+/// once it's late, not before, and its own as soon as it comes.
+#[test]
+fn a_bundles_card_shows_an_items_picture_while_its_art_is_late() {
+    use backcord_core::chat::{Collectible, CollectibleKind};
+    const ART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/bundle-fg-static/13";
+    const PART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/131/static";
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        for product in catalog
+            .categories
+            .iter_mut()
+            .flat_map(|category| category.products.iter_mut())
+            .filter(|product| product.name == "Haunted")
+        {
+            product.picture = Some(ART.into());
+            product.items = vec![Collectible {
+                kind: CollectibleKind::Decoration,
+                sku: "131".into(),
+                product: "13".into(),
+                name: "Haunted".into(),
+                picture: Some(PART.into()),
+                frame: Vec::new(),
+                effect: None,
+            }];
+        }
+    });
+    // Large enough for the fitter's thread to make its copies, which tell
+    // what's drawn.
+    let picture = || {
+        Arc::new(Picture {
+            width: 400,
+            height: 400,
+            rgba: Pixels::new(400, 400, vec![200; 400 * 400 * 4]),
+            ..Default::default()
+        })
+    };
+    let (part, art) = (picture(), picture());
+    let drawn = |app: &App, picture: &Arc<Picture>| {
+        let _ = shows(app, "Haunted");
+        let mut fitter = app.win.pictures.fitter.borrow_mut();
+        fitter.make_asked(picture);
+        !fitter.copies(picture).is_empty()
+    };
+    app.client.apply(Event::Picture {
+        url: PART.into(),
+        picture: part.clone(),
+    });
+    let _ = app.sync();
+    assert!(!drawn(&app, &part), "its own art is on its way");
+    let soon = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    crate::shop::late(&mut app, soon);
+    assert!(app.client.state().shop.is_late(ART));
+    assert!(drawn(&app, &part), "in place of the glyph");
+    app.client.apply(Event::Picture {
+        url: ART.into(),
+        picture: art.clone(),
+    });
+    let _ = app.sync();
+    assert!(drawn(&app, &art), "its own once it comes");
+}
+
 /// The checkout's words stay inside it, wrapped or ended in "…", in a
 /// window as narrow as it goes and at a large zoom: a long name, a long
 /// payment method, the friends to give it to, the price lines, the terms

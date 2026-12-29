@@ -621,6 +621,12 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
         assert!(shows(&app, words), "{words}");
     }
     assert!(!shows(&app, "Encoder target:"), "the rest filtered out");
+    // A step of the video's, not a Stage channel.
+    assert!(shows(&app, "Stage"));
+    {
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        assert!(shows(&app, "Fase"));
+    }
     assert_texts_inside(&app, crate::call::details::DEBUG_WIDTH);
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Filter(String::new())));
     // The microphone measured lately shows its level.
@@ -2055,6 +2061,7 @@ fn save_clip_is_offered_while_clipping_and_tells_of_the_clip() {
         viewers: Vec::new(),
         quality: None,
         paused: false,
+        frozen: false,
     };
     change(&mut app, move |state| state.voice.watching.push(watched));
     assert!(!crate::clips::can_clip(app.ctx()), "off by default");

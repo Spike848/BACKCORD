@@ -217,7 +217,7 @@ The next start (not the preview) tells of the newest report no start has
 told of yet (`crash::unseen`, which notes its name in `crash-told`): a
 banner says "BACKCORD closed unexpectedly last time." over the
 conversation, the call, and the sign-in screen's card, with Open folder,
-Copy report (the report's text, read as it's pressed) and Dismiss
+Copy report (the report's text, read as it's pressed, off the window's thread) and Dismiss
 (`banners::crash_banner`). Nothing is sent anywhere; whoever had it sends
 it themselves. A stack overflow ends the program before any hook runs, so
 it leaves none; the [larger stack](../building.md#windows) keeps the
@@ -278,7 +278,8 @@ desktop that isn't shown, behind the lock screen or with the display off
 (`Heard::Unseen`, `src/window_unseen.rs`, on Windows), the window is
 redrawn at most once a second (`widgets::unseen` in the kit), and a
 stream's frames redraw nothing unless another window of BACKCORD's is open.
-Windows tells of each change; while the window is taken for unseen it's also
+A lock is told apart from the rest too (`Heard::Locked`), for the stream's own
+pause ([calls](calls.md)). Windows tells of each change; while the window is taken for unseen it's also
 asked every second, so one never told leaves it still a second at most.
 So does what lies under a call over the whole window, while its chat isn't
 beside it. The readout is read each second on a thread of its own, or every 5
@@ -295,7 +296,13 @@ Videos in windows of their own, popped out of a call or in Picture in
 Picture, keep theirs the same way, on Windows: a size and a place for each
 of the two kinds (`video_windows`, `video_windows.rs`), without whose video
 it was, and out of backups, as they're this PC's monitors'. The next one is
-made hidden, put there and shown. Move to other monitor in their buttons
+made hidden, put there and shown. With Phoenix animations on, Reduce motion off
+and on Windows these windows and the panels' below come and go softly: a still
+picture of the screen covers the window's place, the window shows or closes
+under it, and the picture fades out in 160 ms once the window's first frame is
+drawn (`video_windows::told`), or after 350 ms without one. Picture in Picture
+goes on top only after that. Nothing fades where BACKCORD is left out of
+captures, nor as App Lock shuts or the account is left. Move to other monitor in their buttons
 (`Desktop::to_other_monitor`) shows with more than one monitor, whose number
 is asked as the window is drawn, never on a timer. A monitor of another
 scale changes a window's size as it comes there, so it's fitted a second time.
@@ -377,7 +384,9 @@ own, which a stream hands to the event loop as messages; nothing polls.
   `count-visible`) for the desktop entry, which KDE Plasma's task manager,
   Ubuntu's dock and other docks draw. Settings › Notifications' Enable
   Unread Message Badge (`unread_badge`, on unless turned off) takes it
-  away, and the tray's dot with it.
+  away, and the tray's dot with it. Under App Lock there's no count, in an
+  account's window of its own too, and it's back once unlocked; the tray's
+  dot, which says no number, stays.
 - The window's focus: the core hears each time it's gained or lost, and
   that there's none while BACKCORD is in the tray. The open conversation
   counts as read only with its newest message in view, the window in
@@ -567,7 +576,7 @@ own, which a stream hands to the event loop as messages; nothing polls.
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
   Notify is on its Keywords, which Clear keywords empties, and while Alert
   History is on its History, which Clear history empties, and To do while
-  one of its four plug-ins is on (`inbox_to_do.rs`); its tabs share the
+  one of its five plug-ins is on (`inbox_to_do.rs`); its tabs share the
   panel's width while they fit, and past it scroll sideways, by the wheel, a
   drag or the arrows, fading at a cut edge, the chosen one gliding into view
   (`widgets/tab_row.rs`)) and Help (18 px
@@ -658,7 +667,11 @@ own, which a stream hands to the event loop as messages; nothing polls.
   for tells of a newer release once in a notification that opens About.
   Go back one version (`updates/go_back.rs`) finds the version before at a
   press, and asks, with what that one doesn't read, before it's downloaded
-  ([going back](../packaging.md#going-back-one-version)). Try another
+  ([going back](../packaging.md#going-back-one-version)). With Go back if a new
+  version doesn't start on, one that keeps failing does so by itself, before any
+  window ([its trial](../packaging.md#a-new-version-that-keeps-failing)), and
+  the version that's back says so in a banner
+  (`banners::went_back_banner`). Try another
   BACKCORD (`updates/other.rs`) starts a program the person picks in this
   one's place, and goes back with one press
   ([trying another](../packaging.md#trying-another-backcord)).

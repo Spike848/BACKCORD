@@ -221,7 +221,11 @@ impl Settings {
             Task::none()
         };
         let copies = if section == Section::Advanced {
-            super::backup::list_task(cx.client.root().to_owned())
+            let root = cx.client.root().to_owned();
+            Task::batch([
+                super::backup::list_task(root.clone()),
+                super::backup::shared::open(root),
+            ])
         } else {
             Task::none()
         };
@@ -448,6 +452,14 @@ impl Settings {
                 }
                 self.extra = extra;
                 self.remembered = None;
+                // Its sliders are for the camera that films, by its name.
+                if extra
+                    == Some(pages::Extra::SoundExtras(
+                        super::sound_extras_page::SoundExtras::CameraImage,
+                    ))
+                {
+                    cx.dispatch(Action::Voice(backcord_core::voice::Command::Devices));
+                }
                 if extra == Some(pages::Extra::CustomActivity) {
                     self.activity_since = backcord_core::clock::now_ms();
                     self.show_activity(cx);
@@ -1123,6 +1135,7 @@ impl Settings {
             }
             Event::Theme(event) => return self.theme_event(event, cx),
             Event::Backup(event) => return self.backup_event(event, cx),
+            Event::PicturePlace(event) => return self.picture_place.update(event),
             Event::Record(target, on) => self.record(target, on),
             Event::Heard(heard) => self.heard(heard, cx),
             Event::Keybind(event) => self.keybind_event(event, cx),

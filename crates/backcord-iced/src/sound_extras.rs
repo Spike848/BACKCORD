@@ -86,7 +86,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Camera Image: both sliders back to the camera's own.
+    /// Camera Image: the camera in use as it films again.
     CameraReset,
     /// Place Sounds: choose a file for the place; the file copied in; play
     /// the place's sound; take it away.
@@ -992,8 +992,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::CameraReset => {
             crate::settings::backup::copies::before_reset(app.client.root());
-            put(app, plugins::EXPOSURE, String::new());
-            put(app, plugins::SATURATION, String::new());
+            // The camera in use alone: the others keep theirs.
+            let camera = plugins::camera(app.client.state()).map(|camera| camera.id.clone());
+            if let Some(id) = camera {
+                let rest = backcord_core::camera_image::Look::default().written();
+                put(app, &format!("{}{id}", plugins::CAMERA), rest);
+            } else {
+                put(app, plugins::EXPOSURE, String::new());
+                put(app, plugins::SATURATION, String::new());
+            }
             plugins::apply(&app.layout.prefs);
             Task::none()
         }

@@ -113,6 +113,9 @@ pub(super) struct Hold {
     here: bool,
     #[cfg(feature = "discord")]
     asked: Option<std::time::Instant>,
+    /// The number of the read of it on its way ([`bookmarks::next_read`]).
+    #[cfg(feature = "discord")]
+    reading: Option<u64>,
 }
 
 /// How long after another window had the queue, or it couldn't be read, it's
@@ -268,9 +271,12 @@ impl Scheduled {
     }
 
     /// The queue as read from disk at `now`: those already due are missed.
-    /// What was scheduled here before it was read joins it.
+    /// What was scheduled here before it was read joins it, and what was
+    /// taken back since leaves it: the read may have begun before.
     fn loaded(&mut self, mut list: Vec<ScheduledMessage>, now: u64) {
-        list.retain(|kept| !self.list.iter().any(|message| message.id == kept.id));
+        list.retain(|kept| {
+            !self.early.contains(&kept.id) && !self.list.iter().any(|message| message.id == kept.id)
+        });
         self.missed.extend(
             list.iter()
                 .filter(|message| message.due_ms <= now)
@@ -284,32 +290,71 @@ impl Scheduled {
 }
 
 impl Application {
-    /// Reads the queue the first time Discord is connected.
+    /// Has the queue read the first time Discord is connected, off the
+    /// window's thread, which a file another program holds kept waiting.
+    /// [`Event::KeptScheduled`] follows; until then nothing of it goes, and
+    /// what's scheduled here is kept to join it ([`Self::keep_scheduled`]).
     #[cfg_attr(
         not(feature = "discord"),
         allow(dead_code, reason = "only Discord uses it")
     )]
-    pub(super) fn load_scheduled(&mut self) {
+    pub(super) fn load_scheduled(&mut self) -> Option<Effect> {
         if self.state.scheduled.loaded || self.state.preview || !self.state.discord_online {
-            return;
+            return None;
         }
         #[cfg(feature = "discord")]
-        if !self.hold_scheduled() {
+        {
+            if self.scheduled_hold.reading.is_some() || !self.hold_scheduled() {
+                return None;
+            }
+            if backcord_discord::cache::reads_scheduled() {
+                return Some(self.ask_scheduled());
+            }
+        }
+        // No login's files here: there are none.
+        self.scheduled_came(Vec::new());
+        None
+    }
+
+    #[cfg(feature = "discord")]
+    fn ask_scheduled(&mut self) -> Effect {
+        let number = bookmarks::next_read();
+        self.scheduled_hold.reading = Some(number);
+        Effect::Backend(Command::Discord(DiscordCommand::KeptScheduled(number)))
+    }
+
+    /// The queue came from disk, or couldn't be read now: it's asked for
+    /// again then. Taken as empty, what waits in it wouldn't go until BACKCORD
+    /// starts again.
+    #[cfg(feature = "discord")]
+    pub(super) fn scheduled_read(&mut self, number: u64, kept: Option<Vec<ScheduledMessage>>) {
+        // Another account's, or an earlier read's.
+        if self.scheduled_hold.reading != Some(number) {
             return;
         }
+        self.scheduled_hold.reading = None;
+        match kept {
+            Some(list) => self.scheduled_came(list),
+            None => self.scheduled_hold.asked = Some(std::time::Instant::now()),
+        }
+    }
+
+    /// The read on its way doesn't come, as the backend stopped: it's asked
+    /// for again.
+    pub(super) fn scheduled_read_stopped(&mut self) {
         #[cfg(feature = "discord")]
-        let list: Vec<ScheduledMessage> = {
-            // Taken as empty, what waits in it wouldn't go until BACKCORD
-            // starts again.
-            let Some(list) = backcord_discord::cache::read_scheduled_messages() else {
-                self.scheduled_hold.asked = Some(std::time::Instant::now());
-                return;
-            };
-            list
-        };
-        #[cfg(not(feature = "discord"))]
-        let list = Vec::new();
-        let since = !self.state.scheduled.list.is_empty();
+        {
+            self.scheduled_hold.reading = None;
+        }
+    }
+
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
+    fn scheduled_came(&mut self, list: Vec<ScheduledMessage>) {
+        let scheduled = &self.state.scheduled;
+        let since = !scheduled.list.is_empty() || !scheduled.early.is_empty();
         self.state.scheduled.loaded(list, crate::clock::now_ms());
         if since {
             self.keep_scheduled();
@@ -323,9 +368,12 @@ impl Application {
         #[cfg(feature = "discord")]
         {
             self.scheduled_hold.asked = None;
+            // One on its way was asked for without the key.
+            self.scheduled_hold.reading = None;
         }
-        self.load_scheduled();
-        self.read_bookmarks_again()
+        let mut effects: Vec<Effect> = self.load_scheduled().into_iter().collect();
+        effects.extend(self.read_bookmarks_again());
+        effects
     }
 
     /// Takes the account's queue for this window before Discord connected, as
@@ -373,11 +421,13 @@ impl Application {
                 _file: file,
                 here,
                 asked: None,
+                reading: None,
             },
             ScheduledHold::Elsewhere => Hold {
                 _file: None,
                 here,
                 asked: Some(std::time::Instant::now()),
+                reading: None,
             },
         };
         self.state.scheduled.elsewhere = !here;
@@ -410,12 +460,13 @@ impl Application {
 
     pub(super) fn schedule_action(&mut self, action: ScheduleAction) -> Vec<Effect> {
         let now = crate::clock::now_ms();
+        let mut effects = Vec::new();
         if matches!(
             action,
             ScheduleAction::Open | ScheduleAction::Edit(_) | ScheduleAction::Set
         ) {
             // The window that had it may have closed since.
-            self.load_scheduled();
+            effects.extend(self.load_scheduled());
             #[cfg(feature = "discord")]
             self.hold_before_loaded();
             if self.state.scheduled.elsewhere {
@@ -423,9 +474,20 @@ impl Application {
                     Some(dialog) => dialog.error = Some(ELSEWHERE),
                     None => self.state.notice = Some(ELSEWHERE.into()),
                 }
-                return vec![];
+                return effects;
             }
         }
+        // Those kept are this window's, but couldn't be read yet.
+        #[cfg(feature = "discord")]
+        if matches!(action, ScheduleAction::Due) && self.scheduled_hold.here {
+            effects.extend(self.load_scheduled());
+        }
+        effects.extend(self.schedule_done(action, now));
+        effects
+    }
+
+    /// [`Self::schedule_action`], on the queue as it's known.
+    fn schedule_done(&mut self, action: ScheduleAction, now: u64) -> Vec<Effect> {
         let scheduled = &mut self.state.scheduled;
         match action {
             ScheduleAction::Open => {
@@ -552,14 +614,7 @@ impl Application {
                 self.keep_scheduled();
                 effects
             }
-            ScheduleAction::Due => {
-                // Those kept are this window's, but couldn't be read yet.
-                #[cfg(feature = "discord")]
-                if self.scheduled_hold.here {
-                    self.load_scheduled();
-                }
-                self.send_scheduled(now)
-            }
+            ScheduleAction::Due => self.send_scheduled(now),
             // Sent: no longer missed, they go as the next ones due do.
             ScheduleAction::SendMissed(id) => {
                 let sent: Vec<u64> = scheduled
@@ -905,6 +960,13 @@ impl Application {
     }
 }
 
+/// The queue on disk for the login now, or none when it can't be read. It
+/// reads the disk, and tries again for a while: never on the window's thread.
+#[cfg(feature = "discord")]
+pub(crate) fn kept_scheduled() -> Option<Vec<ScheduledMessage>> {
+    backcord_discord::cache::read_scheduled_messages()
+}
+
 /// Unix milliseconds as a date and a time on this computer's clock.
 fn local_at(ms: u64) -> (String, String) {
     server_events::local_date_time(i64::try_from(ms / 1000).unwrap_or_default())
@@ -939,7 +1001,64 @@ mod tests {
         app.load_scheduled();
         assert!(!app.state.scheduled.loaded, "asked for just now");
         app.apply(Event::FilesKeyCame);
+        // At once without a login's files, else by a read.
+        assert!(app.state.scheduled.loaded || app.scheduled_hold.reading.is_some());
+    }
+
+    /// The queue was read on the window's thread, which waited for a file
+    /// another program held.
+    #[test]
+    #[cfg(feature = "discord")]
+    fn the_queue_comes_later_and_loses_nothing_done_meanwhile() {
+        let asked = |effect: &Effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::KeptScheduled(number))) => *number,
+            _ => panic!("no read of the disk"),
+        };
+        let ids = |app: &Application| -> Vec<u64> {
+            let list = &app.state.scheduled.list;
+            list.iter().map(|message| message.id).collect()
+        };
+        let mut app = Application::default();
+        app.state.discord_online = true;
+        app.scheduled_hold.here = true;
+        // Two reads: the first's answer, late, isn't taken.
+        let first = asked(&app.ask_scheduled());
+        let second = asked(&app.ask_scheduled());
+        assert!(app.load_scheduled().is_none(), "one read at a time");
+        app.apply(Event::KeptScheduled {
+            number: first,
+            kept: Some(vec![waiting(9, 9_000)]),
+        });
+        assert!(ids(&app).is_empty() && !app.state.scheduled.loaded);
+        // Meanwhile one is scheduled, and one scheduled before is taken back.
+        app.state.scheduled.list = vec![waiting(3, 3_000), waiting(4, 4_000)];
+        app.keep_scheduled();
+        app.schedule_action(ScheduleAction::Remove(3));
+        app.apply(Event::KeptScheduled {
+            number: second,
+            kept: Some(vec![waiting(1, 1_000), waiting(3, 3_000)]),
+        });
+        assert_eq!(ids(&app), [1, 4]);
         assert!(app.state.scheduled.loaded);
+        assert_eq!(app.state.scheduled.missed, [1], "asked about, not sent");
+    }
+
+    /// Taken for an empty one, a queue that couldn't be read never went.
+    #[test]
+    #[cfg(feature = "discord")]
+    fn a_queue_that_cant_be_read_is_asked_for_again() {
+        let mut app = Application::default();
+        app.state.discord_online = true;
+        app.scheduled_hold.here = true;
+        app.ask_scheduled();
+        let number = app.scheduled_hold.reading.expect("asked");
+        app.apply(Event::KeptScheduled { number, kept: None });
+        assert!(!app.state.scheduled.loaded && app.scheduled_hold.reading.is_none());
+        assert!(app.scheduled_hold.asked.is_some(), "in a while");
+        // The backend stopped with one on its way: it doesn't wait for it.
+        app.ask_scheduled();
+        app.backend_failed(&Command::Discord(DiscordCommand::KeptScheduled(1)));
+        assert!(app.scheduled_hold.reading.is_none());
     }
 
     #[test]

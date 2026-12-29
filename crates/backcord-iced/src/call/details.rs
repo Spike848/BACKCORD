@@ -1296,7 +1296,7 @@ fn bandwidth_page<'a>(ctx: crate::ctx::Ctx<'a>, stats: &LinkStats) -> Element<'a
         ("stream out: ", "Stream stages"),
     ] {
         let rows = words::stages(&stats.timings, prefix);
-        page = timing_table(ctx, page, title, "Stage", rows);
+        page = timing_table(ctx, page, title, "Stage##step", rows);
     }
     if !searching(ctx) {
         page = page.push(detail_note(

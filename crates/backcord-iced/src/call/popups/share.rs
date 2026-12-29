@@ -240,6 +240,8 @@ pub enum ShareEvent {
     FileChosen(u64, Option<std::path::PathBuf>),
     /// Devices' "Whiteboard", to draw on.
     Board,
+    /// The stream's title and note.
+    Words(crate::call::stream_words::Event),
 }
 
 /// Lists what can be shared beside the window, as listing starts a
@@ -641,6 +643,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 share.notify = !share.notify;
             }
         }
+        ShareEvent::Words(event) => return crate::call::stream_words::update(app, event),
         ShareEvent::Go => {
             let Some(share) = app.call.share.take() else {
                 return Task::none();
@@ -833,6 +836,12 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             None => row![first],
         });
     }
+    // The stream's title and note stand over the foot; in a window too low
+    // for that they scroll with the cards.
+    let low = height < 460.0;
+    if low && !share.switching {
+        grid = grid.push(crate::call::stream_words::fields(ctx));
+    }
     let grid = scroll_view(grid.padding(Padding::ZERO.right(12))).height(Length::Fill);
     // The foot: the stream's mode and quality, the gear, Go Live.
     let mut foot = row![].spacing(12).align_y(Alignment::Center);
@@ -969,6 +978,9 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         .width(width)
         .height(height);
     if !share.switching {
+        if !low {
+            body = body.push(crate::call::stream_words::fields(ctx));
+        }
         body = body.push(comforts(ctx, share));
     }
     let body = body.push(foot);
@@ -1290,6 +1302,7 @@ pub(super) fn live_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Check::None,
         Some(Message::Call(Event::Open(Popup::Share))),
     ));
+    rows = rows.extend(crate::call::stream_words::line(ctx));
     rows = rows.extend(crate::call::on_air::rows(ctx));
     rows = rows.push(super::quality::quality_picker(
         ctx,

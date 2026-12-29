@@ -99,7 +99,27 @@ pub struct Backdrop {
     /// look imported: an import begun before gives way to it. Counted as the file is chosen,
     /// before it's copied, off the window's thread.
     choices: Arc<AtomicU64>,
+    /// The wallpaper of the server entered (`server_wallpapers.rs`), or none
+    /// for the usual background, whose picture is being made, and which ask
+    /// of those it is; then it made, until the veil is down.
+    going: Option<Option<String>>,
+    heres: u64,
+    next: Option<Next>,
+    /// The server's own that couldn't be read: the usual one shows there.
+    bad_here: Option<String>,
 }
+
+/// A background made before it shows: the server's own it is, if it's one,
+/// its picture, if there's any, and the panels' blurred copy with its blur.
+#[derive(Debug)]
+struct Next {
+    here: Option<String>,
+    shown: Option<Shown>,
+    panel: Option<Panel>,
+}
+
+/// The background blurred for the panels: the blur, its size and pixels.
+type Panel = (u8, (u32, u32, Vec<u8>));
 
 /// The picture as made: its file and blur, and its size.
 #[derive(Clone, Debug)]
@@ -161,6 +181,13 @@ pub enum Event {
     Drawn,
     Taken(Option<Taken>),
     /// The DM home's picture: Choose image, the file copied in, Reset.
+    /// A server's own wallpaper: Choose image for the server of this id, the
+    /// file copied in, its Remove, and the background made for the place
+    /// just entered, with the panels' copy.
+    PickHere(String),
+    HerePicked(String, Option<Result<String, String>>),
+    RemoveHere(String),
+    HereMade(u64, Option<Shown>, Option<Panel>),
     PickIcon,
     IconPicked(Option<Result<String, String>>),
     ResetIcon,
@@ -225,8 +252,17 @@ fn built_in_opacity(prefs: &crate::layout::Prefs) -> Option<u8> {
     prefs.defaults.backdrop_opacity.filter(|_| built_in(prefs))
 }
 
-/// The background's file: the person's own, else the theme's.
+/// The background's file: that of the server open, else the person's own,
+/// else the theme's.
 fn shown_file(prefs: &crate::layout::Prefs) -> Option<&str> {
+    if prefs.backdrop_here.is_some() {
+        return prefs.backdrop_here.as_deref();
+    }
+    usual_file(prefs)
+}
+
+/// [`shown_file`] in a server with none of its own.
+fn usual_file(prefs: &crate::layout::Prefs) -> Option<&str> {
     if built_in(prefs) {
         return Some(BUILT_IN);
     }
@@ -243,14 +279,19 @@ fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
         return None;
     }
     let file = shown_file(prefs)?;
-    let unit = |value: Option<u8>| f32::from(value.unwrap_or(FOCUS).min(100)) / 100.0;
+    // The part dragged to and the theme's own opacity are the usual one's.
+    let here = prefs.backdrop_here.is_some();
+    let unit = |value: Option<u8>| {
+        let value = value.filter(|_| !here).unwrap_or(FOCUS);
+        f32::from(value.min(100)) / 100.0
+    };
     Some(Chosen {
         file,
         focus: (unit(prefs.backdrop_x), unit(prefs.backdrop_y)),
         blur: prefs.backdrop_blur.unwrap_or(BLUR).min(100),
         opacity: prefs
             .backdrop_opacity
-            .or(built_in_opacity(prefs))
+            .or(built_in_opacity(prefs).filter(|_| !here))
             .unwrap_or(OPACITY)
             .min(100),
     })
@@ -310,6 +351,7 @@ fn follow_built_in(app: &mut App) -> Task<Message> {
     }
     let backdrop = &app.backdrop;
     if built_in(&app.layout.prefs)
+        && app.layout.prefs.backdrop_here.is_none()
         && !backdrop.asked
         && backdrop
             .shown
@@ -841,6 +883,134 @@ fn made_event(file: String, blur: u8, made: Option<(u32, u32, Handle)>) -> Event
         moving: None,
     });
     Event::Made(file, blur, made)
+}
+
+/// The background for the place just entered: `here`, its server's own, or
+/// with none the usual one. It's made first, the one before showing
+/// meanwhile, then takes its place under a veil.
+pub fn go_here(app: &mut App, here: Option<String>) -> Task<Message> {
+    app.backdrop.heres += 1;
+    app.backdrop.next = None;
+    let which = app.backdrop.heres;
+    // What there will be to show, once there.
+    let prefs = &mut app.layout.prefs;
+    let before = std::mem::replace(&mut prefs.backdrop_here, here.clone());
+    let then = chosen(prefs).map(|chosen| (chosen.file.to_owned(), chosen.blur));
+    prefs.backdrop_here = before;
+    let panel = panel_blur(prefs);
+    app.backdrop.going = Some(here);
+    let Some((file, blur)) = then else {
+        return update(app, Event::HereMade(which, None, None));
+    };
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || made_here(&file, blur, panel))
+                .await
+                .unwrap_or_default()
+        },
+        move |(shown, panel)| message(Event::HereMade(which, shown, panel)),
+    )
+}
+
+/// `file`'s picture with `blur`, and blurred by `panel` for the panels.
+fn made_here(file: &str, blur: u8, panel: u8) -> (Option<Shown>, Option<Panel>) {
+    let path = Path::new(file);
+    let shown = still(path, blur).map(|(width, height, handle)| Shown {
+        file: file.to_owned(),
+        blur,
+        width,
+        height,
+        handle: Some(handle),
+        moving: None,
+    });
+    let panel = (shown.is_some() && panel > 0)
+        .then(|| Some((panel, picture(path, panel)?)))
+        .flatten();
+    (shown, panel)
+}
+
+/// Whether the background of `here` is being made, or made and waits for
+/// the veil.
+pub fn going_to(app: &App, here: Option<&str>) -> bool {
+    let next = app.backdrop.next.as_ref().map(|next| &next.here);
+    let going = app.backdrop.going.as_ref().or(next);
+    going.is_some_and(|going| going.as_deref() == here)
+}
+
+/// The place whose background was on its way was left for one whose own
+/// shows already.
+pub fn stay_here(app: &mut App) {
+    app.backdrop.heres += 1;
+    app.backdrop.going = None;
+    app.backdrop.next = None;
+}
+
+/// A color theme took the place of the server's own, which it covers whole:
+/// nothing to turn.
+pub fn leave_here(app: &mut App) {
+    stay_here(app);
+    app.layout.prefs.backdrop_here = None;
+}
+
+/// Whether a background made waits for the veil.
+pub fn waits(app: &App) -> bool {
+    app.backdrop.next.is_some()
+}
+
+/// Whether `file`, a server's own, couldn't be read.
+pub fn unreadable_here(app: &App, file: &str) -> bool {
+    app.backdrop.bad_here.as_deref() == Some(file)
+}
+
+/// The background that waited shows, the window covered or nobody looking.
+pub fn take_next(app: &mut App) -> Task<Message> {
+    let Some(Next { here, shown, panel }) = app.backdrop.next.take() else {
+        return Task::none();
+    };
+    app.layout.prefs.backdrop_here = here;
+    let missing = chosen(&app.layout.prefs).filter(|_| shown.is_none());
+    app.backdrop.unreadable = missing.map(|chosen| chosen.file.to_owned());
+    app.backdrop.grab = None;
+    let plays = shown.as_ref().map(|shown| (shown.file.clone(), shown.blur));
+    app.backdrop.panel_glass = None;
+    if let (Some(shown), Some((blur, (width, height, pixels)))) = (&shown, panel) {
+        app.backdrop.made_glass += 1;
+        let glass = Glass {
+            pixels: Arc::new(pixels),
+            width,
+            height,
+            generation: app.backdrop.made_glass,
+        };
+        app.backdrop.panel_glass = Some((shown.file.clone(), blur, Arc::new(glass)));
+    }
+    app.backdrop.shown = shown;
+    refresh(app);
+    // What played before stops, also where nothing does now.
+    app.backdrop.moves += 1;
+    let plays = plays.map_or_else(Task::none, |(file, blur)| make_move(app, file, blur));
+    Task::batch([plays, make_panel(app), retake(app)])
+}
+
+/// The background for the place just entered made at once: for tests.
+#[cfg(test)]
+pub fn make_here_now(app: &mut App) -> Task<Message> {
+    let Some(here) = app.backdrop.going.clone() else {
+        return Task::none();
+    };
+    let prefs = &app.layout.prefs;
+    let Some(file) = here.as_deref().or(usual_file(prefs)) else {
+        return Task::none();
+    };
+    let blur = prefs.backdrop_blur.unwrap_or(BLUR).min(100);
+    let (shown, panel) = made_here(file, blur, panel_blur(prefs));
+    let which = app.backdrop.heres;
+    update(app, Event::HereMade(which, shown, panel))
+}
+
+/// The file of the background shown: for tests.
+#[cfg(test)]
+pub fn file_shown(app: &App) -> Option<&str> {
+    app.backdrop.shown.as_ref().map(|shown| shown.file.as_str())
 }
 
 /// The background made at once, on this thread: for tests, whose tasks
@@ -1418,6 +1588,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(&root, "backdrop_off", None::<bool>);
             crate::layout::store(&root, "backdrop_x", None::<u8>);
             crate::layout::store(&root, "backdrop_y", None::<u8>);
+            // In a server with its own it's made as that's left.
+            if prefs.backdrop_here.is_some() {
+                return Task::none();
+            }
             // The old picture goes: the new one has the same name.
             app.backdrop.shown = None;
             app.backdrop.unreadable = None;
@@ -1467,6 +1641,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             prefs.backdrop_off = Some(true);
             crate::layout::store(&root, "backdrop", None::<String>);
             crate::layout::store(&root, "backdrop_off", true);
+            // A server's own stays there.
+            if prefs.backdrop_here.is_some() {
+                return Task::none();
+            }
             app.backdrop.shown = None;
             app.backdrop.panel_glass = None;
             refresh(app);
@@ -1507,8 +1685,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.backdrop.panel_glass = None;
             crate::rail::forget_home_icon();
+            // A server's own stays, sharp again.
+            let here = prefs.backdrop_here.clone();
+            let here = here.filter(|_| app.backdrop.shown.is_none());
             refresh(app);
-            return move_icon(app);
+            let again = here.map_or_else(Task::none, |file| make(file, BLUR));
+            return Task::batch([move_icon(app), again]);
         }
         Event::ResetMenus => {
             crate::settings::backup::copies::before_reset(&root);
@@ -1569,6 +1751,61 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 refresh(app);
                 return Task::batch([retake(app), make_move(app, file, blur)]);
             }
+        }
+        Event::PickHere(server) => {
+            let name = crate::server_wallpapers::file_name(&server);
+            return Task::perform(
+                async move {
+                    let file = crate::file_dialog::new()
+                        .set_title(backcord_iced_kit::i18n::tr("Choose a background"))
+                        .add_filter(
+                            backcord_iced_kit::i18n::tr("Pictures and videos"),
+                            &[&["png", "jpg", "jpeg", "webp", "gif"], &VIDEOS[..]].concat(),
+                        )
+                        .pick_file()
+                        .await?;
+                    let path = file.path().to_owned();
+                    Some(
+                        tokio::task::spawn_blocking(move || copy_as(&root, &path, &name))
+                            .await
+                            .unwrap_or_else(|error| Err(unread(&error))),
+                    )
+                },
+                move |picked| message(Event::HerePicked(server, picked)),
+            );
+        }
+        Event::HerePicked(_, None) => {}
+        Event::HerePicked(_, Some(Err(why))) => {
+            app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
+        }
+        Event::HerePicked(server, Some(Ok(file))) => {
+            app.backdrop.bad_here = None;
+            // Under the name of the one before it shows anew all the same.
+            let anew = prefs.backdrop_here.as_ref() == Some(&file);
+            crate::server_wallpapers::keep(app, &server, &file);
+            if anew {
+                return go_here(app, Some(file));
+            }
+            return crate::server_wallpapers::follow(app);
+        }
+        Event::RemoveHere(server) => {
+            crate::server_wallpapers::remove(app, &server);
+            return crate::server_wallpapers::follow(app);
+        }
+        Event::HereMade(which, shown, panel) => {
+            if which != app.backdrop.heres {
+                return Task::none();
+            }
+            let Some(here) = app.backdrop.going.take() else {
+                return Task::none();
+            };
+            if shown.is_none() && here.is_some() {
+                tracing::warn!("could not read a server's wallpaper");
+                app.backdrop.bad_here = here;
+                return crate::server_wallpapers::follow(app);
+            }
+            app.backdrop.next = Some(Next { here, shown, panel });
+            return app.veil_next();
         }
         Event::Moves(which, moving) => {
             if app.backdrop.moves == which
@@ -1634,7 +1871,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::Press => {
-            if let (Some(pointer), Some(chosen)) = (app.backdrop.pointer, chosen(prefs)) {
+            if prefs.backdrop_here.is_none()
+                && let (Some(pointer), Some(chosen)) = (app.backdrop.pointer, chosen(prefs))
+            {
                 app.backdrop.grab = Some((pointer, chosen.focus));
             }
         }
@@ -2312,7 +2551,9 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
         .icon(ctx.look.icon(Icon::Image, 16, ink)),
     ]
     .spacing(8);
-    if chosen.is_some() {
+    // In a server with a wallpaper of its own, these are still the usual one's.
+    let here = chosen.is_some() && prefs.backdrop_here.is_some();
+    if chosen.is_some() && (!here || usual_file(prefs).is_some()) {
         buttons = buttons.push(
             action(
                 theme,
@@ -2341,6 +2582,14 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
         );
     }
     let mut group: Vec<Element<'a, Message>> = vec![buttons.into()];
+    if here {
+        group.push(form::note(
+            theme,
+            backcord_iced_kit::i18n::tr(
+                "This server has its own wallpaper. The one you choose here shows everywhere else.",
+            ),
+        ));
+    }
     if crate::colour_theme::on(prefs) {
         group.push(
             text(backcord_iced_kit::i18n::tr(
@@ -2408,7 +2657,9 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
             ..Default::default()
         });
     let preview = mouse_area(preview)
-        .interaction(if ctx.backdrop.grab.is_some() {
+        .interaction(if here {
+            mouse::Interaction::None
+        } else if ctx.backdrop.grab.is_some() {
             mouse::Interaction::Grabbing
         } else {
             mouse::Interaction::Grab
@@ -2425,9 +2676,13 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
             preview,
             form::note(
                 theme,
-                backcord_iced_kit::i18n::tr(
-                    "Drag the preview to choose which part of the picture shows.",
-                ),
+                if here {
+                    backcord_iced_kit::i18n::tr("A server's own wallpaper shows its middle.")
+                } else {
+                    backcord_iced_kit::i18n::tr(
+                        "Drag the preview to choose which part of the picture shows.",
+                    )
+                },
             ),
             form::note(
                 theme,

@@ -478,6 +478,47 @@ impl backcord_iced::Desktop for Shell {
         false
     }
 
+    fn window_comes(&self, window: &dyn backcord_iced::Window) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::comes(window);
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    fn window_came(&self, window: &dyn backcord_iced::Window) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::came(window);
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    fn window_goes(&self, window: &dyn backcord_iced::Window) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::goes(window);
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    fn hide_curtain(&self, hidden: bool) {
+        #[cfg(windows)]
+        crate::full_screen::hide(hidden);
+        #[cfg(not(windows))]
+        let _ = hidden;
+    }
+
+    fn shut_curtain(&self, shut: bool) {
+        #[cfg(windows)]
+        crate::full_screen::shut(shut);
+        #[cfg(not(windows))]
+        let _ = shut;
+    }
+
     fn minimize_window(&self, window: &dyn backcord_iced::Window, minimized: bool) -> bool {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
@@ -986,6 +1027,7 @@ impl Shell {
         mut updating: std::sync::MutexGuard<'_, Updating>,
         release: Release,
         back: bool,
+        keeps: bool,
     ) {
         updating.install_error.clear();
         updating.going_back = back;
@@ -1009,7 +1051,22 @@ impl Shell {
         let part = target.part(&progress);
         let reading = progress.clone();
         updating.install = Some(self.runtime.spawn(async move {
+            // An AppImage's file is replaced as it's prepared; the others' as
+            // BACKCORD ends (`trial::prepare`).
+            let kept = match &target {
+                install::Target::AppImage { current, .. } if keeps => Some(current.clone()),
+                _ => None,
+            };
+            if let Some(current) = kept.clone() {
+                let kept = runtime.spawn_blocking(move || update::trial::keep(&current));
+                if let Ok(Err(error)) = kept.await {
+                    tracing::warn!(%error, "could not keep this version to go back to");
+                }
+            }
             let result = install::prepare(&runtime, &client, &release, &target, reading).await;
+            if let Some(current) = kept.filter(|_| result.is_err()) {
+                update::trial::drop_kept(&current);
+            }
             let mut updating = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1157,7 +1214,7 @@ impl backcord_iced::Updates for Shell {
         let Some(Outcome::Available(release)) = outcome(choices, found) else {
             return;
         };
-        self.start_install(updating, release, false);
+        self.start_install(updating, release, false, choices.goes_back);
     }
 
     fn earlier(&self, choices: &UpdateChoices) -> Option<Result<Earlier, String>> {
@@ -1185,7 +1242,7 @@ impl backcord_iced::Updates for Shell {
             // Another look may have changed the list since the question.
             Ok(earlier) if earlier.release.tag == tag => {
                 tracing::info!(tag, "going back to an earlier version, as asked");
-                self.start_install(updating, earlier.release, true);
+                self.start_install(updating, earlier.release, true, false);
             }
             other => {
                 updating.install_error = other

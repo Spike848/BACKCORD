@@ -158,7 +158,8 @@ what to offer, in functions the tests call without a network;
 `crates/backcord-iced/src/updates.rs` asks for a look on its timer and shows
 what was found, which About draws (`settings/updates.rs`). The saved choices
 are `check_for_updates`,
-`update_nightlies`, `skipped_update` and `ran_before` in `layout.json`.
+`update_nightlies`, `update_goes_back`, `skipped_update` and `ran_before` in
+`layout.json`.
 
 It also works out how BACKCORD was installed, from the program's path, the
 `FLATPAK_ID` variable, and `APPIMAGE` only when the program runs from that
@@ -308,11 +309,11 @@ whose own command does it, nor for a build from source.
 - **How**: it's fetched again from its release and goes through the update's
   own path (`install::prepare`): the sums signed by a key this build trusts,
   with that release's tag in the signed comment, and the file's SHA-256 among
-  them. No copy of the program is kept, which would take its size on disk and
-  could be changed by whatever else runs as this person. So it needs the
-  network, and a BACKCORD that starts: one that doesn't is replaced by hand,
-  from the release's page.
-- **Never by itself**: `update::decide` offers only a newer version, so an old
+  them. No copy of the program is kept for it, which would take its size on
+  disk. So it needs the network, and a BACKCORD that starts: one that doesn't
+  goes back [by itself](#a-new-version-that-keeps-failing), if that's on, or is
+  replaced by hand, from the release's page.
+- **Only when asked**: `update::decide` offers only a newer version, so an old
   signed release put at the top of the list isn't an update to anyone. The
   way back starts only at the question's button, which names the version;
   should the list change meanwhile, nothing is installed. Whoever controls
@@ -337,6 +338,49 @@ The files with what's new since the last whole write (`…-latest.json`) aren't
 among them: they go into the whole ones as BACKCORD closes, which it does to
 go back. A release that changes what a file holds, so that the version before
 can't read it, adds its line to `CHANGES` and here.
+
+### A new version that keeps failing
+
+With Go back if a new version doesn't start on (Updates, `update_goes_back`, off
+unless turned on, shown where a copy replaces itself), an update is on trial
+(`src/update/trial.rs`):
+
+- **What's kept**: as the update goes in, the program that ran is kept beside
+  the new one as `.backcord-before.exe` (`.backcord-before` beside an
+  AppImage), as a second name for the same file where the disk has those,
+  else a copy. `update-trial.json` in the data folder notes its
+  version, its name and its SHA-256. If either can't be written the update goes
+  on without a trial.
+- **What fails**: a start that neither lasts three minutes with its window drawn
+  nor ends as it should: a crash, a kill, a hang. One that ends as it should
+  begins the count again, unless it was to show a window and drew none. A
+  start in the tray needs none. Windows shutting down isn't counted, nor a
+  start whose GPU failed, which goes on in one on the CPU. Chat windows, accounts'
+  own windows and a second BACKCORD on the folder aren't counted either.
+- **Going back**: after three failed starts in a row (Safe Mode's limit, which
+  would come next) the following one, before its login and its window, checks the kept
+  program's sum, puts it back under its old name as an update is put in
+  (`install::put_in_place`), starts it and ends. Safe Mode's count begins again. A
+  program missing or changed isn't used: the new version goes on, and Safe Mode
+  comes as usual.
+- **Once**: the version left is noted. It's skipped as if the person had
+  pressed Skip this version, so neither the notification, the banner nor Updates
+  offers it, and a newer one is offered as ever; put in again by hand, it gets
+  no second trial. The version that's back says what happened in a banner until it's dismissed.
+- **Once it works**: a start that lasted removes the kept program and the note.
+  The trial costs one sleeping thread for those minutes; without one, a start only looks
+  whether the note is there.
+
+Nothing is downloaded and no signature check changes: only the file that ran on
+this PC goes back in. A new version that can't get as far as this check, as
+one whose program doesn't load, can't go back; the start-up check before the
+update is for those. After Setup, Windows' list of apps goes on naming the newer
+version until the next update.
+
+A release that closes a security hole sets `go_back::LOWEST` to its own
+version, and later ones keep it: from them nothing goes back by itself to a version
+older than that. None is set yet. The list of releases can't change it, as it's in the
+signed program.
 
 ### Trying another BACKCORD
 

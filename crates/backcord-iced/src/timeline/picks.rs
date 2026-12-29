@@ -24,6 +24,8 @@ pub enum MessagePick {
     /// What differs between two of them (`message_changes.rs`).
     Compare,
     CopyLinks,
+    /// All of them as a clean page (`message_page.rs`).
+    SaveAs(crate::message_page::Kind),
     /// This account's own of them, of those it may delete.
     DeleteOwn,
     /// All it may delete: its own, and others' where it may manage
@@ -230,6 +232,19 @@ fn open_menu(
             Icon::Chain,
         ));
     }
+    if crate::message_page::drawable(messages) {
+        use crate::message_page::Kind;
+        rows.push(MenuRow::new(
+            act(MessagePick::SaveAs(Kind::Picture)),
+            backcord_iced_kit::i18n::tr("Save as Picture"),
+            Icon::Image,
+        ));
+        rows.push(MenuRow::new(
+            act(MessagePick::SaveAs(Kind::Pdf)),
+            backcord_iced_kit::i18n::tr("Save as PDF"),
+            Icon::Download,
+        ));
+    }
     // Deleting this account's own of them; and, where it may delete
     // others' too (managing messages), all of them.
     if own > 0 {
@@ -303,6 +318,9 @@ pub fn choose(app: &mut App, pick: MessagePick) -> Task<Message> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Task::batch([iced::clipboard::write(links), focus])
+        }
+        MessagePick::SaveAs(kind) => {
+            Task::batch([crate::message_page::save(app, &messages, kind), focus])
         }
         MessagePick::Delete | MessagePick::DeleteOwn => {
             let own = pick == MessagePick::DeleteOwn;

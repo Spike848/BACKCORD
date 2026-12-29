@@ -1,6 +1,10 @@
-//! The end of Settings' Performance: Memory, what BACKCORD's memory is taken by
-//! as a bar for each part, and the times the window stopped answering
-//! (`backcord_core::hang_watch`).
+//! The end of Settings' Performance: what the start spent its time on
+//! (`backcord_discord::startup`), what each thing that moves costs the
+//! processor, Memory, what BACKCORD's memory is taken by as a bar for each part,
+//! and the times the window stopped answering (`backcord_core::hang_watch`).
+//!
+//! What moves is counted as it's drawn (`widgets::parts::cost`), only while the
+//! page shows, and read by the clock that has the memory worked out.
 //!
 //! The sizes are DevTools' memory table's (`memory_table.rs`), added up. They're
 //! worked out while the page and the window show, and let go of with the page;
@@ -14,6 +18,7 @@ use std::{
 };
 
 use backcord_core::{
+    backcord_discord::startup::{self, Part, Step},
     hang_watch::{self, Hang},
     held::Row,
 };
@@ -36,7 +41,10 @@ use crate::{
     widgets::{
         At, Hooks, Inner, Wrap,
         come::arrivals,
-        parts::{self, Painted},
+        parts::{
+            self, Painted,
+            cost::{self, Cost},
+        },
     },
 };
 
@@ -47,8 +55,14 @@ pub struct State {
     pub rows: Arc<Vec<Row>>,
     /// When they were last asked for.
     pub asked: Option<Instant>,
+    /// What moved while it was last counted, once it was.
+    moves: Option<Vec<Moves>>,
+    /// It's being counted since the page opened.
+    counting: bool,
     /// Memory's Details are open.
     details: bool,
+    /// What the start spent its time on, as the page opened.
+    start: Vec<Step>,
     /// The times the window stopped answering, once read.
     hangs: Option<Vec<Hang>>,
 }
@@ -57,6 +71,8 @@ pub struct State {
 pub enum Event {
     /// Memory's Details open or close.
     Details,
+    /// What the start spent its time on.
+    Started(Vec<Step>),
     /// The times the window stopped answering, as read.
     Hangs(Vec<Hang>),
     /// All of them, copied as text.
@@ -77,6 +93,7 @@ pub fn open(root: PathBuf) -> Task<Message> {
     };
     Task::batch([
         Task::done(crate::memory_table::look_now()),
+        Task::done(message(Event::Started(startup::report()))),
         Task::perform(read, |hangs| message(Event::Hangs(hangs))),
     ])
 }
@@ -85,6 +102,7 @@ impl Settings {
     pub(in crate::settings) fn usage_event(&mut self, event: Event, cx: &Cx<'_>) -> Task<Message> {
         match event {
             Event::Details => self.usage.details = !self.usage.details,
+            Event::Started(steps) => self.usage.start = steps,
             Event::Hangs(hangs) => self.usage.hangs = Some(hangs),
             Event::Copy => {
                 let hangs = self.usage.hangs.as_deref().unwrap_or_default();
@@ -95,6 +113,134 @@ impl Settings {
             }
         }
         Task::none()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What moves
+
+/// What each file whose parts of the window move draws, by the end of its
+/// path; what gives a name of its own (`swaps`, `perf`) is called that.
+const MOVERS: [(&str, &str); 25] = [
+    ("backcord-iced/src/typing.rs", "Typing"),
+    ("backcord-iced/src/confetti.rs", "Confetti"),
+    ("backcord-iced/src/audio_scope.rs", "Audio Scope"),
+    ("backcord-iced/src/fun.rs", "Snowfall"),
+    ("backcord-iced/src/island.rs", "Dynamic Island"),
+    ("backcord-iced/src/notices.rs", "Cards of new messages"),
+    ("backcord-iced/src/eye_glow.rs", "The background's glow"),
+    ("backcord-iced/src/idle_games.rs", "Idle Games"),
+    ("backcord-iced/src/playback.rs", "Playback bars"),
+    ("backcord-iced/src/profile/activity.rs", "Playback bars"),
+    ("backcord-iced/src/message/upload_bar.rs", "Upload bars"),
+    ("backcord-iced/src/message/glow.rs", "Super reactions' glow"),
+    ("backcord-iced/src/call/dm.rs", "Ringing calls"),
+    ("backcord-iced/src/call/backy.rs", "Backy"),
+    (
+        "backcord-iced/src/call/popups/device.rs",
+        "Microphone's level",
+    ),
+    ("backcord-iced/src/settings/voice.rs", "Microphone's level"),
+    ("backcord-iced/src/settings/view.rs", "The search's light"),
+    (
+        "backcord-iced/src/settings/pages/usage.rs",
+        "This page's bars",
+    ),
+    ("backcord-iced-kit/src/elide.rs", "Styled names"),
+    ("backcord-iced-kit/src/field.rs", "The text cursor"),
+    ("backcord-iced-kit/src/tile.rs", "Rings of who speaks"),
+    (
+        "backcord-iced-kit/src/widgets/tile_motion.rs",
+        "Cameras on their way",
+    ),
+    (
+        "backcord-iced-kit/src/widgets/skeleton.rs",
+        "Shapes of what loads",
+    ),
+    ("backcord-iced-kit/src/widgets/picture.rs", "Moving icons"),
+    ("backcord-iced-kit/src/widgets/flames.rs", "Flaming buttons"),
+];
+/// Every clock, readout and count the kit writes.
+const CLOCKS: (&str, &str) = (
+    "backcord-iced-kit/src/widgets/live.rs",
+    "Clocks and counters",
+);
+
+/// What it's called on the page.
+fn called(who: &'static str) -> &'static str {
+    let path = who.replace('\\', "/");
+    MOVERS
+        .iter()
+        .chain([&CLOCKS])
+        .find(|(file, _)| path.ends_with(file))
+        .map_or_else(
+            || if path.ends_with(".rs") { "Other" } else { who },
+            |(_, name)| *name,
+        )
+}
+
+/// One thing that moves: its name, how many times a second it was drawn, and
+/// the processor's time that took, in thousandths of the same second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Moves {
+    name: &'static str,
+    times: f32,
+    ms: f32,
+}
+
+/// `costs` over `long` as the page has them, the dearest first; without what
+/// was only looked at.
+fn moves_of(long: Duration, costs: &[Cost]) -> Vec<Moves> {
+    let seconds = long.as_secs_f32().max(0.001);
+    let mut all: Vec<Moves> = Vec::new();
+    for cost in costs {
+        let name = called(cost.who);
+        let times = cost.times as f32 / seconds;
+        let ms = cost.took.as_secs_f32() * 1000.0 / seconds;
+        match all.iter_mut().find(|moves| moves.name == name) {
+            Some(moves) => {
+                moves.times += times;
+                moves.ms += ms;
+            }
+            None => all.push(Moves { name, times, ms }),
+        }
+    }
+    all.retain(|moves| moves.times > 0.0);
+    all.sort_by(|a, b| b.ms.total_cmp(&a.ms));
+    all
+}
+
+impl State {
+    /// The page's clock came at `now`, each `every`: what moved since it last
+    /// did, counted on past the next one.
+    pub fn count_moves(&mut self, now: Instant, every: Duration) {
+        if !std::mem::replace(&mut self.counting, true) {
+            // What was drawn before the page isn't its business.
+            cost::stop();
+        }
+        if let Some((long, costs)) = cost::look(now, every * 2) {
+            self.moves = Some(moves_of(long, &costs));
+        }
+    }
+
+    /// As if everything that can move had.
+    #[cfg(test)]
+    pub fn all_moved(&mut self) {
+        let named = MOVERS.iter().chain([&CLOCKS]).map(|(_, name)| *name);
+        let own = [
+            "Cursor Buddy",
+            "Other",
+            crate::swaps::PICTURES,
+            crate::swaps::VIDEOS,
+            crate::swaps::BACKGROUND,
+            crate::perf::WHOLE_WINDOW,
+        ];
+        let moves = named.chain(own).map(|name| Moves {
+            name,
+            times: 144.0,
+            ms: 123.4,
+        });
+        self.moves = Some(moves.collect());
     }
 }
 
@@ -180,11 +326,137 @@ fn usage(rows: &[Row]) -> Option<Usage> {
     })
 }
 
+/// What each part of the start is called.
+fn start_name(part: Part) -> &'static str {
+    match part {
+        Part::Sync => tr("Settings sync's folder"),
+        Part::Settings => tr("Settings and the program"),
+        Part::Fonts => tr("Fonts"),
+        Part::Graphics => tr("Graphics card"),
+        Part::Window => tr("Opening the window"),
+        Part::FirstFrame => tr("Drawing it the first time"),
+        Part::Saved => tr("Account as last saved"),
+        Part::Chat => tr("Messages of the open chat"),
+        Part::Connect => tr("Reaching Discord"),
+        Part::Hello => tr("Discord's first answer"),
+        Part::Account => tr("Signing in"),
+        Part::Servers => tr("Making servers and chats ready"),
+    }
+}
+
+/// A time of the start: `240 ms`, `1.4 s`.
+fn start_time(ms: u64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", ms as f64 / 1000.0)
+    }
+}
+
 fn line_text<'a>(words: String, ink: Color) -> iced::widget::Text<'a> {
     text(words).size(14).font(MEDIUM).color(ink)
 }
 
 impl<'a> Page<'a> {
+    /// What this start spent its time on: a bar for each step, then when what
+    /// went on beside them was ready.
+    pub(in crate::settings) fn start_report(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = vec![
+            form::heading(theme, tr("THIS START")),
+            form::note(
+                theme,
+                tr(
+                    "What BACKCORD spent its time on as it started. Discord is reached while the window opens, so the steps overlap and don't add up to the total.",
+                ),
+            ),
+        ];
+        let steps = &self.s.usage.start;
+        let Some(whole) = steps.iter().map(|step| step.to).max() else {
+            parts.push(form::note(theme, tr("Nothing was timed.")));
+            return form::group(parts);
+        };
+        parts.push(
+            text(tf("Everything ready after {}", &[start_time(whole)]))
+                .size(20)
+                .font(BOLD)
+                .color(theme.text)
+                .into(),
+        );
+        for step in steps {
+            let Some(from) = step.from else {
+                continue;
+            };
+            let took = step.to - from;
+            let line = form::beside(
+                line_text(start_name(step.part).to_owned(), theme.text),
+                line_text(start_time(took), theme.secondary),
+            );
+            let share = took as f32 / whole.max(1) as f32;
+            parts.push(
+                column![line, bar(share, theme.accent, theme.sunken)]
+                    .spacing(4)
+                    .into(),
+            );
+        }
+        for step in steps.iter().filter(|step| step.from.is_none()) {
+            parts.push(form::beside(
+                line_text(start_name(step.part).to_owned(), theme.text),
+                line_text(
+                    tf("ready after {}", &[start_time(step.to)]),
+                    theme.secondary,
+                ),
+            ));
+        }
+        form::group(parts)
+    }
+
+    /// What moves in the window, and what each costs the processor.
+    pub(in crate::settings) fn moves(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = vec![
+            form::heading(theme, tr("WHAT MOVES")),
+            form::note(
+                theme,
+                tr(
+                    "How many times a second each thing that moves was drawn, and how many thousandths of each second the processor worked for it. Counted only while this page shows, and read every 10 seconds. The graphics card's own work can't be told apart.",
+                ),
+            ),
+        ];
+        if !backcord_iced_kit::renderer::gpu() {
+            parts.push(form::note(
+                theme,
+                tr(
+                    "The processor draws the window now, so most of what moves is counted in the whole window.",
+                ),
+            ));
+        }
+        let Some(moves) = &self.s.usage.moves else {
+            parts.push(form::note(theme, tr("Counting…")));
+            return form::group(parts);
+        };
+        if moves.is_empty() {
+            parts.push(form::note(theme, tr("Nothing moved.")));
+        }
+        let whole: f32 = moves.iter().map(|moves| moves.ms).sum();
+        for &Moves { name, times, ms } in moves {
+            let cost = tf(
+                "{0} a second, {1} ms",
+                &[format!("{times:.0}"), format!("{ms:.1}")],
+            );
+            let line = form::beside(
+                line_text(tr(name).to_owned(), theme.text),
+                line_text(cost, theme.secondary),
+            );
+            parts.push(
+                column![line, bar(ms / whole.max(0.001), theme.accent, theme.sunken)]
+                    .spacing(4)
+                    .into(),
+            );
+        }
+        form::group(parts)
+    }
+
     /// Memory: how much in all, a bar for each part, and Details.
     pub(in crate::settings) fn memory_usage(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -473,6 +745,89 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1_000_000;
+
+    #[test]
+    fn a_time_of_the_start_reads_short() {
+        assert_eq!(start_time(240), "240 ms");
+        assert_eq!(start_time(1_449), "1.4 s");
+    }
+
+    #[test]
+    fn what_moves_is_named_and_the_dearest_is_first() {
+        let cost = |who, times, ms| Cost {
+            who,
+            times,
+            took: Duration::from_millis(ms),
+        };
+        let moves = moves_of(
+            Duration::from_secs(10),
+            &[
+                cost("crates\\backcord-iced\\src\\playback.rs", 100, 10),
+                cost(crate::swaps::PICTURES, 300, 50),
+                cost("crates/backcord-iced/src/profile/activity.rs", 10, 10),
+                cost("crates/backcord-iced/src/unheard_of.rs", 10, 5),
+                cost(crate::swaps::VIDEOS, 0, 90),
+            ],
+        );
+        let names: Vec<_> = moves.iter().map(|moves| moves.name).collect();
+        assert_eq!(names, [crate::swaps::PICTURES, "Playback bars", "Other"]);
+        assert!((moves[1].times - 11.0).abs() < 0.01, "{moves:?}");
+        assert!((moves[1].ms - 2.0).abs() < 0.01, "{moves:?}");
+    }
+
+    /// Whatever draws a part of the window has a name in [`MOVERS`].
+    #[test]
+    fn every_file_that_moves_something_has_a_name() {
+        fn walk(folder: &std::path::Path, nameless: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if !path.ends_with("tests") {
+                        walk(&path, nameless);
+                    }
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                if !text.contains("parts::draw(") && !text.contains("part_gauge(") {
+                    continue;
+                }
+                let name = path.to_string_lossy().replace('\\', "/");
+                let mut known = MOVERS.iter().chain([&CLOCKS]);
+                if !known.any(|(file, _)| name.ends_with(file)) {
+                    nameless.push(name);
+                }
+            }
+        }
+        let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut nameless = Vec::new();
+        for sources in ["src", "../backcord-iced-kit/src"] {
+            walk(&own.join(sources), &mut nameless);
+        }
+        assert!(nameless.is_empty(), "not in MOVERS: {nameless:#?}");
+    }
+
+    #[test]
+    fn what_moves_is_counted_from_when_the_page_opens() {
+        const EVERY: Duration = Duration::from_secs(10);
+        let start = Instant::now();
+        // Another page before it left its count going.
+        cost::look(start, EVERY);
+        cost::add("Backy", 5, Duration::from_millis(5));
+        let mut state = State::default();
+        state.count_moves(start + EVERY, EVERY);
+        assert_eq!(state.moves, None, "counting");
+        cost::add("Cursor Buddy", 20, Duration::from_millis(20));
+        state.count_moves(start + EVERY * 2, EVERY);
+        let expected = Moves {
+            name: "Cursor Buddy",
+            times: 2.0,
+            ms: 2.0,
+        };
+        assert_eq!(state.moves, Some(vec![expected]));
+        cost::stop();
+    }
 
     fn rows() -> Vec<Row> {
         vec![

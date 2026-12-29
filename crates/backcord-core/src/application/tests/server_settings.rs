@@ -100,7 +100,8 @@ fn server_settings_open_only_with_a_page_she_may_change() {
         [
             SettingsSection::Members,
             SettingsSection::Applications,
-            SettingsSection::Roles
+            SettingsSection::Roles,
+            SettingsSection::ModBoard
         ]
     );
 
@@ -126,7 +127,9 @@ fn server_settings_open_only_with_a_page_she_may_change() {
             SettingsSection::Access,
             SettingsSection::Safety,
             SettingsSection::AutoMod,
-            SettingsSection::Template
+            SettingsSection::ModBoard,
+            SettingsSection::Template,
+            SettingsSection::Backup
         ]
     );
 

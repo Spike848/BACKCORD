@@ -270,6 +270,10 @@ pub(super) fn command(
                         .automod_rules(&guild)
                         .await
                         .map(|rules| ServerSettingsPage::AutoMod(super::automod::parse(&rules))),
+                    // Made in the window, from what other commands ask.
+                    SettingsSection::ModBoard | SettingsSection::Backup => {
+                        Err(anyhow::anyhow!("not a page of Discord's"))
+                    }
                 };
                 let result = result.map_err(|error| {
                     tracing::warn!(

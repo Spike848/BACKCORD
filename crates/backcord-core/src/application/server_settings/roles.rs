@@ -76,6 +76,10 @@ pub struct RolesPage {
     pub confirm: Option<RoleConfirm>,
     /// Add Members, while it's open.
     pub adding: Option<AddMembers>,
+    /// From a List, while it's open or its job goes on.
+    pub many: Option<ManyMembers>,
+    /// The roles with a lot of power, or those nobody uses, while open.
+    pub report: Option<RoleReport>,
     /// Who was given a role or lost it, shown already, until Discord
     /// answers.
     pub(super) changing: Vec<HolderChange>,
@@ -265,6 +269,8 @@ impl RolesPage {
             permission_search: String::new(),
             confirm: None,
             adding: None,
+            many: None,
+            report: None,
             changing: Vec::new(),
         }
     }
@@ -323,6 +329,8 @@ impl RolesPage {
     pub(super) fn carry(mut self, was: RolesPage) -> Self {
         self.search = was.search;
         self.permission_search = was.permission_search;
+        self.report = was.report;
+        self.many = was.many.filter(|many| self.role(&many.role).is_some());
         // The lists carried show them, the counts are Discord's own.
         self.changing = was.changing;
         for change in &mut self.changing {
@@ -510,6 +518,7 @@ impl RolesPage {
             self.open = None;
             // What's asked about its members goes with it.
             self.adding = None;
+            self.hide_many();
             self.confirm
                 .take_if(|confirm| matches!(confirm, RoleConfirm::RemoveMember(_)));
         }

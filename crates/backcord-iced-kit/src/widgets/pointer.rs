@@ -1,8 +1,9 @@
 //! What the pointer does to a child: the timeline's presses ([`Watch`]),
 //! a right press ([`RightPress`]), what shows under it ([`Hover`]), where a
 //! button is as it's pressed ([`Spot`]), the wheel with Ctrl
-//! ([`CtrlWheel`]), a double press ([`DoublePress`]), and a child that
-//! keeps the pointer's moves over it from what it floats over ([`Holds`]).
+//! ([`CtrlWheel`]), a double press ([`DoublePress`]), a stroke drawn with the
+//! right button ([`Strokes`]), and a child that keeps the pointer's moves over
+//! it from what it floats over ([`Holds`]).
 
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
@@ -216,6 +217,121 @@ impl<M: Clone> Hooks<M> for RightPress<'_, M> {
             shell.publish(on(position - Vector::new(at.viewport.x, at.viewport.y)));
             shell.capture_event();
         }
+    }
+}
+
+/// How far the pointer goes with the right button held before it draws a
+/// stroke rather than presses, and how straight the stroke must be: so many
+/// times as far one way as the other.
+const STROKE: f32 = 40.0;
+const STRAIGHT: f32 = 2.0;
+
+/// Which way a stroke went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stroke {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Stroke {
+    /// The stroke from `from` to `to`; none for a short or a slanting one.
+    fn between(from: Point, to: Point) -> Option<Self> {
+        let (x, y) = (to.x - from.x, to.y - from.y);
+        if x.abs().max(y.abs()) < STROKE {
+            None
+        } else if x.abs() >= STRAIGHT * y.abs() {
+            Some(if x < 0.0 { Self::Left } else { Self::Right })
+        } else if y.abs() >= STRAIGHT * x.abs() {
+            Some(if y < 0.0 { Self::Up } else { Self::Down })
+        } else {
+            None
+        }
+    }
+}
+
+/// Around the whole window: its child, and a message for each stroke drawn
+/// with the right button held. The child hears the right press only once the
+/// button is let go, and only if nothing was drawn, so a menu doesn't open
+/// under a stroke. With no message it's the child alone.
+pub struct Strokes<M> {
+    on: Option<fn(Stroke) -> M>,
+}
+
+impl<M: Clone> Strokes<M> {
+    pub fn new<'a>(
+        child: impl Into<Element<'a, M>>,
+        on: Option<fn(Stroke) -> M>,
+    ) -> Wrap<'a, Self, M> {
+        Wrap::new(child, Self { on })
+    }
+}
+
+/// The right button held: where it was pressed, where the pointer is, and
+/// whether it went far enough to draw.
+#[derive(Clone, Copy)]
+pub struct Drawn {
+    from: Point,
+    to: Point,
+    far: bool,
+}
+
+impl<M: Clone> Hooks<M> for Strokes<M> {
+    type State = Option<Drawn>;
+
+    fn update(
+        &mut self,
+        state: &mut Option<Drawn>,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        let Some(on) = self.on else {
+            *state = None;
+            child.update(shell);
+            return;
+        };
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(from) = at.cursor.position_over(at.bounds) {
+                    *state = Some(Drawn {
+                        from,
+                        to: from,
+                        far: false,
+                    });
+                    shell.capture_event();
+                    return;
+                }
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let (Some(drawn), Some(to)) = (state.as_mut(), at.cursor.position()) {
+                    drawn.to = to;
+                    drawn.far |= drawn.from.distance(to) >= STROKE;
+                }
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)) => {
+                if let Some(drawn) = state.take() {
+                    if drawn.far {
+                        if let Some(stroke) = Stroke::between(drawn.from, drawn.to) {
+                            shell.publish(on(stroke));
+                        }
+                        shell.capture_event();
+                        return;
+                    }
+                    let press = mouse::Event::ButtonPressed(mouse::Button::Right);
+                    child.send(
+                        &iced::Event::Mouse(press),
+                        mouse::Cursor::Available(drawn.from),
+                        shell,
+                    );
+                }
+            }
+            iced::Event::Window(window::Event::Unfocused) => *state = None,
+            _ => {}
+        }
+        child.update(shell);
     }
 }
 
@@ -787,5 +903,67 @@ impl<M: Clone, W: Default + 'static> Hooks<M> for CtrlWheel<M, W> {
             _ => {}
         }
         child.update(shell);
+    }
+}
+
+#[cfg(test)]
+mod stroke_tests {
+    use iced::widget::Space;
+    use iced_test::Simulator;
+
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Said {
+        Menu(Point),
+        Drew(Stroke),
+    }
+
+    /// The right button pressed at 100, 100, taken through `way` and let go:
+    /// what was said.
+    fn draw(on: bool, way: &[(f32, f32)]) -> Vec<Said> {
+        let ground = Space::new().width(Length::Fill).height(Length::Fill);
+        let on = on.then_some(Said::Drew as fn(Stroke) -> Said);
+        let mut ui = Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(200.0, 200.0),
+            Strokes::new(RightPress::new(ground, Said::Menu), on),
+        );
+        ui.point_at(Point::new(100.0, 100.0));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))]);
+        for (x, y) in way {
+            let position = Point::new(*x, *y);
+            ui.point_at(position);
+            ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved { position })]);
+        }
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Right,
+        ))]);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn a_stroke_says_its_way_and_opens_no_menu() {
+        for (to, stroke) in [
+            ((30.0, 110.0), Stroke::Left),
+            ((170.0, 90.0), Stroke::Right),
+            ((105.0, 20.0), Stroke::Up),
+            ((95.0, 180.0), Stroke::Down),
+        ] {
+            assert_eq!(draw(true, &[to]), [Said::Drew(stroke)]);
+        }
+        // Slanting, or back where it began: nothing.
+        assert!(draw(true, &[(160.0, 160.0)]).is_empty());
+        assert!(draw(true, &[(20.0, 100.0), (99.0, 100.0)]).is_empty());
+    }
+
+    #[test]
+    fn a_press_without_a_stroke_opens_the_menu_where_it_was() {
+        let menu = Said::Menu(Point::new(100.0, 100.0));
+        assert_eq!(draw(true, &[]), [menu]);
+        assert_eq!(draw(true, &[(110.0, 104.0)]), [menu]);
+        assert_eq!(draw(false, &[(30.0, 100.0)]), [menu], "off, at once");
     }
 }

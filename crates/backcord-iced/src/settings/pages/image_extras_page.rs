@@ -87,7 +87,7 @@ impl ImageExtras {
                 "/img in the composer: a reaction GIF (/img hug), a meme from a template or a picture you reply to, or an overlay on an avatar. The picture goes as a link."
             }
             ImageExtras::ImageMarkup => {
-                "A picture waiting to be sent gets Crop and Draw in its Modify Attachment, the pencil on its tile: crop it, cover parts with a mosaic, and draw frames and arrows before it goes."
+                "A picture waiting to be sent gets Crop and Draw in its Modify Attachment, the pencil on its tile: crop it, cover parts with a mosaic, and draw frames and arrows before it goes. A still picture in the chat gets Draw and Reply in its menu and in the viewer: what you draw waits in the composer as a reply to that message."
             }
         }
     }

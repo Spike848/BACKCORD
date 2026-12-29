@@ -3,12 +3,15 @@
 //! with Image Markup, in Plugins, parts covered with a mosaic and frames
 //! and arrows drawn on it. Save writes the picture as a
 //! PNG beside nothing of the original, and it takes the original's place
-//! among the files waiting. The marks are the core's (`image_extras.rs` there),
+//! among the files waiting. Draw and Reply, in the menu of a picture of the
+//! chat and in the viewer, opens the same dialog on that picture's own file,
+//! fetched then with nothing of the account: what's made waits in the
+//! message's room as a reply to it. The marks are the core's (`image_extras.rs` there),
 //! drawn on a small copy as they're made and on the whole picture at Save.
 
 use std::{path::PathBuf, sync::Arc};
 
-use backcord_core::application::Action;
+use backcord_core::application::{Action, AppState};
 use backcord_core::image_extras::{Mark, Marked, Sheet, Turn};
 use backcord_iced_kit::i18n::tr;
 use iced::{
@@ -29,6 +32,9 @@ use crate::{
     ctx::Ctx,
     dialog::buttons,
     form,
+    layout::Prefs,
+    menus::{MenuAct, MenuRow},
+    pictures::Icon,
 };
 
 type Renderer = iced::Renderer;
@@ -39,6 +45,11 @@ const SMALL: u32 = 1280;
 /// The folder of the system's temporary one the edited pictures wait in,
 /// for their upload.
 pub(crate) const FOLDER: &str = "backcord-markup";
+/// How the folders there are named that a chat's picture is fetched to, to
+/// be drawn on: it goes as its dialog closes.
+const FETCHED: &str = "reply-";
+/// The largest picture of the chat fetched.
+const LIMIT: usize = 24 * 1024 * 1024;
 /// The colours a frame or an arrow is drawn in.
 pub const COLOURS: [[u8; 3]; 6] = [
     [237, 66, 69],
@@ -62,6 +73,9 @@ pub struct Shown {
     /// saved: it goes with the edited picture, or the dialog comes back
     /// with it.
     written: Option<crate::modify_attachment::Shown>,
+    /// Draw and Reply: the message its picture is of, which it answers, not
+    /// a file waiting.
+    pub reply: Option<Reply>,
     /// The small copy the marks are tried on; none until it's read.
     small: Option<Arc<Sheet>>,
     /// The small copy with the marks, as last drawn, and the number of the
@@ -76,6 +90,13 @@ pub struct Shown {
     /// Why it can't be marked, or that it's being saved.
     pub note: Option<&'static str>,
     saving: bool,
+}
+
+/// The message a drawn picture answers, and its room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub item: String,
+    pub room: String,
 }
 
 /// The small copy with the marks, turned as `turn` says.
@@ -106,6 +127,8 @@ pub enum Event {
     /// A tile's brush: the file at this place of the next message, the
     /// thread beside's with `true`.
     Open(bool, usize),
+    /// Draw and Reply: the message's attachment at this place.
+    Draw(String, usize),
     /// Its small copy, read.
     Opened(PathBuf, Option<Arc<Sheet>>),
     /// The small copy drawn with the marks, by its number.
@@ -126,8 +149,80 @@ pub enum Event {
     Saved(PathBuf, Option<PathBuf>),
 }
 
-fn message(event: Event) -> Message {
+pub(crate) fn message(event: Event) -> Message {
     Message::ImageExtras(crate::image_extras::Event::Markup(event))
+}
+
+/// Whether the message `item`'s attachment `index` has Draw and Reply, with
+/// Image Markup on: a still with an address of its own, of a message this
+/// account can answer.
+pub fn draws_on(state: &AppState, prefs: &Prefs, item: &str, index: usize) -> bool {
+    crate::image_extras::markup(prefs)
+        && !state.preview
+        && state
+            .room_of(item)
+            .is_some_and(|room| state.can_write_in(room))
+        && state.message(item).is_some_and(|message| {
+            message.can_reply
+                && !message.deleted
+                && message.attachments.get(index).is_some_and(|attachment| {
+                    attachment.image
+                        && !attachment.video
+                        && attachment.gif.is_none()
+                        && attachment
+                            .url
+                            .as_deref()
+                            .is_some_and(|link| link.starts_with("https://"))
+                })
+        })
+}
+
+/// Draw and Reply's row in the menu of a picture it can draw on.
+pub fn media_row(app: &App, rows: &mut Vec<MenuRow>, item: &str, index: usize) {
+    if draws_on(app.client.state(), &app.layout.prefs, item, index) {
+        rows.push(
+            MenuRow::new(MenuAct::DrawAndReply, tr("Draw and Reply"), Icon::Pencil)
+                .key(index.to_string()),
+        );
+    }
+}
+
+/// Where a chat's picture is fetched to: a folder of its own.
+fn fetched_path() -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let number = ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir()
+        .join(FOLDER)
+        .join(format!("{FETCHED}{stamp:x}-{number}"))
+        .join("picture")
+}
+
+/// Whether `path` is a chat's picture fetched to be drawn on.
+fn fetched(path: &std::path::Path) -> bool {
+    path.starts_with(std::env::temp_dir().join(FOLDER))
+        && path
+            .parent()
+            .and_then(std::path::Path::file_name)
+            .is_some_and(|folder| folder.to_string_lossy().starts_with(FETCHED))
+}
+
+/// The picture at `link`, written at `path`: its small copy. The account's
+/// name and cookies stay here.
+async fn fetch(link: String, path: PathBuf) -> Option<Arc<Sheet>> {
+    let bytes = backcord_core::backcord_discord::file_fetch::get(link, LIMIT)
+        .await
+        .inspect_err(|error| tracing::warn!(error, "could not fetch a picture to draw on"))
+        .ok()?;
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(&path, bytes).ok()?;
+        Sheet::open(&path).map(|sheet| Arc::new(sheet.fitted(SMALL)))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// The marks but the crops, which the small copy shows as an outline.
@@ -208,6 +303,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 spoiler,
                 description,
                 written,
+                reply: None,
                 small: None,
                 drawn: None,
                 round: 0,
@@ -231,6 +327,54 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 move |small| message(Event::Opened(path, small)),
             )
         }
+        Event::Draw(item, index) => {
+            let state = app.client.state();
+            if !draws_on(state, &app.layout.prefs, &item, index) {
+                return Task::none();
+            }
+            let Some((attachment, room)) = state
+                .message(&item)
+                .and_then(|message| message.attachments.get(index))
+                .zip(state.room_of(&item).cloned())
+            else {
+                return Task::none();
+            };
+            let Some(link) = attachment.url.as_deref().map(str::to_owned) else {
+                return Task::none();
+            };
+            let (name, spoiler) = (attachment.name.clone(), attachment.spoiler);
+            let viewed = state.viewer.is_some();
+            let path = fetched_path();
+            app.image_extras.markup = Some(Shown {
+                aside: false,
+                index: 0,
+                path: path.clone(),
+                name,
+                spoiler,
+                description: String::new(),
+                written: None,
+                reply: Some(Reply { item, room }),
+                small: None,
+                drawn: None,
+                round: 0,
+                marks: Vec::new(),
+                turn: Turn::default(),
+                tool: Mark::Arrow,
+                colour: COLOURS[0],
+                note: None,
+                saving: false,
+            });
+            // The dialog takes the viewer's place.
+            let closed = if viewed {
+                app.image_event(crate::image_viewer::Event::Close)
+            } else {
+                Task::none()
+            };
+            let read = Task::perform(fetch(link, path.clone()), move |small| {
+                message(Event::Opened(path, small))
+            });
+            Task::batch([closed, read])
+        }
         Event::Opened(path, small) => {
             if let Some(shown) = app
                 .image_extras
@@ -243,6 +387,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }
                 shown.small = small;
                 return shown.redraw();
+            }
+            // Closed before its picture came.
+            if fetched(&path) {
+                discard(&path);
             }
             Task::none()
         }
@@ -390,6 +538,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 if let Some(written) = written {
                     discard(&written);
                 }
+                if fetched(&path) {
+                    discard(&path);
+                }
                 return Task::none();
             };
             let Some(written) = written else {
@@ -400,6 +551,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 });
                 return Task::none();
             };
+            if let Some(reply) = shown.reply.clone() {
+                return answer(app, shown, reply, written);
+            }
             replace(app, &shown, written.clone());
             let waits = |app: &App, path: &std::path::Path| {
                 let state = app.client.state();
@@ -436,11 +590,74 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// something written there isn't saved.
 fn close(app: &mut App) -> Task<Message> {
     let shown = app.image_extras.markup.take();
+    // One being saved is still read: it goes once that's done.
+    if let Some(shown) = shown
+        .as_ref()
+        .filter(|shown| shown.reply.is_some() && !shown.saving)
+    {
+        discard(&shown.path);
+    }
     app.modify_attachment = shown.and_then(|shown| shown.written);
     if app.modify_attachment.is_some() {
         return Task::none();
     }
     crate::composer::refocus(app)
+}
+
+/// Draw and Reply's picture waits in the message's room, as a reply to it, to
+/// be sent as any other. One that can't go stays in the dialog, which says
+/// why.
+fn answer(app: &mut App, shown: Shown, reply: Reply, written: PathBuf) -> Task<Message> {
+    let state = app.client.state();
+    let there = state.room_of(&reply.item) == Some(&reply.room)
+        && state.can_write_in(&reply.room)
+        && state
+            .message(&reply.item)
+            .is_some_and(|message| message.can_reply && !message.deleted);
+    if there {
+        app.client.dispatch(Action::StageIn {
+            room: reply.room.clone(),
+            paths: vec![written.clone()],
+        });
+    }
+    let waits = app
+        .client
+        .state()
+        .staged_in(&reply.room)
+        .iter()
+        .position(|file| file.path == written);
+    let Some(index) = waits else {
+        discard(&written);
+        app.image_extras.markup = Some(Shown {
+            saving: false,
+            note: Some(if there {
+                "BACKCORD couldn't add the picture to your message."
+            } else {
+                "The message to reply to isn't here any more."
+            }),
+            ..shown
+        });
+        return app.sync();
+    };
+    discard(&shown.path);
+    // Covered as the one it's drawn on.
+    if shown.spoiler {
+        app.client.dispatch(Action::ModifyStagedIn {
+            room: reply.room.clone(),
+            index,
+            name: String::new(),
+            description: String::new(),
+            spoiler: true,
+        });
+    }
+    app.client.dispatch(Action::Reply(reply.item));
+    let beside = crate::uploads::room_of(app, false).as_ref() != Some(&reply.room);
+    let focus = if beside {
+        iced::widget::operation::focus(crate::thread::COMPOSER)
+    } else {
+        crate::composer::refocus(app)
+    };
+    Task::batch([app.sync(), focus])
 }
 
 /// Deletes an edited picture nothing will send, and the folder made for it.
@@ -531,7 +748,10 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     let theme = ctx.look.theme;
     // Image Markup, in Plugins, draws on it too.
     let draws = crate::image_extras::markup(&ctx.layout.prefs);
-    let title = if draws {
+    let answers = shown.reply.is_some();
+    let title = if answers {
+        tr("Draw and Reply")
+    } else if draws {
         tr("Image Markup")
     } else {
         tr("Edit Image")
@@ -673,9 +893,10 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         .into(),
         action(
             theme,
-            tr("Save"),
+            if answers { tr("Reply") } else { tr("Save") },
             Kind::Primary,
-            (idle && shown.small.is_some()).then(|| message(Event::Save)),
+            // With nothing drawn there's nothing to answer with.
+            (idle && shown.small.is_some() && (changed || !answers)).then(|| message(Event::Save)),
         )
         .into(),
     ]));
@@ -959,6 +1180,15 @@ mod tests {
             part,
             Rectangle::new(Point::new(10.0, 40.0), Size::new(20.0, 30.0))
         );
+    }
+
+    #[test]
+    fn only_a_chats_picture_is_told_as_fetched() {
+        let path = fetched_path();
+        assert!(fetched(&path) && fetched_path() != path);
+        let folder = std::env::temp_dir().join(FOLDER);
+        assert!(!fetched(&folder.join("18f").join("shot.png")), "one made");
+        assert!(!fetched(std::path::Path::new("reply-1/picture")));
     }
 
     #[test]

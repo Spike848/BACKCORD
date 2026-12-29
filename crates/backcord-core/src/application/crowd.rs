@@ -389,6 +389,16 @@ impl Application {
     /// nobody can go it stays, waiting for a click, with a notice that says
     /// why, unless its channel is gone.
     pub fn bring_back_now(&mut self, to: &str) -> Vec<(Picked, String)> {
+        let group = self.bring_back_group(to);
+        if !group.is_empty() {
+            self.cancel_bring_back(to);
+        }
+        group
+    }
+
+    /// Whom [`Self::bring_back_now`] would move and where, the time set
+    /// kept.
+    pub fn bring_back_group(&mut self, to: &str) -> Vec<(Picked, String)> {
         if !self.moves_going() {
             self.settle_bring_backs();
         }
@@ -406,10 +416,7 @@ impl Application {
             return vec![];
         }
         match self.brought_back(back) {
-            Ok(group) => {
-                self.state.bring_back.remove(at);
-                group
-            }
+            Ok(group) => group,
             Err(why) => {
                 if why == ROOM_GONE {
                     self.state.bring_back.remove(at);
@@ -418,6 +425,17 @@ impl Application {
                 }
                 self.state.notice = Some(why.into());
                 vec![]
+            }
+        }
+    }
+
+    /// Each time set that has come by `now` waits for a click, as Preview
+    /// Group Moves has it: nobody goes before the user has seen who would.
+    pub fn hold_bring_backs(&mut self, now: u64) {
+        let me = self.state.discord_user.as_deref();
+        for back in &mut self.state.bring_back {
+            if back.account.as_deref() == me && now >= back.until {
+                back.late = true;
             }
         }
     }
@@ -802,6 +820,22 @@ mod tests {
         assert_eq!(app.state.bring_back.len(), 1, "nor touches it");
         app.forget_discord();
         assert!(app.state.bring_back.is_empty());
+    }
+
+    /// With Preview Group Moves on: who would go is known, and the time set
+    /// goes only once they do.
+    #[test]
+    fn held_it_waits_for_a_click_and_looking_keeps_it() {
+        let mut app = away();
+        app.hold_bring_backs(599_999);
+        assert!(!app.state.bring_back[0].late);
+        app.hold_bring_backs(600_000);
+        assert!(app.state.bring_back[0].late);
+        assert!(due(&mut app, 600_000).is_empty());
+        assert_eq!(app.bring_back_group(LOUNGE).len(), 2);
+        assert_eq!(app.state.bring_backs().count(), 1);
+        assert_eq!(app.bring_back_now(LOUNGE).len(), 2);
+        assert_eq!(app.state.bring_backs().count(), 0);
     }
 
     #[test]

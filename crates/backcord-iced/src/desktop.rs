@@ -177,6 +177,8 @@ pub enum Heard {
     /// a virtual desktop that isn't shown, behind the lock screen, or with
     /// the display off.
     Unseen(bool),
+    /// Whether Windows is locked, as it changes.
+    Locked(bool),
     /// Whether the computer runs on its battery, or saves it.
     OnBattery(bool),
     /// The graphics card's driver reset or was updated: nothing is drawn
@@ -337,6 +339,8 @@ pub struct UpdateChoices {
     pub skipped: Option<String>,
     /// The version that installed a newer one on this PC, by its tag.
     pub ran_before: Option<String>,
+    /// A new version that keeps failing gives its place back to this one.
+    pub goes_back: bool,
 }
 
 /// The release Go back one version offers.
@@ -629,6 +633,21 @@ pub trait Desktop: Send + Sync {
     fn lift_curtain(&self) -> bool {
         false
     }
+    /// Just before `window`, one beside the main one made hidden, shows: a
+    /// still picture of the screen covers its place until
+    /// [`Desktop::lift_curtain`], and the desktop's own animation is left out.
+    fn window_comes(&self, _window: &dyn iced::window::Window) {}
+    /// Once it shows: the desktop animates it again.
+    fn window_came(&self, _window: &dyn iced::window::Window) {}
+    /// Just before it closes: a still picture of it covers its place, the
+    /// same way.
+    fn window_goes(&self, _window: &dyn iced::window::Window) {}
+    /// The chats hide now, or no longer do: captures leave the still picture
+    /// out while they do, as it may show them as they were.
+    fn hide_curtain(&self, _hidden: bool) {}
+    /// App Lock shuts BACKCORD, or was opened: the still picture goes at once,
+    /// and there's none until then.
+    fn shut_curtain(&self, _shut: bool) {}
     /// Minimizes `window` or brings it back with the desktop's own animation,
     /// where it can see to that; whether it did.
     fn minimize_window(&self, _window: &dyn iced::window::Window, _minimized: bool) -> bool {

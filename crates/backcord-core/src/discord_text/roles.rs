@@ -58,12 +58,14 @@ pub(super) fn command(
     let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
         let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
         let _ = match action {
-            RoleAction::Members(role) => events.send(Event::RoleHolders {
-                server,
-                role,
-                result: Err(why),
-                count: None,
-            }),
+            RoleAction::Members(role) | RoleAction::Recount(role) => {
+                events.send(Event::RoleHolders {
+                    server,
+                    role,
+                    result: Err(why),
+                    count: None,
+                })
+            }
             RoleAction::FindMembers(query) => {
                 events.send(Event::RoleFindFailed { server, query, why })
             }
@@ -169,6 +171,11 @@ pub(super) fn command(
                     result,
                     count: None,
                 });
+            });
+        }
+        RoleAction::Recount(role) => {
+            tokio::spawn(async move {
+                changed_holders(&discord, &guild, server, role, &events).await;
             });
         }
         RoleAction::FindMembers(query) => {
@@ -410,6 +417,7 @@ async fn act(
             None
         }
         RoleAction::Members(_)
+        | RoleAction::Recount(_)
         | RoleAction::Check(_)
         | RoleAction::Links(_)
         | RoleAction::ClearLinks(_)

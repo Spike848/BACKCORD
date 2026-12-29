@@ -30,6 +30,7 @@ mod every_setting;
 #[cfg(test)]
 mod old_backups;
 pub(super) mod rules;
+pub(crate) mod shared;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -67,6 +68,8 @@ pub const LEFT_OUT: &[&str] = &[
     "last_voice",
     "lost_call",
     "hushed",
+    // What was already told of a boost's end.
+    "boost_warned",
     "channel_tabs",
     // The conversation Side by Side keeps beside the open one.
     "split_chat_room",
@@ -80,6 +83,11 @@ pub const LEFT_OUT: &[&str] = &[
     // Remember Reading Position's rooms and messages.
     "mq2_places",
     "ignored_devices",
+    "headsets_told",
+    // Who this person called and when.
+    "call_summaries",
+    // When this person streamed, and their clips' places.
+    "stream_moments",
     // This computer's microphones and speakers, by their ids.
     "microphone_order",
     "speaker_order",
@@ -1063,6 +1071,8 @@ pub struct State {
     pub asked: Option<(copies::Kept, copies::Why)>,
     /// One is being put back.
     pub restoring: bool,
+    /// Settings sync, through a folder the person's PCs share.
+    pub shared: shared::State,
     /// They're being opened to see that they can be.
     pub checking: bool,
     /// What was found in each, once they were.
@@ -1072,6 +1082,8 @@ pub struct State {
 /// What's done in Settings Backup.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// Settings sync's.
+    Shared(shared::Event),
     /// Export settings: where to, then the file written.
     Export,
     Exported(Option<String>),
@@ -1106,6 +1118,7 @@ impl super::Settings {
     ) -> iced::Task<crate::app::Message> {
         let root = cx.client.root().to_owned();
         match event {
+            Event::Shared(event) => return self.backup.shared.update(event, root),
             Event::Export => return export_task(root),
             Event::Exported(note) => {
                 if note.is_some() {

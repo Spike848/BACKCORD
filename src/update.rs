@@ -8,7 +8,8 @@
 //! a person turned the check off, and when they press Check now.
 //!
 //! It installs only what a person asked for, an earlier release too
-//! ([`go_back`]). See
+//! ([`go_back`]); a new version that keeps failing gives its place back to
+//! the one before where they turned that on ([`trial`]). See
 //! docs/packaging.md.
 
 use std::cmp::Ordering;
@@ -19,6 +20,7 @@ pub mod go_back;
 pub mod install;
 mod packed;
 pub mod signature;
+pub mod trial;
 
 /// Where BACKCORD's releases are listed. Thirty reach the newest stable release
 /// behind a run of nightlies.

@@ -94,6 +94,10 @@ pub struct Composer {
     /// The blanks left to fill of the saved replies put in the composers
     /// (`saved_replies.rs`).
     pub blanks: crate::saved_replies::Blanks,
+    /// Paste Tables' offer for what was just pasted (`table_paste.rs`).
+    pub table: Option<crate::table_paste::Offer>,
+    /// Answer Tray's messages gathered to answer (`answer_tray.rs`).
+    pub answers: crate::answer_tray::Trays,
 }
 
 /// Message Preview: lays out the draft again when it changed, and lets go
@@ -228,6 +232,8 @@ impl Composer {
             preview,
             launcher,
             blanks,
+            table,
+            answers,
             // Follow the room and the core's draft, at the next sync.
             draft: _,
             draft_known: _,
@@ -252,6 +258,8 @@ impl Composer {
         *preview = None;
         *launcher = None;
         blanks.clear();
+        *table = None;
+        answers.clear();
     }
 
     /// How long until this account may send in `room` again, while its
@@ -556,12 +564,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             if pasted.is_some() {
                 let draft = writing(app.ctx(), which);
+                let start = draft.selected().map_or(draft.caret(), |range| range.start);
+                let mut table = None;
                 // Auto Code Block: code goes in a block naming its language.
                 let pasted = if plain {
                     pasted
                 } else {
                     let (text, caret) = (draft.text(), draft.caret());
                     let before = text.get(..caret).unwrap_or(&text);
+                    // Paste Tables: cells are pasted as ever, then offered
+                    // as a table.
+                    table = crate::table_paste::found(app, which, before, pasted.as_deref());
                     // An address over selected words links them, as in
                     // Discord's composer; not in a command's option.
                     let words = draft
@@ -580,6 +593,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 draft.act(MenuEdit::Paste, pasted);
                 let (text, caret) = (draft.text(), draft.caret());
                 edited(app, which, text, caret);
+                crate::table_paste::offer(app, which, start, table);
             }
             Task::none()
         }
@@ -898,7 +912,7 @@ pub fn type_anywhere(
 
 /// Something over the window that keys typed with nothing focused
 /// aren't for: a card, a popup, the picker or a full view.
-fn composer_covered(app: &App) -> bool {
+pub(crate) fn composer_covered(app: &App) -> bool {
     let state = app.client.state();
     app.profiles.card.is_some()
         || app.profiles.shown.is_some()
@@ -1566,6 +1580,7 @@ pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
 /// The core's draft or edit takes a field's text.
 pub(crate) fn keep_text(app: &mut App, which: Writing, text: String) {
     crate::saved_replies::follow(app, which, &text);
+    crate::table_paste::follow(app, which, &text);
     match which {
         Writing::Edit => app.client.dispatch(Action::SetEditText(text)),
         Writing::Draft if app.client.state().selected.is_some() => {
@@ -1862,7 +1877,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             composer_box(ctx, &look)
         }
     };
-    let compose = column![compose, last];
+    // A column of their own too: an answer being written keeps the keys as
+    // the bars over it come and go.
+    let gathered = look.enabled.then(|| gathered_bars(ctx, Writing::Draft));
+    let compose = column![compose, column(gathered), last];
     let foot: Element<'a, Message> = if !look.has_foot() {
         Space::new().height(GUTTER).into()
     } else {
@@ -1896,8 +1914,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .into()
 }
 
+/// Answer Tray's and Paste Tables' bars over the composer `which`.
+pub(crate) fn gathered_bars<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> Element<'a, Message> {
+    let mut bars = column![];
+    if let Some(tray) = crate::answer_tray::bar(ctx, which) {
+        bars = bars.push(tray);
+    }
+    if let Some(table) = crate::table_paste::bar(ctx, which) {
+        bars = bars.push(table);
+    }
+    bars.into()
+}
+
 /// Discord's character counter: the characters left, and past the limit
-/// how many too many, in red unless Split Long Messages sends it in parts.
+/// how many too many, in red unless Split Long Messages sends it in parts:
+/// a click then chooses where it's cut.
 fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let split = backcord_core::extras::split_long();
@@ -1910,7 +1941,7 @@ fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
         (
             theme.muted,
             backcord_iced_kit::i18n::tr(
-                "Message is too long. Split Long Messages sends it in parts.",
+                "Message is too long. It goes in parts: click to choose where it's cut.",
             )
             .to_owned(),
         )
@@ -1926,13 +1957,20 @@ fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
     } else {
         count.remaining().to_string()
     };
-    tooltip(
-        text(shown).size(12).font(BOLD).color(ink),
-        controls::tip(theme, tip),
-        tooltip::Position::Top,
-    )
-    .gap(6)
-    .into()
+    let number = text(shown).size(12).font(BOLD).color(ink);
+    // Past the limit, it opens the cuts (`split_cuts.rs`).
+    let number: Element<'a, Message> = if count.over() && split {
+        button(number)
+            .padding(0)
+            .style(controls::ink_style(ink, theme.text))
+            .on_press(Message::SplitCuts(crate::split_cuts::Event::Open))
+            .by_keys(tip.clone(), theme.text)
+    } else {
+        number.into()
+    };
+    tooltip(number, controls::tip(theme, tip), tooltip::Position::Top)
+        .gap(6)
+        .into()
 }
 
 /// The messages Send Queue holds back among `messages`: how many, and

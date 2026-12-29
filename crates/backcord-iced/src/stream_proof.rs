@@ -9,13 +9,18 @@
 //! No screen or window is shared before the chats are hidden for real:
 //! [`App::share_hidden`] keeps the order to share it until each window of
 //! BACKCORD's that shows chats, the chat windows' and the accounts' too, has
-//! presented a frame drawn since they hid. One that hasn't after
+//! presented a frame drawn since they hid. Whichever of them it's shared from:
+//! a chat window and an account's window ask the one above for theirs and the
+//! others' ([`App::proof_asks`], [`App::hear_asks`]). One that hasn't after
 //! [`HELD_AFTER`], as under a game in full screen or with the graphics card
 //! busy, is left out of captures until it does, and the share goes on.
 //! Where captures can't leave a window out, or a window answers nothing, the
 //! share is called off after [`LIMIT`], and the window says so.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use backcord_core::{
     application::Action,
@@ -45,6 +50,9 @@ const SETTLES: Duration = Duration::from_millis(100);
 /// How long after the order to share a screen what the core says is surely
 /// of after it.
 const TOLD_BY: Duration = Duration::from_secs(5);
+/// How often it's looked whether an account's window that asked still runs,
+/// while one does.
+const CHECKS: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -57,6 +65,28 @@ pub enum Event {
     LookLater,
     /// Whether captures leave that window out now, as asked.
     HeldOut(Id, bool),
+    /// Time to see whether the accounts' windows that asked still run.
+    Check,
+}
+
+/// A window that shares, or waits to, of another BACKCORD than this one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Asker {
+    /// The chat window of that conversation.
+    Chat(String),
+    /// The account's window on that folder.
+    Account(PathBuf),
+}
+
+/// What one of them asked of this BACKCORD's windows.
+struct Below {
+    from: Asker,
+    proof: Proof,
+    /// It was told they're hidden, or that took too long.
+    answered: bool,
+    until: Instant,
+    /// Stream Proof was turned off here by hand since.
+    off: bool,
 }
 
 /// Whether captures leave a window out for what it may still show, whatever
@@ -125,6 +155,17 @@ pub struct StreamProof {
     answer: Option<Answer>,
     /// An account's window: the main window's Stream Proof, while it's on.
     lent: Option<Proof>,
+    /// The chat windows and accounts' windows that share.
+    below: Vec<Below>,
+    /// Counts the times the window above was asked for a share from here or
+    /// below, apart from `turn`: its answer hides the chats here again.
+    asks: u64,
+    /// A chat window: the main one takes what's asked, and the last time it
+    /// said all are hidden.
+    pub(crate) above: bool,
+    pub(crate) heard: Option<u64>,
+    /// A look at the accounts' windows is on its way.
+    checking: bool,
     /// A look is on its way, and one of those a second apart.
     looking: bool,
     looking_later: bool,
@@ -170,11 +211,17 @@ impl App {
     pub fn stream_proof_event(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::Toggle => {
-                let on = !self.stream_proof.active;
+                let on = !self.stream_proof_on();
                 self.stream_proof.by_itself = false;
-                // Off by hand, it's off, whatever the main window shares.
+                // Off by hand, it's off, whatever the other windows share.
                 if !on {
                     self.stream_proof.lent = None;
+                    for below in &mut self.stream_proof.below {
+                        below.off = true;
+                    }
+                    if !self.stream_proof.active {
+                        return self.refresh_stream_proof();
+                    }
                 }
                 self.set_stream_proof(on)
             }
@@ -204,16 +251,48 @@ impl App {
                 }
                 Task::none()
             }
+            Event::Check => {
+                self.stream_proof.checking = false;
+                let root = self.client.root();
+                crate::account_lock::forget_gone(root);
+                let left = self
+                    .stream_proof
+                    .lent
+                    .is_some_and(|lent| lent.asked && !crate::account_lock::still_asked(root));
+                let asks = self.hear_asks();
+                if left {
+                    return Task::batch([asks, self.lent_stream_proof(Proof::default())]);
+                }
+                asks
+            }
         }
+    }
+
+    /// Whether it's on here, or for another window that shares.
+    pub(crate) fn stream_proof_on(&self) -> bool {
+        self.stream_proof.active || self.lent_proofs().next().is_some()
+    }
+
+    /// How the chats hide for the main window's sake, and for that of the
+    /// chat windows and the accounts' windows that share.
+    fn lent_proofs(&self) -> impl Iterator<Item = Proof> {
+        let below = self.stream_proof.below.iter().filter(|below| !below.off);
+        self.stream_proof
+            .lent
+            .into_iter()
+            .chain(below.map(|below| below.proof))
     }
 
     /// Whether messages hide now: it's on, and Local Blur with it.
     pub fn stream_hidden(&self) -> bool {
+        self.lent_proofs().any(|lent| lent.blur) || self.own_blur()
+    }
+
+    fn own_blur(&self) -> bool {
         let prefs = &self.layout.prefs;
-        self.stream_proof.lent.is_some_and(|lent| lent.blur)
-            || (self.stream_proof.active
-                && prefs.stream_proof.unwrap_or(true)
-                && prefs.stream_proof_blur.unwrap_or(true))
+        self.stream_proof.active
+            && prefs.stream_proof.unwrap_or(true)
+            && prefs.stream_proof_blur.unwrap_or(true)
     }
 
     /// Whether anything keeps the chats from who watches this screen.
@@ -244,11 +323,128 @@ impl App {
         told
     }
 
-    /// The same as this window starts: its first picture hides them already.
-    pub(crate) fn start_lent(&mut self, proof: Proof) {
-        self.stream_proof.lent = proof.active.then_some(proof);
-        self.stream_proof.since = self.hides_chats().then(Instant::now);
-        self.answer_later(proof.active, proof.turn, true);
+    /// The same as this window starts, with what the accounts' windows open
+    /// already ask: its first picture hides them already.
+    pub(crate) fn start_lent(&mut self, lent: Option<Proof>, asks: Vec<(PathBuf, Proof)>) {
+        self.stream_proof.lent = lent.filter(|proof| proof.active);
+        let accounts = asks.into_iter();
+        self.take_asks(accounts.map(|(folder, proof)| (Asker::Account(folder), proof)));
+        let hides = self.hides_chats();
+        self.stream_proof.since = hides.then(Instant::now);
+        if hides {
+            self.stream_proof.turn = next_turn(self.stream_proof.turn);
+        }
+        crate::desktop::desktop().hide_curtain(hides);
+        if let Some(proof) = lent {
+            self.answer_later(proof.active, proof.turn, true);
+        }
+    }
+
+    /// Reads what the chat windows and the accounts' windows ask now: whether
+    /// they share, and how the chats hide for it. They hide here and in every
+    /// other window until the last of them no longer does.
+    pub(crate) fn hear_asks(&mut self) -> Task<Message> {
+        let chats = crate::chatwin::asks().into_iter();
+        let accounts = crate::account_lock::asks(self.client.root()).into_iter();
+        let chats = chats.map(|(room, proof)| (Asker::Chat(room), proof));
+        let accounts = accounts.map(|(folder, proof)| (Asker::Account(folder), proof));
+        if !self.take_asks(chats.chain(accounts)) {
+            return Task::none();
+        }
+        self.close_panels();
+        self.refresh_stream_proof()
+    }
+
+    /// Whether they changed.
+    fn take_asks(&mut self, asks: impl Iterator<Item = (Asker, Proof)>) -> bool {
+        let proof = &mut self.stream_proof;
+        let now = Instant::now();
+        let mut again = false;
+        let below: Vec<Below> = asks
+            .filter(|(_, asked)| asked.active)
+            .map(|(from, asked)| {
+                let mut before = proof.below.iter();
+                let before = before
+                    .find(|below| below.from == from)
+                    .filter(|below| below.proof.turn == asked.turn);
+                again |= before.is_none();
+                Below {
+                    from,
+                    proof: asked,
+                    answered: before.is_some_and(|below| below.answered),
+                    until: before.map_or_else(|| now + LIMIT, |below| below.until),
+                    off: before.is_some_and(|below| below.off),
+                }
+            })
+            .collect();
+        let same = below.len() == proof.below.len()
+            && below
+                .iter()
+                .zip(&proof.below)
+                .all(|(now, before)| now.from == before.from && now.proof == before.proof);
+        if same {
+            return false;
+        }
+        proof.below = below;
+        if again {
+            // The window above is asked for them in turn.
+            proof.asks = next_turn(proof.asks);
+            proof.asked = Some(now);
+        }
+        true
+    }
+
+    /// What this window asks of the one above, the main one's of an account's
+    /// or a chat window: that every other hides its chats too while a screen
+    /// is shared from here, or from a window below, or waits to be.
+    pub(crate) fn proof_asks(&self) -> Proof {
+        let proof = &self.stream_proof;
+        // Once it's shared, only what's this window's own holds the others:
+        // what they lend it would hold them for good.
+        let (mut blur, mut blackout) = if proof.waits.is_some() {
+            (self.stream_hidden(), self.capture_hidden())
+        } else {
+            (
+                proof.streaming && self.own_blur(),
+                proof.streaming && self.own_blackout(),
+            )
+        };
+        for below in proof.below.iter().filter(|below| !below.off) {
+            blur |= below.proof.blur;
+            blackout |= below.proof.blackout;
+        }
+        Proof {
+            active: blur || blackout,
+            offered: true,
+            blur,
+            blackout,
+            turn: proof.asks,
+            listens: true,
+            asked: true,
+        }
+    }
+
+    /// Whether every window above and beside this one hides its chats, as it
+    /// was last asked to.
+    fn above_covered(&self) -> bool {
+        let proof = &self.stream_proof;
+        if !self.proof_asks().active {
+            return true;
+        }
+        if crate::chatwin::is_child() {
+            // One of an earlier version takes nothing.
+            return !proof.above || proof.heard == Some(proof.asks);
+        }
+        crate::account_lock::above_covered(self.client.root(), proof.asks)
+    }
+
+    /// Whether a share here, or a window that asked, waits for the chats to
+    /// hide.
+    pub(crate) fn hiding_waited(&self) -> bool {
+        let proof = &self.stream_proof;
+        proof.waits.is_some()
+            || proof.answer.is_some()
+            || proof.below.iter().any(|below| !below.answered)
     }
 
     fn answer_later(&mut self, on: bool, turn: u64, account: bool) {
@@ -263,7 +459,7 @@ impl App {
     /// What the chat windows and the accounts' windows are told.
     pub(crate) fn proof_told(&self) -> Proof {
         let prefs = &self.layout.prefs;
-        let lent = self.stream_proof.lent.is_some();
+        let lent = self.lent_proofs().next().is_some();
         Proof {
             active: self.stream_proof.active || lent,
             offered: lent || prefs.stream_proof.unwrap_or(true),
@@ -278,6 +474,8 @@ impl App {
                 prefs.stream_proof_blackout.unwrap_or(false)
             },
             turn: self.stream_proof.turn,
+            listens: true,
+            asked: false,
         }
     }
 
@@ -289,6 +487,8 @@ impl App {
             blur: self.stream_hidden(),
             blackout: self.capture_hidden(),
             turn: self.stream_proof.turn,
+            listens: true,
+            asked: self.lent_proofs().any(|lent| lent.asked),
         }
     }
 
@@ -345,6 +545,7 @@ impl App {
         } else {
             proof.windows.clear();
         }
+        crate::desktop::desktop().hide_curtain(hides);
         // LarpCord shows the real profiles while it's on, but for the
         // email and phone.
         let larpcord = crate::larpcord::refresh(self);
@@ -379,11 +580,14 @@ impl App {
     /// Whether captures leave BACKCORD's windows out now: it's on, and
     /// Blackout Stream with it.
     pub(crate) fn capture_hidden(&self) -> bool {
+        self.lent_proofs().any(|lent| lent.blackout) || self.own_blackout()
+    }
+
+    fn own_blackout(&self) -> bool {
         let prefs = &self.layout.prefs;
-        self.stream_proof.lent.is_some_and(|lent| lent.blackout)
-            || (self.stream_proof.active
-                && prefs.stream_proof.unwrap_or(true)
-                && prefs.stream_proof_blackout.unwrap_or(false))
+        self.stream_proof.active
+            && prefs.stream_proof.unwrap_or(true)
+            && prefs.stream_proof_blackout.unwrap_or(false)
     }
 
     /// What `opened`, a window just asked for beside the main one, needs
@@ -449,6 +653,7 @@ impl App {
         if self.hides_chats() {
             // Asked again, also of windows that hid them before.
             self.stream_proof.turn = next_turn(self.stream_proof.turn);
+            self.stream_proof.asks = next_turn(self.stream_proof.asks);
             self.stream_proof.asked = Some(Instant::now());
             self.stream_proof.all_drawn = None;
             return hides;
@@ -524,11 +729,27 @@ impl App {
         if let Some(command) = self.stream_proof.soon.take() {
             tasks.push(self.share_hidden(command, None));
         }
+        // A chat window that shared may have closed.
+        let gone = self.asked_by(|from| match from {
+            Asker::Chat(room) => !crate::chatwin::is_open(room),
+            Asker::Account(_) => false,
+        });
+        if gone {
+            tasks.push(self.hear_asks());
+        }
         tasks.push(self.follow_windows());
-        let proof = &self.stream_proof;
-        if proof.waits.is_some() || proof.answer.is_some() {
+        if self.hiding_waited() {
             tasks.push(self.follow_waiting());
         }
+        // Whoever asked says when it's over, unless it ends first.
+        if !self.stream_proof.checking
+            && (self.asked_by(|from| matches!(from, Asker::Account(_)))
+                || self.stream_proof.lent.is_some_and(|lent| lent.asked))
+        {
+            self.stream_proof.checking = true;
+            tasks.push(after(CHECKS, Message::StreamProof(Event::Check)));
+        }
+        let waited = self.hiding_waited();
         // Neither draws: what brings them back is a message.
         let away = self.shell.minimized || self.shell.unseen;
         let away = self.shell.window.filter(|_| away);
@@ -539,7 +760,7 @@ impl App {
             .filter(|hiding| matches!(hiding.out, Out::Asked | Out::Held));
         let comes_back = held.clone().any(|hiding| hiding.drawn.is_some());
         let later = held.any(|hiding| Some(hiding.window) != away);
-        if proof.waits.is_some() || proof.answer.is_some() || comes_back {
+        if waited || comes_back {
             if !proof.looking {
                 proof.looking = true;
                 tasks.push(after(LOOK_AGAIN, Message::StreamProof(Event::Look)));
@@ -549,6 +770,11 @@ impl App {
             tasks.push(after(LOOK_LATER, Message::StreamProof(Event::LookLater)));
         }
         Task::batch(tasks)
+    }
+
+    fn asked_by(&self, whose: impl Fn(&Asker) -> bool) -> bool {
+        let mut below = self.stream_proof.below.iter();
+        below.any(|below| whose(&below.from))
     }
 
     /// Notes when each window first shows its chats hidden. One that waits too
@@ -563,8 +789,9 @@ impl App {
         let hidden = self.capture_hidden();
         let minimized = self.shell.window.filter(|_| self.shell.minimized);
         let now = Instant::now();
+        let waited = self.hiding_waited();
         let proof = &mut self.stream_proof;
-        let slow = (proof.waits.is_some() || proof.answer.is_some())
+        let slow = waited
             && proof
                 .asked
                 .is_some_and(|asked| now.duration_since(asked) >= HELD_AFTER);
@@ -622,25 +849,31 @@ impl App {
 
     fn follow_waiting(&mut self) -> Task<Message> {
         let turn = self.stream_proof.turn;
-        let drawn = self.own_covered()
-            && crate::chatwin::all_covered(turn)
-            && crate::account_lock::all_covered(self.client.root(), turn);
-        let now = Instant::now();
         let hides = self.hides_chats();
+        // This window and those below: all that one above asks for.
+        let below = !hides
+            || (self.own_covered()
+                && crate::chatwin::all_covered(turn)
+                && crate::account_lock::all_covered(self.client.root(), turn));
+        // And those above and beside.
+        let drawn = below && self.above_covered();
+        let now = Instant::now();
         let more = if self.still_tries() {
             LIMIT
         } else {
             Duration::ZERO
         };
         // Once all hide, only the moment that takes to show is left.
-        let late = |until: Instant| !drawn && now >= until + more;
+        let late = |until: Instant, drawn: bool| !drawn && now >= until + more;
         let proof = &mut self.stream_proof;
         if !drawn {
             proof.all_drawn = None;
         }
         let since = drawn.then(|| *proof.all_drawn.get_or_insert(now));
-        if let Some(answer) = proof.answer.take_if(|answer| drawn || late(answer.until))
-            && drawn
+        if let Some(answer) = proof
+            .answer
+            .take_if(|answer| below || late(answer.until, below))
+            && below
         {
             if answer.account {
                 crate::account_lock::say_covered(self.client.root(), answer.turn);
@@ -648,10 +881,24 @@ impl App {
                 crate::chatwin::say_covered(answer.turn);
             }
         }
+        let asked = proof.below.iter_mut().filter(|below| !below.answered);
+        for below in asked.filter(|below| drawn || late(below.until, drawn)) {
+            below.answered = true;
+            match &below.from {
+                _ if !drawn => {}
+                Asker::Chat(room) => crate::chatwin::say_heard(room, below.proof.turn),
+                Asker::Account(folder) => {
+                    crate::account_lock::say_heard(folder, below.proof.turn);
+                }
+            }
+        }
         // Turned off by hand meanwhile, there's nothing to wait for.
         let ready = !hides || since.is_some_and(|since| now.duration_since(since) >= SETTLES);
         let proof = &mut self.stream_proof;
-        let Some(waits) = proof.waits.take_if(|waits| ready || late(waits.until)) else {
+        let Some(waits) = proof
+            .waits
+            .take_if(|waits| ready || late(waits.until, drawn))
+        else {
             return Task::none();
         };
         let task = if ready {

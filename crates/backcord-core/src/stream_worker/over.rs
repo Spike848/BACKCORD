@@ -13,7 +13,7 @@ const INK_FADES: Duration = Duration::from_millis(600);
 const PICTURE_WAITED: Duration = Duration::from_millis(100);
 /// How many pictures go after a change with nothing else moving, as an
 /// encoder may hold one back.
-const AGAIN: u8 = 3;
+pub(super) const AGAIN: u8 = 3;
 
 /// The strokes over the pictures, and what sends them while nothing in
 /// what's shared moves.
@@ -35,22 +35,47 @@ pub(super) struct Over {
     under: Vec<(u8, u32, u8)>,
     /// The last picture as it was filmed, and the part of the source it has;
     /// none once a newer one went out with nothing to draw on it.
-    clean: Option<(I420Buffer, View)>,
+    pub(super) clean: Option<(I420Buffer, View)>,
     /// When a stroke came with no picture to draw it on, until one comes or
     /// is asked for.
     waits: Option<Instant>,
     /// When a picture was last filmed.
     filmed: Option<Instant>,
     /// How many pictures the last change is still to go out with.
-    owed: u8,
+    pub(super) owed: u8,
     /// The preview hasn't the last of them.
     behind: bool,
+    /// This account's camera, in a corner over them.
+    camera: Option<Filmed>,
 }
 
 impl Over {
     /// Pictures are to be kept or drawn on: not for a pen out alone.
     fn on(&self) -> bool {
-        !self.strokes.is_empty() || self.owed > 0
+        !self.strokes.is_empty() || self.owed > 0 || self.camera.is_some()
+    }
+
+    /// The camera shows over the pictures so from now on, or no more.
+    pub(super) fn show_camera(&mut self, camera: Option<Filmed>, now: Instant) {
+        if camera.is_none() && self.camera.is_none() {
+            return;
+        }
+        self.camera = camera;
+        self.owed = AGAIN;
+        if self.clean.is_none() {
+            self.waits.get_or_insert(now);
+        }
+    }
+
+    /// As if nothing had been filmed for a while.
+    #[cfg(test)]
+    pub(super) fn rest(&mut self) {
+        self.filmed = None;
+    }
+
+    /// The camera shown, to move it.
+    pub(super) fn camera(&mut self) -> Option<&mut Filmed> {
+        self.camera.as_mut()
     }
 
     fn hear(&mut self, ink: Ink, now: Instant) {
@@ -151,9 +176,16 @@ impl Over {
         self.waits = None;
     }
 
-    /// Lays them over `picture`, which has `view` of the source, until
-    /// [`Over::lift`].
+    /// Lays them, and the camera, over `picture`, which has `view` of the
+    /// source, until [`Over::lift`].
     pub(super) fn lay(&mut self, picture: &mut I420Buffer, view: View, now: Instant) {
+        self.lay_ink(picture, view, now);
+        if let Some(camera) = &mut self.camera {
+            camera.lay(picture);
+        }
+    }
+
+    fn lay_ink(&mut self, picture: &mut I420Buffer, view: View, now: Instant) {
         self.under.clear();
         if self.strokes.is_empty() {
             return;
@@ -209,6 +241,10 @@ impl Over {
 
     /// Puts back what they were last laid over, in the same picture.
     pub(super) fn lift(&mut self, picture: &mut I420Buffer) {
+        // What was laid last first.
+        if let Some(camera) = &mut self.camera {
+            camera.lift(picture);
+        }
         if self.under.is_empty() {
             return;
         }
@@ -302,6 +338,10 @@ impl Sink {
     /// alone, not even copied.
     pub(super) fn put_inked(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
         let view = self.showing.part_drawn();
+        if !self.hidden_in(picture, view) {
+            self.showing.over.clean = None;
+            return Ok(());
+        }
         let over = &mut self.showing.over;
         over.filmed = Some(Instant::now());
         if !over.on() {
@@ -353,6 +393,10 @@ impl Sink {
             .is_some()
         {
             self.recapture = true;
+        }
+        // The camera moves where the screen doesn't.
+        if over.camera.as_mut().is_some_and(Filmed::take) {
+            over.owed = over.owed.max(1);
         }
         // While pictures come, the next has it.
         let apart = Duration::from_secs(2) / self.fps.max(1);

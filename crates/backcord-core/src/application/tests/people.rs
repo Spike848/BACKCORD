@@ -170,11 +170,15 @@ fn members_shows_for_moderators_and_invites_for_manage_server() {
         [
             SettingsSection::Members,
             SettingsSection::Applications,
-            SettingsSection::Roles
+            SettingsSection::Roles,
+            SettingsSection::ModBoard
         ]
     );
     let app = granting(permission::MANAGE_NICKNAMES);
-    assert_eq!(app.settings_sections(SERVER), [SettingsSection::Members]);
+    assert_eq!(
+        app.settings_sections(SERVER),
+        [SettingsSection::Members, SettingsSection::ModBoard]
+    );
     let app = granting(permission::MANAGE_GUILD);
     let sections = app.settings_sections(SERVER);
     let at = |section| sections.iter().position(|&known| known == section).unwrap();

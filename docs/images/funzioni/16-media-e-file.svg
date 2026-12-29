@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3663" viewBox="0 0 1200 3663">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3957" viewBox="0 0 1200 3957">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3643" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3937" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 3663 C35 3598 15 3558 65 3513 C57 3588 105 3600 88 3663Z" fill="url(#flame)"/>
-  <path d="M1110 3663 C1148 3593 1120 3558 1175 3506 C1166 3588 1200 3602 1200 3663Z" fill="url(#flame)"/>
+  <path d="M0 3957 C35 3892 15 3852 65 3807 C57 3882 105 3894 88 3957Z" fill="url(#flame)"/>
+  <path d="M1110 3957 C1148 3887 1120 3852 1175 3800 C1166 3882 1200 3896 1200 3957Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="3643" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="3937" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="3643" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="3937" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">MEDIA E FILE</text><text x="1160" y="57" class="c" text-anchor="end">38 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">MEDIA E FILE</text><text x="1160" y="57" class="c" text-anchor="end">40 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -108,32 +108,36 @@
   <text x="52" y="2460" class="n">Confronto immagini</text><text x="362" y="2460" class="d">Confronta due immagini della chat, una sopra l'altra con un cursore in mezzo: Scegli</text><text x="362" y="2483" class="d">per il confronto nel menu della prima, poi Confronta con l'immagine scelta in quello</text><text x="362" y="2506" class="d">della seconda.</text>
   <rect x="12" y="2528" width="1176" height="124" fill="#100d0e"/>
   <text x="52" y="2561" class="n">Confronto messaggi</text><text x="362" y="2561" class="d">Confronta due messaggi parola per parola, anche di conversazioni diverse: Scegli per</text><text x="362" y="2584" class="d">il confronto nel menu del primo, poi Confronta con il messaggio scelto in quello del</text><text x="362" y="2607" class="d">secondo. Due messaggi selezionati con Ctrl e un clic hanno Confronta nel loro menu</text><text x="362" y="2630" class="d">anche a plug-in spento. Spento di default.</text>
-  <rect x="12" y="2652" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2685" class="n">Parole modificate</text><text x="362" y="2685" class="d">Con Registro messaggi, segna nella chat e nel registro le parole cambiate da una</text><text x="362" y="2708" class="d">modifica: quelle tolte barrate, quelle aggiunte sottolineate. Mostra modifiche, nel</text><text x="362" y="2731" class="d">menu di un messaggio modificato, le mostra anche a plug-in spento. Spento di default.</text>
-  <rect x="12" y="2753" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2786" class="n">Vai a una data</text><text x="52" y="2809" class="n">scrivendola</text><text x="362" y="2786" class="d">Nella casella di ricerca scrivi &quot;venerdì scorso&quot;, &quot;3 settimane fa&quot; o &quot;5 marzo 2025&quot;,</text><text x="362" y="2809" class="d">in italiano o in inglese: una riga porta la conversazione a quel giorno. Dopo Vai a</text><text x="362" y="2832" class="d">una data basta Invio.</text>
-  <rect x="12" y="2854" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2887" class="n">Cartella di immagini</text><text x="362" y="2887" class="d">Cartella di immagini nel menu + del campo del messaggio mostra le immagini di una</text><text x="362" y="2910" class="d">cartella di questo PC scelta da te: clicca su una per allegarla al messaggio.</text>
-  <rect x="12" y="2932" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2965" class="n">Lente sulle immagini</text><text x="362" y="2965" class="d">Nel visualizzatore di immagini, tieni premuto Alt sopra l'immagine per una lente che</text><text x="362" y="2988" class="d">ingrandisce ciò che sta sotto il puntatore; con Alt premuto la rotellina cambia</text><text x="362" y="3011" class="d">l'ingrandimento.</text>
-  <rect x="12" y="3033" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3066" class="n">Testo dalle immagini</text><text x="52" y="3089" class="n">(OCR)</text><text x="362" y="3066" class="d">Copia testo dell'immagine, nel menu di un'immagine, legge il testo che contiene e lo</text><text x="362" y="3089" class="d">copia: letto su questo PC, dal lettore di Windows o altrove da Tesseract.</text>
-  <rect x="12" y="3111" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3144" class="n">Video YouTube con</text><text x="52" y="3167" class="n">Invidious</text><text x="362" y="3144" class="d">I video YouTube nei messaggi si riproducono nel player di un'istanza Invidious invece</text><text x="362" y="3167" class="d">che in quello di YouTube, senza il tracciamento di Google: la tua, o la più veloce</text><text x="362" y="3190" class="d">trovata da sola.</text>
-  <rect x="12" y="3212" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3245" class="n">Altri formati immagine</text><text x="362" y="3245" class="d">La scheda di un allegato SVG, BMP, ICO o TIFF ha Espandi, che disegna l'immagine in</text><text x="362" y="3268" class="d">chat invece di lasciarla come file da salvare.</text>
-  <rect x="12" y="3290" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3323" class="n">Anteprime musicali</text><text x="362" y="3323" class="d">Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci</text><text x="362" y="3346" class="d">anteprima fa sentire qui i 30 secondi di anteprima del brano.</text>
-  <rect x="12" y="3368" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3412" class="n">Salva GIF Tenor come GIF</text><text x="362" y="3412" class="d">gif invece del video che Discord riproduce.</text>
-  <rect x="12" y="3446" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3479" class="n">Blocco pubblicità</text><text x="52" y="3502" class="n">YouTube</text><text x="362" y="3479" class="d">Toglie la pubblicità dal player di YouTube nei messaggi e in Watch Together, e</text><text x="362" y="3502" class="d">riproduce su Invidious, oppure nel browser, un video che YouTube non lascia riprodurre</text><text x="362" y="3525" class="d">su altri siti.</text>
-  <rect x="12" y="3547" width="1176" height="104" fill="#171112"/>
-  <text x="52" y="3580" class="n">Nome dell'immagine</text><text x="362" y="3580" class="d">Il nome del file di un'immagine compare nel suo angolo in basso a sinistra solo mentre</text><text x="362" y="3603" class="d">ci passi sopra, su una riga che finisce con … se non ci sta, mai più largo</text><text x="362" y="3626" class="d">dell'immagine e mai sopra un video o la casella di scrittura.</text>
-  <path d="M340 86 V3653" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <rect x="12" y="2652" width="1176" height="170" fill="#171112"/>
+  <text x="52" y="2685" class="n">Tasti Vim</text><text x="362" y="2685" class="d">Ci si muove nella chat con le lettere, quando la tastiera è lì (un clic sulla chat,</text><text x="362" y="2708" class="d">F6, o Maiusc+Tab dal campo del messaggio): J e K al messaggio successivo e precedente,</text><text x="362" y="2731" class="d">G e Maiusc+G al più vecchio caricato e al più recente, N e Maiusc+N al risultato di</text><text x="362" y="2754" class="d">ricerca o alla conversazione non letta successivi e precedenti, R risponde, E</text><text x="362" y="2777" class="d">modifica, I torna a scrivere. Mai mentre si scrive; elencati fra le scorciatoie quando</text><text x="362" y="2800" class="d">è acceso. Spento di default.</text>
+  <rect x="12" y="2822" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="2855" class="n">Catena di risposte</text><text x="362" y="2855" class="d">Mostra catena di risposte, nel menu di un messaggio, mette in ordine accanto alla chat</text><text x="362" y="2878" class="d">tutta la catena di risposte di cui fa parte: dal primo messaggio alle risposte</text><text x="362" y="2901" class="d">caricate. Quelle non caricate vengono chieste a Discord una alla volta, al massimo 50,</text><text x="362" y="2924" class="d">poi solo con Carica altro. Spento di default.</text>
+  <rect x="12" y="2946" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2979" class="n">Parole modificate</text><text x="362" y="2979" class="d">Con Registro messaggi, segna nella chat e nel registro le parole cambiate da una</text><text x="362" y="3002" class="d">modifica: quelle tolte barrate, quelle aggiunte sottolineate. Mostra modifiche, nel</text><text x="362" y="3025" class="d">menu di un messaggio modificato, le mostra anche a plug-in spento. Spento di default.</text>
+  <rect x="12" y="3047" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3080" class="n">Vai a una data</text><text x="52" y="3103" class="n">scrivendola</text><text x="362" y="3080" class="d">Nella casella di ricerca scrivi &quot;venerdì scorso&quot;, &quot;3 settimane fa&quot; o &quot;5 marzo 2025&quot;,</text><text x="362" y="3103" class="d">in italiano o in inglese: una riga porta la conversazione a quel giorno. Dopo Vai a</text><text x="362" y="3126" class="d">una data basta Invio.</text>
+  <rect x="12" y="3148" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3181" class="n">Cartella di immagini</text><text x="362" y="3181" class="d">Cartella di immagini nel menu + del campo del messaggio mostra le immagini di una</text><text x="362" y="3204" class="d">cartella di questo PC scelta da te: clicca su una per allegarla al messaggio.</text>
+  <rect x="12" y="3226" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3259" class="n">Lente sulle immagini</text><text x="362" y="3259" class="d">Nel visualizzatore di immagini, tieni premuto Alt sopra l'immagine per una lente che</text><text x="362" y="3282" class="d">ingrandisce ciò che sta sotto il puntatore; con Alt premuto la rotellina cambia</text><text x="362" y="3305" class="d">l'ingrandimento.</text>
+  <rect x="12" y="3327" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3360" class="n">Testo dalle immagini</text><text x="52" y="3383" class="n">(OCR)</text><text x="362" y="3360" class="d">Copia testo dell'immagine, nel menu di un'immagine, legge il testo che contiene e lo</text><text x="362" y="3383" class="d">copia: letto su questo PC, dal lettore di Windows o altrove da Tesseract.</text>
+  <rect x="12" y="3405" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3438" class="n">Video YouTube con</text><text x="52" y="3461" class="n">Invidious</text><text x="362" y="3438" class="d">I video YouTube nei messaggi si riproducono nel player di un'istanza Invidious invece</text><text x="362" y="3461" class="d">che in quello di YouTube, senza il tracciamento di Google: la tua, o la più veloce</text><text x="362" y="3484" class="d">trovata da sola.</text>
+  <rect x="12" y="3506" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3539" class="n">Altri formati immagine</text><text x="362" y="3539" class="d">La scheda di un allegato SVG, BMP, ICO o TIFF ha Espandi, che disegna l'immagine in</text><text x="362" y="3562" class="d">chat invece di lasciarla come file da salvare.</text>
+  <rect x="12" y="3584" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3617" class="n">Anteprime musicali</text><text x="362" y="3617" class="d">Sotto un messaggio con un link Spotify, Apple Music, Deezer o Tidal, Riproduci</text><text x="362" y="3640" class="d">anteprima fa sentire qui i 30 secondi di anteprima del brano.</text>
+  <rect x="12" y="3662" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3706" class="n">Salva GIF Tenor come GIF</text><text x="362" y="3706" class="d">gif invece del video che Discord riproduce.</text>
+  <rect x="12" y="3740" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3773" class="n">Blocco pubblicità</text><text x="52" y="3796" class="n">YouTube</text><text x="362" y="3773" class="d">Toglie la pubblicità dal player di YouTube nei messaggi e in Watch Together, e</text><text x="362" y="3796" class="d">riproduce su Invidious, oppure nel browser, un video che YouTube non lascia riprodurre</text><text x="362" y="3819" class="d">su altri siti.</text>
+  <rect x="12" y="3841" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="3874" class="n">Nome dell'immagine</text><text x="362" y="3874" class="d">Il nome del file di un'immagine compare nel suo angolo in basso a sinistra solo mentre</text><text x="362" y="3897" class="d">ci passi sopra, su una riga che finisce con … se non ci sta, mai più largo</text><text x="362" y="3920" class="d">dell'immagine e mai sopra un video o la casella di scrittura.</text>
+  <path d="M340 86 V3947" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 380 H1188 M12 458 H1188 M12 536 H1188 M12 614 H1188 M12 715 H1188 M12 793 H1188 M12 871 H1188 M12 972 H1188 M12 1050 H1188 M12 1128 H1188 M12 1206 H1188 M12 1307 H1188 M12 1385 H1188 M12 1463 H1188 M12 1541 H1188 M12 1619 H1188 M12 1812 H1188 M12 1936 H1188 M12 2014 H1188 M12 2092 H1188 M12 2170 H1188 M12 2248 H1188 M12 2326 H1188 M12 2427 H1188 M12 2528 H1188 M12 2652 H1188 M12 2753 H1188 M12 2854 H1188 M12 2932 H1188 M12 3033 H1188 M12 3111 H1188 M12 3212 H1188 M12 3290 H1188 M12 3368 H1188 M12 3446 H1188 M12 3547 H1188"/>
+    <path d="M12 210 H1188 M12 380 H1188 M12 458 H1188 M12 536 H1188 M12 614 H1188 M12 715 H1188 M12 793 H1188 M12 871 H1188 M12 972 H1188 M12 1050 H1188 M12 1128 H1188 M12 1206 H1188 M12 1307 H1188 M12 1385 H1188 M12 1463 H1188 M12 1541 H1188 M12 1619 H1188 M12 1812 H1188 M12 1936 H1188 M12 2014 H1188 M12 2092 H1188 M12 2170 H1188 M12 2248 H1188 M12 2326 H1188 M12 2427 H1188 M12 2528 H1188 M12 2652 H1188 M12 2822 H1188 M12 2946 H1188 M12 3047 H1188 M12 3148 H1188 M12 3226 H1188 M12 3327 H1188 M12 3405 H1188 M12 3506 H1188 M12 3584 H1188 M12 3662 H1188 M12 3740 H1188 M12 3841 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -164,26 +168,28 @@
     <path d="M31 2454 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2555 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2679 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2780 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2881 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2959 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3060 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3138 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3239 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3317 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3406 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3473 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3574 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2849 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2973 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3074 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3175 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3253 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3354 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3432 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3533 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3611 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3700 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3767 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3868 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 3652 C160 3628 220 3668 365 3648 S620 3628 770 3651 S1030 3673 1200 3638" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 3946 C160 3922 220 3962 365 3942 S620 3922 770 3945 S1030 3967 1200 3932" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="3643" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="3643" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="3629" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="3937" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="3937" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="3923" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="3636" r="2.5"/><circle cx="1173" cy="3636" r="2.5"/>
+  <circle cx="27" cy="3930" r="2.5"/><circle cx="1173" cy="3930" r="2.5"/>
 </g>
 </svg>

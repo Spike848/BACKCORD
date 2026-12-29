@@ -3,14 +3,14 @@
 //! watches. Its lines in the stream's menu, and what they do; the worker's
 //! side is `backcord_core`'s `stream_worker/showing.rs`.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use backcord_core::{
     application::Action,
-    stream_worker::{Still, View},
-    voice::Command,
+    stream_worker::{Corner, Still, View},
+    voice::{Command, SharePhase},
 };
-use backcord_iced_kit::i18n::tr;
+use backcord_iced_kit::i18n::{tf, tr};
 use iced::{Element, Task};
 
 use super::{popups::popup_row, stage};
@@ -35,7 +35,17 @@ pub enum Event {
     /// The part viewers see; none for the whole, the wheel this window's own
     /// again.
     View(Option<View>),
+    /// It pauses by itself while the PC is locked, or no more.
+    Locks(bool),
+    /// This account's camera shows over it while it's on, or no more; in
+    /// which corner, and how tall, in percent of the picture.
+    Camera(bool),
+    CameraCorner(Corner),
+    CameraSize(u8),
 }
+
+/// How tall the camera may be over the stream, in percent of it.
+const CAMERA_SIZES: [(u8, &str); 3] = [(15, "Small"), (25, "Medium##size"), (35, "Large")];
 
 /// What a paused stream shows, as chosen.
 fn still(voice: &Voice) -> Still {
@@ -43,6 +53,34 @@ fn still(voice: &Voice) -> Still {
         picture: voice.stream_pause_picture.as_ref().map(PathBuf::from),
         heard: voice.stream_pause_heard,
     }
+}
+
+/// Windows was locked, or no longer is: a stream that was on pauses, where
+/// that's chosen, and goes on after, unless it was paused or let go on by
+/// hand meanwhile.
+pub fn locked(app: &mut App, locked: bool) -> Task<Message> {
+    let ours = app.call.lock_paused.take();
+    let sharing = app.client.state().voice.sharing.as_ref();
+    let Some(sharing) = sharing else {
+        return Task::none();
+    };
+    let of = Arc::downgrade(&sharing.frames);
+    if locked {
+        if ours.is_some_and(|ours| ours.ptr_eq(&of)) {
+            app.call.lock_paused = Some(of);
+            return Task::none();
+        }
+        if !app.layout.voice.stream_pause_locked || sharing.showing.paused {
+            return Task::none();
+        }
+        let paused = update(app, Event::Pause(true));
+        app.call.lock_paused = Some(of);
+        return paused;
+    }
+    if ours.is_some_and(|ours| ours.ptr_eq(&of)) {
+        return update(app, Event::Pause(false));
+    }
+    Task::none()
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -54,7 +92,37 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         .as_ref()
         .map(|sharing| sharing.showing);
     let command = match event {
-        Event::Pause(on) => Command::PauseStream(on.then(|| still(&app.layout.voice))),
+        Event::Pause(on) => {
+            app.call.lock_paused = None;
+            Command::PauseStream(on.then(|| still(&app.layout.voice)))
+        }
+        Event::Locks(on) => {
+            app.layout.voice.stream_pause_locked = on;
+            store(app.client.root(), "stream_pause_locked", on);
+            return Task::none();
+        }
+        Event::Camera(_) | Event::CameraCorner(_) | Event::CameraSize(_) => {
+            let root = app.client.root().to_owned();
+            let voice = &mut app.layout.voice;
+            match event {
+                Event::Camera(on) => {
+                    voice.stream_camera = on;
+                    store(&root, "stream_camera", on);
+                }
+                Event::CameraCorner(corner) => {
+                    voice.stream_camera_corner = Some(corner);
+                    store(&root, "stream_camera_corner", corner);
+                }
+                Event::CameraSize(percent) => {
+                    voice.stream_camera_size = Some(percent);
+                    store(&root, "stream_camera_size", percent);
+                }
+                _ => {}
+            }
+            // The call's loop takes it up.
+            backcord_core::stream_camera::choose(voice.stream_inset());
+            return Task::none();
+        }
         Event::Pick => {
             return Task::perform(
                 async {
@@ -159,6 +227,91 @@ pub fn rows<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         None,
         Check::Box(near),
         press(Event::View((!near).then_some(View::WHOLE))),
+    ));
+    let hidden = ctx.call.areas.count();
+    let words = if hidden == 0 {
+        tr("Draw boxes over a password or an address: they go out blurred").into()
+    } else {
+        tf("Hidden parts: {}", &[hidden.to_string()]).into()
+    };
+    let showing = sharing.showing;
+    let shows =
+        sharing.phase == SharePhase::Live && !(sharing.blurred || showing.paused || showing.board);
+    let open = super::Event::Areas(stage::areas::Event::Open(true));
+    rows.push(popup_row(
+        ctx,
+        tr("Hide parts of the stream"),
+        Some(words),
+        Some(Icon::EyeOff),
+        Check::None,
+        shows.then_some(Message::Call(open)),
+    ));
+    // Only Windows says when it's locked.
+    if cfg!(any(windows, test)) {
+        let locks = voice.stream_pause_locked;
+        rows.push(popup_row(
+            ctx,
+            tr("Pause while the PC is locked"),
+            Some(tr("It goes on by itself once you're back").into()),
+            None,
+            Check::Box(locks),
+            press(Event::Locks(!locks)),
+        ));
+    }
+    rows
+}
+
+/// The camera menu's lines for the camera over the stream: whether, and
+/// where. They never turn the camera on.
+pub fn camera_rows<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
+    if !stage::can_share(ctx) && ctx.state.voice.sharing.is_none() {
+        return Vec::new();
+    }
+    let press = |event: Event| Some(Message::Call(super::Event::OnAir(event)));
+    let voice = &ctx.layout.voice;
+    let on = voice.stream_camera;
+    let mut rows = vec![popup_row(
+        ctx,
+        tr("Show over my stream"),
+        Some(tr("While your camera is on, who watches your stream sees it in a corner").into()),
+        None,
+        Check::Box(on),
+        press(Event::Camera(!on)),
+    )];
+    if !on {
+        return rows;
+    }
+    // A press takes the next one.
+    let corner = voice.stream_camera_corner.unwrap_or_default();
+    let (named, next) = match corner {
+        Corner::TopLeft => ("Top left", Corner::TopRight),
+        Corner::TopRight => ("Top right", Corner::BottomRight),
+        Corner::BottomRight => ("Bottom right", Corner::BottomLeft),
+        Corner::BottomLeft => ("Bottom left", Corner::TopLeft),
+    };
+    rows.push(popup_row(
+        ctx,
+        tr("Corner"),
+        Some(tr(named).into()),
+        None,
+        Check::None,
+        press(Event::CameraCorner(next)),
+    ));
+    let size = voice
+        .stream_camera_size
+        .unwrap_or(crate::layout::CAMERA_SIZE);
+    let at = CAMERA_SIZES
+        .iter()
+        .position(|(percent, _)| *percent >= size)
+        .unwrap_or(CAMERA_SIZES.len() - 1);
+    let next = CAMERA_SIZES[(at + 1) % CAMERA_SIZES.len()].0;
+    rows.push(popup_row(
+        ctx,
+        tr("Size"),
+        Some(tr(CAMERA_SIZES[at].1).into()),
+        None,
+        Check::None,
+        press(Event::CameraSize(next)),
     ));
     rows
 }

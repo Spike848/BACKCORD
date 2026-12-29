@@ -52,6 +52,7 @@ macro_rules! plugin_batches {
                 InboxToDo inbox_to_do_page [inbox_to_do] inbox_to_do_extra mi1_on mi1_text,
                 PlaceTools place_tools_page [place_tools] place_tools_extra ms1_on ms1_text,
                 MuteTopics mute_topics_page [] mute_topics_extra mt1_on mt1_text,
+                WaysAround ways_around_page [ways_around] ways_around_extra mw1_on mw1_text,
             ]
             $($rest)*
         }

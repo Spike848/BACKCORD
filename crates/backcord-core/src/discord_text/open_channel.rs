@@ -460,6 +460,9 @@ pub struct OpenChannel {
     /// A page of messages arrived, or was kept on disk, so there's something
     /// to show.
     pub(super) loaded: bool,
+    /// Its first page is on its way, with nothing kept on disk to show
+    /// meanwhile ([`Self::holds_back`]).
+    pub(super) awaited: bool,
     /// Its newest messages are as Discord has them: the latest page came,
     /// and every live event since went in. Reopened while it is, it shows
     /// what it kept without asking again.
@@ -528,8 +531,17 @@ impl OpenChannel {
         } else {
             discord.view(&open.guild, Some(&open.channel));
         }
+        open.awaited = !open.loaded;
         open.load(discord, done, Load::Latest);
         Some(open)
+    }
+
+    /// Whether what it has isn't yet the conversation: with its first page
+    /// on its way, a message that came live would show alone for a moment,
+    /// and with none, the channel's start, as if nobody had written there.
+    /// What's being sent shows at once.
+    pub(super) fn holds_back(&self) -> bool {
+        !self.loaded && self.pending.is_empty() && (self.awaited || self.shown.messages.is_empty())
     }
 
     /// A channel as it was kept on disk, not on screen.
@@ -582,6 +594,7 @@ impl OpenChannel {
             focusing: false,
             generation: 0,
             loaded: false,
+            awaited: false,
             synced: false,
             missed: Vec::new(),
             latest_wanted: Arc::default(),
@@ -818,6 +831,7 @@ impl OpenChannel {
     /// again.
     pub fn loaded(&mut self, load: Load, page: Page) {
         self.loaded = true;
+        self.awaited = false;
         self.dirty = true;
         match load {
             Load::Latest | Load::Early => {

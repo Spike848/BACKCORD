@@ -37,7 +37,10 @@ pub fn quote(app: &App, item: &str) -> Task<Message> {
         .avatar
         .as_deref()
         .and_then(|url| state.pictures.get(url))
-        .map(|picture| (picture.width, picture.height, picture.rgba.to_vec()));
+        .map(|picture| {
+            let pixels = crate::pictures::straight_pixels(picture).into_owned();
+            (picture.width, picture.height, pixels)
+        });
     // Drawing and compressing a long message's takes several frames.
     Task::perform(
         async move {

@@ -69,7 +69,7 @@ const LEVELS: [Level; 5] = [
     ),
     (
         2,
-        "Medium",
+        "Medium##level",
         "Must also be registered on Discord for longer than 5 minutes.",
         Some(YELLOW),
     ),

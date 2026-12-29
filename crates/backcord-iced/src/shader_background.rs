@@ -118,6 +118,42 @@ pub fn show(prefs: &Prefs) -> f32 {
     number(prefs, plugins::FX_SHOW, 40, 0, 95) as f32 / 100.0
 }
 
+/// Whether any of it does: at 0 the grounds are solid, and nobody would see it
+/// move behind them.
+pub fn seen(prefs: &Prefs) -> bool {
+    show(prefs) > 0.0
+}
+
+/// Follow the music: the pack goes by the sound BACKCORD plays
+/// (`backcord_core::music_level`) and stands still without any.
+fn follows(prefs: &Prefs) -> bool {
+    plugins::text_of(prefs, plugins::FX_MUSIC) == "on"
+}
+
+/// Whether the music is to be listened for now: only while a pack that
+/// follows it shows and may move.
+pub fn listens(app: &App) -> bool {
+    let prefs = &app.layout.prefs;
+    follows(prefs)
+        && on(prefs)
+        && !picture_shown(prefs)
+        && app.window_shows()
+        && crate::pictures::plays(app)
+        && seen(prefs)
+        && number(prefs, plugins::FX_SPEED, 100, 0, 400) > 0
+        && (backcord_iced_kit::renderer::gpu()
+            || plugins::text_of(prefs, plugins::FX_CPU) == "slow")
+}
+
+/// Each time music begins after a silence, for the window to be drawn once:
+/// the pack goes on by itself from there.
+pub fn began() -> impl iced::futures::Stream<Item = ()> {
+    iced::futures::stream::unfold((), |()| async {
+        backcord_core::music_level::began().await;
+        Some(((), ()))
+    })
+}
+
 /// Appearance's custom picture is shown, which it gives way to.
 fn picture_shown(prefs: &Prefs) -> bool {
     prefs
@@ -236,7 +272,7 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
     let colour = |c: Color| [c.r, c.g, c.b, 1.0];
     let base = app.theme_solid.chat;
     let accent = app.theme.accent;
-    let moving = crate::pictures::plays(app);
+    let moving = crate::pictures::plays(app) && seen(prefs);
     let speed = number(prefs, plugins::FX_SPEED, 100, 0, 400) as f32 / 100.0;
     let pack = pack(prefs);
     if backcord_iced_kit::renderer::gpu() {
@@ -251,8 +287,9 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
                 limit: Duration::from_millis(u64::from(limit)),
                 accent: colour(accent),
                 base: colour(base),
-                // Held at no speed, it asks for no frames.
+                // Held at no speed, or wholly hidden, it asks for no frames.
                 moving: moving && speed > 0.0,
+                music: follows(prefs),
             })
             .width(Length::Fill)
             .height(Length::Fill)
@@ -265,6 +302,7 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
         pack,
         speed,
         slow,
+        music: follows(prefs),
         base,
         accent,
     }))
@@ -283,6 +321,8 @@ struct Fx {
     accent: [f32; 4],
     base: [f32; 4],
     moving: bool,
+    /// It goes as fast as the music is loud.
+    music: bool,
 }
 
 /// When the pack's next frame is due.
@@ -336,18 +376,24 @@ struct FxState(Rc<RefCell<Going>>);
 
 #[derive(Default)]
 struct Going {
-    start: Option<Instant>,
+    /// When it last moved; none at rest, so it goes on from where it was.
+    last: Option<Instant>,
+    seconds: f64,
+    /// The music's level as it shows, a little behind what's heard.
+    level: f32,
     pace: Pace,
     governor: Governor,
     moment: Arc<Moment>,
 }
 
 /// What a frame of the pack shows, read by the shader each time the window
-/// is presented: the bits of its seconds, before its speed, and its detail.
+/// is presented: the bits of its seconds, before its speed, its detail and
+/// the music's level.
 #[derive(Debug, Default)]
 struct Moment {
     seconds: AtomicU32,
     detail: AtomicU32,
+    level: AtomicU32,
 }
 
 impl Moment {
@@ -358,6 +404,36 @@ impl Moment {
     /// Its seconds and its detail.
     fn read(&self) -> [f32; 2] {
         [&self.seconds, &self.detail].map(|bits| f32::from_bits(bits.load(Ordering::Relaxed)))
+    }
+
+    fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+}
+
+/// How long the level shown takes to come near the music's.
+const FOLLOWS: f32 = 0.12;
+
+impl Going {
+    /// Moves on to `now`, as fast as the clock or, with the `music` at a
+    /// level, as loud as it is: from rest to twice the clock.
+    fn forward(&mut self, now: Instant, music: Option<f32>) {
+        let passed = self.last.replace(now).map_or(0.0, |last| {
+            now.saturating_duration_since(last).as_secs_f32()
+        });
+        let pace = match music {
+            Some(level) => {
+                self.level += (level - self.level) * (1.0 - (-passed / FOLLOWS).exp());
+                self.level * 2.0
+            }
+            None => {
+                self.level = 0.0;
+                1.0
+            }
+        };
+        self.seconds += f64::from(passed * pace);
+        Moment::put(&self.moment.seconds, self.seconds as f32);
+        Moment::put(&self.moment.level, self.level);
     }
 }
 
@@ -384,12 +460,25 @@ impl Fx {
     /// The window is drawn at `now`: the pack moves on to it. When its next
     /// frame is due; none while it stands still.
     fn go(&self, going: &mut Going, now: Instant) -> Option<window::RedrawRequest> {
-        let start = *going.start.get_or_insert(now);
+        let music = self.music.then(backcord_core::music_level::level);
+        self.go_with(going, now, music)
+    }
+
+    /// [`Fx::go`] by the `music`'s level, none within when nothing plays;
+    /// none for a pack that goes by the clock.
+    fn go_with(
+        &self,
+        going: &mut Going,
+        now: Instant,
+        music: Option<Option<f32>>,
+    ) -> Option<window::RedrawRequest> {
+        let silent = music == Some(None);
         let detail = |level: u8| if level >= LESS_DETAIL { 0.0 } else { 1.0 };
         Moment::put(&going.moment.detail, detail(going.governor.level));
-        if !self.moving || going.governor.level >= STILL {
+        if !self.moving || silent || going.governor.level >= STILL {
             LEVEL.store(going.governor.level, Ordering::Relaxed);
             going.pace = Pace::default();
+            going.last = None;
             return None;
         }
         let every = self.every(going.governor.level);
@@ -401,8 +490,7 @@ impl Fx {
         }
         LEVEL.store(going.governor.level, Ordering::Relaxed);
         Moment::put(&going.moment.detail, detail(going.governor.level));
-        let seconds = now.saturating_duration_since(start).as_secs_f32();
-        Moment::put(&going.moment.seconds, seconds);
+        going.forward(now, music.flatten());
         Some(match (every, going.pace.0) {
             (Some(_), Some(due)) => window::RedrawRequest::At(due),
             _ => window::RedrawRequest::NextFrame,
@@ -480,8 +568,8 @@ pub struct Frame {
 
 impl Frame {
     /// Its uniforms, as `SHADER`'s `U` reads them: where it's drawn in
-    /// the target's pixels, then the time, pack and detail, the accent and
-    /// the ground.
+    /// the target's pixels, then the time, pack, detail and music's level,
+    /// the accent and the ground.
     fn uniforms(&self, bounds: &Rectangle, scale: f32) -> [f32; 16] {
         let [seconds, detail] = self.moment.read();
         [
@@ -492,7 +580,7 @@ impl Frame {
             seconds * self.speed,
             self.pack,
             detail,
-            0.0,
+            self.moment.level(),
             self.accent[0],
             self.accent[1],
             self.accent[2],
@@ -746,7 +834,10 @@ fn starfield(uv: vec2<f32>, t: f32, detail: f32) -> vec3<f32> {
 @fragment
 fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let res = max(u.area.zw, vec2<f32>(1.0));
-    let uv = (position.xy - u.area.xy) / res.y;
+    // Music brings it nearer and brighter, as loud as it is.
+    let level = clamp(u.misc.w, 0.0, 1.0);
+    let centre = vec2<f32>(res.x / res.y, 1.0) * 0.5;
+    let uv = mix((position.xy - u.area.xy) / res.y, centre, 0.05 * level);
     let t = u.misc.x;
     let pack = i32(u.misc.y + 0.5);
     let detail = u.misc.z;
@@ -759,6 +850,7 @@ fn fs(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         case 3: { colour = plasma(uv, t); }
         default: { colour = starfield(uv, t, detail); }
     }
+    colour = colour * (1.0 + 0.3 * level);
     return vec4<f32>(clamp(colour, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 "#;
@@ -850,12 +942,15 @@ struct Still {
     pack: Pack,
     speed: f32,
     slow: bool,
+    /// It moves only while music plays.
+    music: bool,
     base: Color,
     accent: Color,
 }
 
 struct StillState {
-    start: Instant,
+    /// When it last moved; none at rest.
+    last: Option<Instant>,
     seconds: f32,
 }
 
@@ -870,7 +965,7 @@ impl Widget<Message, IcedTheme, Renderer> for Still {
 
     fn state(&self) -> tree::State {
         tree::State::new(StillState {
-            start: Instant::now(),
+            last: None,
             seconds: 0.0,
         })
     }
@@ -895,7 +990,12 @@ impl Widget<Message, IcedTheme, Renderer> for Still {
         }
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             let state = tree.state.downcast_mut::<StillState>();
-            state.seconds = now.saturating_duration_since(state.start).as_secs_f32();
+            if self.music && backcord_core::music_level::level().is_none() {
+                state.last = None;
+                return;
+            }
+            let last = state.last.replace(*now).unwrap_or(*now);
+            state.seconds += now.saturating_duration_since(last).as_secs_f32();
             shell.request_redraw_at(*now + Duration::from_secs(1));
         }
     }
@@ -1023,6 +1123,7 @@ mod tests {
             accent: [0.0; 4],
             base: [0.0; 4],
             moving: true,
+            music: false,
         };
         let mut going = Going::default();
         let shown = going.moment.clone();
@@ -1038,6 +1139,47 @@ mod tests {
         going.governor.level = STILL;
         let (step, moved) = fx.alone(&mut going, start + ms(60));
         assert!(step == Step::Whole && !moved);
+    }
+
+    /// Follow the music: silent it asks for no frame, and it goes on from
+    /// where it stood, faster and brighter the louder it is.
+    #[test]
+    fn a_pack_that_follows_the_music_rests_in_silence() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let fx = Fx {
+            pack: 0,
+            speed: 1.0,
+            frame: None,
+            limit: ms(8),
+            accent: [0.0; 4],
+            base: [0.0; 4],
+            moving: true,
+            music: true,
+        };
+        let mut going = Going::default();
+        let shown = going.moment.clone();
+        assert!(fx.go_with(&mut going, start, Some(None)).is_none());
+        assert_eq!((shown.read()[0], shown.level()), (0.0, 0.0));
+        // Ten seconds later a song begins: no jump.
+        let song = start + ms(10_000);
+        let mut far = Vec::new();
+        for level in [0.4, 1.0] {
+            let before = shown.read()[0];
+            for n in 0..60 {
+                let now = song + ms(16 * n) + ms(if level == 1.0 { 960 } else { 0 });
+                assert!(fx.go_with(&mut going, now, Some(Some(level))).is_some());
+            }
+            assert!((shown.level() - level).abs() < 0.01, "{}", shown.level());
+            far.push(shown.read()[0] - before);
+        }
+        assert!(far[0] > 0.3 && far[0] < 1.0, "{far:?}");
+        assert!(far[1] > far[0] * 1.8 && far[1] < 2.0, "{far:?}");
+        // It ends: the frame stays, and none is asked for.
+        let stood = shown.read()[0];
+        let after = start + ms(20_000);
+        assert!(fx.go_with(&mut going, after, Some(None)).is_none());
+        assert_eq!(shown.read()[0], stood);
     }
 
     #[test]
@@ -1108,6 +1250,7 @@ mod tests {
             moment: Arc::new(Moment {
                 seconds: AtomicU32::new(1.75_f32.to_bits()),
                 detail: AtomicU32::new(1.0_f32.to_bits()),
+                level: AtomicU32::default(),
             }),
             accent: [1.0, 0.0, 0.0, 1.0],
             base: [0.0, 0.0, 0.0, 1.0],

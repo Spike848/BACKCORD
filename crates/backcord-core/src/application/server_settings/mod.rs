@@ -19,6 +19,7 @@ mod access;
 mod applications;
 mod audit_log;
 mod automod;
+mod backup;
 mod bans;
 mod boost;
 mod command_permissions;
@@ -27,14 +28,18 @@ mod engagement;
 mod expressions;
 mod insights;
 mod invites;
+mod many_members;
 mod members;
+mod mod_board;
 mod official;
 mod ownership;
 mod people_input;
 mod permissions;
 mod profile;
 mod role_check;
+mod role_compare;
 mod role_input;
+mod role_report;
 mod roles;
 mod safety;
 mod server_tag;
@@ -52,6 +57,7 @@ pub use audit_log::{
 pub use automod::{
     AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS, AutomodForm, AutomodInput, AutomodPage, AutomodText,
 };
+pub use backup::{BackupInput, BackupPage, BackupSaved, BackupSeen};
 pub use bans::{BANS_BATCH, BANS_PER_PAGE, BanInput, BansPage};
 pub use boost::BoostPage;
 pub use command_permissions::{
@@ -71,17 +77,21 @@ pub use expressions::{
 };
 pub use insights::{InsightsInput, InsightsPage};
 pub use invites::{InviteInput, InvitesPage, PAUSE_HOURS, SecurityDraft};
+pub use many_members::{ManyDone, ManyInput, ManyMembers};
 pub use members::{
     BAN_REASONS, BULK_ROLES_LIMIT, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
     MEMBER_JOIN_METHODS, MEMBER_PAGE_SIZES, MEMBER_SIGNALS, MEMBER_SORTS, MEMBERS_CHUNK,
     MemberFilters, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog, SELECT_LIMIT, list_entries,
 };
+pub use mod_board::{BoardInput, BoardKind, BoardPerson, BoardRow, ModBoardPage};
 pub use official::{OFFICIAL_DEFAULT_COLOR, OfficialPage};
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS, elevated_permissions};
 pub use profile::{BANNERS, DESCRIPTION_LIMIT, ProfilePage, SettingsText};
 pub use role_check::RoleCheckPanel;
+pub use role_compare::{ComparedChannel, ComparedPermission, RoleCompare};
 pub use role_input::RoleInput;
+pub use role_report::{RoleFinding, RoleFindings, RoleReport, RoleWhy};
 pub use roles::{
     ADD_MEMBERS_LIMIT, AddMembers, DEFAULT_ROLE_COLOR, HOLOGRAPHIC, PermissionLock, ROLE_COLORS,
     ROLE_ICON_LIMIT, ROLE_NAME_LIMIT, RoleConfirm, RoleDraft, RoleLock, RoleRules, RoleStyle,
@@ -119,6 +129,8 @@ pub struct ServerSettings {
     pub ownership: Option<Ownership>,
     /// Who loses what, over the page, while open.
     pub role_check: Option<RoleCheckPanel>,
+    /// Two roles side by side, over Roles, while open.
+    pub role_compare: Option<RoleCompare>,
     /// What the page lists changed elsewhere and is being fetched anew;
     /// true once it changed again since it was asked for.
     following: Option<bool>,
@@ -159,6 +171,8 @@ pub enum Page {
     Template(Box<TemplatePage>),
     Official(OfficialPage),
     Insights(Box<InsightsPage>),
+    ModBoard(Box<ModBoardPage>),
+    Backup(BackupPage),
 }
 
 /// What kind a server's channel is, which its icon shows.
@@ -254,6 +268,8 @@ impl ServerSettings {
             | Page::Webhooks(_)
             | Page::Soundboard(_)
             | Page::Applications(_)
+            | Page::ModBoard(_)
+            | Page::Backup(_)
             | Page::Insights(_) => None,
         }
     }
@@ -292,6 +308,8 @@ impl ServerSettings {
             Some(Page::Bans(page)) => failed |= page.stopped(),
             Some(Page::AutoMod(page)) => page.stopped(),
             Some(Page::AuditLog(page)) => page.refused(),
+            Some(Page::ModBoard(page)) => page.stopped(error()),
+            Some(Page::Backup(page)) => page.stopped(error()),
             Some(Page::Members(page)) => {
                 page.stopped(error());
                 if let Some(dialog) = page.bulk.as_mut().filter(|dialog| dialog.sending) {
@@ -314,6 +332,9 @@ impl ServerSettings {
                 }
             }
             Some(Page::Roles(page)) => {
+                if let Some(many) = &mut page.many {
+                    many.stopped(error());
+                }
                 if let Some(draft) = &mut page.open {
                     failed |= std::mem::take(&mut draft.clearing_links);
                     if draft.tab == RoleTab::Members && draft.members.is_none() {
@@ -513,6 +534,8 @@ impl ServerSettings {
                 | SettingsSection::Applications
                 | SettingsSection::Template
                 | SettingsSection::Insights
+                | SettingsSection::ModBoard
+                | SettingsSection::Backup
         )
     }
 
@@ -541,6 +564,8 @@ impl ServerSettings {
             | Page::Webhooks(_)
             | Page::Soundboard(_)
             | Page::Applications(_)
+            | Page::ModBoard(_)
+            | Page::Backup(_)
             | Page::Insights(_) => None,
         }
     }
@@ -618,6 +643,11 @@ impl Application {
         if manage {
             sections.push(SettingsSection::AutoMod);
         }
+        // BACKCORD's own: the log's and the members' news on one page. It
+        // opens no settings to those Discord shows none.
+        if !sections.is_empty() && self.may_see_board(server) {
+            sections.push(SettingsSection::ModBoard);
+        }
         // Enable Community, which takes Administrator, or once it's on, its
         // Overview, Onboarding, Server Insights and Welcome Screen.
         let community = self.community_server(server);
@@ -637,6 +667,8 @@ impl Application {
         }
         if manage {
             sections.push(SettingsSection::Template);
+            // BACKCORD's own: only read, never put back.
+            sections.push(SettingsSection::Backup);
         }
         sections
     }
@@ -670,9 +702,10 @@ impl Application {
             refused: 0,
             ownership: None,
             role_check: None,
+            role_compare: None,
             following: None,
         });
-        effects.extend(load(server, section));
+        effects.extend(self.load_page(server, section));
         effects
     }
 
@@ -708,6 +741,7 @@ impl Application {
             refused: 0,
             ownership: None,
             role_check: None,
+            role_compare: None,
             following: None,
         });
         effects.extend(query.map(|query| {
@@ -756,12 +790,27 @@ impl Application {
         settings.section = section;
         settings.ownership = None;
         settings.role_check = None;
+        settings.role_compare = None;
         settings.page = None;
         settings.following = None;
         settings.reading = None;
         settings.error = None;
-        effects.extend(load(server, section));
+        effects.extend(self.load_page(server, section));
         effects
+    }
+
+    /// Asks Discord for a page, or opens one that's made here.
+    fn load_page(&mut self, server: String, section: SettingsSection) -> Vec<Effect> {
+        match section {
+            SettingsSection::ModBoard => self.open_board(&server),
+            SettingsSection::Backup => {
+                if let Some(settings) = self.state.server_settings.as_mut() {
+                    settings.page = Some(Page::Backup(BackupPage::default()));
+                }
+                vec![]
+            }
+            section => load(server, section),
+        }
     }
 
     /// Closes the settings, unless the draft has changes: those shake the
@@ -1599,6 +1648,8 @@ impl Application {
                 | Page::Soundboard(_)
                 | Page::Applications(_)
                 | Page::Template(_)
+                | Page::ModBoard(_)
+                | Page::Backup(_)
                 | Page::Insights(_),
             )
             | None => {}
@@ -1740,6 +1791,8 @@ impl Application {
                 | Page::WelcomeScreen(_)
                 | Page::Onboarding(_)
                 | Page::Template(_)
+                | Page::ModBoard(_)
+                | Page::Backup(_)
                 | Page::Insights(_),
             )
             | None => {}

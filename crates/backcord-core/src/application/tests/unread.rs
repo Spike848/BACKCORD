@@ -41,6 +41,62 @@ fn unread_channel(unread: bool, last_read: u64) -> Event {
     })
 }
 
+/// Channel Peek reads a channel and touches nothing: it isn't opened, it stays
+/// unread, and only its messages are asked for, once while they're fresh.
+#[test]
+#[cfg(feature = "discord")]
+fn peeking_a_channel_opens_nothing_and_marks_nothing_read() {
+    let mut app = connected();
+    app.apply(unread_channel(true, 5));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:22".into()));
+    let room = "discord:10:21";
+    let place = |app: &Application| {
+        let marks = app
+            .state
+            .room(room)
+            .map(|room| (room.unread, room.mentions, room.last_read.clone()));
+        (app.state.selected.clone(), marks)
+    };
+    let before = place(&app);
+    let look = || Action::Peek(Some(room.into()));
+    assert!(matches!(
+        app.dispatch(look()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Peek { room }))] if room == "discord:10:21"
+    ));
+    assert!(app.dispatch(look()).is_empty(), "on its way");
+    let message = chat::InboxMessage {
+        id: "9".into(),
+        ..Default::default()
+    };
+    // Another room's answer, late, is left.
+    app.apply(Event::Peeked {
+        room: "discord:10:22".into(),
+        result: Err("late".into()),
+    });
+    let came = |app: &Application| {
+        app.state
+            .peek
+            .as_ref()
+            .and_then(|peek| peek.messages.clone())
+    };
+    assert!(came(&app).is_none());
+    let effects = app.apply(Event::Peeked {
+        room: room.into(),
+        result: Ok(vec![message.clone()]),
+    });
+    assert!(effects.is_empty(), "nothing told Discord");
+    assert_eq!(came(&app), Some(Ok(vec![message])));
+    assert!(app.dispatch(Action::Peek(None)).is_empty());
+    assert!(app.state.peek.as_ref().is_some_and(|peek| !peek.shown));
+    assert!(app.dispatch(look()).is_empty(), "looked at a moment ago");
+    assert!(app.state.peek.as_ref().is_some_and(|peek| peek.shown));
+    assert_eq!(place(&app), before);
+    // One that isn't listed is never asked for.
+    let nowhere = Action::Peek(Some("discord:10:99".into()));
+    assert!(app.dispatch(nowhere).is_empty() && app.state.peek.is_none());
+}
+
 /// The inbox's Mentions asks with its filters: without all servers, only
 /// the open channel's server's; marked read, a mention leaves the list and
 /// Discord's.

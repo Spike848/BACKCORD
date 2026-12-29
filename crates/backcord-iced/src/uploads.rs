@@ -313,7 +313,7 @@ fn parts_fit(waiting: usize, chosen: usize) -> bool {
 const COPIES_KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 24 * 60 * 60);
 
 /// The folders of the temporary folder the copies made to upload are in.
-const COPIES: [&str; 10] = [
+const COPIES: [&str; 11] = [
     "backcord-split",
     "backcord-compressed",
     "backcord-gif-converter",
@@ -321,6 +321,7 @@ const COPIES: [&str; 10] = [
     "backcord-encrypted-zips",
     "backcord-speech",
     "backcord-quote",
+    crate::modify_attachment::REWRITTEN,
     crate::composer::TEXT_FILES,
     backcord_core::security::OUTGOING_FOLDER,
     crate::image_markup::FOLDER,
@@ -498,7 +499,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         ),
         // They go where they were pasted, as those chosen do.
         Event::Clipboard(room, Some(files)) | Event::ClipboardAside(room, Some(files)) => {
-            update(app, Event::Chosen(room, files))
+            // One picture alone may ask for its size and format (Paste Size).
+            let alone = match files.as_slice() {
+                [path] => Some(path.clone()),
+                _ => None,
+            };
+            let staged = update(app, Event::Chosen(room.clone(), files));
+            let asked = match alone {
+                Some(path) => crate::modify_attachment::pasted(app, &room, &path),
+                None => Task::none(),
+            };
+            Task::batch([staged, asked])
         }
         Event::Clipboard(room, None) => paste_text(app, &room, false),
         Event::ClipboardAside(room, None) => paste_text(app, &room, true),
@@ -1091,8 +1102,13 @@ fn staged_tile<'a>(
             .size(14)
             .font(MEDIUM)
             .color(theme.text),
-        text(if file.packing.is_some() {
-            backcord_iced_kit::i18n::tr("Encrypting…").to_owned()
+        text(if let Some(job) = file.packing {
+            backcord_iced_kit::i18n::tr(if crate::modify_attachment::rewrites(job) {
+                "Saving…"
+            } else {
+                "Encrypting…"
+            })
+            .to_owned()
         } else {
             chat::file_size(file.size)
         })

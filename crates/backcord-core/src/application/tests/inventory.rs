@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::application::{BoostNotice, BoostQuestion, InventoryInput};
-use crate::chat::{BoostSlot, Gift, GiftLink, InventoryAnswer, InventoryAsk};
+use crate::chat::{BoostSlot, BoostTerm, Gift, GiftLink, InventoryAnswer, InventoryAsk};
 
 fn input(app: &mut Application, input: InventoryInput) -> Vec<Effect> {
     app.dispatch(Action::Inventory(input))
@@ -23,9 +23,29 @@ fn slot(id: &str, server: Option<&str>) -> BoostSlot {
         server: server.map(str::to_owned),
         since: None,
         canceled: false,
-        ends: None,
+        term: BoostTerm::Unknown,
         cooldown: None,
     }
+}
+
+#[test]
+fn boosts_changed_elsewhere_are_read_again_once_somebody_read_them() {
+    let mut app = discord_server();
+    let changed = |app: &mut Application| app.apply(Event::BoostsChanged(None));
+    assert!(changed(&mut app).is_empty(), "nobody read them");
+    let read = |app: &mut Application| {
+        app.apply(Event::Inventory(InventoryAnswer::Boosts(Ok(vec![slot(
+            "1", None,
+        )]))))
+    };
+    input(&mut app, InventoryInput::LoadBoosts);
+    assert!(changed(&mut app).is_empty() && changed(&mut app).is_empty());
+    let effects = read(&mut app);
+    assert_eq!(asked(&effects), Some(&InventoryAsk::Boosts), "once more");
+    assert!(app.state.inventory.boosts_read > 0);
+    assert!(read(&mut app).is_empty());
+    let effects = changed(&mut app);
+    assert_eq!(asked(&effects), Some(&InventoryAsk::Boosts));
 }
 
 #[test]

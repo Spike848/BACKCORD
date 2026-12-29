@@ -59,6 +59,8 @@ pub fn on_unfinished(wake: impl Fn() + Send + Sync + 'static) {
 pub mod glass;
 /// BACKCORD port: new frames of moving pictures in a window already drawn.
 pub mod swap;
+/// BACKCORD port: what the windows have the graphics card draw.
+pub mod tally;
 pub mod timing;
 pub mod window;
 // BACKCORD port: whether this renderer may start.
@@ -96,6 +98,8 @@ mod buffer;
 // BACKCORD port: a window kept, drawn on where it changed.
 mod canvas;
 mod color;
+// BACKCORD port: the layers hidden behind solid boxes.
+mod covered;
 mod engine;
 mod quad;
 mod text;
@@ -168,6 +172,11 @@ pub struct Renderer {
     /// BACKCORD port: where the frames that change little are drawn, when
     /// it's asked for.
     canvas: Option<canvas::Canvas>,
+    /// BACKCORD port: how many shaders of the application's own its last
+    /// frame had.
+    shaders: usize,
+    /// BACKCORD port: the thread that has the driver give memory back.
+    resting: std::sync::Arc<Resting>,
 }
 
 impl Renderer {
@@ -188,6 +197,8 @@ impl Renderer {
             prepared: None,
             presented: None,
             canvas: canvas::wanted().then(canvas::Canvas::default),
+            shaders: 0,
+            resting: std::sync::Arc::default(),
 
             #[cfg(any(feature = "svg", feature = "image"))]
             image: image::State::new(canvas::wanted()),
@@ -252,6 +263,14 @@ impl Renderer {
         if !kept {
             self.render(&mut encoder, target, clear_color, viewport);
         }
+        if tally::wanted() {
+            let hidden = covered::hidden(
+                self.layers.iter(),
+                viewport.physical_size(),
+                viewport.scale_factor(),
+            );
+            tally::presented(self.layers.iter(), &hidden, viewport);
+        }
 
         // BACKCORD port: the same frame again, for the glass over it.
         if let Some(copy) =
@@ -281,6 +300,17 @@ impl Renderer {
         {
             self.image.trim();
             self.image_cache.get_mut().trim();
+        }
+
+        // A stream or a camera ended: what it had on the card goes though
+        // the window then stays still, with no frame to end.
+        let shaders =
+            self.layers.iter().map(|layer| layer.primitives.len()).sum();
+        let fewer = std::mem::replace(&mut self.shaders, shaders) > shaders;
+        #[cfg(feature = "image")]
+        let fewer = self.image_cache.get_mut().video_ended() || fewer;
+        if fewer {
+            self.give_back();
         }
 
         encoder
@@ -369,10 +399,18 @@ impl Renderer {
         }
         self.staging_belt =
             crate::belt::StagingBelt::new(buffer::MAX_WRITE_SIZE as u64);
+        self.shaders = 0;
+        self.give_back();
+    }
+
+    /// BACKCORD port: has the driver give back what was let go of
+    /// ([`give_back`]).
+    fn give_back(&self) {
         give_back(
             self.engine.device.clone(),
             self.engine.queue.clone(),
             std::sync::Arc::downgrade(&self.engine.primitive_storage),
+            self.resting.clone(),
         );
     }
 
@@ -700,7 +738,14 @@ impl Renderer {
 
         let scale = Transformation::scale(scale_factor);
 
-        for layer in self.layers.iter() {
+        // BACKCORD port: what solid boxes hide isn't drawn.
+        let hidden = covered::hidden(
+            self.layers.iter(),
+            viewport.physical_size(),
+            scale_factor,
+        );
+
+        for (layer, hidden) in self.layers.iter().zip(hidden) {
             let Some(physical_bounds) =
                 physical_bounds.intersection(&(layer.bounds * scale_factor))
             else {
@@ -710,6 +755,18 @@ impl Renderer {
             let Some(scissor_rect) = physical_bounds.snap() else {
                 continue;
             };
+
+            // BACKCORD port: those prepared are counted all the same.
+            if hidden {
+                quad_layer += usize::from(!layer.quads.borrow().is_empty());
+                #[cfg(any(feature = "svg", feature = "image"))]
+                {
+                    image_layer +=
+                        usize::from(!layer.images.borrow().is_empty());
+                }
+                text_layer += text::groups(&layer.text.borrow());
+                continue;
+            }
 
             if !layer.quads.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Quad);
@@ -932,42 +989,94 @@ fn nothing(device: &wgpu::Device, queue: &wgpu::Queue) {
 /// whether it's over as a frame ends: with no frame, the thread has them
 /// look (`primitive::Pipeline::rest`), and sends its commands after the last
 /// thing went. It holds the device a second at most once the windows closed.
+///
+/// A window has one such thread at a time: asked while it's at it, it does it
+/// all once more.
 fn give_back(
     device: wgpu::Device,
     queue: wgpu::Queue,
     storage: std::sync::Weak<std::sync::RwLock<primitive::Storage>>,
+    resting: std::sync::Arc<Resting>,
 ) {
+    if !resting.begins() {
+        return;
+    }
+    let own = resting.clone();
     let sending = std::thread::Builder::new()
         .name("backcord-gpu-rest".to_owned())
         .spawn(move || {
-            let mut times = GiveBack::default();
             loop {
-                if errors::device_lost() {
+                send_nothing(&device, &queue, &storage);
+                if !own.again() {
                     return;
                 }
-                let Some(storage) = storage.upgrade() else {
-                    return;
-                };
-                let sent = errors::beside(|| {
-                    let waits = storage
-                        .write()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .rest();
-                    drop(storage);
-                    nothing(&device, &queue);
-                    waits
-                });
-                let Some(waits) = sent else {
-                    return;
-                };
-                if !times.again(waits) {
-                    return;
-                }
-                std::thread::sleep(GiveBack::APART);
             }
         });
     if let Err(error) = sending {
+        while resting.again() {}
         log::warn!("no thread to give GPU memory back on: {error}");
+    }
+}
+
+/// BACKCORD port: [`give_back`]'s commands, once.
+fn send_nothing(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    storage: &std::sync::Weak<std::sync::RwLock<primitive::Storage>>,
+) {
+    let mut times = GiveBack::default();
+    loop {
+        if errors::device_lost() {
+            return;
+        }
+        let Some(storage) = storage.upgrade() else {
+            return;
+        };
+        let sent = errors::beside(|| {
+            let waits = storage
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .rest();
+            drop(storage);
+            nothing(device, queue);
+            waits
+        });
+        let Some(waits) = sent else {
+            return;
+        };
+        if !times.again(waits) {
+            return;
+        }
+        std::thread::sleep(GiveBack::APART);
+    }
+}
+
+/// BACKCORD port: whether a window's thread of [`give_back`] is at it, and
+/// whether it was asked again since it began.
+#[derive(Default)]
+struct Resting(std::sync::Mutex<(bool, bool)>);
+
+impl Resting {
+    fn state(&self) -> std::sync::MutexGuard<'_, (bool, bool)> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Asked for: whether a thread has to be started.
+    fn begins(&self) -> bool {
+        let mut state = self.state();
+        let (at_it, again) = *state;
+        *state = (true, at_it || again);
+        !at_it
+    }
+
+    /// Done once: whether to do it again, or else the thread ends.
+    fn again(&self) -> bool {
+        let mut state = self.state();
+        let (_, again) = *state;
+        *state = (again, false);
+        again
     }
 }
 
@@ -999,7 +1108,20 @@ impl GiveBack {
 
 #[cfg(test)]
 mod tests {
-    use super::GiveBack;
+    use super::{GiveBack, Resting};
+
+    /// One thread for a window however often it's asked, and what was asked
+    /// while it was at it is done after.
+    #[test]
+    fn one_thread_gives_back_for_a_window_at_a_time() {
+        let resting = Resting::default();
+        assert!(resting.begins());
+        assert!(!resting.begins() && !resting.begins());
+        assert!(resting.again(), "asked meanwhile");
+        assert!(!resting.again());
+        assert!(resting.begins(), "the last one ended");
+        assert!(!resting.again());
+    }
 
     /// How many times commands are sent when things wait for the first
     /// `waiting` of them.

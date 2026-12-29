@@ -208,6 +208,7 @@ impl Application {
     /// No answer can come any more: the links being looked up are asked
     /// about again once back, and an event's Interested can be pressed again.
     pub(super) fn link_cards_stopped(&mut self) {
+        self.reply_chain_stopped();
         let state = &mut self.state;
         state
             .message_cards

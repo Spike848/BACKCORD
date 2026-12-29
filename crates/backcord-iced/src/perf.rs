@@ -18,7 +18,11 @@ use iced::{
     window::{self, RedrawRequest},
 };
 
-use crate::widgets::{At, Hooks, Inner, Renderer, Stateless, Wrap};
+use crate::widgets::{At, Hooks, Inner, Renderer, Stateless, Wrap, parts::cost};
+
+/// What the window drawn whole is called among what each thing that moves
+/// costs (`widgets::parts::cost`).
+pub const WHOLE_WINDOW: &str = "The whole window";
 
 /// How often a summary is written while the window works.
 const EVERY: Duration = Duration::from_secs(2);
@@ -445,6 +449,59 @@ impl Stats {
     }
 }
 
+/// What the graphics card draws in a frame, on average.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawn {
+    layers: f64,
+    hidden: f64,
+    boxes: f64,
+    pictures: f64,
+    texts: f64,
+    /// How many times over all of them fill the window.
+    filled: f64,
+    uploaded: f64,
+}
+
+/// `english` with `words` in it, as the log has it.
+fn plain(english: &'static str, words: &[String]) -> String {
+    let mut said = english.to_owned();
+    for (at, word) in words.iter().enumerate() {
+        said = said.replace(&format!("{{{at}}}"), word);
+    }
+    said
+}
+
+impl Drawn {
+    fn of(tally: &iced_wgpu::tally::Tally) -> Self {
+        let frames = f64::from(tally.frames.max(1));
+        let each = |count: u32| f64::from(count) / frames;
+        Self {
+            layers: each(tally.layers),
+            hidden: each(tally.hidden),
+            boxes: each(tally.quads + tally.shaders),
+            pictures: each(tally.pictures),
+            texts: each(tally.texts),
+            filled: tally.filled / tally.window.max(1.0),
+            uploaded: tally.uploaded as f64 / frames,
+        }
+    }
+
+    fn said(&self, with: fn(&'static str, &[String]) -> String) -> String {
+        with(
+            "{0} layers and {1} hidden, {2} boxes, {3} pictures, {4} texts; {5} times the window; {6} KB sent",
+            &[
+                format!("{:.0}", self.layers),
+                format!("{:.0}", self.hidden),
+                format!("{:.0}", self.boxes),
+                format!("{:.0}", self.pictures),
+                format!("{:.0}", self.texts),
+                format!("{:.1}", self.filled),
+                format!("{:.1}", self.uploaded / 1024.0),
+            ],
+        )
+    }
+}
+
 fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
     STATS.with(|stats| {
         let mut stats = stats.borrow_mut();
@@ -458,6 +515,8 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
         // The GPU renderer's alone: none when the CPU draws.
         let (prepared, kept) = iced_wgpu::text_layers();
         let paced = PACE.with_borrow_mut(Pace::take).said();
+        let drawn = iced_wgpu::tally::take().map(|tally| Drawn::of(&tally));
+        iced_wgpu::tally::want(read());
         LAST.with(|last| {
             *last.borrow_mut() = vec![
                 (
@@ -486,9 +545,13 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
                     format!("{prepared} / {}", prepared + kept),
                 ));
             }
+            if let Some(drawn) = &drawn {
+                last.borrow_mut()
+                    .push(("Drawn each frame:", drawn.said(backcord_iced_kit::i18n::tf)));
+            }
         });
         tracing::debug!(
-            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | pictures alone {} | whole for {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
+            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | pictures alone {} | whole for {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept | drawn each frame {}",
             f64::from(stats.draw.count) / seconds,
             stats.view.said(),
             stats.layout.said(),
@@ -498,6 +561,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             stats.swaps.said(),
             said_whole(&stats.whole, |name| name),
             late,
+            drawn.map_or_else(|| "-".to_owned(), |drawn| drawn.said(plain)),
         );
         *stats = Stats::fresh();
     });
@@ -541,6 +605,7 @@ pub fn fits_in_view() -> u32 {
 /// Building the view took `took`.
 pub fn viewed(took: Duration) {
     done("the view", took);
+    cost::add(WHOLE_WINDOW, 0, took);
     SINCE.with_borrow_mut(|since| since.built = true);
     note(|stats| &mut stats.view, took);
 }
@@ -564,6 +629,7 @@ impl<M> Hooks<M> for Timed {
         let start = Instant::now();
         let node = child(limits);
         done("the layout", start.elapsed());
+        cost::add(WHOLE_WINDOW, 0, start.elapsed());
         note(|stats| &mut stats.layout, start.elapsed());
         node
     }
@@ -600,6 +666,7 @@ impl<M> Hooks<M> for Timed {
                 PACE.with_borrow_mut(|pace| *pace = Pace::new());
             }
             done("the animations", start.elapsed());
+            cost::add(WHOLE_WINDOW, 0, start.elapsed());
             note(|stats| &mut stats.update, start.elapsed());
         } else {
             child.update(shell);
@@ -620,6 +687,7 @@ impl<M> Hooks<M> for Timed {
         let start = Instant::now();
         child(renderer);
         done("drawing", start.elapsed());
+        cost::add(WHOLE_WINDOW, 1, start.elapsed());
         note(|stats| &mut stats.draw, start.elapsed());
     }
 }
@@ -629,6 +697,28 @@ mod tests {
     use super::*;
 
     const MS: Duration = Duration::from_millis(1);
+
+    /// Two frames' tally is said for one of them.
+    #[test]
+    fn what_the_card_draws_is_said_for_a_frame() {
+        let tally = iced_wgpu::tally::Tally {
+            frames: 2,
+            layers: 10,
+            hidden: 2,
+            quads: 400,
+            pictures: 60,
+            texts: 80,
+            shaders: 2,
+            filled: 500.0,
+            window: 200.0,
+            uploaded: 6144,
+        };
+        assert_eq!(
+            Drawn::of(&tally).said(plain),
+            "5 layers and 1 hidden, 201 boxes, 30 pictures, 40 texts; \
+             2.5 times the window; 3.0 KB sent"
+        );
+    }
 
     /// Frames drawn at `at`, in ms, each asking for the next at once.
     fn moving_at(at: &[u32]) -> Paced {

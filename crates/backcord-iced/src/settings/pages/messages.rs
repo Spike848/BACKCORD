@@ -168,6 +168,12 @@ impl<'a> Page<'a> {
                 Pref::CollapseLong,
             ),
             self.flip(
+                backcord_iced_kit::i18n::tr("Fold long code and quotes"),
+                backcord_iced_kit::i18n::tr("A long code block or quote shows its first 12 lines, and Show more under it opens it. Each one folds by itself: the rest of the message shows."),
+                prefs.fold_blocks.unwrap_or(false),
+                Pref::FoldBlocks,
+            ),
+            self.flip(
                 backcord_iced_kit::i18n::tr("Code block colours"),
                 backcord_iced_kit::i18n::tr("Code in a block whose fence names its language, such as ```rust, ```py or ```json, shows its keywords, strings, comments and numbers in colour, as a code editor does."),
                 prefs.code_colours.unwrap_or(true),

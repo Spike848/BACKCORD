@@ -31,6 +31,39 @@ pub struct GuildBoosts {
     pub spent: Option<u32>,
     /// Why those who gave them didn't come, when the rest did.
     pub refused: Option<String>,
+    /// The power-ups Discord gives an end for.
+    pub ending: Vec<PowerUp>,
+}
+
+/// A power-up a server's boosts are spent on, which lasts until `ends`, in
+/// Unix milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PowerUp {
+    pub id: String,
+    /// What it is, when Discord sends its SKU's name.
+    pub name: Option<String>,
+    pub ends: u64,
+}
+
+/// The power-ups in `GET /guilds/{id}/powerups`'s answer with an end, the
+/// entitlement's `ends_at`.
+pub fn ending(answer: &Value) -> Vec<PowerUp> {
+    answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|found| found["deleted"].as_bool() != Some(true))
+        .filter_map(|found| {
+            Some(PowerUp {
+                id: found["id"].as_str()?.to_owned(),
+                name: found["sku"]["name"]
+                    .as_str()
+                    .filter(|name| !name.trim().is_empty())
+                    .map(str::to_owned),
+                ends: found["ends_at"].as_str().and_then(iso_ms)?,
+            })
+        })
+        .collect()
 }
 
 /// The boosts in `GET /guilds/{id}/premium/subscriptions`'s answer.
@@ -107,6 +140,22 @@ mod tests {
         assert!(found[0].at > 1_700_000_000_000 && !found[0].ended);
         assert!(found[1].ended && found[1].name.is_none());
         assert_eq!(found[1].ends, iso_ms("2026-12-10T10:00:00+00:00"));
+    }
+
+    #[test]
+    fn a_power_up_ends_only_when_discord_says_so() {
+        let found = ending(&json!([
+            {"id": "1", "ends_at": null, "sku": {"name": "Server Tag"}},
+            {"id": "2", "ends_at": "2027-01-10T10:00:00+00:00", "sku": {"name": "Server Tag"}},
+            {"id": "3", "ends_at": "2027-01-10T10:00:00+00:00", "deleted": true},
+            {"id": "4", "ends_at": "2027-01-11T10:00:00+00:00"},
+        ]));
+        let ids: Vec<&str> = found.iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(ids, ["2", "4"]);
+        assert_eq!(found[0].name.as_deref(), Some("Server Tag"));
+        assert_eq!(Some(found[0].ends), iso_ms("2027-01-10T10:00:00+00:00"));
+        assert!(found[1].name.is_none());
+        assert!(ending(&Value::Null).is_empty());
     }
 
     #[test]

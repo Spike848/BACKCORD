@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5021" viewBox="0 0 1200 5021">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5916" viewBox="0 0 1200 5916">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5001" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5896" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,18 +40,18 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 5021 C35 4956 15 4916 65 4871 C57 4946 105 4958 88 5021Z" fill="url(#flame)"/>
-  <path d="M1110 5021 C1148 4951 1120 4916 1175 4864 C1166 4946 1200 4960 1200 5021Z" fill="url(#flame)"/>
+  <path d="M0 5916 C35 5851 15 5811 65 5766 C57 5841 105 5853 88 5916Z" fill="url(#flame)"/>
+  <path d="M1110 5916 C1148 5846 1120 5811 1175 5759 C1166 5841 1200 5855 1200 5916Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="5001" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="5896" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="5001" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="5896" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">VOCE, VIDEO E DIRETTE</text><text x="1160" y="57" class="c" text-anchor="end">56 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">VOCE, VIDEO E DIRETTE</text><text x="1160" y="57" class="c" text-anchor="end">66 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
@@ -65,111 +65,131 @@
   <rect x="12" y="490" width="1176" height="101" fill="#100d0e"/>
   <text x="52" y="523" class="n">Disegna sulla diretta</text><text x="362" y="523" class="d">Un pulsante nella chiamata e una scorciatoia: disegni sulla tua diretta mentre parli,</text><text x="362" y="546" class="d">con penna, linee, frecce, riquadri, gomma e colori, e chi guarda lo vede su qualsiasi</text><text x="362" y="569" class="d">client. I tratti svaniscono dopo 5 secondi, o restano finché non li cancelli.</text>
   <rect x="12" y="591" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="624" class="n">Ingrandisci per chi</text><text x="52" y="647" class="n">guarda</text><text x="362" y="624" class="d">Dal menu della diretta: la rotella e il trascinamento sulla tua diretta scelgono la</text><text x="362" y="647" class="d">parte che chi guarda vede, fino a 4 volte più grande, con un movimento fluido.</text>
-  <rect x="12" y="669" width="1176" height="124" fill="#100d0e"/>
-  <text x="52" y="702" class="n">Lavagna</text><text x="362" y="702" class="d">Nella scheda Dispositivi di Vai in diretta: una lavagna su cui disegni solo tu e che</text><text x="362" y="725" class="d">tutti nella chiamata vedono, da qualsiasi client. Penna, forme, gomma, colori, annulla</text><text x="362" y="748" class="d">e ripeti (anche Ctrl+Z e Ctrl+Y), più pagine e Salva come immagine. Le pagine restano</text><text x="362" y="771" class="d">solo in memoria.</text>
-  <rect x="12" y="793" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="826" class="n">Diretta di un file video</text><text x="362" y="826" class="d">Nella scheda Dispositivi di Vai in diretta, Un file video…: il file va in diretta al</text><text x="362" y="849" class="d">suo ritmo, in loop, con il suo audio.</text>
-  <rect x="12" y="871" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="915" class="n">Clip</text><text x="362" y="915" class="d">Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip.</text>
-  <rect x="12" y="949" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="993" class="n">Stage</text><text x="362" y="993" class="d">Pubblico, mano alzata, inviti a parlare e gestione da moderatore.</text>
-  <rect x="12" y="1027" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1071" class="n">Soundboard</text><text x="362" y="1071" class="d">Suoni, volume, suoni d'entrata ed emoji in chiamata.</text>
+  <text x="52" y="624" class="n">Nascondi parti della</text><text x="52" y="647" class="n">diretta</text><text x="362" y="624" class="d">Dal menu della diretta disegni riquadri su una password o un indirizzo, li sposti e li</text><text x="362" y="647" class="d">ridimensioni: chi guarda li vede sfocati, su qualsiasi client.</text>
+  <rect x="12" y="669" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="702" class="n">Webcam sulla diretta</text><text x="362" y="702" class="d">Dal menu della webcam: mentre è accesa, si vede in un angolo della tua diretta. Scegli</text><text x="362" y="725" class="d">l'angolo e la dimensione. Di base è spenta.</text>
+  <rect x="12" y="747" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="780" class="n">Segna un momento</text><text x="362" y="780" class="d">Mentre sei in diretta, la bandierina nella chiamata o una scorciatoia: il momento</text><text x="362" y="803" class="d">resta nella pagina Clip con l'ora, e con le clip attive ne salva anche una clip.</text>
+  <rect x="12" y="825" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="858" class="n">Pausa a PC bloccato</text><text x="362" y="858" class="d">Dal menu della diretta, su Windows: la diretta va in pausa quando blocchi il PC e</text><text x="362" y="881" class="d">riprende quando torni. Di base è spenta.</text>
+  <rect x="12" y="903" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="936" class="n">Ingrandisci per chi</text><text x="52" y="959" class="n">guarda</text><text x="362" y="936" class="d">Dal menu della diretta: la rotella e il trascinamento sulla tua diretta scelgono la</text><text x="362" y="959" class="d">parte che chi guarda vede, fino a 4 volte più grande, con un movimento fluido.</text>
+  <rect x="12" y="981" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="1014" class="n">Lavagna</text><text x="362" y="1014" class="d">Nella scheda Dispositivi di Vai in diretta: una lavagna su cui disegni solo tu e che</text><text x="362" y="1037" class="d">tutti nella chiamata vedono, da qualsiasi client. Penna, forme, gomma, colori, annulla</text><text x="362" y="1060" class="d">e ripeti (anche Ctrl+Z e Ctrl+Y), più pagine e Salva come immagine. Le pagine restano</text><text x="362" y="1083" class="d">solo in memoria.</text>
   <rect x="12" y="1105" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1138" class="n">Altoparlanti della</text><text x="52" y="1161" class="n">soundboard</text><text x="362" y="1138" class="d">Fa suonare la soundboard su altri altoparlanti, mentre la chiamata resta in cuffia.</text>
-  <rect x="12" y="1183" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="1216" class="n">Microfono da studio</text><text x="362" y="1216" class="d">Soppressione del rumore, cancellazione dell'eco, compressore, gate, passa-alto, tono</text><text x="362" y="1239" class="d">della voce, allargamento stereo e modalità studio, con il bitrate che scegli da 1 a</text><text x="362" y="1262" class="d">510 kbit/s (320 se non lo cambi).</text>
-  <rect x="12" y="1284" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1317" class="n">Ordine dei dispositivi</text><text x="362" y="1317" class="d">Metti in ordine microfoni e altoparlanti: quando ne colleghi o scolleghi uno, viene</text><text x="362" y="1340" class="d">usato il migliore presente, senza chiedere. Senza un ordine, la domanda resta.</text>
-  <rect x="12" y="1362" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1395" class="n">Ogni microfono, il suo</text><text x="52" y="1418" class="n">rumore</text><text x="362" y="1395" class="d">Profilo d'ingresso, soppressione del rumore, eco e sensibilità tornano come li avevi</text><text x="362" y="1418" class="d">lasciati per il microfono in uso. Spento finché non lo accendi.</text>
-  <rect x="12" y="1440" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1473" class="n">Senti la differenza</text><text x="362" y="1473" class="d">Registra 5 secondi del tuo microfono e li riproduce con ogni soppressione del rumore.</text><text x="362" y="1496" class="d">Resta solo in memoria.</text>
-  <rect x="12" y="1518" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1551" class="n">Avviso voce che distorce</text><text x="362" y="1551" class="d">In chiamata, una nota (mai un suono) dice quando il tuo microfono arriva troppo forte.</text><text x="362" y="1574" class="d">Spento di default.</text>
-  <rect x="12" y="1596" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1640" class="n">Le voci degli altri</text><text x="362" y="1640" class="d">Limitatore, compressore, passa-alto e gate su chi parla troppo forte.</text>
-  <rect x="12" y="1674" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1707" class="n">Finto muto e finte</text><text x="52" y="1730" class="n">cuffie</text><text x="362" y="1707" class="d">Gli altri ti vedono mutato, ma senti e parli lo stesso.</text>
+  <text x="52" y="1138" class="n">Diretta di un file video</text><text x="362" y="1138" class="d">Nella scheda Dispositivi di Vai in diretta, Un file video…: il file va in diretta al</text><text x="362" y="1161" class="d">suo ritmo, in loop, con il suo audio.</text>
+  <rect x="12" y="1183" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1216" class="n">Blocca l'immagine di una</text><text x="52" y="1239" class="n">diretta</text><text x="362" y="1216" class="d">Mentre guardi una diretta, un pulsante sul riquadro o nel menu ferma l'immagine solo</text><text x="362" y="1239" class="d">per te, per leggere qualcosa: l'audio continua e un clic torna in diretta.</text>
+  <rect x="12" y="1261" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1294" class="n">Screenshot di una</text><text x="52" y="1317" class="n">diretta</text><text x="362" y="1294" class="d">Un pulsante, il menu o una scorciatoia salvano in Immagini il fotogramma della diretta</text><text x="362" y="1317" class="d">che guardi, anche con le clip spente.</text>
+  <rect x="12" y="1339" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1383" class="n">Clip</text><text x="362" y="1383" class="d">Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip.</text>
+  <rect x="12" y="1417" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1461" class="n">Stage</text><text x="362" y="1461" class="d">Pubblico, mano alzata, inviti a parlare e gestione da moderatore.</text>
+  <rect x="12" y="1495" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1539" class="n">Soundboard</text><text x="362" y="1539" class="d">Suoni, volume, suoni d'entrata ed emoji in chiamata.</text>
+  <rect x="12" y="1573" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1606" class="n">Altoparlanti della</text><text x="52" y="1629" class="n">soundboard</text><text x="362" y="1606" class="d">Fa suonare la soundboard su altri altoparlanti, mentre la chiamata resta in cuffia.</text>
+  <rect x="12" y="1651" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="1684" class="n">Microfono da studio</text><text x="362" y="1684" class="d">Soppressione del rumore, cancellazione dell'eco, compressore, gate, passa-alto, tono</text><text x="362" y="1707" class="d">della voce, allargamento stereo e modalità studio, con il bitrate che scegli da 1 a</text><text x="362" y="1730" class="d">510 kbit/s (320 se non lo cambi).</text>
   <rect x="12" y="1752" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1796" class="n">Scorciatoie globali</text><text x="362" y="1796" class="d">Push to talk, silenzia e togli l'audio da qualsiasi app.</text>
+  <text x="52" y="1785" class="n">Ordine dei dispositivi</text><text x="362" y="1785" class="d">Metti in ordine microfoni e altoparlanti: quando ne colleghi o scolleghi uno, viene</text><text x="362" y="1808" class="d">usato il migliore presente, senza chiedere. Senza un ordine, la domanda resta.</text>
   <rect x="12" y="1830" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1874" class="n">Overlay di gioco</text><text x="362" y="1874" class="d">Chi è in chiamata e chi parla, sopra i giochi.</text>
+  <text x="52" y="1863" class="n">Ogni microfono, il suo</text><text x="52" y="1886" class="n">rumore</text><text x="362" y="1863" class="d">Profilo d'ingresso, soppressione del rumore, eco e sensibilità tornano come li avevi</text><text x="362" y="1886" class="d">lasciati per il microfono in uso. Spento finché non lo accendi.</text>
   <rect x="12" y="1908" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1941" class="n">Mini finestra di</text><text x="52" y="1964" class="n">chiamata</text><text x="362" y="1941" class="d">Sbloccato, l'overlay diventa una piccola finestra della chiamata sempre sopra le</text><text x="362" y="1964" class="d">altre, con Muto, Silenzia e Disconnetti nella sua barra.</text>
+  <text x="52" y="1941" class="n">Senti la differenza</text><text x="362" y="1941" class="d">Registra 5 secondi del tuo microfono e li riproduce con ogni soppressione del rumore.</text><text x="362" y="1964" class="d">Resta solo in memoria.</text>
   <rect x="12" y="1986" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2030" class="n">Attività</text><text x="362" y="2030" class="d">Le attività di Discord dentro la chiamata.</text>
+  <text x="52" y="2019" class="n">Avviso voce che distorce</text><text x="362" y="2019" class="d">In chiamata, una nota (mai un suono) dice quando il tuo microfono arriva troppo forte.</text><text x="362" y="2042" class="d">Spento di default.</text>
   <rect x="12" y="2064" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2108" class="n">Spotify</text><text x="362" y="2108" class="d">Mostra cosa ascolti e ascolta insieme agli amici.</text>
+  <text x="52" y="2108" class="n">Le voci degli altri</text><text x="362" y="2108" class="d">Limitatore, compressore, passa-alto e gate su chi parla troppo forte.</text>
   <rect x="12" y="2142" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2186" class="n">Rilevamento giochi</text><text x="362" y="2186" class="d">Mostra a cosa giochi, anche con giochi aggiunti a mano.</text>
+  <text x="52" y="2175" class="n">Finto muto e finte</text><text x="52" y="2198" class="n">cuffie</text><text x="362" y="2175" class="d">Gli altri ti vedono mutato, ma senti e parli lo stesso.</text>
   <rect x="12" y="2220" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2253" class="n">Allargamento stereo</text><text x="362" y="2253" class="d">Il microfono suona più ampio: acceso di default al 20%, regolabile o da spegnere in</text><text x="362" y="2276" class="d">Voce e video.</text>
+  <text x="52" y="2264" class="n">Scorciatoie globali</text><text x="362" y="2264" class="d">Push to talk, silenzia e togli l'audio da qualsiasi app.</text>
   <rect x="12" y="2298" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2331" class="n">Dirette anche da</text><text x="52" y="2354" class="n">silenziato</text><text x="362" y="2331" class="d">Le dirette che guardi si sentono anche quando sei mutato o hai tolto l'audio: seguono</text><text x="362" y="2354" class="d">solo il loro volume.</text>
+  <text x="52" y="2342" class="n">Overlay di gioco</text><text x="362" y="2342" class="d">Chi è in chiamata e chi parla, sopra i giochi.</text>
   <rect x="12" y="2376" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2409" class="n">Chi guarda la tua</text><text x="52" y="2432" class="n">diretta</text><text x="362" y="2409" class="d">Passando sul pulsante della diretta vedi chi la sta guardando.</text>
+  <text x="52" y="2409" class="n">Mini finestra di</text><text x="52" y="2432" class="n">chiamata</text><text x="362" y="2409" class="d">Sbloccato, l'overlay diventa una piccola finestra della chiamata sempre sopra le</text><text x="362" y="2432" class="d">altre, con Muto, Silenzia e Disconnetti nella sua barra.</text>
   <rect x="12" y="2454" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2487" class="n">Dirette affiancate</text><text x="362" y="2487" class="d">Guardando due o più dirette, dal menu di una le metti fianco a fianco: trascini la</text><text x="362" y="2510" class="d">barra tra due per dare più spazio a una, doppio clic per farle uguali.</text>
+  <text x="52" y="2498" class="n">Attività</text><text x="362" y="2498" class="d">Le attività di Discord dentro la chiamata.</text>
   <rect x="12" y="2532" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2565" class="n">Timer di spegnimento</text><text x="52" y="2588" class="n">chiamata</text><text x="362" y="2565" class="d">Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un</text><text x="362" y="2588" class="d">minuto prima.</text>
+  <text x="52" y="2576" class="n">Spotify</text><text x="362" y="2576" class="d">Mostra cosa ascolti e ascolta insieme agli amici.</text>
   <rect x="12" y="2610" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2643" class="n">Immagine della</text><text x="52" y="2666" class="n">videocamera</text><text x="362" y="2643" class="d">Cursori per esposizione e saturazione della tua camera, come la vedi e come viene</text><text x="362" y="2666" class="d">inviata in chiamata.</text>
-  <rect x="12" y="2688" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2721" class="n">Navigazione con</text><text x="52" y="2744" class="n">controller</text><text x="362" y="2721" class="d">Si sposta tra canali, server e canali non letti con la croce direzionale e i dorsali</text><text x="362" y="2744" class="d">di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una</text><text x="362" y="2767" class="d">chiamata.</text>
-  <rect x="12" y="2789" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2822" class="n">Modalità di ingresso per</text><text x="52" y="2845" class="n">canale</text><text x="362" y="2822" class="d">Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale,</text><text x="362" y="2845" class="d">secondo la regola che hai dato a quel canale o al suo server.</text>
-  <rect x="12" y="2867" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2900" class="n">Blocca la sospensione</text><text x="52" y="2923" class="n">durante le chiamate</text><text x="362" y="2900" class="d">Impedisce al computer di andare in sospensione, e allo schermo di spegnersi, mentre</text><text x="362" y="2923" class="d">sei in una chiamata vocale o guardi o trasmetti una diretta.</text>
-  <rect x="12" y="2945" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2989" class="n">Avviso microfono muto</text><text x="362" y="2989" class="d">Riproduce il suono del muto quando parli in chiamata con il microfono muto.</text>
-  <rect x="12" y="3023" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="3056" class="n">Registro soundboard</text><text x="362" y="3056" class="d">Tiene un elenco dei suoni della soundboard che gli altri riproducono nelle tue</text><text x="362" y="3079" class="d">chiamate: chi ha riprodotto cosa e quando, per riascoltarli, salvarli come file o</text><text x="362" y="3102" class="d">copiarne il link.</text>
-  <rect x="12" y="3124" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3157" class="n">Stream Deck</text><text x="362" y="3157" class="d">Il plugin Discord di Elgato per Stream Deck già silenzia microfono e audio tramite</text><text x="362" y="3180" class="d">BACKCORD; questo risponde anche ai suoi elenchi di server e canali, apre un canale</text><text x="362" y="3203" class="d">testuale, ed elenca e riproduce i suoni della soundboard.</text>
-  <rect x="12" y="3225" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3258" class="n">Pulsanti chiamata nella</text><text x="52" y="3281" class="n">taskbar</text><text x="362" y="3258" class="d">Su Windows, pulsanti Muto, Silenzia audio, Camera e Disconnetti sotto l'anteprima</text><text x="362" y="3281" class="d">della finestra nella taskbar, mentre sei in chiamata.</text>
-  <rect x="12" y="3303" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3336" class="n">Priorità vocale con</text><text x="52" y="3359" class="n">attenuazione</text><text x="362" y="3336" class="d">Dai a ogni persona in chiamata una priorità da 0 a 10: mentre qualcuno parla, chi ha</text><text x="362" y="3359" class="d">una priorità più bassa si sente più piano, tanto più quanto è più sotto.</text>
-  <rect x="12" y="3381" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3414" class="n">Esporta stato vocale</text><text x="362" y="3414" class="d">Scrive chi è nella tua chiamata e chi sta parlando in un file JSON su questo PC a ogni</text><text x="362" y="3437" class="d">cambiamento, per overlay di terze parti, come una sorgente browser in OBS.</text>
-  <rect x="12" y="3459" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3492" class="n">Parla con Loquendo</text><text x="362" y="3492" class="d">Ctrl+Shift+L apre un pannello: quello che scrivi lo dice Roberto di Loquendo nel</text><text x="362" y="3515" class="d">microfono, in chiamata.</text>
-  <rect x="12" y="3537" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3570" class="n">Scorciatoie per finestra</text><text x="52" y="3593" class="n">e account</text><text x="362" y="3570" class="d">Scorciatoie globali anche per mostrare la finestra di BACKCORD e cambiare account da</text><text x="362" y="3593" class="d">qualsiasi app.</text>
-  <rect x="12" y="3615" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3648" class="n">Seguimi</text><text x="362" y="3648" class="d">Le persone che scegli dal loro menu vengono spostate con te quando cambi canale</text><text x="362" y="3671" class="d">vocale, e una volta subito quando le scegli. Serve il permesso Sposta membri. Spento</text><text x="362" y="3694" class="d">di default.</text>
-  <rect x="12" y="3716" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3749" class="n">Ancora</text><text x="362" y="3749" class="d">Torni da solo nel canale vocale della persona che scegli quando cambia canale, al</text><text x="362" y="3772" class="d">massimo ogni 3 secondi. Spento di default.</text>
-  <rect x="12" y="3794" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3827" class="n">Rivendicazione</text><text x="52" y="3850" class="n">automatica</text><text x="362" y="3827" class="d">Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il</text><text x="362" y="3850" class="d">comando per rivendicarlo. Spento di default.</text>
-  <rect x="12" y="3872" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3905" class="n">Ban recente</text><text x="362" y="3905" class="d">Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei</text><text x="362" y="3928" class="d">proprietario. Spento di default.</text>
-  <rect x="12" y="3950" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3983" class="n">Camera come Discord</text><text x="362" y="3983" class="d">La tua camera va almeno alla qualità di Discord: 720p a 30 fotogrammi fluidi, con il</text><text x="362" y="4006" class="d">bitrate che segue la rete; Go Live parte subito nitido e le camere che ricevi hanno i</text><text x="362" y="4029" class="d">loro colori giusti.</text>
-  <rect x="12" y="4051" width="1176" height="147" fill="#171112"/>
-  <text x="52" y="4084" class="n">Upscale</text><text x="362" y="4084" class="d">Dal menu di una camera o di una stream ingrandisce il video con AMD FidelityFX Super</text><text x="362" y="4107" class="d">Resolution sulla scheda video (sul processore con nitidezza e Lanczos, senza aloni),</text><text x="362" y="4130" class="d">con il cursore Nitidezza; l'immagine resta esattamente al suo posto nel riquadro,</text><text x="362" y="4153" class="d">anche scorrendo. Vale per quella camera o stream finché la guardi: la prossima parte</text><text x="362" y="4176" class="d">spenta.</text>
-  <rect x="12" y="4198" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="4231" class="n">Upscale IA</text><text x="362" y="4231" class="d">Accanto a Upscale, raddoppia camere e stream con la rete neurale ArtCNN sulla scheda</text><text x="362" y="4254" class="d">video, in uno o tre millisecondi, con il cursore Intensità IA; se la scheda non regge</text><text x="362" y="4277" class="d">una misura, quella passa da sola a Upscale.</text>
-  <rect x="12" y="4299" width="1176" height="124" fill="#171112"/>
-  <text x="52" y="4332" class="n">Fluidità IA</text><text x="362" y="4332" class="d">Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera</text><text x="362" y="4355" class="d">o di una stream: 20 o 30 fotogrammi diventano 60 fissi e regolari su qualsiasi</text><text x="362" y="4378" class="d">schermo, mai di più, per non affaticare la scheda. Il riquadro dice &quot;60 FPS (30 + 30</text><text x="362" y="4401" class="d">IA)&quot;. Da sola o con Upscale.</text>
-  <rect x="12" y="4423" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="4456" class="n">Camera sulla scheda</text><text x="52" y="4479" class="n">video</text><text x="362" y="4456" class="d">Sopra i 720p, o quando il processore non ce la fa, la tua camera è codificata dalla</text><text x="362" y="4479" class="d">scheda video (NVENC, AMF o VA-API); camera e Go Live mandano un fotogramma chiave</text><text x="362" y="4502" class="d">appena chi guarda lo chiede, come Discord, e le immagini dopo restano nitide.</text>
-  <rect x="12" y="4524" width="1176" height="124" fill="#171112"/>
-  <text x="52" y="4557" class="n">Avvisi su stream e</text><text x="52" y="4580" class="n">camere</text><text x="362" y="4557" class="d">Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa,</text><text x="362" y="4580" class="d">e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne</text><text x="362" y="4603" class="d">riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione,</text><text x="362" y="4626" class="d">fotogrammi e codec.</text>
-  <rect x="12" y="4648" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="4681" class="n">Gioco, Film e Testo</text><text x="362" y="4681" class="d">In Vai in diretta, tre pulsanti scelgono con un clic dimensione, fotogrammi e</text><text x="362" y="4704" class="d">nitidezza adatti a un gioco, a un film o a un testo.</text>
-  <rect x="12" y="4726" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="4759" class="n">Prova l'encoder</text><text x="362" y="4759" class="d">In Vai in diretta, prima di trasmettere: due secondi con un'immagine di prova, che non</text><text x="362" y="4782" class="d">esce dal PC, dicono quanti fotogrammi al secondo regge davvero la qualità scelta.</text>
-  <rect x="12" y="4804" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="4837" class="n">Cosa limita lo stream</text><text x="362" y="4837" class="d">Mentre trasmetti, una riga discreta sul riquadro del tuo schermo dice se la qualità è</text><text x="362" y="4860" class="d">frenata dal processore, dalla scheda video, dalla tua connessione o dal dispositivo di</text><text x="362" y="4883" class="d">chi guarda. Spento finché non lo accendi in Voce e video.</text>
-  <rect x="12" y="4905" width="1176" height="104" fill="#171112"/>
-  <text x="52" y="4938" class="n">Verifica persone</text><text x="362" y="4938" class="d">Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della</text><text x="362" y="4961" class="d">crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la</text><text x="362" y="4984" class="d">sua chiave cambia; anche dal menu della persona in chiamata.</text>
-  <path d="M340 86 V5011" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <text x="52" y="2654" class="n">Rilevamento giochi</text><text x="362" y="2654" class="d">Mostra a cosa giochi, anche con giochi aggiunti a mano.</text>
+  <rect x="12" y="2688" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2721" class="n">Allargamento stereo</text><text x="362" y="2721" class="d">Il microfono suona più ampio: acceso di default al 20%, regolabile o da spegnere in</text><text x="362" y="2744" class="d">Voce e video.</text>
+  <rect x="12" y="2766" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2799" class="n">Dirette anche da</text><text x="52" y="2822" class="n">silenziato</text><text x="362" y="2799" class="d">Le dirette che guardi si sentono anche quando sei mutato o hai tolto l'audio: seguono</text><text x="362" y="2822" class="d">solo il loro volume.</text>
+  <rect x="12" y="2844" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2877" class="n">Chi guarda la tua</text><text x="52" y="2900" class="n">diretta</text><text x="362" y="2877" class="d">Passando sul pulsante della diretta vedi chi la sta guardando.</text>
+  <rect x="12" y="2922" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2955" class="n">Dirette affiancate</text><text x="362" y="2955" class="d">Guardando due o più dirette, dal menu di una le metti fianco a fianco: trascini la</text><text x="362" y="2978" class="d">barra tra due per dare più spazio a una, doppio clic per farle uguali.</text>
+  <rect x="12" y="3000" width="1176" height="124" fill="#171112"/>
+  <text x="52" y="3033" class="n">Riepilogo chiamata</text><text x="362" y="3033" class="d">Quando una chiamata finisce, una piccola scheda sopra il tuo account dice quanto è</text><text x="362" y="3056" class="d">durata, com'era la linea, quante volte è caduta e si è ricollegata, poi va via da</text><text x="362" y="3079" class="d">sola. Le ultime 30 restano elencate nelle sue impostazioni, solo su questo computer.</text><text x="362" y="3102" class="d">Spento di default.</text>
+  <rect x="12" y="3124" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="3157" class="n">Pulsante pausa totale</text><text x="362" y="3157" class="d">Un pulsante nel pannello della chiamata, o la scorciatoia Pausa webcam, microfono e</text><text x="362" y="3180" class="d">diretta: spegne webcam e microfono e mette in pausa la diretta in un colpo. Premuto di</text><text x="362" y="3203" class="d">nuovo, torna solo ciò che aveva cambiato: se eri già muto, resti muto. Pulsante spento</text><text x="362" y="3226" class="d">di default.</text>
+  <rect x="12" y="3248" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3281" class="n">Avviso cuffie Bluetooth</text><text x="362" y="3281" class="d">In chiamata, una volta sola per ogni cuffia: usando il suo microfono, una cuffia</text><text x="362" y="3304" class="d">Bluetooth riproduce tutto in qualità da chiamata. Lo dice nel pannello della chiamata,</text><text x="362" y="3327" class="d">senza suoni, e fa scegliere un altro microfono.</text>
+  <rect x="12" y="3349" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3382" class="n">Timer di spegnimento</text><text x="52" y="3405" class="n">chiamata</text><text x="362" y="3382" class="d">Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un</text><text x="362" y="3405" class="d">minuto prima.</text>
+  <rect x="12" y="3427" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3460" class="n">Immagine della</text><text x="52" y="3483" class="n">videocamera</text><text x="362" y="3460" class="d">Cursori per esposizione, saturazione e ritaglio della tua camera, come la vedi e come</text><text x="362" y="3483" class="d">viene inviata in chiamata. Ogni camera tiene i suoi, che tornano quando la scegli.</text>
+  <rect x="12" y="3505" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3538" class="n">Navigazione con</text><text x="52" y="3561" class="n">controller</text><text x="362" y="3538" class="d">Si sposta tra canali, server e canali non letti con la croce direzionale e i dorsali</text><text x="362" y="3561" class="d">di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una</text><text x="362" y="3584" class="d">chiamata.</text>
+  <rect x="12" y="3606" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3639" class="n">Modalità di ingresso per</text><text x="52" y="3662" class="n">canale</text><text x="362" y="3639" class="d">Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale,</text><text x="362" y="3662" class="d">secondo la regola che hai dato a quel canale o al suo server.</text>
+  <rect x="12" y="3684" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3717" class="n">Blocca la sospensione</text><text x="52" y="3740" class="n">durante le chiamate</text><text x="362" y="3717" class="d">Impedisce al computer di andare in sospensione, e allo schermo di spegnersi, mentre</text><text x="362" y="3740" class="d">sei in una chiamata vocale o guardi o trasmetti una diretta.</text>
+  <rect x="12" y="3762" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3806" class="n">Avviso microfono muto</text><text x="362" y="3806" class="d">Riproduce il suono del muto quando parli in chiamata con il microfono muto.</text>
+  <rect x="12" y="3840" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3873" class="n">Registro soundboard</text><text x="362" y="3873" class="d">Tiene un elenco dei suoni della soundboard che gli altri riproducono nelle tue</text><text x="362" y="3896" class="d">chiamate: chi ha riprodotto cosa e quando, per riascoltarli, salvarli come file o</text><text x="362" y="3919" class="d">copiarne il link.</text>
+  <rect x="12" y="3941" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="3974" class="n">Stream Deck</text><text x="362" y="3974" class="d">Il plugin Discord di Elgato per Stream Deck già silenzia microfono e audio tramite</text><text x="362" y="3997" class="d">BACKCORD; questo risponde anche ai suoi elenchi di server e canali, apre un canale</text><text x="362" y="4020" class="d">testuale, ed elenca e riproduce i suoni della soundboard.</text>
+  <rect x="12" y="4042" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="4075" class="n">Pulsanti chiamata nella</text><text x="52" y="4098" class="n">taskbar</text><text x="362" y="4075" class="d">Su Windows, pulsanti Muto, Silenzia audio, Camera e Disconnetti sotto l'anteprima</text><text x="362" y="4098" class="d">della finestra nella taskbar, mentre sei in chiamata.</text>
+  <rect x="12" y="4120" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="4153" class="n">Priorità vocale con</text><text x="52" y="4176" class="n">attenuazione</text><text x="362" y="4153" class="d">Dai a ogni persona in chiamata una priorità da 0 a 10: mentre qualcuno parla, chi ha</text><text x="362" y="4176" class="d">una priorità più bassa si sente più piano, tanto più quanto è più sotto.</text>
+  <rect x="12" y="4198" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="4231" class="n">Esporta stato vocale</text><text x="362" y="4231" class="d">Scrive chi è nella tua chiamata e chi sta parlando in un file JSON su questo PC a ogni</text><text x="362" y="4254" class="d">cambiamento, per overlay di terze parti, come una sorgente browser in OBS.</text>
+  <rect x="12" y="4276" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="4309" class="n">Parla con Loquendo</text><text x="362" y="4309" class="d">Ctrl+Shift+L apre un pannello: quello che scrivi lo dice Roberto di Loquendo nel</text><text x="362" y="4332" class="d">microfono, in chiamata.</text>
+  <rect x="12" y="4354" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="4387" class="n">Scorciatoie per finestra</text><text x="52" y="4410" class="n">e account</text><text x="362" y="4387" class="d">Scorciatoie globali anche per mostrare la finestra di BACKCORD e cambiare account da</text><text x="362" y="4410" class="d">qualsiasi app.</text>
+  <rect x="12" y="4432" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="4465" class="n">Seguimi</text><text x="362" y="4465" class="d">Le persone che scegli dal loro menu vengono spostate con te quando cambi canale</text><text x="362" y="4488" class="d">vocale, e una volta subito quando le scegli. Serve il permesso Sposta membri. Spento</text><text x="362" y="4511" class="d">di default.</text>
+  <rect x="12" y="4533" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="4566" class="n">Ancora</text><text x="362" y="4566" class="d">Torni da solo nel canale vocale della persona che scegli quando cambia canale, al</text><text x="362" y="4589" class="d">massimo ogni 3 secondi. Spento di default.</text>
+  <rect x="12" y="4611" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="4644" class="n">Rivendicazione</text><text x="52" y="4667" class="n">automatica</text><text x="362" y="4644" class="d">Quando il proprietario del tuo canale vocale personale se ne va, invia da solo il</text><text x="362" y="4667" class="d">comando per rivendicarlo. Spento di default.</text>
+  <rect x="12" y="4689" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="4722" class="n">Ban recente</text><text x="362" y="4722" class="d">Alt+Z banna e Alt+S espelle l'ultima persona entrata nel canale vocale di cui sei</text><text x="362" y="4745" class="d">proprietario. Spento di default.</text>
+  <rect x="12" y="4767" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="4800" class="n">Camera come Discord</text><text x="362" y="4800" class="d">La tua camera va almeno alla qualità di Discord: 720p a 30 fotogrammi fluidi, con il</text><text x="362" y="4823" class="d">bitrate che segue la rete; Go Live parte subito nitido e le camere che ricevi hanno i</text><text x="362" y="4846" class="d">loro colori giusti.</text>
+  <rect x="12" y="4868" width="1176" height="147" fill="#100d0e"/>
+  <text x="52" y="4901" class="n">Upscale</text><text x="362" y="4901" class="d">Dal menu di una camera o di una stream ingrandisce il video con AMD FidelityFX Super</text><text x="362" y="4924" class="d">Resolution sulla scheda video (sul processore con nitidezza e Lanczos, senza aloni),</text><text x="362" y="4947" class="d">con il cursore Nitidezza; l'immagine resta esattamente al suo posto nel riquadro,</text><text x="362" y="4970" class="d">anche scorrendo. Vale per quella camera o stream finché la guardi: la prossima parte</text><text x="362" y="4993" class="d">spenta.</text>
+  <rect x="12" y="5015" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="5048" class="n">Upscale IA</text><text x="362" y="5048" class="d">Accanto a Upscale, raddoppia camere e stream con la rete neurale ArtCNN sulla scheda</text><text x="362" y="5071" class="d">video, in uno o tre millisecondi, con il cursore Intensità IA; se la scheda non regge</text><text x="362" y="5094" class="d">una misura, quella passa da sola a Upscale.</text>
+  <rect x="12" y="5116" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="5149" class="n">Fluidità IA</text><text x="362" y="5149" class="d">Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera</text><text x="362" y="5172" class="d">o di una stream: 20 o 30 fotogrammi diventano 60 fissi e regolari su qualsiasi</text><text x="362" y="5195" class="d">schermo, mai di più, per non affaticare la scheda. Il riquadro dice &quot;60 FPS (30 + 30</text><text x="362" y="5218" class="d">IA)&quot;. Da sola o con Upscale.</text>
+  <rect x="12" y="5240" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="5273" class="n">Camera sulla scheda</text><text x="52" y="5296" class="n">video</text><text x="362" y="5273" class="d">Sopra i 720p, o quando il processore non ce la fa, la tua camera è codificata dalla</text><text x="362" y="5296" class="d">scheda video (NVENC, AMF o VA-API); camera e Go Live mandano un fotogramma chiave</text><text x="362" y="5319" class="d">appena chi guarda lo chiede, come Discord, e le immagini dopo restano nitide.</text>
+  <rect x="12" y="5341" width="1176" height="124" fill="#100d0e"/>
+  <text x="52" y="5374" class="n">Avvisi su stream e</text><text x="52" y="5397" class="n">camere</text><text x="362" y="5374" class="d">Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa,</text><text x="362" y="5397" class="d">e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne</text><text x="362" y="5420" class="d">riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione,</text><text x="362" y="5443" class="d">fotogrammi e codec.</text>
+  <rect x="12" y="5465" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="5498" class="n">Gioco, Film e Testo</text><text x="362" y="5498" class="d">In Vai in diretta, tre pulsanti scelgono con un clic dimensione, fotogrammi e</text><text x="362" y="5521" class="d">nitidezza adatti a un gioco, a un film o a un testo.</text>
+  <rect x="12" y="5543" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="5576" class="n">Prova l'encoder</text><text x="362" y="5576" class="d">In Vai in diretta, prima di trasmettere: due secondi con un'immagine di prova, che non</text><text x="362" y="5599" class="d">esce dal PC, dicono quanti fotogrammi al secondo regge davvero la qualità scelta.</text>
+  <rect x="12" y="5621" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="5654" class="n">Titolo e nota della</text><text x="52" y="5677" class="n">diretta</text><text x="362" y="5654" class="d">In Vai in diretta scrivi un titolo e una nota; poi, dal menu della diretta, un clic li</text><text x="362" y="5677" class="d">pubblica nella chat della chiamata. Da soli non partono mai.</text>
+  <rect x="12" y="5699" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="5732" class="n">Cosa limita lo stream</text><text x="362" y="5732" class="d">Mentre trasmetti, una riga discreta sul riquadro del tuo schermo dice se la qualità è</text><text x="362" y="5755" class="d">frenata dal processore, dalla scheda video, dalla tua connessione o dal dispositivo di</text><text x="362" y="5778" class="d">chi guarda. Spento finché non lo accendi in Voce e video.</text>
+  <rect x="12" y="5800" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="5833" class="n">Verifica persone</text><text x="362" y="5833" class="d">Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della</text><text x="362" y="5856" class="d">crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la</text><text x="362" y="5879" class="d">sua chiave cambia; anche dal menu della persona in chiamata.</text>
+  <path d="M340 86 V5906" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 591 H1188 M12 669 H1188 M12 793 H1188 M12 871 H1188 M12 949 H1188 M12 1027 H1188 M12 1105 H1188 M12 1183 H1188 M12 1284 H1188 M12 1362 H1188 M12 1440 H1188 M12 1518 H1188 M12 1596 H1188 M12 1674 H1188 M12 1752 H1188 M12 1830 H1188 M12 1908 H1188 M12 1986 H1188 M12 2064 H1188 M12 2142 H1188 M12 2220 H1188 M12 2298 H1188 M12 2376 H1188 M12 2454 H1188 M12 2532 H1188 M12 2610 H1188 M12 2688 H1188 M12 2789 H1188 M12 2867 H1188 M12 2945 H1188 M12 3023 H1188 M12 3124 H1188 M12 3225 H1188 M12 3303 H1188 M12 3381 H1188 M12 3459 H1188 M12 3537 H1188 M12 3615 H1188 M12 3716 H1188 M12 3794 H1188 M12 3872 H1188 M12 3950 H1188 M12 4051 H1188 M12 4198 H1188 M12 4299 H1188 M12 4423 H1188 M12 4524 H1188 M12 4648 H1188 M12 4726 H1188 M12 4804 H1188 M12 4905 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 490 H1188 M12 591 H1188 M12 669 H1188 M12 747 H1188 M12 825 H1188 M12 903 H1188 M12 981 H1188 M12 1105 H1188 M12 1183 H1188 M12 1261 H1188 M12 1339 H1188 M12 1417 H1188 M12 1495 H1188 M12 1573 H1188 M12 1651 H1188 M12 1752 H1188 M12 1830 H1188 M12 1908 H1188 M12 1986 H1188 M12 2064 H1188 M12 2142 H1188 M12 2220 H1188 M12 2298 H1188 M12 2376 H1188 M12 2454 H1188 M12 2532 H1188 M12 2610 H1188 M12 2688 H1188 M12 2766 H1188 M12 2844 H1188 M12 2922 H1188 M12 3000 H1188 M12 3124 H1188 M12 3248 H1188 M12 3349 H1188 M12 3427 H1188 M12 3505 H1188 M12 3606 H1188 M12 3684 H1188 M12 3762 H1188 M12 3840 H1188 M12 3941 H1188 M12 4042 H1188 M12 4120 H1188 M12 4198 H1188 M12 4276 H1188 M12 4354 H1188 M12 4432 H1188 M12 4533 H1188 M12 4611 H1188 M12 4689 H1188 M12 4767 H1188 M12 4868 H1188 M12 5015 H1188 M12 5116 H1188 M12 5240 H1188 M12 5341 H1188 M12 5465 H1188 M12 5543 H1188 M12 5621 H1188 M12 5699 H1188 M12 5800 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
@@ -179,65 +199,75 @@
     <path d="M31 517 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 618 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 696 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 820 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 909 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 987 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1065 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 774 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 852 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 930 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1008 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 1132 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 1210 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1311 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1389 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1467 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1545 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1634 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1701 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1790 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1868 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1288 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1377 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1455 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1533 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1600 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1678 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1779 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1857 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 1935 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2024 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2013 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2102 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2180 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2247 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2325 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2169 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2258 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2336 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2403 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2481 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2559 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2637 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2492 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2570 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2648 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 2715 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2816 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2894 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2983 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3050 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2793 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2871 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2949 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3027 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 3151 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3252 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3330 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3408 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3486 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3564 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3642 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3743 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3821 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3899 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3977 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4078 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3275 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3376 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3454 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3532 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3633 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3711 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3800 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3867 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3968 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4069 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4147 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 4225 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4326 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4450 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4551 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4675 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4753 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4831 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 4932 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4303 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4381 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4459 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4560 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4638 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4716 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4794 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 4895 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5042 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5143 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5267 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5368 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5492 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5570 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5648 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5726 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5827 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 5010 C160 4986 220 5026 365 5006 S620 4986 770 5009 S1030 5031 1200 4996" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 5905 C160 5881 220 5921 365 5901 S620 5881 770 5904 S1030 5926 1200 5891" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="5001" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="5001" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="4987" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="5896" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="5896" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="5882" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="4994" r="2.5"/><circle cx="1173" cy="4994" r="2.5"/>
+  <circle cx="27" cy="5889" r="2.5"/><circle cx="1173" cy="5889" r="2.5"/>
 </g>
 </svg>

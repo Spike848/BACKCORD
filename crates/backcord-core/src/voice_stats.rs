@@ -253,6 +253,32 @@ pub fn summary() -> Summary {
     summarize(&kept, chrono::Local::now().date_naive())
 }
 
+/// The last day this account was in each voice channel, by its room, as that
+/// day's noon here in Unix milliseconds: only while Voice Stats was on.
+pub fn last_days() -> BTreeMap<String, u64> {
+    COUNTS.shown(last_days_of)
+}
+
+fn last_days_of(kept: &Kept) -> BTreeMap<String, u64> {
+    let noon = |day: &str| {
+        let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+        let noon = day.and_hms_opt(12, 0, 0)?;
+        let noon = noon.and_local_timezone(chrono::Local).earliest()?;
+        u64::try_from(noon.timestamp_millis()).ok()
+    };
+    let mut last = BTreeMap::new();
+    // The newest day first: a room's first is its last.
+    for (day, rooms) in kept.days.iter().rev() {
+        let Some(at) = noon(day) else {
+            continue;
+        };
+        for room in rooms.keys() {
+            last.entry(room.clone()).or_insert(at);
+        }
+    }
+    last
+}
+
 fn summarize(kept: &Kept, today: chrono::NaiveDate) -> Summary {
     let week_start = today - chrono::Days::new(6);
     let mut summary = Summary::default();
@@ -330,6 +356,29 @@ mod tests {
             by_day(&end, 86_400 + 3600),
             vec![(february, 1800), (day(1), 86_400), (day(2), 1800)]
         );
+    }
+
+    #[test]
+    fn a_rooms_last_day_is_the_newest_it_was_in() {
+        let rooms = |rooms: &[&str]| -> BTreeMap<String, u64> {
+            let rooms = rooms.iter().map(|room| ((*room).to_owned(), 60));
+            rooms.collect()
+        };
+        let kept = Kept {
+            days: BTreeMap::from([
+                ("2026-03-01".to_owned(), rooms(&["den", "hall"])),
+                ("2026-03-04".to_owned(), rooms(&["den"])),
+                ("not a day".to_owned(), rooms(&["attic"])),
+            ]),
+            ..Default::default()
+        };
+        let last = last_days_of(&kept);
+        let day = |room: &str| {
+            let date = crate::clock::date(last[room] / 1000).expect("a day");
+            date.to_string()
+        };
+        assert_eq!([day("den"), day("hall")], ["2026-03-04", "2026-03-01"]);
+        assert_eq!(last.len(), 2);
     }
 
     /// A call an hour long that the computer then slept through until

@@ -41,6 +41,10 @@ pub struct ClipsPrefs {
     pub folder: Option<PathBuf>,
     /// Enable Reminders: what became of a clip shows under the call.
     pub reminders: bool,
+    /// Screenshots of a stream watched go in the Pictures folder
+    /// ([`backcord_core::clips::stills_folder`]) while clipping is on too, not
+    /// among the clips. With clipping off they always do.
+    pub pictures: bool,
     /// Clip Resolution, the most lines: one of
     /// [`backcord_core::clips::RESOLUTIONS`], 0 for the stream's own.
     pub resolution: u32,
@@ -59,6 +63,7 @@ impl Default for ClipsPrefs {
             length: backcord_core::clips::LENGTHS[0],
             folder: None,
             reminders: true,
+            pictures: false,
             resolution: 0,
             frame_rate: 0,
             quality: 100,
@@ -166,9 +171,40 @@ pub fn save(app: &mut App) -> Task<Message> {
 }
 
 /// Save Screenshot: the newest picture of the stream watched last, or of
-/// this account's own, as a PNG in the clips' folder, named for now.
+/// this account's own, as a PNG in the clips' folder, named for now. With
+/// clipping off, or as Settings choose, that of the stream watched goes in the
+/// Pictures folder ([`still`]).
 pub fn screenshot(app: &mut App) -> Task<Message> {
+    let prefs = &app.layout.clips;
+    if (!prefs.enabled || prefs.pictures)
+        && let Some(user) = crate::call::stage::corner_watched(app).map(str::to_owned)
+    {
+        return still(app, user);
+    }
     clip_as(app, backcord_core::clips::screenshot_name)
+}
+
+/// Where a screenshot of a stream watched goes: the Pictures folder, unless
+/// clipping is on and Settings keep them among the clips.
+fn stills_folder(prefs: &ClipsPrefs) -> Option<PathBuf> {
+    if prefs.enabled && !prefs.pictures {
+        prefs.folder()
+    } else {
+        backcord_core::clips::stills_folder()
+    }
+}
+
+/// Saves the picture `user`'s stream shows, the frozen one while it's
+/// frozen, whether or not clipping is on.
+pub fn still(app: &mut App, user: String) -> Task<Message> {
+    let Some(folder) = stills_folder(&app.layout.clips) else {
+        return Task::none();
+    };
+    let name = backcord_core::clips::screenshot_name(chrono::Local::now());
+    let path = backcord_core::clips::unused(folder.join(name));
+    app.client
+        .dispatch(Action::Voice(Command::Still(user, path)));
+    app.sync()
 }
 
 /// Asks the call for a clip or a screenshot, into the clips' folder under
@@ -306,4 +342,26 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             })
             .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With clipping on, screenshots stay among the clips unless Settings say
+    /// otherwise; with it off they go in the Pictures folder.
+    #[test]
+    fn a_screenshot_goes_among_the_clips_or_in_the_pictures() {
+        let clips = PathBuf::from("clips");
+        let mut prefs = ClipsPrefs {
+            folder: Some(clips.clone()),
+            ..ClipsPrefs::default()
+        };
+        let pictures = backcord_core::clips::stills_folder();
+        assert_eq!(stills_folder(&prefs), pictures);
+        prefs.enabled = true;
+        assert_eq!(stills_folder(&prefs), Some(clips));
+        prefs.pictures = true;
+        assert_eq!(stills_folder(&prefs), pictures);
+    }
 }

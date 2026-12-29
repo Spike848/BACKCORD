@@ -591,6 +591,35 @@ fn a_voice_members_roles_are_their_servers_with_no_channel_of_it_open() {
     );
 }
 
+/// The command palette offers those of the server and the channel open, and
+/// asks first as their menus do.
+#[test]
+fn the_command_palette_asks_first_as_the_menus_do() {
+    use crate::palette::{Run, commands, run};
+    use backcord_core::application::MenuChoice;
+    let (mut app, _folder) = discord_server(
+        backcord_core::backcord_discord::ready::permission::MANAGE_CHANNELS,
+        |_, _| {},
+    );
+    app.client.gone = true;
+    app.client.app.state.navigation =
+        backcord_core::application::Navigation::Server(SERVER.to_owned());
+    app.client.app.state.selected = Some(GENERAL.to_owned());
+    let of = |app: &App, place: &str, wanted: MenuChoice| {
+        let found = commands(app).into_iter().find(|command| {
+            matches!(&command.run, Run::Place(id, choice) if id == place && *choice == wanted)
+        });
+        found.expect("offered").run
+    };
+    let delete = of(&app, GENERAL, MenuChoice::DeleteChannel);
+    let _ = run(&mut app, delete);
+    assert!(app.client.state().channel_dialog.is_some(), "it asks");
+    app.client.app.state.channel_dialog = None;
+    let leave = of(&app, SERVER, MenuChoice::LeaveServer);
+    let _ = run(&mut app, leave);
+    assert!(app.client.state().leave.is_some(), "Leave server asks");
+}
+
 #[test]
 fn a_channels_management_choices_ask_first() {
     let (mut app, _folder) = discord_server(
@@ -971,7 +1000,9 @@ fn a_narrow_sidebar_keeps_its_tops_labels_on_one_line() {
 
 #[test]
 fn the_boost_goal_opens_the_servers_boosts_and_the_preview_has_none() {
-    use backcord_core::chat::{BoostEvent, BoostWhat, Event, ServerBoosts, SettingsSection};
+    use backcord_core::chat::{
+        BoostEvent, BoostWhat, Event, PowerUp, ServerBoosts, SettingsSection,
+    };
     let (mut app, _folder) = discord_server(ready::permission::MANAGE_GUILD, |server, _| {
         server.boost_bar = true;
         server.boosts = 31;
@@ -1003,6 +1034,12 @@ fn the_boost_goal_opens_the_servers_boosts_and_the_preview_has_none() {
         result: Ok(ServerBoosts {
             refused: None,
             read: 0,
+            power_ups: vec![PowerUp {
+                id: "9".into(),
+                server: SERVER.into(),
+                name: Some("Server Tag".into()),
+                ends: backcord_core::clock::now_ms() + 5 * 86_400_000 + 3_600_000,
+            }],
             spent: Some(20),
             features: vec!["GUILD_TAGS".into()],
             activity: vec![
@@ -1023,6 +1060,8 @@ fn the_boost_goal_opens_the_servers_boosts_and_the_preview_has_none() {
         "Ann",
         "gave 1 boost.",
         "1 boost expired.",
+        "Power-ups with an end date",
+        "Of other people's Boosts Discord says only since when, and an end once it's set.",
     ] {
         assert!(shows(&app, words), "{words}");
     }

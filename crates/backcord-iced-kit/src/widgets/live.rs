@@ -175,17 +175,21 @@ pub struct Gauge<'a> {
     timed: bool,
     /// Not drawn again by itself ([`Gauge::held`]).
     held: bool,
+    /// Where in the sources it's made, for what it costs ([`parts::cost`]).
+    who: &'static str,
     width: Length,
     height: Length,
 }
 
 /// A [`Gauge`] that `paint`s its bounds, again every `every`.
+#[track_caller]
 pub fn gauge<'a>(every: Duration, paint: impl Fn(&mut Renderer, Rectangle) + 'a) -> Gauge<'a> {
     gauge_of(every, Paint::Drawn(Box::new(paint)))
 }
 
 /// A [`Gauge`] whose frames draw nothing else of the window ([`parts`]):
 /// `paint` gives how it's painted in its bounds, due again when that says.
+#[track_caller]
 pub fn part_gauge<'a>(
     every: Duration,
     paint: impl Fn(Rectangle) -> parts::Paint + 'a,
@@ -205,6 +209,7 @@ pub fn gauge_due(now: Instant, every: Duration) -> Instant {
     }
 }
 
+#[track_caller]
 fn gauge_of(every: Duration, paint: Paint<'_>) -> Gauge<'_> {
     Gauge {
         paint,
@@ -212,6 +217,7 @@ fn gauge_of(every: Duration, paint: Paint<'_>) -> Gauge<'_> {
         steady: false,
         timed: false,
         held: false,
+        who: std::panic::Location::caller().file(),
         width: Length::Fill,
         height: Length::Shrink,
     }
@@ -330,7 +336,7 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
                 let paint = paint(layout.bounds());
                 let shapes = paint(Instant::now()).shapes;
                 let key = tree.state.downcast_ref::<parts::Key>();
-                parts::draw(key, renderer, shapes, || paint);
+                parts::draw_as(self.who, key, renderer, shapes, || paint);
             }
         }
     }

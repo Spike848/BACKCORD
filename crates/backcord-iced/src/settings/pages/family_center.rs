@@ -169,7 +169,7 @@ fn state_words(state: FamilyLinkState) -> &'static str {
         FamilyLinkState::Connected => tr("Connected"),
         FamilyLinkState::Disconnected => tr("Unlinked"),
         FamilyLinkState::Declined => tr("Declined"),
-        FamilyLinkState::Expired => tr("Expired"),
+        FamilyLinkState::Expired => tr("Expired##link"),
     }
 }
 

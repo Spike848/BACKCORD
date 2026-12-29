@@ -800,6 +800,7 @@ fn server_boosts_take_a_conversations_place_and_name_who_gave_them() {
         result: Ok(ServerBoosts {
             refused: None,
             read: 0,
+            power_ups: vec![],
             spent: None,
             features: vec!["GUILD_TAGS_BADGE_PACK_PETS".into()],
             activity: vec![BoostEvent {
@@ -825,6 +826,20 @@ fn server_boosts_take_a_conversations_place_and_name_who_gave_them() {
         result: Err("no".into()),
     });
     assert!(page(&app).found.is_some() && page(&app).error.is_some());
+    // What its boosts are spent on changed: read again, after a read under
+    // way; another server's isn't.
+    let changed = |server: &str| Event::BoostsChanged(Some(server.into()));
+    assert!(!asked(&app.apply(changed("discord:9"))));
+    assert!(asked(&app.apply(changed(HOME))));
+    assert!(!asked(&app.apply(changed(HOME))), "one read at a time");
+    let read = |app: &mut Application| {
+        app.apply(Event::ServerBoosts {
+            server: HOME.into(),
+            result: Ok(ServerBoosts::default()),
+        })
+    };
+    assert!(asked(&read(&mut app)));
+    assert!(!asked(&read(&mut app)));
     app.dispatch(Action::NavigateBack);
     assert!(app.state.boosts_page.is_none());
     assert_eq!(app.state.selected.as_deref(), Some("discord:10:11"));

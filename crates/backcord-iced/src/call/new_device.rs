@@ -40,6 +40,8 @@ pub struct NewDevices {
     /// The microphones' and the speakers' ids as last listed; none before
     /// the first listing.
     seen: Option<(Vec<String>, Vec<String>)>,
+    /// The devices as last listed, for [`super::headset_notice`].
+    pub found: Endpoints,
     /// The devices offered, the newest last, and the one shown.
     pub offered: Vec<Offer>,
     pub picked: usize,
@@ -299,6 +301,7 @@ pub fn update(app: &mut App, event: Event) {
             if let Some(id) = speaker {
                 app.client.dispatch(Action::Voice(Command::Speaker(id)));
             }
+            app.call.new_devices.found = found;
         }
         Event::Pick(index) => {
             if index < devices.offered.len() {
@@ -471,6 +474,7 @@ mod tests {
             name: name.into(),
             card: card.map(str::to_owned),
             hardware: None,
+            hands_free: false,
         }
     }
 
@@ -478,6 +482,7 @@ mod tests {
         Endpoints {
             microphones: microphones.to_vec(),
             speakers: speakers.to_vec(),
+            default_microphone: None,
         }
     }
 

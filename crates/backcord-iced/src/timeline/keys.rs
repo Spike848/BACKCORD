@@ -5,7 +5,8 @@
 //! replies, E edits one's own, Delete deletes, C copies its text, F
 //! forwards, Alt+Enter marks a Discord message unread, Tab goes among what's
 //! in it (`App::message_key`), and Escape goes back to the composer. While it
-//! steps the window's focus is on nobody, so the keys come here.
+//! steps the window's focus is on nobody, so the keys come here. Vim Keys'
+//! are in `vim.rs`.
 
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ pub fn step_into_messages(app: &mut App) -> Task<Message> {
 }
 
 /// The message stepped on, by its place, while there is one.
-fn keyed_index(app: &App) -> Option<usize> {
+pub(super) fn keyed_index(app: &App) -> Option<usize> {
     let item = app.keyed.as_ref()?;
     app.timeline
         .messages
@@ -41,16 +42,25 @@ fn keyed_index(app: &App) -> Option<usize> {
         .position(|message| message.item == *item)
 }
 
-fn step_to(app: &mut App, index: usize) -> Task<Message> {
+pub(super) fn step_to(app: &mut App, index: usize) -> Task<Message> {
     let index = index.min(app.timeline.messages.len().saturating_sub(1));
-    let Some(message) = app.timeline.messages.get(index) else {
+    if !light(app, index) {
         return Task::none();
+    }
+    crate::edit::reveal_row(app, index)
+}
+
+/// Makes the message at `index` the one stepped on, where it is; false with
+/// none there.
+pub(super) fn light(app: &mut App, index: usize) -> bool {
+    let Some(message) = app.timeline.messages.get(index) else {
+        return false;
     };
     app.keyed = Some(message.item.clone());
     app.timeline.keyed_press = app.pressed.get();
     app.pointed.message = Some(crate::timeline::row_item(app, index));
     tell_message(app, index);
-    crate::edit::reveal_row(app, index)
+    true
 }
 
 /// Tells a screen reader the message stepped on, in place of the last one.

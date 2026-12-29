@@ -294,6 +294,12 @@ impl<'a> Page<'a> {
                 ))
                 .view(self.cx.look),
             );
+            parts.push(self.flip(
+                tr("Warn before a Boost ends"),
+                tr("A notification 7 days before one of your Server Boosts ends, and another the day before. Boosts that renew have none."),
+                prefs.boost_ending.unwrap_or(true),
+                |on| Pref::Access(Setting::BoostEnding(on)),
+            ));
             parts.push(form::group(vec![
                 form::heading(theme, tr("Someone reacts to my messages")),
                 crate::controls::choices_within(

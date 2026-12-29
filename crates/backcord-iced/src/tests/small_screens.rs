@@ -303,12 +303,24 @@ fn the_shortcuts_and_storage_fit_the_smallest_window_in_italian() {
     fits_in_italian(&mut app, "Storage", Some("Recent chats and profiles"));
 }
 
+/// Advanced's Settings sync with settings to take and to choose.
+#[test]
+fn settings_sync_fits_the_smallest_window_in_italian() {
+    use crate::settings::backup;
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Advanced)));
+    let sample = backup::Event::Shared(backup::shared::sample());
+    let _ = app.update(Message::Settings(Event::Backup(sample)));
+    fits_in_italian(&mut app, "Settings sync", Some("Use the other's"));
+}
+
 /// Performance's Memory with its Details open, and a time the window stopped
 /// answering, never seen to end.
 #[test]
 fn memory_and_hangs_fit_the_smallest_window_in_italian() {
     use crate::settings::usage::Event as Usage;
     use backcord_core::{
+        backcord_discord::startup::{Part, Step as Started},
         hang_watch::{Hang, Step},
         held::Row,
     };
@@ -325,13 +337,37 @@ fn memory_and_hangs_fit_the_smallest_window_in_italian() {
     for event in [Usage::Hangs(vec![hang]), Usage::Details] {
         let _ = app.update(Message::Settings(Event::Usage(event)));
     }
+    let parts = [
+        Part::Sync,
+        Part::Settings,
+        Part::Window,
+        Part::FirstFrame,
+        Part::Connect,
+        Part::Hello,
+        Part::Account,
+        Part::Servers,
+        Part::Fonts,
+        Part::Graphics,
+        Part::Saved,
+        Part::Chat,
+    ];
+    let steps = parts.into_iter().enumerate().map(|(at, part)| Started {
+        part,
+        from: (at < 8).then_some(at as u64 * 1_000),
+        to: at as u64 * 1_000 + 900,
+    });
+    let steps = Usage::Started(steps.collect());
+    let _ = app.update(Message::Settings(Event::Usage(steps)));
     let settings = app.win.settings.get_mut().expect("open");
+    settings.usage.all_moved();
     settings.usage.rows = std::sync::Arc::new(vec![
         Row::sum("Process", "Private memory", 400_000_000),
         Row::new("Pictures", "Decoded pictures", 90_000_000, 1_200),
         Row::new("Discord", "Servers", 12_000_000, 100),
         Row::sum("Graphics card", "Held by the renderer", 80_000_000),
     ]);
+    fits_in_italian(&mut app, "This start", Some("THIS START"));
+    fits_in_italian(&mut app, "What moves", Some("WHAT MOVES"));
     fits_in_italian(&mut app, "Memory", Some("MEMORY"));
     fits_in_italian(&mut app, "Hangs", Some("WHEN IT STOPPED ANSWERING"));
 }

@@ -58,12 +58,16 @@ pub enum Event {
     PutAway,
     /// Someone's profile, by Discord id.
     Person(String),
+    /// This account's boosts are to be read, or a notice of one's end is
+    /// due (`boost_ends.rs`).
+    Ending,
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Retry => app.client.dispatch(Action::OpenBoosts),
         Event::Give => return app.open_settings(crate::settings::Section::ServerBoost),
+        Event::Ending => return crate::boost_ends::came(app),
         Event::Configure(section) => {
             let page = app.client.state().boosts_page.as_ref();
             if let Some(server) = page.map(|page| page.server.clone()) {
@@ -576,6 +580,9 @@ fn side<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Element<'a, Message> {
         .wide(44.0),
     ]
     .spacing(8);
+    for part in dates(ctx, page) {
+        body = body.push(part);
+    }
     if !ctx.layout.prefs.boost_help_hidden.unwrap_or(false) {
         body = body
             .push(container(heading(tr("Notices"))).padding(Padding::ZERO.top(8)))
@@ -606,6 +613,12 @@ fn side<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Element<'a, Message> {
             for line in &found.activity {
                 body = body.push(activity(ctx, line));
             }
+            if !found.activity.is_empty() {
+                body = body.push(crate::form::note(
+                    theme,
+                    tr("Of other people's Boosts Discord says only since when, and an end once it's set."),
+                ));
+            }
         }
         None if page.error.is_none() => {
             body = body.push(crate::form::coming(theme, tr("Loading...")));
@@ -613,6 +626,62 @@ fn side<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Element<'a, Message> {
         None => {}
     }
     body.padding(INSET).into()
+}
+
+/// This account's boosts on the page's server, each with when it renews or
+/// ends and from when it can move, then the power-ups Discord gives an end
+/// for; nothing without any.
+fn dates<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Vec<Element<'a, Message>> {
+    let theme = ctx.look.theme;
+    let now = backcord_core::clock::now_ms();
+    let heading = |words: &'static str| -> Element<'a, Message> {
+        container(text(words).size(16).font(SEMIBOLD).color(theme.text))
+            .padding(Padding::ZERO.top(8))
+            .into()
+    };
+    let line = |ink: Color, words: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
+        row![
+            ctx.look.glyph(Icon::Gem, 16, ink),
+            words.spacing(2).width(Length::Fill)
+        ]
+        .spacing(8)
+        .into()
+    };
+    let mut parts: Vec<Element<'a, Message>> = Vec::new();
+    let boosts = &ctx.state.inventory.boosts;
+    let mine: Vec<_> = boosts
+        .value
+        .iter()
+        .flatten()
+        .filter(|slot| slot.server.as_ref() == Some(&page.server))
+        .collect();
+    if !mine.is_empty() {
+        parts.push(heading(tr("Your Boosts on this server")));
+    }
+    for slot in mine {
+        let term = crate::boost_ends::term_words(slot, now);
+        let mut words = column![text(term).size(14).color(theme.text)];
+        if let Some(moves) = crate::boost_ends::move_words(slot, now) {
+            words = words.push(text(moves).size(12).color(theme.muted));
+        }
+        parts.push(line(pink(ctx), words));
+    }
+    if let (None, Some(error)) = (&boosts.value, &boosts.error) {
+        parts.push(crate::form::error(theme, t(error.as_str())).into());
+    }
+    let power_ups = page.found.iter().flat_map(|found| &found.power_ups);
+    let mut power_ups = power_ups.peekable();
+    if power_ups.peek().is_some() {
+        parts.push(heading(tr("Power-ups with an end date")));
+    }
+    for one in power_ups {
+        let words = crate::boost_ends::power_up_words(one, now);
+        parts.push(line(
+            theme.muted,
+            column![text(words).size(14).color(theme.text)],
+        ));
+    }
+    parts
 }
 
 /// How boosts work, until it's put away; a click reads more.
@@ -732,6 +801,7 @@ mod tests {
                 ..Default::default()
             }),
             opened: std::time::Instant::now(),
+            stale: false,
         };
         let all = page(31, 3, Some(20));
         assert_eq!([1, 2, 3].map(|level| share(&all, level)), [1.0; 3]);

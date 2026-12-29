@@ -39,6 +39,7 @@ mod age_gate;
 mod alert_extras;
 mod all_events;
 mod animated;
+mod answer_tray;
 mod app;
 mod arrange;
 mod avatar_neon;
@@ -47,6 +48,7 @@ mod backy;
 mod banners;
 mod birthdays;
 mod bookmark_shelf;
+mod boost_ends;
 mod boosts_page;
 mod bot_select;
 #[cfg(test)]
@@ -82,6 +84,8 @@ mod bot_tools;
 mod call_extras;
 mod call_tools;
 mod channel_extras;
+mod channel_health;
+mod channel_templates;
 mod code_paste;
 mod compose_extras;
 mod controller;
@@ -115,6 +119,7 @@ mod outside_window;
 mod plugin_playground;
 mod predict;
 mod regex_tester;
+mod reply_chain;
 mod reply_extras;
 mod retro_discord;
 mod saved_groups;
@@ -175,6 +180,7 @@ mod look_plugins;
 mod mention_shield;
 mod message_changes;
 mod message_log;
+mod message_page;
 mod message_tools;
 mod mod_undo;
 mod mod_view;
@@ -188,6 +194,7 @@ mod status_cycler;
 mod status_plugins;
 mod text_tools;
 mod view_extras;
+mod ways_around;
 mod when_animated;
 use backcord_iced_kit::frames;
 mod friends;
@@ -199,6 +206,7 @@ use backcord_iced_kit::icons;
 mod backdrop;
 mod badge_directory;
 mod call_rules;
+mod call_summary;
 mod henchman_profile;
 mod identity;
 mod image_viewer;
@@ -265,16 +273,19 @@ mod header_popovers;
 mod profile;
 mod rail;
 mod reactions;
+mod reading;
 mod reminders;
 mod report;
 use backcord_iced_kit::reorder;
 mod search;
 mod search_filters;
 mod search_popout;
+mod seasons;
 mod server_dialogs;
 mod server_plugins;
 mod server_settings;
 mod server_themes;
+mod server_wallpapers;
 mod settings;
 use backcord_iced_kit::sheet;
 mod app_directory;
@@ -294,6 +305,7 @@ mod swaps;
 mod switcher;
 mod sync;
 mod system_theme;
+mod table_paste;
 mod tabs;
 mod tag_card;
 mod terminal;
@@ -306,6 +318,7 @@ use backcord_iced_kit::tile;
 mod icon_viewer;
 mod smooth;
 mod split;
+mod split_cuts;
 mod stream_proof;
 mod timeline;
 mod typed_day;
@@ -368,7 +381,7 @@ pub use pictures::straight_pixels;
 pub use rail::LOGO;
 pub use settings::Build;
 /// Notes which version an update took the place of.
-pub use updates::{program_moved, ran_before};
+pub use updates::{left_behind, program_moved, ran_before};
 
 /// How the window starts.
 pub struct Options {
@@ -384,6 +397,8 @@ pub struct Options {
     /// The report of the last start's crash, which no start has told of
     /// yet: the window says BACKCORD closed unexpectedly, with the report.
     pub crash_report: Option<PathBuf>,
+    /// That a new version kept failing, so this one is back, in English.
+    pub went_back: Option<String>,
     /// Which build this is, as Settings shows it.
     pub build: settings::Build,
     /// `--background`: start in the tray with a saved session, as starting
@@ -479,6 +494,10 @@ pub fn run(
         .name("backcord-fonts".into())
         .spawn(read_fonts);
     iced_runtime::work::on_presented(backcord_core::backcord_discord::startup::presented);
+    // What another PC changed is taken before they're read.
+    if !options.preview {
+        settings::backup::shared::before_start(&root);
+    }
     // The settings are read once for all of the start.
     let kept = layout::Layout::read(&root);
     // The renderer first: each picture is made in its format.
@@ -546,8 +565,12 @@ pub fn run(
         link: options.open_link.filter(|_| !options.preview),
         gpu_failed: plan.failed,
         crash_report: options.crash_report.filter(|_| !options.preview),
+        went_back: options.went_back,
         fixed_size: test_size.is_some(),
     };
+    if start.background {
+        backcord_core::backcord_discord::startup::in_tray();
+    }
     let client = RefCell::new(Some((client, start)));
     let boot = move || {
         let (client, start) = client
@@ -632,6 +655,7 @@ pub fn save_last() {
     layout::finish_last();
     system_tools::finish_copy();
     settings::backup::copies::finish();
+    settings::backup::shared::finish();
     chatwin::flush();
     predict::flush();
     backcord_core::backcord_discord::name_history::flush();

@@ -38,6 +38,8 @@ pub(super) struct Showing {
     from: Option<(View, Instant)>,
     /// The part the last picture had; the whole for none.
     drawn: Option<View>,
+    /// The areas of the source nobody watching can read.
+    pub(super) areas: Vec<Area>,
     /// What this account draws over it.
     pub(super) over: Over,
     /// The whiteboard, while it's shared or about to be.
@@ -87,7 +89,7 @@ impl Showing {
     }
 
     /// The board goes out again, though nothing on it changed.
-    fn renew_board(&mut self) {
+    pub(super) fn renew_board(&mut self) {
         if let Some(board) = &mut self.board {
             board.renew();
         }
@@ -171,6 +173,8 @@ impl Sink {
                 }
                 Control::Hold(still) => self.hold(still),
                 Control::View(view) => self.aim(view),
+                Control::Areas(areas) => self.hide(areas),
+                Control::Camera(camera) => self.hear_camera(camera),
                 Control::Ink(ink) => self.hear_ink(ink),
                 Control::Board(edit) => self.showing.edit_board(edit),
                 other => {
@@ -209,16 +213,21 @@ impl Sink {
                 self.showing.held = None;
                 crate::browser_share::forget();
             }
-            if self.streaming {
-                let next = Instant::now();
-                self.preview_due = Some(
-                    self.showing
-                        .pictured
-                        .map_or(next, |last| next.max(last + PREVIEW_APART)),
-                );
-            }
+            self.preview_again();
         }
         self.follow_sound();
+    }
+
+    /// Discord's preview is made again soon: the last has what's hidden now.
+    pub(super) fn preview_again(&mut self) {
+        if self.streaming {
+            let next = Instant::now();
+            self.preview_due = Some(
+                self.showing
+                    .pictured
+                    .map_or(next, |last| next.max(last + PREVIEW_APART)),
+            );
+        }
     }
 
     /// What was asked for in place of what's shared took over, or couldn't:

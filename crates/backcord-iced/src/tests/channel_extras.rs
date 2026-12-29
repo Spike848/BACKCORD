@@ -319,3 +319,67 @@ fn the_bar_and_the_servers_menu_undo_what_was_done() {
     let _ = channel_extras::menu_act(&mut app, &key, Task::none());
     assert!(app.client.app.last_mod_done(None).is_none());
 }
+
+/// Channel Health lists the text channels by their newest message and says
+/// what isn't known, asking for nothing but what BACKCORD knows.
+#[test]
+fn channel_health_tells_dead_channels_from_live_ones() {
+    use backcord_core::backcord_discord::message::snowflake_at;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    assert!(channel_extras::place_rows(&app, "discord:10", true).is_empty());
+    set(&mut app, Setting::On(ChannelExtras::ChannelHealth, true));
+    let rows = channel_extras::place_rows(&app, "discord:10", true);
+    assert_eq!(rows[0].label, "Channel Health");
+    let _ = channel_extras::menu_act(&mut app, &rows[0].key, Task::none());
+    assert!(shows(&app, "Channel health of Test"));
+    assert!(shows(&app, "Loading…"));
+    let now = backcord_core::clock::now_ms();
+    let newest = |days: u64| snowflake_at(now - days * DAY).to_string();
+    came(
+        &mut app,
+        "newest:10",
+        serde_json::json!({"11": newest(120), "14": newest(1)}),
+    );
+    assert!(shows(&app, "WHAT CAN'T BE KNOWN"));
+
+    // The rows themselves, whichever of them are in view.
+    let rows = |came: serde_json::Value, seen: &[(&str, u64)], noted: bool| {
+        let rooms = &app.client.state().rooms;
+        let seen = seen.iter().map(|(room, at)| ((*room).to_owned(), *at));
+        let lines = crate::channel_health::lines(
+            crate::channel_health::channels(rooms.iter().map(|room| &**room), "10"),
+            Some(&Some(Ok(came))),
+            &seen.collect(),
+            noted,
+            now,
+        );
+        let words = lines.into_iter().map(|line| match line.under {
+            Some(under) => format!("{}: {under}", line.words),
+            None => line.words,
+        });
+        words.collect::<Vec<_>>()
+    };
+    let has = |rows: &[String], words: &str| rows.iter().any(|row| row.contains(words));
+    let old = rows(serde_json::json!({"11": newest(120)}), &[], false);
+    assert!(has(&old, "for 90 days or more: 1 of 1"), "{old:?}");
+    assert!(has(&old, "NO MESSAGES FOR 90 DAYS OR MORE"));
+    assert!(has(&old, "#general: Last message: "));
+    assert!(has(&old, "120 days ago"));
+    assert!(has(&old, "Lounge: Never seen in use"));
+    assert!(has(&old, "so voice channels aren't noted"));
+    let live = rows(
+        serde_json::json!({"11": newest(2)}),
+        &[("discord:10:14", now - 3 * DAY)],
+        true,
+    );
+    assert!(has(&live, "for 90 days or more: 0 of 1"), "{live:?}");
+    assert!(has(&live, "THE LAST 30 DAYS"));
+    assert!(has(&live, "Lounge: Last seen in use: "));
+    assert!(has(&live, "3 days ago"));
+    assert!(!has(&live, "so voice channels aren't noted"));
+    // Nobody ever wrote: it counts from when it was made, years ago here.
+    let never = rows(serde_json::json!({}), &[], true);
+    assert!(has(&never, "#general: No message known. Channel made: "));
+    assert!(has(&never, "for 90 days or more: 1 of 1"));
+}

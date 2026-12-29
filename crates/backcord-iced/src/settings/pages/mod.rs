@@ -108,6 +108,7 @@ mod notify_plugins;
 pub mod outside_services_page;
 pub mod outside_window_page;
 pub(super) mod page_reset;
+pub mod picture_place;
 pub mod place_tools_page;
 pub mod reply_extras_page;
 pub mod small_tools_page;
@@ -119,6 +120,7 @@ pub mod system_tools_page;
 pub mod text_extras_page;
 pub mod usage;
 pub mod view_extras_page;
+pub mod ways_around_page;
 pub mod web_extras_page;
 pub use family_center::{FamilyEvent, FamilyView};
 pub mod presence_plugins;
@@ -178,6 +180,7 @@ pub enum Pref {
     Spoilers(usize),
     OfficialStyle(usize),
     CollapseLong(bool),
+    FoldBlocks(bool),
     BoostGems(bool),
     ShareTyping(bool),
     ReplyPing(bool),
@@ -266,6 +269,7 @@ pub enum Pref {
     HideBlocked(bool),
     CheckUpdates(bool),
     Nightlies(bool),
+    UpdateGoesBack(bool),
     StartOnSignIn(bool),
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
@@ -571,10 +575,6 @@ pub enum Pref {
     TriggerWords(String),
     Modes(bool),
     ProfileSets(bool),
-    /// Collapsible UI: on, and what Focus View hides.
-    CollapsibleUi(bool),
-    CollapseChannels(bool),
-    CollapseCard(bool),
     StatusPresets(bool),
     /// Timezones: on, and its lines as written.
     Timezones(bool),
@@ -813,6 +813,11 @@ impl Settings {
                 cx.keep("collapse_long", on);
                 cx.request(Request::Changed(Shown::Rows));
             }
+            Pref::FoldBlocks(on) => {
+                prefs.fold_blocks = Some(on);
+                cx.keep("fold_blocks", on);
+                cx.request(Request::Changed(Shown::Rows));
+            }
             Pref::BoostGems(on) => {
                 prefs.boost_gems = Some(on);
                 cx.keep("boost_gems", on);
@@ -886,7 +891,10 @@ impl Settings {
                 cx.keep("focus_mode", on);
             }
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
-            Pref::Tweak(setting) => tweaks::set(setting, cx),
+            Pref::Tweak(setting) => {
+                self.open = None;
+                tweaks::set(setting, cx);
+            }
             Pref::Access(setting) => accessibility::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
@@ -1086,6 +1094,10 @@ impl Settings {
             Pref::Nightlies(on) => {
                 prefs.update_nightlies = on;
                 cx.keep("update_nightlies", on);
+            }
+            Pref::UpdateGoesBack(on) => {
+                prefs.update_goes_back = on;
+                cx.keep("update_goes_back", on);
             }
             Pref::StartOnSignIn(on) => {
                 match crate::desktop::desktop().set_autostart(on) {
@@ -2019,18 +2031,6 @@ impl Settings {
             Pref::StatusPresets(on) => {
                 prefs.status_presets_on = Some(on);
                 cx.keep("status_presets_on", on);
-            }
-            Pref::CollapsibleUi(on) => {
-                prefs.collapsible_ui = Some(on);
-                cx.keep("collapsible_ui", on);
-            }
-            Pref::CollapseChannels(on) => {
-                prefs.collapse_channels = Some(on);
-                cx.keep("collapse_channels", on);
-            }
-            Pref::CollapseCard(on) => {
-                prefs.collapse_card = Some(on);
-                cx.keep("collapse_card", on);
             }
             Pref::ProfileSets(on) => {
                 prefs.profile_sets = Some(on);

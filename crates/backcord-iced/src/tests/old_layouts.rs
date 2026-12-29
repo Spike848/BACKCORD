@@ -27,7 +27,11 @@ const RELEASES: [(&str, &str); 9] = [
 /// The settings that went with what they set.
 const GONE: &[(&str, &str)] = &[
     ("adjust_each_sound", "each sound's volume counts by itself"),
+    ("collapse_card", "went with Focus View"),
+    ("collapse_channels", "went with Focus View"),
+    ("collapsible_ui", "went with Focus View"),
     ("emulation_depth", "Emulate Platforms has one way"),
+    ("focus_view", "Focus View went: the lists always show"),
     ("mic_bitrate", "Studio mode has a bit rate of its own"),
     ("mic_bitrate_on", "Studio mode has a bit rate of its own"),
     ("microphone_wide", "on by default now, as `stereo_widener`"),
@@ -106,6 +110,21 @@ fn the_settings_of_every_release_are_read_with_nothing_lost() {
         }
     }
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// Focus View left on, with all its plug-in hid, went with its button: the
+/// server list, the channels and the account card are back at the next start.
+#[test]
+fn focus_view_left_on_shows_the_lists_again() {
+    let (layout, _folder) = read(
+        r#"{"focus_view": true, "collapsible_ui": true, "collapse_channels": true,
+            "collapse_card": true, "members_hidden": true}"#,
+    );
+    assert!(crate::rail::shown(&layout) > 0.0);
+    assert!(!crate::conversation::hides_channels(&layout));
+    assert!(!crate::conversation::hides_card(&layout));
+    assert!(crate::conversation::navigation(&layout) > crate::rail::shown(&layout));
+    assert!(layout.members_hidden, "the rest is read as before");
 }
 
 /// "Show emoji reactions" was kept where the reactions' counts are till

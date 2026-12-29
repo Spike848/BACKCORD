@@ -28,6 +28,8 @@ pub enum CallRules {
     LocalFakes,
     ForumNewFirst,
     AutomodContext,
+    CallSummary,
+    PauseAllButton,
 }
 
 /// Call Sleep Timer's minutes, as chosen; [SLEEP_DEFAULT] unless set.
@@ -39,7 +41,7 @@ pub const SLEEP_DEFAULT: u64 = 60;
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl CallRules {
-    pub const ALL: [CallRules; 9] = [
+    pub const ALL: [CallRules; 11] = [
         CallRules::SleepTimer,
         CallRules::InputModePerChannel,
         CallRules::UnmirroredCamera,
@@ -49,6 +51,8 @@ impl CallRules {
         CallRules::LocalFakes,
         CallRules::ForumNewFirst,
         CallRules::AutomodContext,
+        CallRules::CallSummary,
+        CallRules::PauseAllButton,
     ];
 
     /// Its key in mp4_on.
@@ -63,6 +67,8 @@ impl CallRules {
             CallRules::LocalFakes => "local_fakes",
             CallRules::ForumNewFirst => "forum_new_first",
             CallRules::AutomodContext => "automod_context",
+            CallRules::CallSummary => "call_summary",
+            CallRules::PauseAllButton => "pause_all_button",
         }
     }
 
@@ -77,6 +83,8 @@ impl CallRules {
             CallRules::LocalFakes => "Local Fakes",
             CallRules::ForumNewFirst => "Forum New First",
             CallRules::AutomodContext => "AutoMod Context",
+            CallRules::CallSummary => "Call Summary",
+            CallRules::PauseAllButton => "Pause Everything Button",
         }
     }
 
@@ -106,6 +114,12 @@ impl CallRules {
             CallRules::ForumNewFirst => {
                 "In a forum, new posts and posts with replies you haven't read come before the rest, and a New only button over the posts shows just those."
             }
+            CallRules::CallSummary => {
+                "As a call ends, a small card over your account says how long it was, how its line held, how often it dropped and reconnected, then goes by itself. The latest calls stay listed in this card's settings, on this computer only."
+            }
+            CallRules::PauseAllButton => {
+                "A button in the call panel that turns your camera and microphone off and pauses your stream at once. Pressed again, only what it changed goes back. The keybind Pause Camera, Mic and Stream does the same."
+            }
             CallRules::SortFriendsByDate => {
                 "Lists your friends by when you became friends rather than by name, with the date on each, and shows on friend requests when they were sent."
             }
@@ -114,7 +128,10 @@ impl CallRules {
 
     pub fn group(self) -> PluginGroup {
         match self {
-            CallRules::SleepTimer | CallRules::InputModePerChannel => PluginGroup::Voice,
+            CallRules::SleepTimer
+            | CallRules::InputModePerChannel
+            | CallRules::CallSummary
+            | CallRules::PauseAllButton => PluginGroup::Voice,
             CallRules::UnmirroredCamera => PluginGroup::Streams,
             CallRules::SortFriendsByDate => PluginGroup::People,
             CallRules::ForumNewFirst | CallRules::AutomodContext => PluginGroup::Servers,
@@ -147,20 +164,32 @@ impl BatchPlugin for CallRules {
         ),
         ("forum_new_first", Safe, &[]),
         ("automod_context", Safe, &[]),
+        ("call_summary", Safe, &[]),
+        ("pause_all_button", Safe, &[]),
     ];
 
     fn has_settings(self) -> bool {
         !matches!(
             self,
-            CallRules::UnmirroredCamera | CallRules::ForumNewFirst | CallRules::AutomodContext
+            CallRules::UnmirroredCamera
+                | CallRules::ForumNewFirst
+                | CallRules::AutomodContext
+                | CallRules::PauseAllButton
         )
+    }
+
+    /// The list of calls is one file's.
+    fn main_window_only(self) -> bool {
+        self == CallRules::CallSummary
     }
 
     fn home(self) -> Option<Section> {
         match self {
             CallRules::SleepTimer
             | CallRules::InputModePerChannel
-            | CallRules::UnmirroredCamera => Some(Section::Voice),
+            | CallRules::UnmirroredCamera
+            | CallRules::CallSummary
+            | CallRules::PauseAllButton => Some(Section::Voice),
             CallRules::SortFriendsByDate
             | CallRules::ChangeHypesquad
             | CallRules::FakeConnections
@@ -300,6 +329,8 @@ pub enum Act {
     StopTimer,
     /// Change HypeSquad: join the house, 1 to 3, or leave for none.
     Hypesquad(Option<u8>),
+    /// Call Summary's list emptied.
+    ForgetCalls,
 }
 
 /// One of their settings changed.
@@ -347,6 +378,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
         Setting::Act(Act::RestartTimer) => crate::call_rules::restart_timer(),
         Setting::Act(Act::StopTimer) => crate::call_rules::stop_timer(),
+        Setting::Act(Act::ForgetCalls) => {
+            cx.layout.call_summaries.clear();
+            cx.keep("call_summaries", &cx.layout.call_summaries);
+        }
         Setting::Act(Act::Hypesquad(house)) => {
             if is_on(&cx.layout.prefs, CallRules::ChangeHypesquad) {
                 cx.dispatch(backcord_core::application::Action::SetHypesquad(house));
@@ -624,7 +659,57 @@ impl<'a> Page<'a> {
                     .view(self.cx.look),
                 );
             }
-            CallRules::UnmirroredCamera | CallRules::ForumNewFirst | CallRules::AutomodContext => {}
+            CallRules::CallSummary => {
+                options.push(form::heading(theme, tr("LATEST CALLS")));
+                let calls = &self.cx.layout.call_summaries;
+                let now = backcord_core::clock::now_ms();
+                for call in calls.iter().rev() {
+                    options.push(
+                        iced::widget::column![
+                            iced::widget::row![
+                                iced::widget::container(
+                                    crate::elide::elide(call.name.as_str())
+                                        .size(14)
+                                        .color(theme.text)
+                                )
+                                .width(iced::Length::Fill)
+                                .clip(true),
+                                iced::widget::text(call.length())
+                                    .size(14)
+                                    .color(theme.secondary),
+                            ]
+                            .spacing(8),
+                            iced::widget::text(format!(
+                                "{} · {}",
+                                call.when(now, prefs.twelve_hour_clock),
+                                call.said()
+                            ))
+                            .size(12)
+                            .color(theme.secondary),
+                        ]
+                        .spacing(2)
+                        .into(),
+                    );
+                }
+                if calls.is_empty() {
+                    options.push(form::note(
+                        theme,
+                        tr("No calls yet: those that end while this is on are listed here."),
+                    ));
+                } else {
+                    options.push(form::buttons([action(
+                        theme,
+                        tr("Clear the List"),
+                        Kind::Plain,
+                        Some(pref(Pref::CallRules(Setting::Act(Act::ForgetCalls)))),
+                    )
+                    .into()]));
+                }
+            }
+            CallRules::UnmirroredCamera
+            | CallRules::ForumNewFirst
+            | CallRules::AutomodContext
+            | CallRules::PauseAllButton => {}
         }
         (tr(call_rules.name()), tr(call_rules.about()), options)
     }

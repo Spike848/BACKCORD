@@ -60,6 +60,8 @@ pub struct Start {
     pub gpu_failed: bool,
     /// The last start's crash report, not told of yet.
     pub crash_report: Option<std::path::PathBuf>,
+    /// That a new version kept failing, so this one is back.
+    pub went_back: Option<String>,
     /// The window's size is the test display's, whatever the last was.
     pub fixed_size: bool,
 }
@@ -175,6 +177,9 @@ pub struct Shell {
     pub back: Option<Back>,
     /// The last start's crash report, while its banner shows.
     pub crash_report: Option<std::path::PathBuf>,
+    /// That a new version kept failing, so this one is back, while its
+    /// banner shows.
+    pub went_back: Option<String>,
     /// The in-app notifications' cards showing, and when one was last read
     /// aloud.
     pub notices: crate::notices::Notices,
@@ -212,6 +217,9 @@ pub enum Event {
     CloseRequested(window::Id),
     Focused(window::Id, bool),
     Closed(window::Id),
+    /// The still picture over the place of a window that came or went fades
+    /// out (`video_windows`).
+    Uncover,
     /// The window's memory is due to be given back.
     Release,
     /// The window has shown for a moment: its fields' speller is made.
@@ -243,6 +251,8 @@ pub enum Event {
     DismissGpuNotice,
     /// The banner that the settings didn't read, dismissed.
     DismissSettingsNotice,
+    /// The banner that the version before is back, dismissed.
+    DismissWentBack,
     /// The banner that BACKCORD closed unexpectedly last time: its folder
     /// opened, its report copied, or it dismissed.
     CrashReport(CrashReport),
@@ -520,6 +530,7 @@ impl App {
         self.shell.gpu_notice = start.gpu_failed;
         self.shell.settings_notice = crate::layout::take_recovered(self.client.root());
         self.shell.crash_report = start.crash_report;
+        self.shell.went_back = start.went_back;
         self.shell.fixed_size = start.fixed_size;
         self.place_as_kept();
         let chat_window = crate::chatwin::start_child(self);
@@ -572,7 +583,7 @@ impl App {
             Event::CloseRequested(id) if crate::pip::is_pip(self, id) => crate::pip::close(self),
             Event::CloseRequested(id) if crate::panel_windows::is_panel(self, id) => {
                 let back = crate::panel_windows::closed(self, id);
-                Task::batch([window::close(id), back])
+                Task::batch([crate::video_windows::goes(id), back])
             }
             Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
                 self.overlay = self.overlay.fresh();
@@ -586,6 +597,7 @@ impl App {
                 }
                 self.focus_changed(focused);
                 if !focused {
+                    crate::ways_around::let_go(self);
                     crate::hardening::window_unfocused(&self.layout.prefs);
                 }
                 // A call full screen stays over the taskbar only while
@@ -629,6 +641,10 @@ impl App {
                 }
                 crate::panel_windows::closed(self, id)
             }
+            Event::Uncover => {
+                desktop::desktop().lift_curtain();
+                Task::none()
+            }
             Event::Release => {
                 desktop::desktop().release_memory();
                 Task::none()
@@ -648,6 +664,10 @@ impl App {
             }
             Event::DismissSettingsNotice => {
                 self.shell.settings_notice = None;
+                Task::none()
+            }
+            Event::DismissWentBack => {
+                self.shell.went_back = None;
                 Task::none()
             }
             Event::CrashReport(act) => crate::banners::crash_report(self, act),
@@ -1001,7 +1021,7 @@ impl App {
         }
         crate::access::apply(&self.layout.prefs);
         let zoomed = if self.layout.zoom.is_none() {
-            self.zoom_to(crate::access::system_zoom())
+            crate::reading::zoom_to(self, crate::access::system_zoom())
         } else {
             Task::none()
         };
@@ -1043,6 +1063,7 @@ impl App {
         match heard {
             Heard::System => self.system_changed(),
             Heard::Left => crate::app_lock::left(self),
+            Heard::Locked(locked) => crate::call::on_air::locked(self, locked),
             Heard::Unseen(unseen) => {
                 self.shell.unseen = unseen;
                 Task::none()
@@ -1685,7 +1706,7 @@ impl App {
     pub(crate) fn holds_back(&self, alert: &Alert) -> bool {
         let prefs = &self.layout.prefs;
         // Stream Proof's Hold Back Notifications, as Focus Mode.
-        let streaming = self.stream_proof.active
+        let streaming = self.stream_proof_on()
             && prefs.stream_proof.unwrap_or(true)
             && prefs.stream_proof_quiet.unwrap_or(true);
         // Per-game settings: what the game running holds back, calls too.
@@ -1695,16 +1716,17 @@ impl App {
 
     /// The number on the taskbar's icon, as Discord's unread badge counts
     /// it: each conversation's mentions, and a DM's unread messages unless
-    /// it's muted; none with Enable Unread Message Badge off.
+    /// it's muted; none with Enable Unread Message Badge off, nor under App
+    /// Lock, where the tray's plain dot alone says that something waits.
     pub(crate) fn badge_count(&self) -> u64 {
-        if !self.layout.prefs.unread_badge.unwrap_or(true) {
+        if self.lock.locked || !self.layout.prefs.unread_badge.unwrap_or(true) {
             return 0;
         }
         self.lists_seen.totals(self.client.state()).badge
     }
 
     /// Tells the desktop the taskbar's number when it changes.
-    fn show_badge(&mut self) {
+    pub(crate) fn show_badge(&mut self) {
         // The taskbar's number is the main window's.
         if crate::chatwin::is_child() {
             return;
@@ -2165,16 +2187,16 @@ impl App {
             return iced::widget::Space::new().into();
         }
         if crate::call::popout::is_popout(self, id) {
-            return crate::call::popout::popout_view(self, id);
+            return crate::video_windows::told(crate::call::popout::popout_view(self, id));
         }
         if crate::overlay::is_overlay(self, id) {
             return crate::overlay::view(self);
         }
         if crate::pip::is_pip(self, id) {
-            return crate::pip::view(self);
+            return crate::video_windows::told(crate::pip::view(self));
         }
         if crate::panel_windows::is_panel(self, id) {
-            return crate::panel_windows::view(self, id);
+            return crate::video_windows::told(crate::panel_windows::view(self, id));
         }
         if self.shell.window == Some(id) {
             let start = std::time::Instant::now();
@@ -2279,10 +2301,13 @@ impl App {
             self.shell.frame = self.shell.frame * (level / next);
             refitted = self.refit();
             crate::call::stage::place_videos(self);
-            crate::layout::store(self.client.root(), "zoom", next);
-            // Chosen by hand: the system's text size no longer decides it.
-            self.layout.zoom = Some(next);
-            crate::view_extras::zoomed(self, next);
+            if !crate::reading::zoomed(self, next) {
+                crate::layout::store(self.client.root(), "zoom", next);
+                // Chosen by hand: the system's text size no longer decides
+                // it.
+                self.layout.zoom = Some(next);
+                crate::view_extras::zoomed(self, next);
+            }
         }
         Task::batch([refitted, self.note_zoom()])
     }
@@ -2299,8 +2324,8 @@ impl App {
     fn zoom_automatic(&mut self) -> Task<Message> {
         crate::layout::forget(self.client.root(), "zoom");
         self.layout.zoom = None;
-        let zoomed = self.zoom_to(crate::access::system_zoom());
-        let level = self.shell.zoom;
+        let zoomed = crate::reading::zoom_to(self, crate::access::system_zoom());
+        let level = crate::reading::usual_zoom(self);
         crate::view_extras::zoomed(self, level);
         Task::batch([zoomed, self.note_zoom()])
     }

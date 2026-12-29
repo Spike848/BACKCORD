@@ -1078,6 +1078,7 @@ fn mix(
             continue;
         }
         if backcord_discord::message::known_bot(*user) {
+            crate::music_level::hear_i16(samples);
             add_music(samples, gain, &mut sum);
             continue;
         }
@@ -1385,17 +1386,30 @@ impl Drop for Speakers {
 #[derive(Default)]
 pub struct MicrophoneThread(Mutex<Option<mpsc::Sender<CaptureRequest>>>);
 
-/// Calls start with the microphone on, as the window last said.
-static JOINS_TALKING: AtomicBool = AtomicBool::new(false);
+/// Calls start unmuted, and deafened, as the window last said.
+static JOINS_UNMUTED: AtomicBool = AtomicBool::new(false);
+static JOINS_DEAFENED: AtomicBool = AtomicBool::new(false);
 
-/// Says whether the next call starts with the microphone on, so what it
-/// needs loads while the call connects.
-pub fn set_joins_talking(talking: bool) {
-    JOINS_TALKING.store(talking, Ordering::Relaxed);
+/// Says how the next call starts, so it joins as such at once and what its
+/// microphone needs loads while it connects.
+pub fn set_joins(unmuted: bool, deafened: bool) {
+    JOINS_UNMUTED.store(unmuted, Ordering::Relaxed);
+    JOINS_DEAFENED.store(deafened, Ordering::Relaxed);
 }
 
+/// Whether the next call starts with the microphone on.
 pub(crate) fn joins_talking() -> bool {
-    JOINS_TALKING.load(Ordering::Relaxed)
+    joins_silent() == (false, false)
+}
+
+/// Whether the next call starts muted, and deafened. Muted where Hardening
+/// keeps the microphone shut.
+pub(crate) fn joins_silent() -> (bool, bool) {
+    let refused = crate::hardening::refusal(crate::hardening::Device::Microphone).is_some();
+    (
+        refused || !JOINS_UNMUTED.load(Ordering::Relaxed),
+        JOINS_DEAFENED.load(Ordering::Relaxed),
+    )
 }
 
 /// What a capture needs, sent to the microphone thread.

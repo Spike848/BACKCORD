@@ -43,6 +43,8 @@ pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 mod activity_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod captcha_window;
+#[cfg(all(test, feature = "desktop"))]
+mod flicker;
 #[cfg(all(windows, feature = "desktop"))]
 mod full_screen;
 #[cfg(all(windows, feature = "desktop"))]
@@ -571,6 +573,8 @@ fn finish_update(
         }
         command
     };
+    let wanted = update::trial::wanted(root) && !other_program::on_trial(root);
+    update::trial::prepare(root, &prepared, left.as_deref(), wanted);
     match prepared {
         Prepared::Replaced(program) => go_on(updated(&program)),
         Prepared::Portable {
@@ -634,6 +638,8 @@ fn install_quietly(
     use update::install::Prepared;
     // One being tried leaves starting at sign-in to the one the person had.
     let trial = other_program::on_trial(root);
+    let wanted = update::trial::wanted(root) && !trial;
+    update::trial::prepare(root, &prepared, left.as_deref(), wanted);
     let done = match prepared {
         // Its file is the new version already.
         Prepared::Replaced(_) => Ok(()),
@@ -800,6 +806,32 @@ fn launch(
     {
         std::process::exit(0);
     }
+    // A version on trial that keeps failing ends here, for the one before.
+    // Only the folder's own BACKCORD counts: one beside it, or an account's
+    // window, says nothing of how the version starts.
+    let went_back = if !preview
+        && !chat_window
+        && instance.holds()
+        && update::trial::noted(&root)
+        && std::env::var_os("BACKCORD_WINDOW_ACCOUNT").is_none_or(|id| id.is_empty())
+        && !other_program::on_trial(&root)
+    {
+        let began = update::trial::begin(&root, start.background, |from, to| {
+            moving(&root, from, to, || {
+                std::process::Command::new(to)
+                    .args(std::env::args_os().skip(1))
+                    .env(instance::RESTARTED, "1")
+                    .spawn()
+                    .map(drop)
+            })
+        });
+        match began {
+            update::trial::Began::GoneBack => std::process::exit(0),
+            update::trial::Began::Here(words) => words,
+        }
+    } else {
+        None
+    };
     // Only once this start is the folder's BACKCORD, so a running one
     // never has its login swapped under it.
     // A window of its own for a saved account: pinned to it, the linked
@@ -883,6 +915,7 @@ fn launch(
             renderer: start.renderer.map(|renderer| renderer == "gpu"),
             gpu_failure: std::env::var(GPU_FALLBACK_REASON).ok(),
             crash_report,
+            went_back,
             background: start.background,
             open_link: start.open_link.clone(),
             desktop: shell.clone(),
@@ -903,6 +936,7 @@ fn launch(
     // didn't fail, however short it was. A crash or a kill never gets here.
     if ran.is_ok() && !preview && !chat_window {
         backcord_core::sysplus_safe::ended(&root);
+        update::trial::ended(matches!(ran, Ok(backcord_iced::Exit::UseSoftware(_))));
     }
     shell.closed();
     // Whatever starts next mustn't hand itself to this ending BACKCORD.

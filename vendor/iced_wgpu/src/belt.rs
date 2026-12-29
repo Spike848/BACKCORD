@@ -82,6 +82,7 @@ impl StagingBelt {
             "alignment must be a power of two, not {alignment}"
         );
         let alignment = alignment.get().max(wgpu::MAP_ALIGNMENT);
+        crate::tally::uploads(size.get());
 
         let mut chunk = if let Some(index) = self
             .active_chunks

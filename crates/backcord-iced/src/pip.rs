@@ -56,10 +56,13 @@ pub fn open(app: &mut App) -> Task<Message> {
     let (first, at) = kept.map_or((FIRST, None), |(size, at)| (size, Some(at)));
     settings.size = first;
     settings.min_size = Some(LEAST);
-    // With a place it shows once it's there.
-    settings.visible = at.is_none();
+    // With a place it shows once it's there, and softly once its place is
+    // covered, by a picture it goes on top of only after.
+    settings.visible = crate::video_windows::made_visible(at);
     settings.decorations = true;
-    settings.level = window::Level::AlwaysOnTop;
+    if !crate::video_windows::softly() {
+        settings.level = window::Level::AlwaysOnTop;
+    }
     settings.position = window::Position::Centered;
     let (id, opened) = window::open(settings);
     app.playback.pip = Some(Pip {
@@ -71,12 +74,12 @@ pub fn open(app: &mut App) -> Task<Message> {
     let (width, height) = pixels(app, first);
     app.client
         .dispatch(Action::Video(VideoCommand::Size { width, height }));
-    let opened = app.hide_opened(opened);
-    let opened = match at {
-        Some(at) => opened.chain(crate::video_windows::put(id, at)),
-        None => opened,
-    };
-    Task::batch([opened.chain(App::read_scale(id)), app.sync()])
+    let opened = app
+        .hide_opened(opened)
+        .chain(crate::video_windows::shows(id, at))
+        .chain(App::read_scale(id))
+        .chain(crate::video_windows::settles(id, true));
+    Task::batch([opened, app.sync()])
 }
 
 /// Closes it: the video goes back to its cell.
@@ -85,7 +88,7 @@ pub fn close(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     back_in_cell(app);
-    Task::batch([window::close(pip.id), app.sync()])
+    Task::batch([crate::video_windows::goes(pip.id), app.sync()])
 }
 
 fn back_in_cell(app: &mut App) {

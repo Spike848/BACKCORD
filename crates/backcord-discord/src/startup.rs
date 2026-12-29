@@ -19,6 +19,8 @@
 //!
 //! Times are from the process's start ([`begin`]). Each later IDENTIFY
 //! logs a `reconnect:` line, its times from when it began connecting.
+//!
+//! Settings › Performance shows the same marks as steps ([`report`]).
 
 use std::{
     sync::{
@@ -38,6 +40,12 @@ static PRESENTED: AtomicU64 = AtomicU64::new(u64::MAX);
 static FONTS: AtomicU64 = AtomicU64::new(u64::MAX);
 static GRAPHICS: AtomicU64 = AtomicU64::new(u64::MAX);
 static CHAT: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Settings sync, when it's on, had looked in its folder.
+static SYNCED: AtomicU64 = AtomicU64::new(u64::MAX);
+/// It started in the tray: its window opens when it's asked for.
+static TRAY: AtomicBool = AtomicBool::new(false);
+/// The first connection, and when its snapshot was out.
+static FIRST: OnceLock<(Connecting, u64)> = OnceLock::new();
 /// Whether the line of what was seen went.
 static SEEN: AtomicBool = AtomicBool::new(false);
 /// Whether the `startup:` line went; later connections log `reconnect:`.
@@ -76,6 +84,16 @@ pub fn begin() {
 /// The window read its settings and is about to be made.
 pub fn settings_read() {
     let _ = SETTINGS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// Settings sync looked in its folder, before the settings were read.
+pub fn settings_synced() {
+    let _ = SYNCED.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// BACKCORD starts in the tray, with no window yet.
+pub fn in_tray() {
+    TRAY.store(true, Ordering::Relaxed);
 }
 
 /// The window's fonts are ready.
@@ -225,6 +243,9 @@ pub(crate) fn published() {
     };
     let published = now();
     let first = !LOGGED.swap(true, Ordering::Relaxed);
+    if first {
+        let _ = FIRST.set((connecting, published));
+    }
     let line = line(connecting, published, first);
     tracing::info!("{line}");
 }
@@ -262,15 +283,99 @@ fn line(connecting: Connecting, published: u64, first: bool) -> String {
     if !first {
         return format!("reconnect: {gateway}");
     }
-    let mark = |value: &AtomicU64| {
-        let value = value.load(Ordering::Relaxed);
-        (value != u64::MAX).then_some(value)
-    };
     format!(
         "startup: window {} ms | cached snapshot shown {} | {gateway}",
         at(mark(&WINDOW)),
         at(mark(&CACHED)),
     )
+}
+
+fn mark(value: &AtomicU64) -> Option<u64> {
+    let value = value.load(Ordering::Relaxed);
+    (value != u64::MAX).then_some(value)
+}
+
+/// What a start spends time on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Settings sync's folder.
+    Sync,
+    Settings,
+    /// Beside the others, on threads of their own.
+    Fonts,
+    Graphics,
+    Window,
+    FirstFrame,
+    /// The account as last saved went to the window.
+    Saved,
+    /// The open chat had messages to show.
+    Chat,
+    /// To Discord's gateway: its socket, its HELLO, the account, and the
+    /// servers made ready to show.
+    Connect,
+    Hello,
+    Account,
+    Servers,
+}
+
+/// One part of the start, in milliseconds from the process's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub part: Part,
+    /// None for one only known for when it was done.
+    pub from: Option<u64>,
+    pub to: u64,
+}
+
+/// What comes later than this isn't the start's: a chat opened, or an account
+/// signed in to, by hand.
+const START_LASTS: u64 = 60_000;
+
+/// What this start spent its time on, in the order it was done. What didn't
+/// happen, or hasn't yet, isn't there.
+pub fn report() -> Vec<Step> {
+    let window = |value: &AtomicU64| mark(value).filter(|_| !TRAY.load(Ordering::Relaxed));
+    steps(
+        &Seen {
+            settings: mark(&SETTINGS),
+            fonts: mark(&FONTS),
+            graphics: mark(&GRAPHICS),
+            window: window(&WINDOW),
+            frame: window(&FRAME),
+            presented: window(&PRESENTED),
+            restored: mark(&CACHED),
+            chat: mark(&CHAT),
+        },
+        mark(&SYNCED),
+        FIRST.get().copied(),
+    )
+}
+
+fn steps(seen: &Seen, synced: Option<u64>, first: Option<(Connecting, u64)>) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut add = |part, from: Option<u64>, to: Option<u64>| {
+        if let Some(to) = to.filter(|to| *to <= START_LASTS) {
+            // Marks of two threads may be a moment out of order.
+            let from = from.map(|from| from.min(to));
+            steps.push(Step { part, from, to });
+        }
+    };
+    add(Part::Sync, Some(0), synced);
+    add(Part::Settings, synced.or(Some(0)), seen.settings);
+    add(Part::Fonts, None, seen.fonts);
+    add(Part::Graphics, None, seen.graphics);
+    add(Part::Window, seen.settings, seen.window);
+    add(Part::FirstFrame, seen.window, seen.presented.or(seen.frame));
+    add(Part::Saved, None, seen.restored);
+    add(Part::Chat, None, seen.chat);
+    if let Some((connecting, published)) = first {
+        add(Part::Connect, Some(connecting.began), connecting.opened);
+        add(Part::Hello, connecting.opened, connecting.hello);
+        add(Part::Account, connecting.hello, connecting.ready);
+        add(Part::Servers, connecting.ready, Some(published));
+    }
+    steps.sort_by_key(|step| step.to);
+    steps
 }
 
 #[cfg(test)]
@@ -303,6 +408,43 @@ mod tests {
         );
         first_frame();
         assert!(drew(), "nothing listens for frames from here on");
+    }
+
+    #[test]
+    fn the_report_has_each_part_that_happened_in_its_order() {
+        let step = |part, from, to| Step { part, from, to };
+        let seen = Seen {
+            settings: Some(60),
+            fonts: Some(40),
+            window: Some(120),
+            frame: Some(180),
+            presented: Some(190),
+            // Opened by hand, long after.
+            chat: Some(START_LASTS + 1),
+            ..Seen::default()
+        };
+        let connecting = Connecting {
+            began: 100,
+            opened: Some(300),
+            hello: Some(350),
+            ready: Some(900),
+            ..Connecting::default()
+        };
+        assert_eq!(
+            steps(&seen, Some(20), Some((connecting, 950))),
+            [
+                step(Part::Sync, Some(0), 20),
+                step(Part::Fonts, None, 40),
+                step(Part::Settings, Some(20), 60),
+                step(Part::Window, Some(60), 120),
+                step(Part::FirstFrame, Some(120), 190),
+                step(Part::Connect, Some(100), 300),
+                step(Part::Hello, Some(300), 350),
+                step(Part::Account, Some(350), 900),
+                step(Part::Servers, Some(900), 950),
+            ]
+        );
+        assert!(steps(&Seen::default(), None, None).is_empty());
     }
 
     #[test]
