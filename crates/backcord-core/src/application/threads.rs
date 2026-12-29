@@ -35,7 +35,6 @@ pub enum ThreadFrom {
     Message,
     /// The list of threads' Create button, or its empty list's.
     List,
-    ListEmpty,
     /// The composer's + menu.
     PlusButton,
 }
@@ -45,7 +44,6 @@ impl ThreadFrom {
         match self {
             Self::Message => "Message",
             Self::List => "Thread Browser Toolbar",
-            Self::ListEmpty => "Thread Browser Empty State",
             Self::PlusButton => "Plus Button",
         }
     }
@@ -669,9 +667,7 @@ impl Application {
         from: ThreadFrom,
     ) -> Vec<Effect> {
         let room = match from {
-            ThreadFrom::List | ThreadFrom::ListEmpty => {
-                self.state.thread_list().map(|list| list.room.clone())
-            }
+            ThreadFrom::List => self.state.thread_list().map(|list| list.room.clone()),
             ThreadFrom::Message | ThreadFrom::PlusButton => self
                 .state
                 .selected_room()

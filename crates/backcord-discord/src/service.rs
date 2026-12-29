@@ -1824,13 +1824,8 @@ impl Discord {
             .await
     }
 
-    /// Changes whenever a name, avatar or role that messages show changes.
-    pub fn names_version(&self) -> u64 {
-        self.read_names().version()
-    }
-
-    /// As [`Self::names_version`], for what one server (or, for none, a DM)
-    /// shows: other servers' member changes leave it.
+    /// Changes whenever a name, avatar or role that one server's messages (or,
+    /// for none, a DM's) show changes: other servers' member changes leave it.
     pub fn names_version_in(&self, guild: &str) -> u64 {
         self.read_names().version_in(guild)
     }

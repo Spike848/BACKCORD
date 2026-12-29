@@ -91,12 +91,10 @@ Add to Group	Aggiungi al gruppo
 Add to channel list	Aggiungi all'elenco dei canali
 Add your pronouns	Aggiungi i tuoi pronomi
 Add:	Aggiungi:
-Adding more from BACKCORD is coming soon.	Presto potrai aggiungerne altri da BACKCORD.
 Adds Permissions to the menus of members, servers and channels, and to a role's card: what they may do there, and which role or channel override gives or takes each permission.	Aggiunge Permessi ai menu dei membri, dei server e dei canali, e alla scheda di un ruolo: cosa possono fare lì e quale ruolo o eccezione del canale concede o toglie ogni permesso.
 Administrator from {}: every permission, in every channel.	Amministratore da {}: tutti i permessi, in ogni canale.
 Administrator, from {}	Amministratore, da {}
 Advanced	Avanzate
-After 10 minutes without using BACKCORD, as in Discord. Either way, your phone gets notifications while you're away.	Dopo 10 minuti senza usare BACKCORD, come su Discord. In ogni caso, il telefono riceve le notifiche mentre sei via.
 Age-Restricted Channel	Canale con limiti di età
 This channel contains adult content marked as age-restricted. Do you wish to proceed?	Questo canale contiene contenuti per adulti contrassegnati come soggetti a limiti di età. Vuoi procedere?
 Nope	No
@@ -217,7 +215,6 @@ Check again	Controlla di nuovo
 Check for updates	Cerca aggiornamenti
 Check now	Controlla ora
 Check your email: we sent you a verification code. Enter it here to verify you’re really you.	Controlla la tua email: ti abbiamo inviato un codice di verifica. Inseriscilo qui per confermare la tua identità.
-Checks for new versions every 6 hours.	Cerca nuove versioni ogni 6 ore.
 Choose	Scegli
 Choose Image	Scegli immagine
 Choose Role Icon	Scegli l'icona del ruolo
@@ -335,7 +332,6 @@ Direct Messages	Messaggi diretti
 Direct messages	Messaggi diretti
 Disconnect	Disconnetti
 Discord	Discord
-Discord and Matrix show	Discord e Matrix mostrano
 Discord asks for a captcha first. Solve it in your browser.	Discord richiede prima un captcha. Risolvilo nel browser.
 Discord shows	Discord mostra
 Discord token	Token Discord
@@ -401,7 +397,6 @@ Follow category	Segui categoria
 Following	Seguiti
 Following(none)	Seguiti(nessuno)
 Font	Carattere
-For a bare or echoey room that makes your voice sound far away. Uses a little more processing, and your voice goes out 10 ms later.	Per una stanza spoglia o con eco che fa sembrare la voce lontana. Usa un po' più di risorse e la voce esce 10 ms dopo.
 Forward	Inoltra
 Forward To	Inoltra a
 Forwarded	Inoltrato
@@ -413,11 +408,9 @@ Friend requests and messages from people you don't know show up here.	Le richies
 Friends Since	Amici dal
 From	Da
 Full	Massima
-Full takes out the most noise, but can cut off giggles and breathy laughs. Medium and Light leave a little of the room's sound in, which can sound more natural, and let a little more noise through.	"Massima" toglie più rumore ma può tagliare risatine e respiri. "Media" e "Minima" lasciano un po' del suono della stanza, che può sembrare più naturale, e lasciano passare un po' più di rumore.
 GIFs	GIF
 Game activity	Attività di gioco
 Generate a new link	Genera un nuovo link
-Get the newest features before release. Expect some bugs.	Ricevi le novità prima del rilascio. Aspettati qualche bug.
 Get the party started by uploading an emoji	Inizia caricando un'emoji
 Getting a code...	Richiesta del codice...
 GitHub	GitHub
@@ -454,12 +447,10 @@ Ignore	Ignora
 Ignore Request	Ignora richiesta
 In Channel	Nel canale
 Inbox	Posta in arrivo
-Include nightly builds	Includi le versioni nightly
 Includes any of the selected types of data	Include uno qualsiasi dei tipi di dati selezionati
 Indexing	Indicizzazione
 Input options	Opzioni di ingresso
 Input sensitivity	Sensibilità di ingresso
-Install updates automatically	Installa gli aggiornamenti automaticamente
 Invite people	Invita persone
 Invite to channel	Invita nel canale
 Invite to server	Invita nel server
@@ -499,7 +490,6 @@ Jump to Date	Vai a una data
 Just looking?	Stai solo guardando?
 KEYBIND	SCORCIATOIA
 Keep Current Permissions	Mantieni i permessi attuali
-Keeps your voice steady as you lean towards the microphone or away from it. Whispers and shouts still come through as they are.	Mantiene stabile la voce quando ti avvicini o ti allontani dal microfono. Sussurri e urla restano come sono.
 Keybinds	Scorciatoie
 Language	Lingua
 SELECT A LANGUAGE	SELEZIONA UNA LINGUA
@@ -581,13 +571,11 @@ Leaves them out entirely, rather than showing a line you can open.	Li esclude de
 Leaving BACKCORD	Chiusura di BACKCORD
 Leaving voice...	Uscita dalla vocale...
 Left 	Sinistra 
-Let others see when you're typing	Mostra agli altri quando stai scrivendo
 Let's check	Test
 Light	Minima
 Link	Link
 Link a Discord account first.	Collega prima un account Discord.
 Link your Discord account to see its servers and DMs in BACKCORD, and join its calls. The login stays on this computer, in the system's credential store.	Collega il tuo account Discord per vedere i suoi server e DM in BACKCORD ed entrare nelle sue chiamate. L'accesso resta su questo computer, nell'archivio delle credenziali di sistema.
-Link your Discord account with your phone.	Collega il tuo account Discord con il telefono.
 LinkToken	LinkToken
 Listening	In ascolto
 Live	Live
@@ -607,7 +595,6 @@ Played by {}, {}, {}, and 1 other	Riprodotto da {}, {}, {} e un'altra persona
 Played by {}, {}, {}, and {} others	Riprodotto da {}, {}, {} e altre {} persone
 Loading the board...	Caricamento della bacheca...
 Loading the full image...	Caricamento dell'immagine completa...
-Loading the wishlist...	Caricamento della lista dei desideri...
 Loading...	Caricamento...
 Loading…	Caricamento…
 Characters like @, #, !, and * will narrow Quick Switcher results.	I caratteri @, #, ! e * restringono i risultati del selettore rapido.
@@ -843,7 +830,6 @@ Notifications	Notifiche
 Numpad 	Tastierino 
 OFFICIAL	UFFICIALE
 OLDER POSTS	POST PIÙ VECCHI
-Off shows only who wrote and where, for a screen others can see.	Con "Disattivato" si vede solo chi ha scritto e dove, per uno schermo visibile ad altri.
 Official Discord Message	Messaggio ufficiale di Discord
 Offline	Offline
 Okay	Ok
@@ -865,7 +851,6 @@ Open sticker picker	Apri il selettore sticker
 Open the captcha again	Apri di nuovo il captcha
 OpenCaptcha	OpenCaptcha
 OpenToken	OpenToken
-Otherwise you join muted, and unmute when you're ready.	Altrimenti entri con il microfono silenziato e lo attivi quando sei pronto.
 Outbound packet loss rate:	Perdita di pacchetti in uscita:
 Output	Uscita
 Output options	Opzioni di uscita
@@ -1077,7 +1062,6 @@ Pictures in messages come smaller, GIFs as a still until you click them, and vid
 Downloaded about {} since BACKCORD started and {} this month, counted on this computer only.	Scaricati circa {} da quando BACKCORD è aperto e {} questo mese, contati solo su questo computer.
 Battery mode	Modalità batteria
 While your computer runs on its battery, or Windows' Energy saver is on, these show fewer frames a second: flames, snow, confetti, glows, flowing names, typing dots, Audio Scope, Cursor Buddy, games' pictures, what shows while something loads, small moving pictures such as avatars and emoji, and moving backgrounds. Nothing stops moving. Scrolling, menus, larger GIFs, videos, streams, playback bars and a call's ring keep every frame. Plugged in, it changes nothing.	Mentre il computer va a batteria, o il Risparmio energia di Windows è acceso, questi mostrano meno fotogrammi al secondo: fiamme, neve, coriandoli, bagliori, nomi che scorrono, puntini di chi scrive, Oscilloscopio audio, Amico del cursore, figure dei giochi, ciò che si vede durante un caricamento, piccole immagini animate come avatar ed emoji, e sfondi animati. Niente si ferma. Scorrimento, menu, GIF più grandi, video, dirette, barre di riproduzione e l'anello di una chiamata tengono ogni fotogramma. Con il cavo collegato non cambia nulla.
-Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often.	Riduce l'uso di CPU e GPU di BACKCORD mentre è in esecuzione un gioco: quando BACKCORD non è in primo piano, le animazioni restano ferme e la finestra si ridisegna meno spesso.
 Reply	Rispondi
 Reply to {}'s status	Rispondi allo stato di {}
 Sent a friend request.	Ti ha inviato una richiesta di amicizia.
@@ -1155,7 +1139,6 @@ Send request	Invia richiesta
 Send someone a friend request on Discord with their username.	Invia a qualcuno una richiesta di amicizia su Discord con il suo nome utente.
 Sending	Invio
 Sending:	In invio:
-Sends your microphone untouched in Discord calls: no echo cancellation, noise suppression, gain control or leveling, and Opus at 320 kbit/s stereo, fullband, the best the codec offers. Use a good microphone and headphones, as nothing hides noise or echo.	Invia il microfono senza modifiche nelle chiamate Discord: niente cancellazione dell'eco, riduzione del rumore, controllo del guadagno o livellamento, e Opus a 320 kbit/s stereo, fullband, il massimo che il codec offre. Usa un buon microfono e le cuffie, perché niente nasconde rumore o eco.
 Sent by any of the selected types of author	Inviato da uno qualsiasi dei tipi di autore selezionati
 Sent by any of the selected users	Inviato da uno qualsiasi degli utenti selezionati
 Sent in any of the selected channels	Inviato in uno qualsiasi dei canali selezionati
@@ -1236,7 +1219,6 @@ Server Muted	Silenziato dal server
 Server owner	Proprietario del server
 Server settings	Impostazioni del server
 Servers	Server
-Servers who reach Boosting Level 1 and above get unique invite embeds with custom Server Invite Backgrounds. The recommended minimum size is 1920x1080 and recommended aspect ratio is 16:9.	I server che raggiungono il livello di potenziamento 1 o superiore ottengono inviti personalizzati con sfondi dell'invito. La dimensione minima consigliata è 1920x1080 e il rapporto consigliato è 16:9.
 Set a custom status	Imposta uno stato personalizzato
 Set channel status	Imposta stato del canale
 Set a channel status	Imposta uno stato del canale
@@ -1257,7 +1239,6 @@ Show Styles	Mostra stili
 Show all channels	Mostra tutti i canali
 Show avatar decorations	Mostra le decorazioni degli avatar
 Show boost gems	Mostra le gemme dei potenziamenti
-Show channels you can't access	Mostra i canali a cui non hai accesso
 Show desktop notifications	Mostra le notifiche sul desktop
 Friend Gaming Activity	Attività di gioco degli amici
 NEW SERVERS	NUOVI SERVER
@@ -1368,7 +1349,6 @@ Sign in with your Matrix password. Single sign-on isn't available yet.	Accedi co
 Sign out	Esci
 SignIn	SignIn
 Sinistre	Sinistre
-Skip this version	Salta questa versione
 Slow down! Are you sure?	Con calma! Sei sicuro?
 Small	Piccolo
 Solve the captcha in your browser	Risolvi il captcha nel browser
@@ -1453,7 +1433,6 @@ This form has a part BACKCORD can't fill yet. Use it in Discord.	Questo modulo h
 This is Awkward	Che imbarazzo
 This is the beginning of this server.	Questo è l'inizio di questo server.
 This is the beginning of your direct message history with 	Questo è l'inizio della tua cronologia di messaggi diretti con 
-This is the channel we send system event messages to. These can be turned off at any time.	Questo è il canale in cui inviamo i messaggi di sistema. Si possono disattivare in qualsiasi momento.
 This link goes to	Questo link porta a
 This one only shows in Discord for now.	Per ora questo si vede solo su Discord.
 This progress bar will display in your channel list, attached to your server name (or server banner if you have one set).	Questa barra di avanzamento comparirà nell'elenco dei canali, sotto il nome del server (o il banner del server, se ne hai uno).
@@ -1475,10 +1454,8 @@ Turn On Camera	Attiva la videocamera
 Always preview video	Mostra sempre l'anteprima video
 Pops up preview modal every time you turn on video	Mostra una finestra di anteprima ogni volta che attivi il video
 Turn on noise suppression	Attiva la riduzione del rumore
-Turn on your microphone when you join a call	Attiva il microfono quando entri in una chiamata
 Type a name to find people you know on Discord, or a full Matrix id such as @name:example.org.	Scrivi un nome per trovare persone che conosci su Discord, o un ID Matrix completo come @nome:example.org.
 Type a name to find people you know on Discord.	Scrivi un nome per trovare persone che conosci su Discord.
-Type or paste an emoji	Scrivi o incolla un'emoji
 Type the name of a friend	Scrivi il nome di un amico
 Type your answer	Scrivi la tua risposta
 UPDATES	AGGIORNAMENTI
@@ -1509,7 +1486,6 @@ Zoom out	Riduci
 Zoom	Zoom
 Rotate	Ruota
 Flip	Capovolgi
-Emoji Preview when used as a reaction	Anteprima dell'emoji usata come reazione
 Upload Invite Background	Carica sfondo dell'invito
 Upload Server Banner	Carica banner del server
 Upload Sticker	Carica sticker
@@ -1541,7 +1517,6 @@ Neon icon colour	Colore delle icone neon
 Own colours	Colori propri
 One colour	Un solo colore
 Hex colour	Colore esadecimale
-Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview.	Popup, Impostazioni e la pillola della lista dei server si muovono con i tempi del client Phoenix di Discord. Disattivate, quelli di BACKCORD. Non si vedono nell'anteprima.
 Use your authenticator app	Usa la tua app di autenticazione
 Use your existing Matrix account.	Usa il tuo account Matrix esistente.
 Use your password	Usa la tua password
@@ -1558,7 +1533,6 @@ View Reactions	Vedi le reazioni
 View Thread	Vedi il thread
 View full bio	Vedi la bio completa
 View original message to interact	Vedi il messaggio originale per interagire
-View release	Vedi la versione
 Visit site	Visita il sito
 Voice	Vocale
 Voice & video	Voce e video
@@ -1611,8 +1585,6 @@ BACKCORD sends your voice when it's louder than the handle, and other sounds whe
 BACKCORD starts in the system tray when you sign in to your computer, so messages and calls reach you.	BACKCORD parte nell'area di notifica quando accedi al computer, così messaggi e chiamate ti raggiungono.
 BACKCORD switches to the processor when it restarts. Restarting leaves any call.	BACKCORD passa al processore al riavvio. Il riavvio chiude qualsiasi chiamata.
 You can add comments before uploading.	Puoi aggiungere commenti prima di caricare.
-You can add friends with their Discord username.	Puoi aggiungere amici con il loro nome utente Discord.
-You can use markdown and links if you'd like.	Puoi usare markdown e link, se vuoi.
 You cannot clear permissions because it would remove one or more permissions from you.	Non puoi cancellare i permessi perché perderesti uno o più permessi.
 You cannot send messages to a user you have blocked.	Non puoi inviare messaggi a un utente che hai bloccato.
 You didn't enter the server name correctly	Non hai inserito correttamente il nome del server
@@ -1705,7 +1677,6 @@ Deleting...	Eliminazione...
 Direct message	Messaggio diretto
 Discord is disconnected. BACKCORD is reconnecting.	Discord è disconnesso. BACKCORD si sta riconnettendo.
 Discord is sending a code to your phone.	Discord sta inviando un codice al tuo telefono.
-Discord link handling changed	La gestione dei link Discord è cambiata
 Discord voice and its level aren't available on this system yet.	La voce di Discord e il suo livello non sono ancora disponibili su questo sistema.
 Discord's first day	Il primo giorno di Discord
 Display	Visualizzazione
@@ -1856,7 +1827,6 @@ Would shut you out	Perderesti l'accesso
 It would shut you out of that channel.	Perderesti l'accesso a quel canale.
 That channel is gone.	Quel canale non c'è più.
 Copy to {} channels	Copia in {} {0#canale|canali}
-Picked in the system's dialog	Scelto nella finestra di sistema
 Pin	Fissa in alto
 Pinned messages	Messaggi fissati
 Playing back your beautiful voice	Riproduzione della tua bellissima voce
@@ -1886,7 +1856,6 @@ Requests	Richieste
 Revoking...	Revoca...
 Role is locked because it is a higher rank than your highest role.	Il ruolo è bloccato perché ha un grado più alto del tuo ruolo più alto.
 Role is locked because it is your highest ranked role. Please ask a higher rank or Server Owner for help.	Il ruolo è bloccato perché è il tuo ruolo di grado più alto. Chiedi aiuto a un grado superiore o al proprietario del server.
-Runs the effects Windows and your sound driver add to the microphone, such as their own noise suppression. Off, BACKCORD skips them, as they can muffle your voice on top of BACKCORD's. Turn it on if your microphone sounds worse without them, as some laptop microphones can.	Esegue gli effetti che Windows e il driver audio aggiungono al microfono, come la loro riduzione del rumore. Se disattivato, BACKCORD li salta, perché possono attutire la voce oltre a quella di BACKCORD. Attivalo se il microfono suona peggio senza, come capita ad alcuni microfoni dei portatili.
 Save Video	Salva video
 Saving...	Salvataggio...
 Scan it with the Discord app	Scansionalo con l'app Discord
@@ -1962,7 +1931,6 @@ Unmuting	Riattivazione
 Unrestricted	Senza restrizioni
 Until I turn it back on	Finché non lo riattivo
 Update	Aggiorna
-Update checks are turned off.	I controlli degli aggiornamenti sono disattivati.
 Upload a File	Carica un file
 Modify Attachment	Modifica allegato
 Filename	Nome file
@@ -1991,7 +1959,6 @@ Use permissions to customize who can do what in this category.	Usa i permessi pe
 User can't talk in server until they change their member name	L'utente non può parlare nel server finché non cambia il nome del membro
 View All Activity	Vedi tutta l'attività
 Voice & Video	Voce e video
-Voice stays connected while you browse other conversations.	La voce resta connessa mentre sfogli altre conversazioni.
 Vote	Vota
 Votes	Voti
 Watch stream?	Guardare la diretta?
@@ -2016,8 +1983,6 @@ You must unfollow this category to add or remove specific channels.	Devi smetter
 You won't get message notifications.	Non riceverai notifiche dei messaggi.
 You'll appear offline.	Apparirai offline.
 You're already in this server.	Sei già in questo server.
-You're running a build from source, so there's nothing to update.	Stai usando una build dai sorgenti, quindi non c'è nulla da aggiornare.
-You're up to date.	Sei aggiornato.
 You've been invited to join a server	Sei stato invitato a entrare in un server
 Your Widgets	I tuoi widget
 Your roles on this Discord server don't let you join this channel.	I tuoi ruoli su questo server Discord non ti permettono di entrare in questo canale.
@@ -2613,7 +2578,6 @@ Delete '{}'	Elimina '{}'
 no slots available	nessuno slot disponibile
 1 slot available	1 slot disponibile
 {} slots available	{} slot disponibili
-Add up to {} custom emojis that anyone can use in this server. Animated GIF emojis may be used by members with Discord Nitro. Emoji names must be at least 2 characters long and can only contain alphanumeric characters and underscores. Emoji must be under 256 KB in size.	Aggiungi fino a {} emoji personalizzate che chiunque può usare in questo server. Le emoji GIF animate possono essere usate dai membri con Discord Nitro. I nomi delle emoji devono contenere almeno 2 caratteri e solo caratteri alfanumerici e trattini bassi. Le emoji devono pesare meno di 256 KB.
 Level {}	Livello {}
 {} of {} slot available	{} di {} slot disponibili
 {} of {} slots available	{} di {} slot disponibili
@@ -4373,7 +4337,6 @@ the sound is empty	il suono è vuoto
 could not start mixing the stream's sound	impossibile avviare il mixaggio dell'audio della diretta
 Stream sound	Audio della diretta
 could not open the speakers	impossibile aprire gli altoparlanti
-the stream's sound stopped before it started	l'audio della diretta si è fermato prima di iniziare
 Test pattern	Immagine di prova
 Could not start your camera. It may be in use by another app.	Impossibile avviare la videocamera. Potrebbe essere in uso da un'altra app.
 No camera found. Connect one and try again.	Nessuna videocamera trovata. Collegane una e riprova.
@@ -4903,8 +4866,6 @@ Discord closed the gateway	Discord ha chiuso il gateway
 lost the connection to Discord's gateway	connessione al gateway di Discord persa
 could not understand Discord's gateway	impossibile interpretare il gateway di Discord
 Discord's gateway sent too much at once	il gateway di Discord ha inviato troppi dati in una volta
-could not inflate what Discord's gateway sent	impossibile decomprimere ciò che ha inviato il gateway di Discord
-Discord's gateway sent a compressed stream that stopped	il gateway di Discord ha inviato un flusso compresso che si è interrotto
 Discord didn't list the commands. Try again in a moment.	Discord non ha elencato i comandi. Riprova tra poco.
 Discord is still listing the commands. Try again soon.	Discord sta ancora elencando i comandi. Riprova a breve.
 Members — {}	Membri — {}
@@ -4924,7 +4885,6 @@ You aren't allowed to stream or watch here.	Non hai il permesso di trasmettere o
 The stream ended before it started.	La diretta è terminata prima di iniziare.
 Discord didn't assign a stream server. Try again.	Discord non ha assegnato un server per la diretta. Riprova.
 Discord ended this device's login (signed out from Devices, a new password, or a security check). Sign in again.	Discord ha chiuso l'accesso di questo dispositivo (disconnessione da Dispositivi, nuova password o controllo di sicurezza). Accedi di nuovo.
-Discord keeps ending the connection, so BACKCORD stopped reconnecting. Restart BACKCORD to try again.	Discord continua a chiudere la connessione, quindi BACKCORD ha smesso di riconnettersi. Riavvia BACKCORD per riprovare.
 Discord keeps ending the connection. BACKCORD connects again in {} min.	Discord continua a chiudere la connessione. BACKCORD si riconnette tra {} min.
 Discord didn't take BACKCORD's connection (code {}). Your login is kept: update or restart BACKCORD.	Discord non ha accettato la connessione di BACKCORD (codice {}). L'accesso resta salvato: aggiorna o riavvia BACKCORD.
 Can't reach Discord. Reconnecting...	Impossibile raggiungere Discord. Riconnessione...
@@ -5074,7 +5034,6 @@ Two-factor authentication was cancelled.	L'autenticazione a due fattori è stata
 That confirmation is no longer waiting.	Quella conferma non è più in attesa.
 Discord hasn't said who this account is yet	Discord non ha ancora indicato chi è questo account
 Discord gave no id for the role	Discord non ha fornito un ID per il ruolo
-BACKCORD doesn't know that member's roles yet. Try again.	BACKCORD non conosce ancora i ruoli di quel membro. Riprova.
 Discord hasn't sent this account's settings yet	Discord non ha ancora inviato le impostazioni di questo account
 User Profile	Profilo utente
 Only a server has that setting.	Solo un server ha quell'impostazione.
@@ -5144,13 +5103,10 @@ Discord asked for a captcha	Discord ha richiesto un captcha
 could not show the captcha	impossibile mostrare il captcha
 Sending it to BACKCORD...	Invio a BACKCORD...
 Done. You can close this page and go back to BACKCORD.	Fatto. Puoi chiudere questa pagina e tornare a BACKCORD.
-BACKCORD didn't take it. Start linking again in BACKCORD.	BACKCORD non l'ha accettato. Ricomincia il collegamento in BACKCORD.
-BACKCORD stopped waiting. Start linking again in BACKCORD.	BACKCORD ha smesso di attendere. Ricomincia il collegamento in BACKCORD.
 A gift	Un regalo
 the cookies file doesn't open with this device's key	il file dei cookie non si apre con la chiave di questo dispositivo
 user	utente
 channel	canale
-Sends your microphone untouched in Discord calls: no echo cancellation, noise suppression or gain control, and Opus at 320 kbit/s stereo, fullband, the best the codec offers. Use a good microphone and headphones, as nothing hides noise or echo.	Invia il microfono intatto nelle chiamate Discord: niente cancellazione dell'eco, riduzione del rumore o controllo del guadagno, e Opus a 320 kbit/s stereo fullband, il massimo che il codec offre. Usa un buon microfono e le cuffie, perché niente nasconde rumore o eco.
 Sends your microphone in Discord calls at the best the codec offers: Opus at the bit rate below, fullband, tuned for music. Noise suppression and echo reduction below still apply as you choose them; with both off, your microphone goes out as it is.	Invia il microfono nelle chiamate Discord alla massima qualità del codec: Opus al bitrate qui sotto, fullband, ottimizzato per la musica. Riduzione del rumore e dell'eco qui sotto restano attive come le imposti; con entrambe disattivate il microfono esce così com'è.
 Download	Scarica
 Open Original	Apri originale
@@ -5194,7 +5150,6 @@ Play Discord's	Usa quello di Discord
 Discord's	Di Discord
 That file is over 4 MB.	Il file supera i 4 MB.
 That file isn't a sound BACKCORD can play.	Il file non è un suono che BACKCORD può riprodurre.
-BACKCORD plays Discord's sounds as you and others join and leave a call, as you mute and deafen, as others start and stop streaming, as they start and stop watching your stream or the one you watch, and for messages that notify, except in the conversation in front of you. They play on the speakers chosen for calls. A preset plays your own files in place of some of them: choose a file for a sound to make one.	BACKCORD riproduce i suoni di Discord quando tu e gli altri entrate e uscite da una chiamata, quando silenzi il microfono o l'audio, quando gli altri avviano e terminano una diretta, quando iniziano e smettono di guardare la tua o quella che guardi, e per i messaggi che notificano, tranne nella conversazione che hai davanti. Suonano sugli altoparlanti scelti per le chiamate. Un preset riproduce i tuoi file al posto di alcuni: scegli un file per un suono per crearne uno.
 Bold	Grassetto
 Italic	Corsivo
 Underline	Sottolineato
@@ -5217,13 +5172,11 @@ First Caps	Iniziali maiuscole
 Text formatting	Formattazione del testo
 Pick an emoji for your bio.	Scegli un'emoji per la tua bio.
 Emulate Platforms	Emula piattaforme
-Shows the platforms people are online on beside their names, coloured by their status, and chooses the platform Discord sees you on: only the system and client names your connection sends change, as Testcord's do.	Mostra accanto ai nomi le piattaforme da cui le persone sono online, colorate secondo il loro stato, e sceglie la piattaforma su cui Discord ti vede: cambiano solo i nomi di sistema e client che la connessione invia, come in Testcord.
 Anti-Disconnect	Anti-disconnessione
 Joins the voice channel you were disconnected from again at once, while it's still there and you may join it.	Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai il permesso di entrarci.
 Adds Follow to people's menus: you join each voice channel they go to, in servers you share with them, until you turn it off.	Aggiunge Segui al menu delle persone: entri in ogni canale vocale in cui vanno, nei server che avete in comune, finché non lo disattivi.
 PLATFORM TO EMULATE	PIATTAFORMA DA EMULARE
 Discord sees you on it from your next start. Saying you're on a platform you aren't on may get your account flagged: use it at your own risk.	Discord ti vede su questa piattaforma dal prossimo avvio. Fingere di essere su una piattaforma diversa può far segnalare il tuo account: usala a tuo rischio.
-Low: device and locale. Medium: also the version and release channel. High: also the user agent and client build.	Basso: dispositivo e lingua. Medio: anche versione e canale di rilascio. Alto: anche agente utente e build del client.
 VR Headset	Visore VR
 Desktop	Desktop
 Mobile	Mobile
@@ -5313,7 +5266,6 @@ Your Effects	I tuoi effetti
 Your Frames	Le tue cornici
 See What's in Shop	Scopri cosa c'è nel negozio
 Go to Shop	Vai al negozio
-Buying opens the item in Discord's shop.	Per comprarlo si apre l'oggetto nel negozio di Discord.
 Show More	Mostra altro
 Payment method	Metodo di pagamento
 Owned	Posseduto
@@ -5380,11 +5332,9 @@ Change your profile	Modifica il profilo
 Discord saves it at once, and everyone sees it.	Discord lo salva subito e lo vedranno tutti.
 Badges	Badge
 Your badges	I tuoi badge
-Pick a badge to hide it, or to move it earlier or later.	Scegli un badge per nasconderlo o spostarlo prima o dopo.
 Pick a badge to hide it. With Nitro you can also reorder them.	Scegli un badge per nasconderlo. Con Nitro puoi anche riordinarli.
 Available to unlock	Da sbloccare
 What others see	Cosa vedono gli altri
-The Nitro badge can't be hidden.	Il badge Nitro non si può nascondere.
 Show	Mostra
 Hide	Nascondi
 Earlier	Prima
@@ -5616,9 +5566,7 @@ Enter	Invio
 Send voice message	Invia messaggio vocale
 BACKCORD couldn't record from the microphone.	BACKCORD non è riuscito a registrare dal microfono.
 Voice compressor	Compressore voci
-Evens out each person's voice: above -30 dB it turns loud parts down 4:1, quickly, so loud and quiet people sound closer.	Uniforma la voce di ogni persona: sopra i -30 dB abbassa le parti forti con rapporto 4:1, in modo rapido, così chi parla forte e chi parla piano si sentono più simili.
 High-pass filter (100 Hz)	Filtro passa-alto (100 Hz)
-Takes rumble, hum and breath under 100 Hz out of the others' voices.	Toglie rimbombi, ronzii e soffi sotto i 100 Hz dalle voci degli altri.
 Voice gate	Gate voci
 Silences each person's voice while it stays under this level, so the noise in their pauses doesn't play.	Silenzia la voce di ogni persona finché resta sotto questo livello, così il rumore nelle pause non si sente.
 Bots aren't touched by any of these. Right-click someone in a call to bypass all but the limiter for them.	Nessuno di questi effetti si applica ai bot. Col tasto destro su qualcuno in chiamata puoi escluderlo da tutti tranne il limitatore.
@@ -5647,7 +5595,6 @@ Text and icon colour	Colore di testo e icone
 Themes	Temi
 Performance	Performance
 Corner roundness	Arrotondamento degli angoli
-How round the corners of every window, panel and button are: 0 square, 100 as BACKCORD draws them, 200 rounder. Avatars, dots and pills stay round.	Quanto sono arrotondati gli angoli di finestre, pannelli e pulsanti: 0 squadrati, 100 come li disegna BACKCORD, 200 più tondi. Avatar, pallini e pillole restano tondi.
 Your Board is still being saved. Try again in a moment.	La tua bacheca si sta ancora salvando. Riprova tra un momento.
 Pictures and videos	Immagini e video
 A GIF or a video plays forth and back.	Una GIF o un video va avanti e indietro.
@@ -5925,28 +5872,17 @@ Forward ({})	Inoltra ({})
 Forward selection ({})	Inoltra selezione ({})
 You can't forward a message whose content you can't read.	Non puoi inoltrare un messaggio di cui non puoi leggere il contenuto.
 AutoMod	AutoMod
-AutoMod blocks words, spam and mention spam before moderators have to. Each change to a rule is saved at once.	AutoMod blocca parole, spam e menzioni di massa prima che debbano farlo i moderatori. Ogni modifica a una regola viene salvata subito.
 Edit Rule	Modifica regola
 RULE NAME	NOME DELLA REGOLA
 KEYWORDS	PAROLE CHIAVE
-Separate keywords with commas or new lines. Put * at a word's start or end to match part of a word.	Separa le parole chiave con virgole o a capo. Metti * all'inizio o alla fine di una parola per trovarne una parte.
-The most role and user mentions a message may have, from 1 to 50.	Quante menzioni di ruoli e utenti può avere al massimo un messaggio, da 1 a 50.
-Discord decides what looks like spam; there's nothing more to set.	Discord decide cosa sembra spam; non c'è altro da impostare.
 Allow certain roles or channels (optional)	Consenti determinati ruoli o canali (facoltativo)
 Allow certain roles (optional)	Consenti determinati ruoli (facoltativo)
 Save Rule	Salva regola
 ACTIONS	AZIONI
 Block message	Blocca il messaggio
 What the author is told (optional)	Cosa viene detto all'autore (facoltativo)
-Send an alert to a channel	Invia un avviso in un canale
-Time out the member	Metti il membro in timeout
 Block member interactions	Blocca le interazioni del membro
 Delete Rule	Elimina regola
-Block messages with words or patterns you choose. A server can have up to 6 of these.	Blocca i messaggi con parole o espressioni scelte da te. Un server può averne fino a 6.
-Block words from Discord's lists of profanity, sexual content and slurs.	Blocca le parole degli elenchi di Discord di volgarità, contenuti sessuali e insulti.
-Block messages Discord suspects are spam.	Blocca i messaggi che Discord sospetta siano spam.
-Block messages with too many role and user mentions.	Blocca i messaggi con troppe menzioni di ruoli e utenti.
-Keep members whose names have words you choose from talking in the server.	Impedisce di scrivere nel server ai membri i cui nomi contengono parole scelte da te.
 Block Custom Words	Blocca parole personalizzate
 Block Commonly Flagged Words	Blocca parole segnalate di frequente
 Block Suspected Spam Content	Blocca contenuti sospetti di spam
@@ -6108,8 +6044,6 @@ Local Communities	Community locali
 Creators & Hobbies	Creatori e hobby
 Global Communities	Community globali
 ACCOUNT	ACCOUNT
-Discord emails you here.	Discord ti scrive qui.
-PASSWORD AND AUTHENTICATION	PASSWORD E AUTENTICAZIONE
 Change Password	Cambia password
 View Backup Codes	Mostra codici di backup
 Remove 2FA	Rimuovi 2FA
@@ -6257,7 +6191,6 @@ SECURITY KEYS	CHIAVI DI SICUREZZA
 Use your fingerprint, face, screenlock, or security key when logging in.	Usa l'impronta, il volto, il blocco schermo o una chiave di sicurezza per accedere.
 Security key	Chiave di sicurezza
 Last used {}	Ultimo uso: {}
-Passkeys and security keys aren't available in this app yet. Add one in Discord's web app.	Passkey e chiavi di sicurezza non sono ancora disponibili in questa app. Aggiungine una dall'app web di Discord.
 Open Discord	Apri Discord
 AUTHENTICATOR APP	APP DI AUTENTICAZIONE
 SMS AUTHENTICATION	AUTENTICAZIONE VIA SMS
@@ -6423,7 +6356,6 @@ Account Recovery	Recupero dell'account
 Change Your Password	Cambia la password
 Choose a new password, 8 to 72 characters long.	Scegli una nuova password, lunga da 8 a 72 caratteri.
 This extra step shows it's really you.	Questo passaggio in più dimostra che sei davvero tu.
-BACKCORD can't use a passkey or security key. Use another method, or reset your password in Discord's app.	BACKCORD non può usare una passkey o una chiave di sicurezza. Usa un altro metodo, oppure reimposta la password nell'app di Discord.
 Start recovery process	Avvia il recupero
 NEW PASSWORD	NUOVA PASSWORD
 View Password	Mostra password
@@ -6648,7 +6580,6 @@ Round trip:	Andata e ritorno:
 Lowest round trip:	Andata e ritorno minima:
 Trace route to {}	Traccia percorso verso {}
 The encoder aims where the congestion controller says: lower when the server's receiver reports show loss or a growing round trip, or its estimate (REMB) is lower.	L'encoder punta dove dice il controllo della congestione: più in basso quando i report del server mostrano perdite o un'andata e ritorno che cresce, o quando la sua stima (REMB) è più bassa.
-Since each person was first heard on this connection. The buffer is the audio waiting to play, which grows when packets come late; concealed frames were made up for packets lost or late, some from the next packet's error correction (FEC).	Da quando ogni persona è stata sentita la prima volta su questa connessione. Il buffer è l'audio in attesa di essere riprodotto, che cresce quando i pacchetti arrivano in ritardo; i frame mascherati sono stati ricostruiti per pacchetti persi o in ritardo, alcuni dalla correzione d'errore del pacchetto successivo (FEC).
 Finds the routers between you and the voice server with tracert, then pings each a few times for its loss and round trips, as mtr does. It takes a minute or so.	Trova i router tra te e il server vocale con tracert, poi invia qualche ping a ciascuno per la perdita e i tempi di andata e ritorno, come fa mtr. Ci vuole circa un minuto.
 Running…	In corso…
 Run again	Esegui di nuovo
@@ -7170,8 +7101,6 @@ Reason: {}	Motivo: {}
 Couldn't review the applications: {}	Impossibile esaminare le candidature: {}
 Official Messages	Messaggi ufficiali
 Enter a colour as six hex digits, like 3498db.	Inserisci un colore di sei cifre esadecimali, come 3498db.
-Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.	I messaggi ufficiali sono annunci del team del tuo server, mostrati ai membri nel colore che scegli. Chi può gestire i messaggi ufficiali segna un messaggio dal suo menu.
-This is how an official message of your server looks.	Così appare un messaggio ufficiale del tuo server.
 COLOR	COLORE
 OFFICIAL MESSAGE STYLE	STILE DEI MESSAGGI UFFICIALI
 No text color	Nessun colore del testo
@@ -7375,14 +7304,10 @@ A video playing in a message gets a button in its controls that moves it to a sm
 Paused	In pausa
 Move Earlier	Sposta prima
 Move Later	Sposta dopo
-Reorder Attachments	Riordina allegati
-Arrows on the files waiting to be sent move them earlier or later, so they go in the order you want.	Le frecce sui file in attesa di invio li spostano prima o dopo, così partono nell'ordine che vuoi.
 Message Preview	Anteprima messaggio
 Above the composer, what you're writing shows as it'll look sent: bold, italics, code, quotes, headings, lists and spoilers already formatted.	Sopra la casella di scrittura vedi il messaggio come apparirà una volta inviato: grassetto, corsivo, codice, citazioni, titoli, elenchi e spoiler già formattati.
 Voice Narrator	Narratore vocale
-Windows' voice says aloud who joins and who leaves the voice channel you're in.	La voce di Windows annuncia ad alta voce chi entra e chi esce dal canale vocale in cui sei.
 Voice Stats	Statistiche vocali
-Counts how long you spend in voice, by channel and by day, only on this PC. Its panel shows today, the last 7 days, the total and your top channels.	Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC. Il pannello mostra oggi, gli ultimi 7 giorni, il totale e i canali più usati.
 Call Timer	Timer chiamata
 Shows how long you've been in the call beside its dock's status, and beside each person in a voice channel how long they've been in it, since BACKCORD saw them join.	Mostra da quanto sei nella chiamata accanto al suo stato nel pannello vocale e, accanto a ogni persona in un canale vocale, da quanto ci è dentro, da quando BACKCORD l'ha vista entrare.
 Voice Channel Search	Ricerca canali vocali
@@ -7533,7 +7458,6 @@ Hovering someone streaming in a voice channel's list shows their stream's previe
 Loading the stream's preview…	Caricamento dell'anteprima della diretta…
 Credits	Crediti
 Voice Narrator speaks with Loquendo TTS and its voice Roberto, © Loquendo S.p.A. (now Nuance), included in BACKCORD under license.	Il Narratore vocale parla con Loquendo TTS e la voce Roberto, © Loquendo S.p.A. (oggi Nuance), inclusi in BACKCORD su licenza.
-A voice says aloud who joins and who leaves the voice channel you're in: Loquendo's Roberto, built into BACKCORD (Windows asks once to set it up), else Windows' own.	Una voce dice ad alta voce chi entra e chi esce dal canale vocale in cui sei: Roberto di Loquendo, incluso in BACKCORD (Windows chiede una volta il permesso per attivarlo), altrimenti quella di Windows.
 Custom Plugins	Plugin personali
 Plugins you write or are given, in Luau: a folder with its plugin.toml and main.lua, or a ZIP of it. They start off: turn on only those you trust, after reading what they ask for.	Plugin scritti da te o da altri, in Luau: una cartella con plugin.toml e main.lua, o uno ZIP della cartella. Partono spenti: accendi solo quelli di cui ti fidi, dopo aver letto cosa chiedono.
 Load Plugin…	Carica plugin…
@@ -7639,7 +7563,6 @@ Prevent Video Quests from pausing when losing focus	Non mettere in pausa i video
 Discord pauses a Quest's video when its window loses focus. This keeps it playing; only what really plays counts.	Discord mette in pausa il video di una missione quando la sua finestra perde il focus. Così continua a riprodursi; conta solo ciò che viene davvero riprodotto.
 Automatically enroll in compatible Quests	Iscriviti automaticamente alle missioni compatibili
 Enroll in eligible, unclaimed, unignored, and unexpired Quests included by your reward and Quest type filters that are detected while Discord is running, waiting 45 to 90 seconds between one and the next. Stops at the first error.	Si iscrive alle missioni idonee, non riscattate, non ignorate e non scadute incluse dai tuoi filtri di ricompensa e di tipo, trovate mentre Discord è in esecuzione, aspettando da 45 a 90 secondi tra un'iscrizione e l'altra. Si ferma al primo errore.
-Questify's auto-complete isn't here: BACKCORD counts only the progress you really make.	Il completamento automatico di Questify non c'è: BACKCORD conta solo i progressi che fai davvero.
 QUEST BUTTON	PULSANTE MISSIONI
 Show a Quest Button in the server list with an optional indicator for unclaimed and unignored Quests.	Mostra un pulsante Missioni nell'elenco dei server, con un indicatore facoltativo per le missioni non riscattate e non ignorate.
 Always shows the Quest Button. Unclaimed only shows it while you have relevant unclaimed Quests. Never hides it.	Sempre mostra sempre il pulsante Missioni. Da riscattare lo mostra solo mentre hai missioni rilevanti da riscattare. Mai lo nasconde.
@@ -7660,7 +7583,6 @@ REORDER QUESTS	RIORDINA LE MISSIONI
 Sort Quests by their status when the Questify sort option is selected on the Quests page. Hidden statuses are filtered out with any sort option.	Ordina le missioni per stato quando nella pagina Missioni è scelto l'ordinamento Questify. Gli stati nascosti vengono esclusi con qualunque ordinamento.
 Selecting an occupied position swaps the two statuses. Hidden statuses are removed from the Quest lists.	Scegliere una posizione occupata scambia i due stati. Gli stati nascosti vengono tolti dagli elenchi delle missioni.
 SUBSORTS	ORDINAMENTI SECONDARI
-When disabled, the Quests page opens without task or reward filters each time.	Se disattivato, la pagina Missioni si apre ogni volta senza filtri di attività o di ricompensa.
 Unclaimed	Da riscattare
 Claimed	Riscattate
 Unclaimed Quests	Missioni da riscattare
@@ -7818,7 +7740,6 @@ Bot using HTTP interactions	Bot con interazioni HTTP
 Collaborator	Collaboratore
 Restricted collaborator	Collaboratore limitato
 CLOSED DMS	DM CHIUSI
-Pick the zip Discord mails from Privacy & Safety › Request all of my data: every message you wrote in the DMs and groups it lists that aren't open here is deleted, one DM at a time. It can take hours.	Scegli lo zip che Discord ti manda da Privacy e sicurezza › Richiedi tutti i miei dati: ogni messaggio che hai scritto nei DM e nei gruppi elencati che qui non sono aperti viene cancellato, un DM alla volta. Può richiedere ore.
 Read a data package	Leggi un pacchetto dati
 Delete my messages in {} closed DMs	Cancella i miei messaggi in {} DM chiusi
 Click again to delete them in {} DMs	Clicca di nuovo per cancellarli in {} DM
@@ -7913,7 +7834,6 @@ Who is live or on camera in your servers right now, and what everyone did in voi
 {} turned their camera on in {}	{} ha acceso la videocamera in {}
 {} turned their camera off in {}	{} ha spento la videocamera in {}
 Copy Anything	Copia tutto
-Adds Copy Name, Copy Username and Copy Status to people's menus, for text Discord doesn't let you select. Bios copy with a right click on them.	Aggiunge Copia nome, Copia username e Copia stato al menu delle persone, per il testo che Discord non lascia selezionare. Le bio si copiano col tasto destro.
 Copy Name	Copia nome
 Copy Username	Copia username
 Copy Status	Copia stato
@@ -7921,7 +7841,6 @@ Search them for…	Cerca nei DM chiusi…
 {} found	{} trovati
 {} chats couldn't be searched. Discord may still be getting them ready: search again in a while.	{0} chat non {0#è stata cercata|sono state cercate}. Discord forse {0#la|le} sta ancora preparando: riprova a cercare tra un po'.
 Message link copied	Link del messaggio copiato
-Pick the zip Discord mails from Privacy & Safety › Request all of my data: the DMs and groups it lists that aren't open here can be searched, or every message you wrote in them deleted, one DM at a time. Deleting can take hours.	Scegli lo zip che Discord ti manda da Privacy e sicurezza › Richiedi tutti i miei dati: nei DM e nei gruppi elencati che qui non sono aperti puoi cercare, o cancellare tutti i messaggi che hai scritto, un DM alla volta. La cancellazione può richiedere ore.
 Unlock Embeds	Sblocca anteprime
 Pictures and videos linked where Discord shows no preview, such as servers that don't allow embeds, show anyway. BACKCORD fetches them from the site itself, which sees your IP address. Messages already loaded change once they load again.	Immagini e video linkati dove Discord non mostra l'anteprima, come nei server che non permettono gli embed, si vedono comunque. BACKCORD li scarica direttamente dal sito, che vede il tuo indirizzo IP. I messaggi già caricati cambiano quando si ricaricano.
 Virtual Camera	Videocamera virtuale
@@ -7933,7 +7852,6 @@ A picture or an animated GIF sent in place of your camera. Turn your camera off 
 Couldn't read the Virtual Camera's file: {}	Impossibile leggere il file della videocamera virtuale: {}
 Jump to First Message	Vai al primo messaggio
 Mute All Servers	Silenzia tutti i server
-Adds Mute All Servers to a server's menu: every server is muted and marked as read in one click. Each server can still be unmuted from its own menu.	Aggiunge Silenzia tutti i server al menu di un server: tutti i server vengono silenziati e segnati come letti con un clic. Ogni server si può sempre riattivare dal suo menu.
 Mute all servers	Silenzia tutti i server
 New User Indicator	Indicatore nuovi utenti
 Marks accounts created in the last two weeks with NEW beside their name in chat; point at it for how many days old the account is.	Segna con NUOVO accanto al nome in chat gli account creati nelle ultime due settimane; passaci sopra per vedere quanti giorni ha l'account.
@@ -8770,7 +8688,6 @@ Others in voice see your camera on while nothing is filmed. For fake games and s
 When most of the people in your voice channel move to another channel of the server, you move there too.	Quando la maggior parte delle persone del tuo canale vocale si sposta in un altro canale del server, ti sposti anche tu.
 Leaves at once, silently, every group DM someone else adds you to, but those of people you list.	Esce subito, senza avvisare, da ogni gruppo DM in cui qualcun altro ti aggiunge, tranne quelli delle persone che elenchi.
 Opens a page in the browser when a message, in a channel you choose or anywhere, matches a pattern.	Apre una pagina nel browser quando un messaggio, in un canale che scegli o ovunque, corrisponde a un modello.
-Wears your bios, pronouns, display names and server nicknames in turn, changing every so many minutes.	Usa a turno le tue bio, pronomi, nomi visualizzati e nickname nei server, cambiandoli ogni tot minuti.
 Changes your status while you're in voice, and gives the one before back as you leave.	Cambia il tuo stato mentre sei in vocale, e rimette quello di prima quando esci.
 A button in its settings removes all your friends but those you list.	Un pulsante nelle sue impostazioni rimuove tutti i tuoi amici tranne quelli che elenchi.
 Buttons in its settings remove your friends and leave your servers, but those you list.	I pulsanti nelle sue impostazioni rimuovono i tuoi amici ed escono dai tuoi server, tranne quelli che elenchi.
@@ -8895,7 +8812,6 @@ It couldn't be downloaded ({}).	Non è stato possibile scaricarlo ({}).
 A font's name has only letters, digits and spaces.	Il nome di un font ha solo lettere, cifre e spazi.
 Google Fonts has no font named {}.	Google Fonts non ha nessun font chiamato {}.
 Panel Layout	Disposizione pannello
-Chooses the buttons of your account panel, at the foot of the lists: Mute and Deafen shown or hidden, and Settings last or first.	Sceglie i pulsanti del pannello del tuo account, in fondo alle liste: Silenzia e Disattiva audio mostrati o nascosti, e Impostazioni per ultimo o per primo.
 BUTTONS	PULSANTI
 Hide Mute	Nascondi Silenzia
 Hide Deafen	Nascondi Disattiva audio
@@ -8965,7 +8881,6 @@ Plugin from URL	Plugin da URL
 Posts a message, with an embed if you fill one in, to a Discord webhook's address from its settings, and lists what you sent. Only the webhook's address is used: nothing of your account goes with it.	Invia un messaggio, con un embed se lo compili, all'indirizzo di un webhook Discord dalle sue impostazioni, ed elenca quello che hai inviato. Si usa solo l'indirizzo del webhook: niente del tuo account viene inviato.
 Builds an embed from its title, text, colour, pictures, author and footer, and copies its JSON for a webhook or a bot.	Crea un embed da titolo, testo, colore, immagini, autore e piè di pagina, e ne copia il JSON per un webhook o un bot.
 A calendar of your own in its settings: events with a note, once or every day, week, month or year, and a notification when each comes, or the minutes before it you choose.	Un calendario tuo nelle sue impostazioni: eventi con una nota, una volta o ogni giorno, settimana, mese o anno, e una notifica quando arrivano, o i minuti prima che scegli.
-Saves the open channel's member list, as far as it's loaded, to a JSON or CSV file: ids, names, avatars, roles, status, server tags and boosts.	Salva la lista membri del canale aperto, per quanto è caricata, in un file JSON o CSV: ID, nomi, avatar, ruoli, stato, tag del server e potenziamenti.
 Beside the channel's name, how long its messages took to come when you opened it: those kept on this PC, then Discord's.	Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai aperto: quelli salvati su questo PC, poi quelli di Discord.
 Counts the messages you send each day, from any of your devices: today, this week and this month, your best day, the days in a row, and a daily goal of your own.	Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo giornaliero.
 Starts and stops OBS Studio's recording and stream, or changes its scene, from its settings, through OBS's WebSocket server on this PC (OBS 28 or later).	Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o successivo).
@@ -9014,7 +8929,6 @@ REMIND ME	RICORDAMELO
 Minutes before (0: when it starts)	Minuti prima (0: quando inizia)
 COMING UP	IN ARRIVO
 Nothing on the calendar.	Niente in calendario.
-Open a channel and its member list first: what's loaded of it is saved. Badges and bios aren't part of Discord's member list, so they aren't in the file.	Apri prima un canale e la sua lista membri: si salva quello che ne è caricato. Badge e bio non fanno parte della lista membri di Discord, quindi non sono nel file.
 Export Members…	Esporta membri…
 Export Members	Esporta membri
 Open a channel whose member list has loaded first.	Apri prima un canale con la lista membri caricata.
@@ -9177,9 +9091,6 @@ Your microphone is muted: only you hear it.	Il microfono è disattivato: lo sent
 You're not in a call: only you hear it.	Non sei in una chiamata: lo senti solo tu.
 Up and Down bring back what you said; Esc closes.	Su e Giù richiamano le frasi già dette; Esc chiude.
 Loquendo's voice isn't installed in Windows.	La voce di Loquendo non è installata in Windows.
-Install the voice	Installa la voce
-Windows asks to allow it; open the panel again once it's done.	Windows chiede il permesso; riapri il pannello quando ha finito.
-This build of BACKCORD doesn't include Loquendo.	Questa build di BACKCORD non include Loquendo.
 Loquendo speaks on Windows only.	Loquendo parla solo su Windows.
 Toggle Speak with Loquendo	Apri/chiudi Parla con Loquendo
 Open or close the panel where Loquendo says what you type, into the call through your microphone.	Apre o chiude il pannello dove Loquendo dice ciò che scrivi, nella chiamata attraverso il tuo microfono.
@@ -10642,7 +10553,6 @@ Port (empty: no panel)	Porta (vuota: nessun pannello)
 Address (empty: 127.0.0.1, this machine only)	Indirizzo (vuoto: 127.0.0.1, solo questo computer)
 Headless, BACKCORD connects with the saved session, runs your custom plug-ins and the automations that need no window, and IRC Bridge and Folder Mirror when they're on; Ctrl+C or the panel's Stop ends it. It needs no display. The panel shows the session, the plug-ins and their console, and sends messages; it asks for the key BACKCORD prints at start and keeps in mr4-panel.key in its data folder. Run it on a folder no window is open on, or both will connect.	Senza finestra, BACKCORD si collega con la sessione salvata, esegue i tuoi plugin personalizzati e le automazioni che non richiedono la finestra, e il Ponte IRC e lo Specchio in cartella se sono attivi; Ctrl+C o Ferma nel pannello lo chiudono. Non serve uno schermo. Il pannello mostra la sessione, i plugin e la loro console, e invia messaggi; chiede la chiave che BACKCORD stampa all'avvio e tiene in mr4-panel.key nella sua cartella dati. Usalo su una cartella dati senza finestre aperte, altrimenti si collegano entrambi.
 Port (empty: 6667)	Porta (vuota: 6667)
-Password (empty: none)	Password (vuota: nessuna)
 Messages /topic replays (empty: 20)	Messaggi che /topic ripropone (vuoto: 20)
 Folder (empty: Mirror in BACKCORD's data folder)	Cartella (vuota: Mirror nella cartella dati di BACKCORD)
 Open Folder	Apri cartella
@@ -10683,10 +10593,8 @@ Other side	Lato opposto
 Layout	Disposizione
 Where the server list, the channel list, the account panel and the voice panel go. Arrange the window moves them while you look.	Dove stanno la lista server, la lista canali, il pannello account e il pannello vocale. Disponi la finestra li sposta mentre guardi.
 Icons	Icone
-A picture of your own in place of any icon, one by one.	Una tua immagine al posto di qualsiasi icona, una per una.
 Search icons	Cerca icone
 Choose…	Scegli…
-Search to find the others:	Cerca per trovare le altre:
 PNG, JPEG, WebP or GIF, still or animated: fitted into a square without stretching, at every size the icon shows at.	PNG, JPEG, WebP o GIF, fisse o animate: adattate in un quadrato senza deformarle, a ogni dimensione in cui l'icona compare.
 That isn't a picture BACKCORD reads.	Non è un'immagine che BACKCORD sa leggere.
 Choose a PNG, JPEG, WebP or GIF picture.	Scegli un'immagine PNG, JPEG, WebP o GIF.
@@ -10818,7 +10726,6 @@ PROTECTED DM USERS	UTENTI DM PROTETTI
 Show the activity button	Mostra il pulsante attività
 A clock on the title bar, by the Inbox, lists the tools running and done.	Un orologio nella barra del titolo, accanto a Posta in arrivo, elenca gli strumenti in corso e conclusi.
 {} messages recorded	{0} {0#messaggio registrato|messaggi registrati}
-Search what you sent	Cerca ciò che hai inviato
 Destination: {}	Destinazione: {}
 All destinations	Tutte le destinazioni
 Nothing recorded yet: turn on Record what I send, and what you send shows here.	Ancora niente di registrato: attiva Registra ciò che invio e ciò che invii comparirà qui.
@@ -10851,7 +10758,6 @@ Block embeds from unknown sites	Blocca gli embed da siti sconosciuti
 A link preview or bot card shows only when every address in it is https, without a name, password or port, on a site allowed below (or under it). A hidden one says so and shows when clicked.	Un'anteprima di link o la scheda di un bot si vede solo se ogni suo indirizzo è https, senza nome, password o porta, su un sito consentito qui sotto (o un suo sottodominio). Uno nascosto lo dice e si mostra con un clic.
 One site a line, such as youtube.com; its subdomains are allowed too. No wildcards.	Un sito per riga, come youtube.com; sono consentiti anche i suoi sottodomini. Niente caratteri jolly.
 Don't autoplay GIFs	Non riprodurre le GIF automaticamente
-Messages' GIF playing: GIFs, animated emoji and stickers play only under the pointer. Off, they play while BACKCORD has the focus.	La riproduzione delle GIF di Messaggi: GIF, emoji animate e sticker si muovono solo sotto il puntatore. Disattivato, si muovono mentre BACKCORD è in primo piano.
 Don't autoplay videos: BACKCORD never plays a video by itself. Each waits for a click; live streams are watched only when asked.	Non riprodurre i video automaticamente: BACKCORD non avvia mai un video da solo. Ognuno aspetta un clic; le dirette si guardano solo se richiesto.
 NETWORK PROTECTION	PROTEZIONE DI RETE
 Request firewall	Firewall delle richieste
@@ -10961,8 +10867,6 @@ Presence Lab	Presence Lab
 Log sessions of the people I follow	Registra le sessioni delle persone che seguo
 While someone you follow is active, BACKCORD logs each time it sees them in a voice channel, from the voice states Discord already sends it. Nothing is asked of Discord, and the lab stays on this computer.	Mentre una persona che segui è attiva, BACKCORD registra ogni volta che la vede in un canale vocale, dagli stati vocali che Discord gli manda già. A Discord non viene chiesto nulla, e il lab resta su questo computer.
 Log presence changes	Registra i cambi di presenza
-Also logs each status they change to and each activity they start, as the gateway already delivers them.	Registra anche ogni stato in cui passa e ogni attività che inizia, come il gateway li consegna già.
-User ID of someone BACKCORD knows	ID utente di qualcuno che BACKCORD conosce
 No one followed yet: add someone by ID, or from their menu with Add to Backy Presence Lab.	Non segui ancora nessuno: aggiungi qualcuno per ID, o dal suo menu con Aggiungi a Backy Presence Lab.
 Your notes	Le tue note
 Add session	Aggiungi sessione
@@ -12389,8 +12293,6 @@ could not start: {}	impossibile avviare: {}
 could not make the portable folder	impossibile creare la cartella portatile
 could not find BACKCORD's program	impossibile trovare il programma di BACKCORD
 could not copy {}	impossibile copiare {}
-Windows didn't let BACKCORD install the voice.	Windows non ha permesso a BACKCORD di installare la voce.
-Loquendo's voice installs on Windows only.	La voce di Loquendo si installa solo su Windows.
 Loquendo speaks on Windows only	Loquendo parla solo su Windows
 could not start Windows' speech	impossibile avviare la sintesi vocale di Windows
 Windows' speech failed: {}	La sintesi vocale di Windows non è riuscita: {}
@@ -12647,7 +12549,6 @@ Clear Tags	Cancella tag
 Be the first to start one with New Post.	Inizia tu il primo con Nuovo post.
 Accessibility	Accessibilità
 REDUCED MOTION	MOVIMENTO RIDOTTO
-Popups, panels and scrolling show at once, with no animation. Automatic follows Windows' Animation effects, as they were when BACKCORD started; On also stops moving pictures.	Popup, pannelli e scorrimento appaiono subito, senza animazioni. Automatica segue gli Effetti di animazione di Windows, com'erano all'avvio di BACKCORD; Attivo ferma anche le immagini in movimento.
 HIGH CONTRAST	CONTRASTO ELEVATO
 Text in plain white or black, and lines and edges easier to see, over the theme you chose. Automatic turns it on with a Windows contrast theme.	Testo in bianco o nero pieno, linee e bordi più visibili, sopra il tema che hai scelto. Automatica lo attiva con un tema a contrasto di Windows.
 How strong the theme's and the roles' colours are. Pictures keep theirs.	Quanto sono intensi i colori del tema e dei ruoli. Le immagini mantengono i loro.
@@ -12751,7 +12652,6 @@ Animation speed	Velocità delle animazioni
 Calm	Calma
 Quick	Rapida
 How long popups, menus, lists and pages take to move. Scrolling keeps its own speed, and Reduce motion goes before it.	Quanto durano i movimenti di popup, menu, elenchi e pagine. Lo scorrimento tiene la sua velocità, e Riduci animazioni ha la precedenza.
-Right-click menus, dropdown lists and Settings' pages come in with a move of about a tenth of a second. They can be read and clicked from the first frame.	I menu del tasto destro, gli elenchi a discesa e le pagine delle Impostazioni entrano con un movimento di circa un decimo di secondo. Si possono leggere e cliccare dal primo fotogramma.
 Mute or unmute	Silenzia o riattiva il microfono
 Recent	Recenti
 Answer Incoming Call	Rispondi alla chiamata in arrivo
@@ -12789,7 +12689,6 @@ Let in by a moderator	Ammesso da un moderatore
 No moderator has done anything to them lately.	Nessun moderatore ha agito di recente su questo membro.
 SENSITIVE	SENSIBILE
 BLOCKED	BLOCCATO
-Blocked by your sensitive content filters, in Settings, Privacy & Safety	Bloccato dai tuoi filtri per i contenuti sensibili, in Impostazioni, Privacy e sicurezza
 There are no votes for this answer.	Non ci sono voti per questa risposta.
 Nobody has this reaction any more.	Nessuno ha più questa reazione.
 Let go to send right away.	Rilascia per inviare subito.
@@ -12841,7 +12740,6 @@ Discord doesn't know this Quest, or took it down.	Discord non conosce questa mis
 Looking up the Quest...	Ricerca della missione...
 The Quest you opened isn't one Discord offers this account.	La missione che hai aperto non è tra quelle che Discord offre a questo account.
 Why am I seeing this Quest?	Perché vedo questa missione?
-Discord chooses the Quests it offers each account, and doesn't tell apps why it chose this one. What it may use to personalize Discord for you is in Settings > Privacy & Safety.	Discord sceglie le missioni da offrire a ogni account e non dice alle app perché ha scelto questa. Ciò che può usare per personalizzare Discord per te è in Impostazioni > Privacy e sicurezza.
 It waited too long for a connection.	Ha aspettato troppo a lungo una connessione.
 When Windows turns light or dark, BACKCORD shows the light or the dark theme you last used. Auto Theme Switcher goes before it.	Quando Windows passa a chiaro o scuro, BACKCORD mostra l'ultimo tema chiaro o scuro che hai usato. Auto Theme Switcher ha la precedenza.
 The whole window, larger or smaller. Ctrl and +, - or 0 do the same anywhere. Until you change it, it follows Windows' Text size; Automatic goes back to that.	Tutta la finestra, più grande o più piccola. Ctrl e +, - o 0 fanno lo stesso ovunque. Finché non lo cambi, segue la Dimensione testo di Windows; Automatica torna a seguirla.

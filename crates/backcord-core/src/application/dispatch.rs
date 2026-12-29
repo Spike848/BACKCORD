@@ -646,7 +646,6 @@ impl Application {
             Action::SendSuggestedSticker(id) => self.send_suggested_sticker(id),
             Action::FavoriteSticker(id) => self.favorite_sticker(id),
             Action::FavoriteEmoji(key) => self.favorite_emoji(key),
-            Action::WantedPictures(urls) => self.wanted_pictures(urls),
             Action::CloseGifs => self.close_gifs(),
             Action::SearchGifs(query) => self.search_gifs(query),
             Action::ShowGifs(view) => self.show_gifs(view),

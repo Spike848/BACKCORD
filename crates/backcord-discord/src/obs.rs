@@ -33,10 +33,6 @@ pub enum Ask {
     Status,
     ToggleRecord,
     ToggleStream,
-    StartRecord,
-    StopRecord,
-    StartStream,
-    StopStream,
     /// Show the scene with this name.
     Scene(String),
 }
@@ -48,10 +44,6 @@ impl Ask {
             Ask::Status => ("GetCurrentProgramScene", json!({})),
             Ask::ToggleRecord => ("ToggleRecord", json!({})),
             Ask::ToggleStream => ("ToggleStream", json!({})),
-            Ask::StartRecord => ("StartRecord", json!({})),
-            Ask::StopRecord => ("StopRecord", json!({})),
-            Ask::StartStream => ("StartStream", json!({})),
-            Ask::StopStream => ("StopStream", json!({})),
             Ask::Scene(name) => ("SetCurrentProgramScene", json!({ "sceneName": name })),
         }
     }
@@ -137,8 +129,6 @@ async fn talk(port: u16, password: &str, ask: &Ask) -> Result<String, String> {
                 "Stopped.".to_owned()
             }
         }
-        Ask::StartRecord | Ask::StartStream => "Started.".to_owned(),
-        Ask::StopRecord | Ask::StopStream => "Stopped.".to_owned(),
         Ask::Scene(name) => format!("OBS shows the scene {name}."),
     })
 }

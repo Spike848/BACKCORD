@@ -128,22 +128,21 @@ files on top of the commit, so a development build can't say it has them.
 Settings' About page shows the build, as the lines under the sections do, and
 says whether a newer release is out. A line under the sections tells too:
 "Update available" with the release's tag, and a click opens About. About
-shows what's new in that release (see below) and offers Update and restart
-(when this copy can replace itself), View release, which opens the release's
-page in the browser, and Skip this version, which hides that release until a
-newer one comes. It also links to the website, the GitHub project and the
+shows what's new in that release (see below) and offers Update and restart, or
+Download, which opens the release's page in the browser, when this copy can't
+replace itself. It also links to the website, the GitHub project and the
 Discord server, each button with its mark.
 
-Check for updates is on unless a person turns it off in About, a fresh install
+Check for updates automatically is on unless a person turns it off in About, a fresh install
 included. On, BACKCORD looks when it starts and every six
 hours while it runs, with one request for the list of releases
 (`api.github.com/repos/Spike848/BACKCORD/releases`) that carries only
 `BACKCORD/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
 (`announced_update` in `layout.json`), unless notifications are off or the
-release was skipped; clicking it opens About. Check now looks once, whatever
+release was skipped; clicking it opens About. Check for updates looks once, whatever
 the switch says, and doesn't notify. Nightlies count as newer only with
-Include nightly builds, so a stable install isn't offered one. A build from
+Update nightlies, so a stable install isn't offered one. A build from
 source is never offered an update: its version is that of the release it grew
 from, so every later release would look new. A nightly is offered the stable
 release that follows it.
@@ -188,8 +187,7 @@ place as it ends and starts nothing (`main::install_quietly`), so the next
 start is the new version.
 
 Update and restart is shown only when this copy can replace itself, and
-installs only what a person asked for: there is no automatic install, and
-About's "Install updates automatically" switch stays greyed out and off.
+installs only what a person asked for: there is no automatic install.
 `src/update/install.rs` does the work, for three installs:
 
 - **A Linux AppImage** that the person can write to. The release's AppImage
@@ -281,7 +279,7 @@ Everything else is left alone, with the reason on the page: a package manager's
 or Flatpak's copy (it updates it), a build of one's own elsewhere than on
 Windows x64, a
 release without the file for this install (nightlies carry no Windows
-installer, so a Windows install is offered View release for them), a release
+installer, so a Windows install is offered Download for them), a release
 without `SHA256SUMS.txt` or its signature, and a folder that can't be written
 to. Any failure (no network, a signature or sum that doesn't match, a failed
 start-up check) is shown on the page with the old BACKCORD still running and
@@ -375,8 +373,8 @@ unless turned on, shown where a copy replaces itself), an update is on trial
   (`install::put_in_place`), starts it and ends. Safe Mode's count begins again. A
   program missing or changed isn't used: the new version goes on, and Safe Mode
   comes as usual.
-- **Once**: the version left is noted. It's skipped as if the person had
-  pressed Skip this version, so neither the notification, the banner nor Updates
+- **Once**: the version left is noted. It's skipped (`skipped_update` in
+  `layout.json`), so neither the notification, the banner nor Updates
   offers it, and a newer one is offered as ever; put in again by hand, it gets
   no second trial. The version that's back says what happened in a banner until it's dismissed.
 - **Once it works**: a start that lasted removes the kept program and the note.

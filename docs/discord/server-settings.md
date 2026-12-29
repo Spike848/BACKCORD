@@ -870,8 +870,8 @@ opens in its card's place:
 - **Mention limit**, 1 to 50, 20 at first, and **Mention raid
   protection** (mention spam).
 - **Actions**: Block message, with an optional message for its author up
-  to 150 characters (not for a member's profile); Send an alert to a
-  channel, picked from the server's text channels; Time out the member for
+  to 150 characters (not for a member's profile); Send alert, to a
+  channel picked from the server's text channels; Timeout member, for
   60 seconds, 5 or 10 minutes, an hour, a day or a week (keyword and
   mention spam rules only, as Discord allows; a length set elsewhere, from 1
   second to 4 weeks, shows too and stays until another is chosen); Block member interactions

@@ -682,11 +682,11 @@ own, which a stream hands to the event loop as messages; nothing polls.
   beside, anchored to their foot, scroll the other way round.
 - Updates (`updates.rs`, which runs with Settings closed; About shows
   it, `settings/updates.rs`): with the check on, a look at the
-  releases at start and every six hours, and Check now on About; a newer
+  releases at start and every six hours, and Check for updates on About; a newer
   release shows in About with its notes, Update and restart (which
   downloads and checks it, its progress shown and Cancel offered, then
-  ends the window so `main` finishes it), View release and Skip this
-  version, and as a banner under Settings' sections. A look nobody asked
+  ends the window so `main` finishes it) or, where this copy can't replace
+  itself, Download, which opens its page, and as a banner under Settings' sections. A look nobody asked
   for tells of a newer release once in a notification that opens About.
   Go back one version (`updates/go_back.rs`) finds the version before at a
   press, and asks, with what that one doesn't read, before it's downloaded

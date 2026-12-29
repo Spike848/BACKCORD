@@ -446,7 +446,12 @@ median and the slowest of `FRAME_ROUNDS` runs (60 by default); drawing,
 which the GPU renderer does, isn't in it. Animations (the typing dots,
 moving pictures, a speaker's glow) redraw their own widgets with
 `request_redraw_at` and build nothing; the tree is built again only after
-a message.
+a message. Friends' page of 1,000 friends, under WSL, is built and laid out in
+1.24 ms anew, 0.75 ms from what's kept.
+
+With nothing happening, `wakes_at_rest` (`tests/plugin_audit.rs`) prints what
+the window's timers and widgets still ask for. Under WSL, with every plug-in on
+and Settings and DevTools open: 2.33 ticks a second, and none minimized.
 
 Drawing on the window itself: run a `measure` build with
 `BACKCORD_LOG=debug` and read the CPU renderer's frame trace
@@ -491,7 +496,7 @@ graphics card.
 `cargo test -p backcord-iced --profile fast --lib noting_cost -- --ignored
 --nocapture` (`perf.rs`) prints what a frame of eight things done costs with
 Performance's slow frames noted, a tenth of them late, and without; it fails
-at 5 µs a frame.
+at 5 µs a frame. Measured under WSL: 19 ns without, 236 ns with.
 
 ## What each screen draws
 
@@ -520,22 +525,23 @@ Drawing a scrolled frame only where it changed would be drawn on the canvas
 than `drawn`. The canvas isn't used above a third of the window for the same
 reason.
 
-Measured under WSL at build 88 (e5411bc1), before Settings' card left out the
-window behind it, so with no `drawn` yet (a dash wasn't noted down):
+Measured under WSL (a dash wasn't noted down). `filled` is also what the card
+filled before Settings' card left out the window behind it:
 
-| Screen | Layers | Filled | Hidden |
-| --- | --- | --- | --- |
-| Settings' Themes | 151 | 6.32 | 3.84 |
-| Settings' Plugins | 15 | 5.67 | 3.35 |
-| Settings' Chat | — | 5.60 | 3.27 |
-| Settings' Performance | — | 5.56 | 3.22 |
-| Settings' Voice | — | 5.54 | 3.25 |
-| The emoji picker | — | 1.65 | 0.48 |
-| A call of nine | 45 | 1.44 | 0.41 |
-| A DM | — | 1.33 | — |
-| Friends | — | 0.87 | 0.33 |
+| Screen | Layers | Filled | Hidden | Drawn |
+| --- | --- | --- | --- | --- |
+| Settings' Themes | 151 | 6.32 | 3.84 | 3.19 |
+| Settings' Plugins | 15 | 5.67 | 3.35 | 2.58 |
+| Settings' Chat | — | 5.60 | 3.27 | 2.51 |
+| Settings' Performance | — | 5.56 | 3.22 | 2.47 |
+| Settings' Voice | — | 5.54 | 3.25 | 2.45 |
+| The emoji picker | — | 1.65 | 0.48 | 1.41 |
+| A call of nine | 45 | 1.44 | 0.41 | 1.31 |
+| A busy channel | — | 1.43 | — | 1.17 |
+| A DM | — | 1.33 | — | 1.33 |
+| A channel with GIFs | — | 1.24 | — | 0.97 |
+| Friends | — | 0.87 | 0.33 | 0.60 |
 
-`filled` and `hidden` stay as they are after it: `drawn` is what falls.
 `what_settings_hide_is_left_out_and_every_pixel_stays` holds it at two
 windows under `filled` on each of Settings' pages, with every pixel the same.
 

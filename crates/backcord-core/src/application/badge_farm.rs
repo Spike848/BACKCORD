@@ -92,7 +92,6 @@ pub enum FarmInput {
     Stop,
     /// Reset Local Cache: what was added and claimed here is forgotten.
     ResetLocal,
-    DismissEnded,
     /// Streaming: the saved account, by id, that watches the streams.
     StreamAlt(String),
     /// Streaming: goes live with a blank stream, unless already live, and
@@ -272,7 +271,6 @@ impl Application {
                 farm.ledger.claimed.clear();
                 return self.badge_farm_save();
             }
-            FarmInput::DismissEnded => farm.ended = None,
             FarmInput::StreamAlt(id) => {
                 if farm.alt_running() || farm.ledger.stream_alt == id {
                     return vec![];

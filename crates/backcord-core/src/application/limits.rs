@@ -15,8 +15,6 @@ pub struct Disabled {
     pub attachments: bool,
     /// Embed Links.
     pub embeds: bool,
-    /// Use External Stickers.
-    pub external_stickers: bool,
     /// Attach Files and Send Voice Messages both.
     pub voice_messages: bool,
 }
@@ -45,14 +43,13 @@ impl Application {
             && let Some(channel) = server.server.channel(id)
         {
             use backcord_discord::ready::permission::{
-                ATTACH_FILES, EMBED_LINKS, SEND_VOICE_MESSAGES, USE_EXTERNAL_STICKERS,
+                ATTACH_FILES, EMBED_LINKS, SEND_VOICE_MESSAGES,
             };
             let held = server.channel_permissions(channel, me, &server.marks.roles);
             let voice = ATTACH_FILES | SEND_VOICE_MESSAGES;
             return Disabled {
                 attachments: held & ATTACH_FILES == 0,
                 embeds: held & EMBED_LINKS == 0,
-                external_stickers: held & USE_EXTERNAL_STICKERS == 0,
                 voice_messages: held & voice != voice,
             };
         }

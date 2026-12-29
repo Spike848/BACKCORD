@@ -32,8 +32,6 @@ pub const CHAT_INPUT: u8 = 1;
 pub const USER: u8 = 2;
 /// `MESSAGE`: a command a message's menu offers under Apps.
 pub const MESSAGE: u8 = 3;
-/// `PRIMARY_ENTRY_POINT`: an app's way to start its Activity.
-pub const PRIMARY_ENTRY_POINT: u8 = 4;
 
 /// The kinds of a command's option, by its `type`.
 pub mod option {
@@ -133,7 +131,8 @@ pub struct Permissions {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Command {
     pub id: String,
-    /// [`CHAT_INPUT`], [`USER`], [`MESSAGE`] or [`PRIMARY_ENTRY_POINT`].
+    /// [`CHAT_INPUT`], [`USER`], [`MESSAGE`], or 4 for an app's way to start
+    /// its Activity.
     #[serde(rename = "type", default = "chat_input")]
     pub kind: u8,
     pub application_id: String,

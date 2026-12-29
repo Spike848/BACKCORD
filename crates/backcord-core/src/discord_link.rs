@@ -376,11 +376,6 @@ pub fn start_passkey(
     (runtime.spawn(with_passkey(report)), progress)
 }
 
-/// Whether this build can sign in with a passkey: on Windows.
-pub fn passkeys() -> bool {
-    webauthn::AVAILABLE
-}
-
 /// Signs in with a password, showing Discord's captcha when it asks for
 /// one, then links the account the login belongs to.
 async fn with_password(

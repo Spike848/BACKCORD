@@ -33,10 +33,6 @@ pub const ORIGIN: &str = "https://discord.com";
 /// How long Windows' dialog waits when Discord names no time: two minutes.
 const TIMEOUT_MS: u32 = 120_000;
 
-/// Whether this build can use a passkey: on Windows, through its WebAuthn
-/// API.
-pub const AVAILABLE: bool = cfg!(windows);
-
 /// What Discord asks a passkey to sign, read from its options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {

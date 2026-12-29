@@ -707,9 +707,6 @@ pub enum Action {
     /// the name Discord's settings keep it by: a custom emoji's id, or a
     /// Unicode emoji's Discord name.
     FavoriteEmoji(String),
-    /// Pictures the picker draws that are not on screen, by address, which it
-    /// shows once they come.
-    WantedPictures(Vec<String>),
     /// Keep a sticker among the favorites, or let it go, by its id.
     FavoriteSticker(String),
     /// Send a sticker the composer's `:word` suggested, by its id

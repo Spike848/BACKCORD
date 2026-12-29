@@ -6,9 +6,6 @@ use std::sync::Arc;
 
 use crate::ready::{Grant, Server, permission};
 
-/// The most holders of a role Discord lists.
-pub const HOLDERS_LISTED: usize = 100;
-
 /// A change to look at before it's made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoleCheckAsk {
