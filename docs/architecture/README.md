@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit d71b24c2 with changes, 29 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit c3308f6c, 29 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -752,7 +752,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-iced
 
-476,149 lines 738 files
+476,158 lines 738 files
 
 - tests 86,639
 - settings 72,978
@@ -765,7 +765,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 - message 6,947
 - timeline 5,750
 - picker 5,438
-- pictures 5,061
+- pictures 5,070
 - backy 4,891
 - layout 4,727
 - smooth 4,607
@@ -860,7 +860,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 - Formatting, links in the docs
 - Clippy with warnings denied
 - Known faults in the libraries
-- 7,604 tests in the workspace
+- 7,606 tests in the workspace
 - 223 tests against a fake Discord
 - Windows build made on Linux with Nix
 - Smoke test of the Linux build, without a window
@@ -1352,7 +1352,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [person_wall](../../crates/backcord-iced/src/person_wall.rs) | 311 | Media Wall on one person (media_wall.rs): "Their files and links" in someone's menu, while Media Wall is on. |
 | [picker](../../crates/backcord-iced/src/picker/mod.rs) | 5,438 | The expression picker: from the composer in a Discord room, a panel of three tabs over the composer (GIFs, Emoji, Stickers, 498 by 486, each grid under the tabs); from the composer elsewhere, the edit or a message's Add Reaction, the emoji alone at its reaction popup's size (408 by 432). Parts: emoji 1,447, gifs 857, kit 845, gif_tags 628, stickers 571 |
 | [picks](../../crates/backcord-iced/src/picks.rs) | 379 | Several people picked with Ctrl and a click, in a voice channel's list or the member list, or many at once: Shift and a click picks everyone in voice listed between the last picked and that one, and a voice channel's menu, for its moderators, everyone in it. |
-| [pictures](../../crates/backcord-iced/src/pictures.rs) | 5,061 | Pictures in the UI's own buffers, and the pictures the client makes. Parts: decoding 1,369, tape 649, packing 552, budget 82 |
+| [pictures](../../crates/backcord-iced/src/pictures.rs) | 5,070 | Pictures in the UI's own buffers, and the pictures the client makes. Parts: decoding 1,372, tape 649, packing 552, budget 82 |
 | [pip](../../crates/backcord-iced/src/pip.rs) | 228 | Picture in Picture, in Plugins: the message's video playing goes in a small window of its own that floats above other apps, and keeps playing while BACKCORD is minimized. |
 | [place_menus](../../crates/backcord-iced/src/place_menus.rs) | 1,662 | The menus of places: a server's (from its name over the channels), a channel's, a category's or a DM's (a right click on its row), built from the core's menu_choices: Discord's wording, each row with its icon, a line between groups, and Copy ID only with Developer Mode on. |
 | [place_tools](../../crates/backcord-iced/src/place_tools.rs) | 747 | Workspaces and Server Hours (settings/pages/place_tools_page.rs): which servers the rail leaves out, by the workspace shown or by the clock. |
