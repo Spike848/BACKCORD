@@ -10,6 +10,7 @@ use super::*;
 use crate::{
     chat::{FavoriteGif, Gif, GifCategory},
     discord::Turns,
+    gif_files,
     image_extras::{GifProvider, gif_provider},
 };
 
@@ -505,6 +506,54 @@ fn kept_picture(kept: &std::path::Path, width: u32, height: u32) -> Option<Pictu
     picture
 }
 
+/// The GIF in `file`, decoded to fit `width` by `height`, playing from
+/// `file` itself.
+fn file_picture(file: &Arc<[u8]>, (width, height): (u32, u32)) -> Option<Picture> {
+    let mut picture = crate::chat::decode_picture(file, width, height)?;
+    picture.share_file(file);
+    Some(picture)
+}
+
+/// The GIF at `url` from the file kept of it in memory, if one is.
+async fn held_picture(url: &str, size: (u32, u32)) -> Option<Picture> {
+    let file = gif_files::find(url)?;
+    tokio::task::spawn_blocking(move || file_picture(&file, size))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The GIF at `url` as `download` brings it. Its file is kept in memory for
+/// the next time its tile shows, unless it isn't a picture, the disk has it,
+/// or all were let go of since it was `asked` for.
+async fn downloaded_picture(
+    url: &str,
+    size: (u32, u32),
+    asked: u64,
+    download: impl Future<Output = anyhow::Result<Vec<u8>>>,
+) -> Option<Picture> {
+    let data = download
+        .await
+        .inspect_err(|error| {
+            let url = backcord_discord::safe_fetch::logged(url);
+            tracing::debug!(%error, url, "could not download a GIF");
+        })
+        .ok()?;
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let file: Arc<[u8]> = data.into();
+        let picture = file_picture(&file, size)?;
+        // As what comes through Discord's media proxy is.
+        if !backcord_discord::cache::picture_is_kept(&url) {
+            gif_files::keep(&url, file, asked);
+        }
+        Some(picture)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// The GIF picture at `url`, fit to `width` by `height`, in its turn by
 /// `batch`.
 async fn picture(
@@ -513,6 +562,10 @@ async fn picture(
     (width, height): (u32, u32),
     batch: &Arc<AtomicU64>,
 ) -> Option<Picture> {
+    let asked = gif_files::forgotten();
+    if let Some(held) = held_picture(url, (width, height)).await {
+        return Some(held);
+    }
     // The home's pictures are fetched ahead into the home's cache, and its tiles
     // read them from there.
     if let Some(kept) = kept_home_picture(url, (width, height)).await {
@@ -527,21 +580,12 @@ async fn picture(
             return Some(kept);
         }
     }
-    let downloaded = discord.download_now(url, MAX_GIF_BYTES).await;
-    drop(turn);
-    match downloaded {
-        Ok(data) => {
-            tokio::task::spawn_blocking(move || crate::chat::decode_picture(&data, width, height))
-                .await
-                .ok()
-                .flatten()
-        }
-        Err(error) => {
-            let url = backcord_discord::safe_fetch::logged(url);
-            tracing::debug!(%error, url, "could not download a GIF");
-            None
-        }
-    }
+    downloaded_picture(url, (width, height), asked, async {
+        let data = discord.download_now(url, MAX_GIF_BYTES).await;
+        drop(turn);
+        data
+    })
+    .await
 }
 
 /// A favourite GIF's picture, from the thumbnail kept of it, which this
@@ -1038,6 +1082,90 @@ mod tests {
             }
         }
         data
+    }
+
+    /// A search's tiles as the picker asks for them: `tiles` GIFs scrolled
+    /// down through, back up, and shown again once it was closed and opened.
+    /// What each showed, with how many downloads and bytes that took, and the
+    /// time; with `keeps` false, each time from the network, as it was.
+    async fn scrolled(name: &str, tiles: usize, keeps: bool) -> (usize, usize, Duration) {
+        let gif = noisy_gif(6);
+        let expected = crate::chat::decode_picture(&gif, 64, 48).unwrap();
+        let began = Instant::now();
+        let mut downloads = 0;
+        let order = (0..tiles).chain((0..tiles).rev()).chain(0..tiles);
+        for tile in order {
+            let url = format!("https://static.klipy.com/{name}/{tile}.gif");
+            let asked = gif_files::forgotten();
+            let held = if keeps {
+                held_picture(&url, (64, 48)).await
+            } else {
+                None
+            };
+            let picture = match held {
+                Some(held) => held,
+                None => {
+                    let download = async {
+                        downloads += 1;
+                        Ok(gif.clone())
+                    };
+                    let size = (64, 48);
+                    downloaded_picture(&url, size, asked, download)
+                        .await
+                        .unwrap()
+                }
+            };
+            assert_eq!(picture, expected, "the same, whichever way it came");
+            assert!(picture.frames().eq(expected.frames()));
+        }
+        (downloads, downloads * gif.len(), began.elapsed())
+    }
+
+    /// One test, as the files are the program's: a tile scrolled back to or
+    /// shown again downloads nothing, a page of errors isn't kept, and none
+    /// is once the account was left meanwhile.
+    #[tokio::test]
+    async fn a_searchs_tile_downloads_once() {
+        let (downloads, _, _) = scrolled("once", 5, true).await;
+        assert_eq!(downloads, 5, "once each, though shown three times");
+
+        let size = (64, 48);
+        let broken = "https://static.klipy.com/once/broken.gif";
+        let page = async { Ok(b"<html>Too many requests</html>".to_vec()) };
+        let asked = gif_files::forgotten();
+        assert!(
+            downloaded_picture(broken, size, asked, page)
+                .await
+                .is_none()
+        );
+        assert!(gif_files::find(broken).is_none(), "asked for again next");
+
+        let late = "https://static.klipy.com/once/late.gif";
+        let leaves = async {
+            gif_files::forget();
+            Ok(noisy_gif(2))
+        };
+        let came = downloaded_picture(late, size, gif_files::forgotten(), leaves).await;
+        assert!(came.is_some(), "its tile shows it");
+        assert!(gif_files::find(late).is_none(), "nothing stays of it");
+        assert_eq!(gif_files::held(), (0, 0));
+    }
+
+    /// Run with `cargo test -p backcord-core --profile measure --lib
+    /// gif_tiles_cost -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "a measurement"]
+    async fn gif_tiles_cost() {
+        for (what, keeps) in [("each from the network", false), ("files kept", true)] {
+            gif_files::forget();
+            let (downloads, bytes, took) = scrolled("cost", 60, keeps).await;
+            let (held, files) = gif_files::held();
+            println!(
+                "60 tiles down, up and opened again, {what}: {downloads} downloads, \
+                 {bytes} bytes, {took:?} without the network; {files} files of {held} bytes kept"
+            );
+        }
+        gif_files::forget();
     }
 
     #[test]

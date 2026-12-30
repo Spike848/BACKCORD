@@ -57,6 +57,38 @@ fn a_backend_replaced_is_no_longer_heard() {
     assert_ne!(orbs(&app), Some(4321));
 }
 
+/// The files of the GIFs searched for, which are the program's, go as the
+/// account is switched, unlinked or signed out, and as App Lock shuts.
+#[test]
+fn no_gif_searched_for_stays_after_the_account_or_the_lock() {
+    use backcord_core::gif_files;
+    let searched = || {
+        let url = "https://static.klipy.com/a.gif";
+        gif_files::keep(url, vec![7; 100].into(), gif_files::forgotten());
+    };
+    for event in [
+        Event::AccountSwitched {
+            restart: false,
+            failed: None,
+        },
+        Event::DiscordUnlinked,
+        Event::LoggedOut,
+    ] {
+        let (mut app, _folder) = preview();
+        searched();
+        let generation = app.backend_generation;
+        app.take_in(generation, vec![event]);
+        assert_eq!(gif_files::held(), (0, 0));
+    }
+
+    let (mut app, _folder) = preview();
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    searched();
+    let _ = crate::app_lock::shut(&mut app);
+    assert_eq!(gif_files::held(), (0, 0));
+}
+
 /// A dialog left open with a password or a message's words doesn't show
 /// over the next account's window.
 #[test]

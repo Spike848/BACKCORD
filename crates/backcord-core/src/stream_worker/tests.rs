@@ -74,11 +74,11 @@ fn a_spare_worker_waits_for_the_next_video() {
         }
     };
     let echo = start("read job; echo \"$job\"");
-    assert!(spare.warm(echo).is_some());
+    assert!(spare.warm(None, echo).is_some());
     // A fresh one waiting stays.
-    assert!(spare.warm(|| panic!("started another")).is_none());
-    let mut child = spare.take().expect("the spare");
-    assert!(spare.take().is_none(), "taken once");
+    assert!(spare.warm(None, || panic!("started another")).is_none());
+    let mut child = spare.take(|_| true).expect("the spare");
+    assert!(spare.take(|_| true).is_none(), "taken once");
     writeln!(child.stdin.as_mut().unwrap(), "play").unwrap();
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap())
@@ -87,13 +87,110 @@ fn a_spare_worker_waits_for_the_next_video() {
     assert_eq!(line, "play\n");
     child.wait().unwrap();
 
-    let since = spare.warm(echo).unwrap();
+    let since = spare.warm(None, echo).unwrap();
     spare.expire(since);
-    assert!(spare.take().is_none(), "expired");
+    assert!(spare.take(|_| true).is_none(), "expired");
 
-    spare.warm(start("exit 0")).unwrap();
+    spare.warm(None, start("exit 0")).unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    assert!(spare.take().is_none(), "it ended");
+    assert!(spare.take(|_| true).is_none(), "it ended");
+}
+
+/// A stream takes the spare only if it was told to connect as a worker started
+/// now would be, a proxy chosen meanwhile above all, and leaves it to a video
+/// otherwise. Of two streams opened at once, one alone has it.
+#[test]
+fn a_watched_stream_takes_only_a_spare_that_connects_as_it_would() {
+    let spare = Spare::new();
+    // It reads its input to its end, on every system, as a worker with no
+    // job yet does.
+    let waits = || {
+        Command::new("sort")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .context("no sort")
+    };
+    let ends = |mut child: Child| {
+        drop(child.stdin.take());
+        child.wait().unwrap();
+    };
+    let straight = |told: Option<&str>| told.is_none();
+    let proxied = |told: Option<&str>| told == Some("a proxy");
+    assert!(spare.take(straight).is_none(), "none started");
+    assert!(spare.warm(None, waits).is_some());
+    assert!(spare.take(proxied).is_none(), "it would go straight");
+    ends(spare.take(straight).expect("left waiting"));
+    assert!(spare.take(straight).is_none(), "the second stream's own");
+
+    // Another way chosen: the one waiting makes room at the next click.
+    let first = spare.warm(None, waits).unwrap();
+    let second = spare.warm(Some("a proxy".into()), waits);
+    assert!(second.is_some_and(|second| second != first));
+    let again = spare.warm(Some("a proxy".into()), || panic!("started another"));
+    assert!(again.is_none(), "it fits");
+    // The first's time is over: the second isn't let go for it.
+    spare.expire(first);
+    assert!(spare.take(straight).is_none());
+    ends(spare.take(proxied).expect("the second"));
+}
+
+/// A watch job for a server that isn't there.
+fn watching_nothing(frames: PathBuf) -> Job {
+    Job::Watch {
+        server: StreamServer {
+            stream_key: String::new(),
+            user_id: String::new(),
+            session_id: String::new(),
+            rtc_server_id: String::new(),
+            token: String::new(),
+            endpoint: String::new(),
+            dave_key: None,
+        },
+        frames,
+        width: 16,
+        height: 16,
+        speakers: None,
+        volume: 1.0,
+        clips: 0,
+        hardware: false,
+    }
+}
+
+/// How long a stream's worker takes to be ready once Discord answered: one
+/// started then, as every stream's was, and one started at the click.
+#[test]
+#[ignore = "a measurement, which needs BACKCORD_STREAM_WORKER to name BACKCORD's own program"]
+fn spare_worker_cost() {
+    const ROUNDS: usize = 20;
+    assert!(
+        std::env::var_os("BACKCORD_STREAM_WORKER").is_some(),
+        "name BACKCORD's program in BACKCORD_STREAM_WORKER"
+    );
+    let ready = |warmed: bool| {
+        let mut times: Vec<Duration> = (0..ROUNDS)
+            .map(|_| {
+                let frames = Frames::create(16, 16).unwrap();
+                let job = watching_nothing(frames.path().unwrap());
+                if warmed {
+                    Worker::warm();
+                    // Discord's answer, longer than a start takes.
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let answered = Instant::now();
+                let (worker, mut reports) = Worker::start(&job).unwrap();
+                assert!(worker.child.is_some(), "in a process of its own");
+                assert_eq!(reports.blocking_recv(), Some(Report::Ready));
+                answered.elapsed()
+            })
+            .collect();
+        times.sort();
+        (times[ROUNDS / 2], times[ROUNDS - 1])
+    };
+    let (median, slowest) = ready(false);
+    println!("started at the answer: {median:?}, slowest {slowest:?}");
+    let (median, slowest) = ready(true);
+    println!("started at the click: {median:?}, slowest {slowest:?}");
 }
 
 /// A share's worker is held to its own limit, one that decodes to the
@@ -128,8 +225,10 @@ fn only_a_workers_own_process_is_limited() {
     };
     assert_eq!(limits(&share, true), Some(Limits::Share));
     assert_eq!(limits(&play, true), Some(Limits::Video));
+    let watch = watching_nothing(PathBuf::new());
+    assert_eq!(limits(&watch, true), Some(Limits::Video));
     assert_eq!(limits(&Job::Prove, true), None);
-    for job in [share, play, Job::Prove] {
+    for job in [share, play, watch, Job::Prove] {
         assert_eq!(limits(&job, false), None, "{}", job.kind());
     }
     assert!(

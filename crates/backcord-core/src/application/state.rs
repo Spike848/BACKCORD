@@ -3,6 +3,53 @@
 
 use super::*;
 
+/// Someone a message may mention, as the lists hold them.
+struct Mentionable<'a> {
+    /// Their id on their network.
+    id: &'a str,
+    name: &'a str,
+    username: Option<&'a str>,
+    avatar: Option<&'a str>,
+    color: Option<u32>,
+    on_discord: bool,
+}
+
+impl Mentionable<'_> {
+    fn candidate(&self) -> Candidate {
+        let id = self.id;
+        Candidate {
+            name: self.name.to_owned(),
+            username: self.username.map(str::to_owned),
+            mention: if self.on_discord {
+                format!("<@{id}>")
+            } else {
+                let name = self.name.replace(['[', ']'], "");
+                format!("[{name}](https://matrix.to/#/{id})")
+            },
+            avatar: self.avatar.map(str::to_owned),
+            color: self.color,
+            group: false,
+            channel: false,
+            voice: false,
+        }
+    }
+}
+
+/// A role, a group such as @everyone, or a channel, as a message may mention
+/// it.
+fn group_candidate(group: &MentionGroup) -> Candidate {
+    Candidate {
+        name: group.name.clone(),
+        username: None,
+        mention: group.mention.clone(),
+        avatar: None,
+        color: group.color,
+        group: true,
+        channel: group.channel,
+        voice: group.voice,
+    }
+}
+
 impl AppState {
     /// Whether a Discord account may be linked now: not in the preview,
     /// none linked yet, and Discord built in.
@@ -639,16 +686,26 @@ impl AppState {
     }
 
     fn mention_candidates_from(&self, beside: bool) -> Vec<Candidate> {
+        let (people, groups) = self.mentionable(beside);
+        people
+            .iter()
+            .map(Mentionable::candidate)
+            .chain(groups.iter().map(group_candidate))
+            .collect()
+    }
+
+    /// The people and the groups of [`Self::mention_candidates`], borrowed: a
+    /// server lists thousands, of whom a word being typed keeps a few.
+    fn mentionable(&self, beside: bool) -> (Vec<Mentionable<'_>>, &[MentionGroup]) {
         let Some(room) = self.selected.as_deref() else {
-            return vec![];
+            return (vec![], &[]);
         };
         let on_discord = Network::of(room) == Network::Discord;
-        let mut seen: HashSet<String> = [&self.discord_user, &self.account]
+        let mut seen: HashSet<&str> = [&self.discord_user, &self.account]
             .into_iter()
             .flatten()
-            .cloned()
+            .map(String::as_str)
             .collect();
-        let mut candidates = Vec::new();
         // A DM beside another has people of its own, and nobody of the open
         // one's; a channel beside another shares its server's.
         let beside = self
@@ -687,82 +744,79 @@ impl AppState {
                 message.color,
             )
         });
+        let mut found = Vec::new();
         for (id, name, username, avatar, color) in people.chain(authors) {
             let id = discord::sender_user(id).unwrap_or(id);
-            if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
+            if id.is_empty() || name.is_empty() || !seen.insert(id) {
                 continue;
             }
-            candidates.push(Candidate {
-                name: name.clone(),
+            found.push(Mentionable {
+                id,
+                name,
                 // Matrix names people by their user id.
                 username: if on_discord {
-                    username.cloned()
+                    username.map(String::as_str)
                 } else {
-                    Some(id.to_owned())
+                    Some(id)
                 },
-                mention: if on_discord {
-                    format!("<@{id}>")
-                } else {
-                    let name = name.replace(['[', ']'], "");
-                    format!("[{name}](https://matrix.to/#/{id})")
-                },
-                avatar: avatar.clone(),
+                avatar: avatar.as_deref(),
                 color,
-                group: false,
-                channel: false,
-                voice: false,
+                on_discord,
             });
         }
-        let groups = self.mention_groups.iter().filter(|_| beside.is_none());
-        candidates.extend(groups.map(|group| Candidate {
-            name: group.name.clone(),
-            username: None,
-            mention: group.mention.clone(),
-            avatar: None,
-            color: group.color,
-            group: true,
-            channel: group.channel,
-            voice: group.voice,
-        }));
-        candidates
+        let groups = if beside.is_none() {
+            self.mention_groups.as_slice()
+        } else {
+            &[]
+        };
+        (found, groups)
     }
 
     /// What the word being typed may mean: for `@`, people, best first, then
-    /// roles and groups; for `#`, channels.
+    /// roles and groups; for `#`, channels. Only those kept are copied.
     pub fn mention_suggestions(&self) -> Vec<Candidate> {
         let Some((sigil, query)) = &self.mention_query else {
             return vec![];
         };
-        let (groups, people): (Vec<Candidate>, Vec<Candidate>) = self
-            .mention_candidates()
-            .into_iter()
-            .filter(|candidate| candidate.sigil() == *sigil)
-            .partition(|candidate| candidate.group);
-        if *sigil == '#' {
-            return mention::matching(&groups, query, MENTION_SUGGESTIONS)
-                .into_iter()
-                .cloned()
+        let (people, groups) = self.mentionable(self.mention_beside);
+        let mut ranks = mention::Ranks::new(query);
+        let channels = *sigil == '#';
+        let mut found = Vec::new();
+        if !channels {
+            // Of those who match as well, whoever wrote last here first.
+            let mut wrote = HashMap::new();
+            for (ago, message) in self.messages.iter().rev().enumerate() {
+                let sender = message.sender.as_str();
+                wrote
+                    .entry(discord::sender_user(sender).unwrap_or(sender))
+                    .or_insert(ago);
+            }
+            let mut matched: Vec<(u8, usize, &Mentionable<'_>)> = people
+                .iter()
+                .filter_map(|person| {
+                    let rank = ranks.of(person.name, person.username)?;
+                    let ago = wrote.get(person.id).copied().unwrap_or(usize::MAX);
+                    Some((rank, ago, person))
+                })
                 .collect();
+            // Stable, so the rest keep the lists' order.
+            matched.sort_by_key(|(rank, ago, _)| (*rank, *ago));
+            matched.truncate(MENTION_SUGGESTIONS);
+            found.extend(matched.iter().map(|(.., person)| person.candidate()));
         }
-        // Of those who match as well, whoever wrote last here first.
-        let mut wrote = HashMap::new();
-        for (ago, message) in self.messages.iter().rev().enumerate() {
-            let sender = message.sender.as_str();
-            wrote
-                .entry(discord::sender_user(sender).unwrap_or(sender))
-                .or_insert(ago);
-        }
-        let mut people = people;
-        people.sort_by_cached_key(|person| {
-            let id = match person.mention.strip_prefix("<@") {
-                Some(id) => id.trim_end_matches('>'),
-                None => person.username.as_deref().unwrap_or_default(),
-            };
-            wrote.get(id).copied().unwrap_or(usize::MAX)
+        let mut matched: Vec<(u8, &MentionGroup)> = groups
+            .iter()
+            .filter(|group| group.channel == channels)
+            .filter_map(|group| Some((ranks.of(&group.name, None)?, group)))
+            .collect();
+        matched.sort_by_key(|(rank, _)| *rank);
+        matched.truncate(if channels {
+            MENTION_SUGGESTIONS
+        } else {
+            MENTION_GROUPS
         });
-        let people = mention::matching(&people, query, MENTION_SUGGESTIONS);
-        let groups = mention::matching(&groups, query, MENTION_GROUPS);
-        people.into_iter().chain(groups).cloned().collect()
+        found.extend(matched.iter().map(|(_, group)| group_candidate(group)));
+        found
     }
 
     /// Text, or files to go with it.

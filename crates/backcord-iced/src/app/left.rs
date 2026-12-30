@@ -22,6 +22,8 @@ impl App {
         }
         self.win.menu = None;
         self.client.app.forget_bring_backs();
+        // What was searched for among the GIFs.
+        backcord_core::gif_files::forget();
         let Self {
             // The account's: what's open, typed, picked or on its way.
             inbox,

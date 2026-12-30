@@ -1,6 +1,7 @@
 //! What wasn't used for an hour ([`UNUSED`]) goes, where it comes back by
 //! itself, from the disk or drawn again: the emoji picker's pictures, styled
-//! names nobody saw, the previews of messages of closed chats, and, once
+//! names nobody saw, the previews of messages of closed chats, the files of
+//! GIFs searched for (which may come from the network again), and, once
 //! nobody used BACKCORD at all for that long, the avatars and icons off
 //! screen. Drafts, scroll places, calls and what's on screen aren't touched.
 //! What would come from Discord again (the Shop, quests, the GIFs found)
@@ -55,6 +56,7 @@ pub fn rest(app: &mut App) -> Task<Message> {
     crate::picker::rest_made(UNUSED);
     crate::people::rest_styled(UNUSED);
     app.client.rest_previews(UNUSED);
+    backcord_core::gif_files::rest(UNUSED);
     // In the tray or minimized, they went already.
     if last && app.window_shows() {
         let shown = app.pictures_shown(false);

@@ -104,14 +104,16 @@ pub struct Scanner {
 
 impl Scanner {
     /// Reads again what `section`, one of Backy's pages, shows: the
-    /// scanner's runs, the lab, the trail or Stalking's logs.
-    pub fn read(&mut self, section: Section) {
+    /// scanner's runs, the lab, the trail or Stalking's logs, which are on
+    /// disk and come later.
+    pub fn read(&mut self, section: Section) -> Task<Message> {
         match section {
             Section::BackyScanner => self.mutual.read(),
             Section::BackyPresenceLab => self.lab.read(),
-            Section::Stalking => self.stalking.read(),
+            Section::Stalking => return self.stalking.read(),
             _ => self.read_trail(),
         }
+        Task::none()
     }
 
     /// Reads the trail again.
@@ -402,7 +404,7 @@ pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Mess
             }
             lab::tick(&mut scanner.lab, cx);
             mutual::tick(&mut scanner.mutual, cx);
-            stalking::tick(&mut scanner.stalking);
+            return stalking::tick(&mut scanner.stalking);
         }
         Event::Lab(event) => return lab::update(&mut scanner.lab, event, cx),
         Event::Mutual(event) => return mutual::update(&mut scanner.mutual, event, cx),

@@ -1278,6 +1278,9 @@ pub struct Application {
     /// Discord's lists, made from `discord`.
     #[cfg(feature = "discord")]
     discord_index: discord::Index,
+    /// Where `discord` holds the custom emoji asked for on each draw.
+    #[cfg(feature = "discord")]
+    emoji_at: std::sync::Mutex<emoji::EmojiAt>,
     /// Where status while playing stands.
     game_status: game_status::GameStatus,
     /// New Channel Alerts: the server channels already listed, once the
@@ -1361,6 +1364,9 @@ pub struct Application {
     server_icons_prefetched: HashSet<String>,
     /// Names searched for in the selected room, lowercased.
     searched: HashSet<String>,
+    /// What the last [`Action::MentionQuery`] worked out to know whether to
+    /// search, for the window to show rather than work it out again.
+    mentions_found: Option<Vec<Candidate>>,
     /// Message Burst: where and when this account last sent a message.
     burst_from: Option<(String, std::time::Instant)>,
     /// Undo Send: the messages it holds.

@@ -16,6 +16,7 @@ impl Application {
     }
 
     pub(super) fn mention_query(&mut self, query: Option<(char, String)>) -> Vec<Effect> {
+        self.mentions_found = None;
         self.state.mention_query.clone_from(&query);
         // Discord servers list only some members; ask for the rest by name.
         let (Some(room), Some(('@', query))) = (self.state.selected.clone(), query) else {
@@ -26,20 +27,30 @@ impl Application {
         if self.state.preview
             || !in_server
             || query.is_empty()
-            || self
-                .state
-                .mention_suggestions()
-                .iter()
-                .filter(|candidate| !candidate.group && crate::mention::starts(candidate, &query))
-                .count()
-                >= MENTION_SUGGESTIONS
-            || !self.searched.insert(query.to_lowercase())
+            || self.searched.contains(&query.to_lowercase())
         {
             return vec![];
         }
+        let found = self.state.mention_suggestions();
+        let known = found
+            .iter()
+            .filter(|candidate| !candidate.group && crate::mention::starts(candidate, &query))
+            .count();
+        self.mentions_found = Some(found);
+        if known >= MENTION_SUGGESTIONS {
+            return vec![];
+        }
+        self.searched.insert(query.to_lowercase());
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SearchMembers { room, query },
         ))]
+    }
+
+    /// [`AppState::mention_suggestions`] as the [`Action::MentionQuery`] just
+    /// dispatched worked them out, when it had to: asked for right after it,
+    /// before anything they come from can change.
+    pub fn take_mentions_found(&mut self) -> Option<Vec<Candidate>> {
+        self.mentions_found.take()
     }
 
     pub(super) fn set_draft(&mut self, body: String) -> Vec<Effect> {

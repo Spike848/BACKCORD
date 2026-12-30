@@ -7,6 +7,9 @@ moving picture had asked for.
   (`iced_runtime::pictures`) updates and draws no widget: the client gives the
   renderer their new frames, which take the last ones' places in the layers it
   holds, and the window is presented again. When none changed, nothing is.
+  When the renderer has no use for showing the frame (`on_pre_present` isn't
+  called), which is what waits for the screen, the next comes no sooner than
+  the screen's own next (`unshown` in `src/window.rs`).
 - `src/window.rs`: a window remembers whether its next redraw is whole
   (`redraw`, `stale`) and when its pictures ask for theirs (`pictures_at`).
   Whole wins: any other request, a message, an event, an operation, a

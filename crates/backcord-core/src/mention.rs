@@ -287,51 +287,73 @@ pub fn query(text: &str, cursor: usize) -> Option<(usize, char, &str)> {
         .then_some((at, sigil, query))
 }
 
-/// The candidates `query` may mean, at most `limit`: the name itself, names
-/// that start with it, then usernames that do, then names with a later word
-/// that does, then those that hold two letters or more of it within. Accents,
-/// case and fancy letters count for nothing ([`crate::name_search`]).
-pub fn matching<'a, C: std::borrow::Borrow<Candidate>>(
-    candidates: &'a [C],
-    query: &str,
-    limit: usize,
-) -> Vec<&'a Candidate> {
-    use crate::name_search::{EXACT, JOINED, PREFIX, WORD, fold, fold_into, score};
-    let lower = query.to_lowercase();
-    let query = fold(query);
-    // One buffer for every name: a large server lists thousands.
-    let mut folded = String::new();
-    let mut rank = |candidate: &Candidate| {
-        if lower.is_empty() {
+/// How well names match what's typed after an `@` or `#`, best first: 0 for
+/// the name itself, then names that start with it, then usernames that do,
+/// then names with a later word that does, then those that hold two letters
+/// or more of it within. Accents, case and fancy letters count for nothing
+/// ([`crate::name_search`]).
+pub struct Ranks {
+    lower: String,
+    query: String,
+    /// One buffer for every name: a large server lists thousands.
+    folded: String,
+}
+
+impl Ranks {
+    pub fn new(query: &str) -> Self {
+        Self {
+            lower: query.to_lowercase(),
+            query: crate::name_search::fold(query),
+            folded: String::new(),
+        }
+    }
+
+    /// The rank of `name`, and of who else it's known as; none for one that
+    /// doesn't match.
+    pub fn of(&mut self, name: &str, username: Option<&str>) -> Option<u8> {
+        use crate::name_search::{EXACT, JOINED, PREFIX, WORD, fold_into, score};
+        if self.lower.is_empty() {
             return Some(0);
         }
         // An emoji or a sign alone, which folding leaves nothing of.
-        if query.is_empty() {
-            return candidate.name.to_lowercase().contains(&lower).then_some(0);
+        if self.query.is_empty() {
+            return name.to_lowercase().contains(&self.lower).then_some(0);
         }
-        fold_into(&candidate.name, &mut folded);
-        let name = score(&folded, &query);
+        fold_into(name, &mut self.folded);
+        let name = score(&self.folded, &self.query);
         if name == EXACT {
             return Some(0);
         } else if name == PREFIX {
             return Some(1);
         }
-        if let Some(username) = &candidate.username {
-            fold_into(username, &mut folded);
-            if folded.starts_with(&query) {
+        if let Some(username) = username {
+            fold_into(username, &mut self.folded);
+            if self.folded.starts_with(&self.query) {
                 return Some(2);
             }
         }
         if name == WORD {
             Some(3)
         } else {
-            (name >= JOINED && query.chars().nth(1).is_some()).then_some(4)
+            (name >= JOINED && self.query.chars().nth(1).is_some()).then_some(4)
         }
-    };
+    }
+}
+
+/// The candidates `query` may mean, at most `limit`, best first ([`Ranks`]).
+pub fn matching<'a, C: std::borrow::Borrow<Candidate>>(
+    candidates: &'a [C],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a Candidate> {
+    let mut ranks = Ranks::new(query);
     let mut found: Vec<(u8, &Candidate)> = candidates
         .iter()
-        .map(std::borrow::Borrow::borrow)
-        .filter_map(|candidate| Some((rank(candidate)?, candidate)))
+        .filter_map(|candidate| {
+            let candidate: &Candidate = std::borrow::Borrow::borrow(candidate);
+            let rank = ranks.of(&candidate.name, candidate.username.as_deref())?;
+            Some((rank, candidate))
+        })
         .collect();
     found.sort_by_key(|(rank, _)| *rank);
     found

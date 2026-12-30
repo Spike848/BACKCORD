@@ -11,7 +11,7 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
-        Mutex, PoisonError, RwLock,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -183,10 +183,12 @@ pub fn ids(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The entries, oldest first, and what's done to them.
+/// The entries, oldest first, and what's done to them. Each is shared with
+/// the windows and the write that read them: one changed here is copied then,
+/// and they keep it as it was.
 #[derive(Debug, Default)]
 pub struct Log {
-    pub entries: Vec<Entry>,
+    pub entries: Vec<Arc<Entry>>,
     /// How many of them, from the oldest, the whole log on disk has.
     kept: usize,
     /// One of those changed or went, or the whole log on disk isn't this one.
@@ -196,9 +198,9 @@ pub struct Log {
 /// What a write puts on disk.
 #[derive(Debug, PartialEq, Eq)]
 enum Part {
-    Whole(Vec<Entry>),
+    Whole(Vec<Arc<Entry>>),
     /// Those the whole log on disk hasn't.
-    Latest(Vec<Entry>),
+    Latest(Vec<Arc<Entry>>),
 }
 
 impl Log {
@@ -208,7 +210,7 @@ impl Log {
     fn read(whole: Vec<Entry>, latest: Vec<Entry>) -> Self {
         let mut log = Self {
             kept: whole.len(),
-            entries: whole,
+            entries: whole.into_iter().map(Arc::new).collect(),
             rewrite: false,
         };
         for mut entry in latest {
@@ -246,7 +248,7 @@ impl Log {
     /// whole log counts as written from here on.
     fn part(&mut self) -> Part {
         let latest = self.entries.get(self.kept..).unwrap_or_default();
-        let saved = |entry: &Entry| entry.files.iter().any(|file| file.saved.is_some());
+        let saved = |entry: &Arc<Entry>| entry.files.iter().any(|file| file.saved.is_some());
         if !self.rewrite && latest.len() <= LATEST && !latest.iter().any(saved) {
             return Part::Latest(latest.to_vec());
         }
@@ -256,15 +258,16 @@ impl Log {
     }
 
     /// Adds an entry; the oldest past [`MOST`] go.
-    pub fn add(&mut self, entry: Entry) {
-        self.entries.push(entry);
+    pub fn add(&mut self, entry: impl Into<Arc<Entry>>) {
+        self.entries.push(entry.into());
         let over = self.entries.len().saturating_sub(MOST);
         self.entries.drain(..over);
         self.kept = self.kept.saturating_sub(over);
     }
 
     /// Adds an entry in place of the same one there.
-    fn put(&mut self, entry: Entry) {
+    fn put(&mut self, entry: impl Into<Arc<Entry>>) {
+        let entry: Arc<Entry> = entry.into();
         self.remove(&entry.id, entry.at);
         self.add(entry);
     }
@@ -279,7 +282,8 @@ impl Log {
         let Some(place) = place else {
             return false;
         };
-        let Some(file) = self.entries[place].files.get_mut(index) else {
+        let entry = Arc::make_mut(&mut self.entries[place]);
+        let Some(file) = entry.files.get_mut(index) else {
             return false;
         };
         file.saved = Some(name);
@@ -309,7 +313,7 @@ impl Log {
         let there = Marks::of(&self.entries);
         let (both, new): (Vec<_>, Vec<_>) =
             ours.entries.into_iter().partition(|entry| there.has(entry));
-        let mut both: HashMap<u64, Entry> = both
+        let mut both: HashMap<u64, Arc<Entry>> = both
             .into_iter()
             .map(|entry| (mark(&entry), entry))
             .collect();
@@ -320,16 +324,18 @@ impl Log {
             at += 1;
             let stays = match both.remove(&mark(entry)) {
                 Some(mut ours) => {
-                    for (file, there) in ours.files.iter_mut().zip(&entry.files) {
-                        match (&file.saved, &there.saved) {
+                    for (index, there) in entry.files.iter().enumerate() {
+                        let Some(file) = ours.files.get(index) else {
+                            break;
+                        };
+                        let saved = match (&file.saved, &there.saved) {
                             // Kept there since, not let go of here.
-                            (None, Some(name)) if !named.contains(name) => {
-                                file.saved.clone_from(&there.saved);
-                            }
+                            (None, Some(name)) if !named.contains(name) => there.saved.clone(),
                             // Let go of there.
-                            (Some(name), None) if named.contains(name) => file.saved = None,
-                            _ => {}
-                        }
+                            (Some(name), None) if named.contains(name) => None,
+                            _ => continue,
+                        };
+                        Arc::make_mut(&mut ours).files[index].saved = saved;
                     }
                     rewrite |= whole && ours.files != entry.files;
                     *entry = ours;
@@ -357,15 +363,20 @@ impl Log {
 
     /// Forgets the files kept but for those `left`; whether any went.
     pub fn retain_files(&mut self, left: &HashSet<String>) -> bool {
+        let went = |file: &LoggedFile| file.saved.as_ref().is_some_and(|name| !left.contains(name));
         let mut gone = false;
         for (place, entry) in self.entries.iter_mut().enumerate() {
-            for file in &mut entry.files {
-                if file.saved.as_ref().is_some_and(|name| !left.contains(name)) {
+            // Only one that loses a file is copied, if it's shared.
+            if !entry.files.iter().any(went) {
+                continue;
+            }
+            for file in &mut Arc::make_mut(entry).files {
+                if went(file) {
                     file.saved = None;
-                    gone = true;
-                    self.rewrite |= place < self.kept;
                 }
             }
+            gone = true;
+            self.rewrite |= place < self.kept;
         }
         gone
     }
@@ -387,8 +398,8 @@ fn mark(entry: &Entry) -> u64 {
 struct Marks(Vec<u64>);
 
 impl Marks {
-    fn of(entries: &[Entry]) -> Self {
-        let mut marks: Vec<u64> = entries.iter().map(mark).collect();
+    fn of<T: std::borrow::Borrow<Entry>>(entries: &[T]) -> Self {
+        let mut marks: Vec<u64> = entries.iter().map(|entry| mark(entry.borrow())).collect();
         marks.sort_unstable();
         Self(marks)
     }
@@ -559,7 +570,7 @@ pub(crate) fn held() -> (u64, usize) {
         .iter()
         .step_by(step)
         .fold((0, 0u64), |(bytes, weighed), entry| {
-            (bytes + crate::held::weigh(entry), weighed + 1)
+            (bytes + crate::held::weigh(&**entry), weighed + 1)
         });
     let count = entries.len();
     (bytes * count as u64 / weighed.max(1), count)
@@ -630,8 +641,8 @@ pub fn version() -> u64 {
     VERSION.load(Ordering::Relaxed)
 }
 
-/// The entries, oldest first.
-pub fn entries() -> Vec<Entry> {
+/// The entries, oldest first, shared with the log: reading them copies none.
+pub fn entries() -> Vec<Arc<Entry>> {
     store().log.entries.clone()
 }
 
@@ -641,7 +652,7 @@ pub(crate) fn saved_texts() -> Vec<(String, usize, String)> {
     texts_of(&store().log.entries)
 }
 
-fn texts_of(entries: &[Entry]) -> Vec<(String, usize, String)> {
+fn texts_of(entries: &[Arc<Entry>]) -> Vec<(String, usize, String)> {
     let mut texts = Vec::new();
     for entry in entries {
         for (index, file) in entry.files.iter().enumerate() {
@@ -1025,12 +1036,13 @@ fn save(fold: bool, waiting: bool, last: bool) -> bool {
     let entries = match part {
         Part::Whole(entries) => entries,
         Part::Latest(entries) => {
+            let entries = plain(&entries);
             cache::keep_message_log_latest((!entries.is_empty()).then_some(&entries));
             wrote(session, marks);
             return true;
         }
     };
-    let kept = cache::keep_message_log(Some(&entries));
+    let kept = cache::keep_message_log(Some(&plain(&entries)));
     let gone: HashSet<String> = {
         let mut store = store();
         if !kept {
@@ -1066,11 +1078,16 @@ fn wrote(session: u64, marks: Marks) {
     }
 }
 
+/// The entries as they're written: the log on disk is a plain list of them.
+fn plain(entries: &[Arc<Entry>]) -> Vec<&Entry> {
+    entries.iter().map(|entry| &**entry).collect()
+}
+
 /// The names of the files `entries` kept on disk.
-fn saved_files(entries: &[Entry]) -> impl Iterator<Item = &String> {
+fn saved_files<T: std::borrow::Borrow<Entry>>(entries: &[T]) -> impl Iterator<Item = &String> {
     entries
         .iter()
-        .flat_map(|entry| &entry.files)
+        .flat_map(|entry| &entry.borrow().files)
         .filter_map(|file| file.saved.as_ref())
 }
 
@@ -1104,6 +1121,54 @@ mod tests {
         }
     }
 
+    /// Copies of `entries`, as they're read back from disk.
+    fn copies(entries: &[Arc<Entry>]) -> Vec<Entry> {
+        entries.iter().map(|entry| (**entry).clone()).collect()
+    }
+
+    /// What reads the log shares its entries and keeps them as they were: only
+    /// one that changes meanwhile is copied.
+    #[test]
+    fn a_reader_shares_the_entries_and_keeps_them_as_they_were() {
+        let mut log = Log::default();
+        for at in 1..=3 {
+            log.add(entry(&at.to_string(), at));
+        }
+        let read = log.entries.clone();
+        let shared = |log: &Log| -> Vec<bool> {
+            let pairs = log.entries.iter().zip(&read);
+            pairs
+                .map(|(ours, theirs)| Arc::ptr_eq(ours, theirs))
+                .collect()
+        };
+        assert_eq!(shared(&log), [true; 3]);
+        assert!(!log.retain_files(&HashSet::new()), "none was kept");
+        assert_eq!(shared(&log), [true; 3], "and none was copied");
+        assert!(log.saved("2", 2, 0, "2-0".into()));
+        assert_eq!(shared(&log), [true, false, true]);
+        assert_eq!(read[1].files[0].saved, None, "as it was read");
+        assert_eq!(log.file_names(), HashSet::from(["2-0".to_owned()]));
+        // Another window's log taken in changes only what that one changed.
+        let known = Marks::of(&log.entries);
+        let on_disk = Log::read(copies(&log.entries), vec![]);
+        log.merge(on_disk, &known, &log.file_names());
+        assert_eq!(shared(&log), [true, false, true]);
+        assert!(log.remove("1", 1));
+        assert_eq!(read.len(), 3);
+        assert_eq!(read[0].id, "1");
+    }
+
+    /// The log on disk reads as it always did.
+    #[test]
+    fn the_log_is_written_as_a_plain_list() {
+        let whole = vec![entry("1", 1), entry("2", 2)];
+        let log = Log::read(whole.clone(), vec![]);
+        assert_eq!(
+            serde_json::to_string(&plain(&log.entries)).unwrap(),
+            serde_json::to_string(&whole).unwrap()
+        );
+    }
+
     #[test]
     fn only_the_text_files_saved_are_there_to_search() {
         let mut logged = entry("5", 1);
@@ -1118,7 +1183,7 @@ mod tests {
             file("later.csv", None),
         ];
         let texts = vec![("5".to_owned(), 1, "5-1".to_owned())];
-        assert_eq!(texts_of(&[logged]), texts);
+        assert_eq!(texts_of(&[Arc::new(logged)]), texts);
     }
 
     #[test]
@@ -1168,7 +1233,7 @@ mod tests {
         let Part::Latest(latest) = log.part() else {
             panic!("only the newest");
         };
-        let again = Log::read(whole, latest);
+        let again = Log::read(whole, copies(&latest));
         assert_eq!(again.entries.last(), log.entries.last());
         assert_eq!(again.entries.len(), MOST);
         assert_eq!(again.file_names(), log.file_names());
@@ -1233,9 +1298,9 @@ mod tests {
         fn write(&mut self, log: &mut Log) {
             match log.part() {
                 Part::Whole(entries) => {
-                    (self.whole, self.latest) = (entries, Vec::new());
+                    (self.whole, self.latest) = (copies(&entries), Vec::new());
                 }
-                Part::Latest(entries) => self.latest = entries,
+                Part::Latest(entries) => self.latest = copies(&entries),
             }
         }
 
@@ -1359,7 +1424,7 @@ mod tests {
         assert_eq!(written(&mut main), (4, true));
         assert_eq!(written(&mut main), (0, false));
         // One deletion both heard of, a moment apart, is one entry.
-        let on_disk = Log::read(main.entries.clone(), vec![entry("6", 60)]);
+        let on_disk = Log::read(copies(&main.entries), vec![entry("6", 60)]);
         let known = Marks::of(&main.entries);
         main.add(entry("6", 61));
         main.merge(on_disk, &known, &HashSet::new());
@@ -1416,7 +1481,7 @@ mod tests {
         assert_eq!(written(&mut log), (3, true));
         // In both files, after a crash between the two writes: once.
         let log = Log::read(vec![entry("1", 1), entry("2", 2)], vec![entry("2", 2)]);
-        assert_eq!(log.entries, [entry("1", 1), entry("2", 2)]);
+        assert_eq!(copies(&log.entries), [entry("1", 1), entry("2", 2)]);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use crate::chat::{CustomEmoji, EmojiSet};
+use crate::chat::CustomEmoji;
 
 pub mod card;
 pub mod names;
@@ -20,6 +20,18 @@ use table as emojis;
 /// Windows 11 and the Noto Color Emoji builds BACKCORD is tested with draw Unicode
 /// 15.0; newer emoji would show as empty boxes.
 pub const NEWEST: emojis::UnicodeVersion = emojis::UnicodeVersion::new(15, 0);
+
+/// A custom emoji this account may use, as Discord's lists hold it, its name
+/// without colons: what typing a `:name` looks through on each key, so
+/// nothing of it is copied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usable<'a> {
+    pub name: &'a str,
+    pub id: &'a str,
+    pub animated: bool,
+    /// The name of the server it's from.
+    pub server: &'a str,
+}
 
 /// A custom emoji's reaction key, Discord's `name:id`.
 pub fn custom_key(emoji: &CustomEmoji) -> String {
@@ -40,10 +52,14 @@ pub fn composer_text(key: &str) -> String {
 /// picture (`backcord_iced_kit::field_emoji`). The `~1` a message tells
 /// another of one name by isn't its name.
 pub fn tag(emoji: &CustomEmoji) -> String {
-    let animated = if emoji.animated { "a" } else { "" };
-    let name = emoji.text.trim_matches(':');
+    tag_of(emoji.text.trim_matches(':'), &emoji.id, emoji.animated)
+}
+
+/// [`tag`], from an emoji's name without colons, its id and whether it moves.
+fn tag_of(name: &str, id: &str, animated: bool) -> String {
+    let animated = if animated { "a" } else { "" };
     let name = name.split_once('~').map_or(name, |(name, _)| name);
-    format!("<{animated}:{name}:{}>", emoji.id)
+    format!("<{animated}:{name}:{id}>")
 }
 
 /// `text` with what `emoji` gives for each `:name:` in it, outside code,
@@ -107,8 +123,13 @@ pub fn unicode(text: &str) -> String {
 /// `text` with the `:name:` that ends at `caret`, if it names one of
 /// `custom`'s emoji, as that emoji's [`tag`], and the caret after it: what
 /// typing the closing colon does, as in Discord's field; in code it stays as
-/// typed.
-pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, usize)> {
+/// typed. `custom` is looked through only once the text alone allows it: any
+/// colon typed asks.
+pub fn typed<'a>(
+    text: &str,
+    caret: usize,
+    custom: impl IntoIterator<Item = Usable<'a>>,
+) -> Option<(String, usize)> {
     let before = text.get(..caret)?.strip_suffix(':')?;
     let colon = before.rfind(':')?;
     let name = &before[colon + 1..];
@@ -119,11 +140,8 @@ pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, u
     if !starts_word || name.len() < MIN_QUERY || in_code(text, colon) {
         return None;
     }
-    let emoji = custom
-        .iter()
-        .flat_map(|set| &set.emoji)
-        .find(|emoji| emoji.text.trim_matches(':') == name)?;
-    let tag = tag(emoji);
+    let emoji = custom.into_iter().find(|emoji| emoji.name == name)?;
+    let tag = tag_of(emoji.name, emoji.id, emoji.animated);
     let text = format!("{}{tag}{}", &text[..colon], &text[caret..]);
     Some((text, colon + tag.len()))
 }
@@ -228,54 +246,89 @@ pub struct Found {
     pub name: String,
 }
 
+/// What a `:name` suggests: the emoji, and for a custom one where it's from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggested<'a> {
+    pub found: Found,
+    pub custom: Option<Usable<'a>>,
+}
+
+/// How well an emoji's `name` matches `query`, which is in lower case: 0 for
+/// the name itself, 1 for one that starts with it, 2 for one that holds it.
+/// Plain ASCII, nearly every name, is compared where it is: a key typed asks
+/// of every server's emoji.
+fn rank(name: &str, query: &str) -> Option<u8> {
+    if !name.is_ascii() {
+        let lower = name.to_lowercase();
+        return if lower == query {
+            Some(0)
+        } else if lower.starts_with(query) {
+            Some(1)
+        } else {
+            lower.contains(query).then_some(2)
+        };
+    }
+    let (name, query) = (name.as_bytes(), query.as_bytes());
+    let holds = |from: usize| {
+        name.get(from..from + query.len())
+            .is_some_and(|part| part.eq_ignore_ascii_case(query))
+    };
+    if holds(0) {
+        return Some(u8::from(name.len() != query.len()));
+    }
+    (1..name.len()).any(holds).then_some(2)
+}
+
 /// Suggestions for a `:name` being typed, at most `limit`: emoji whose name
 /// starts with `query`, then those whose name contains it, a server's custom
 /// emoji first, of the Unicode ones those `drawn` says the client draws. Each
-/// is named by its `:name:`.
-pub fn suggestions(
+/// is named by its `:name:`. Only those kept are copied.
+pub fn suggestions<'a>(
     query: &str,
-    custom: &[EmojiSet],
+    custom: impl IntoIterator<Item = Usable<'a>>,
     drawn: impl Fn(&str) -> bool,
     limit: usize,
-) -> Vec<Found> {
-    let query = query.to_lowercase();
-    // The emoji's rank and the name it matched by.
-    let rank = |name: &str| {
-        let lower = name.to_lowercase();
-        if lower == query {
-            Some(0)
-        } else if lower.starts_with(&query) {
-            Some(1)
-        } else if lower.contains(&query) {
-            Some(2)
-        } else {
-            None
-        }
-    };
-    let mut found: Vec<(u8, bool, String, String)> = Vec::new();
-    for emoji in custom.iter().flat_map(|set| &set.emoji) {
-        let name = emoji.text.trim_matches(':');
-        if let Some(rank) = rank(name) {
-            found.push((rank, false, name.to_owned(), custom_key(emoji)));
-        }
+) -> Vec<Suggested<'a>> {
+    enum Match<'a> {
+        Custom(Usable<'a>),
+        /// The emoji, and the name it matched by.
+        Unicode(&'static str, &'static str),
     }
-    for emoji in emojis::iter().filter(|emoji| offered(emoji, &drawn)) {
+    let query = query.to_lowercase();
+    let mut found: Vec<(u8, Match<'a>)> = custom
+        .into_iter()
+        .filter_map(|emoji| Some((rank(emoji.name, &query)?, Match::Custom(emoji))))
+        .collect();
+    for emoji in emojis::iter() {
         if let Some((rank, code)) = emoji
             .shortcodes()
-            .filter_map(|code| Some((rank(code)?, code)))
+            .filter_map(|code| Some((rank(code, &query)?, code)))
             .min_by_key(|(rank, _)| *rank)
+            && offered(emoji, &drawn)
         {
-            found.push((rank, true, code.to_owned(), emoji.as_str().to_owned()));
+            found.push((rank, Match::Unicode(emoji.as_str(), code)));
         }
     }
     // Stable, so each rank keeps custom emoji, then Unicode's own order.
-    found.sort_by_key(|(rank, unicode, ..)| (*rank, *unicode));
+    found.sort_by_key(|(rank, found)| (*rank, matches!(found, Match::Unicode(..))));
     found
         .into_iter()
         .take(limit)
-        .map(|(_, _, name, key)| Found {
-            key,
-            name: format!(":{name}:"),
+        .map(|(_, found)| match found {
+            Match::Custom(emoji) => Suggested {
+                found: Found {
+                    key: format!("{}:{}", emoji.name, emoji.id),
+                    name: format!(":{}:", emoji.name),
+                },
+                custom: Some(emoji),
+            },
+            Match::Unicode(emoji, code) => Suggested {
+                found: Found {
+                    key: emoji.to_owned(),
+                    name: format!(":{code}:"),
+                },
+                custom: None,
+            },
         })
         .collect()
 }
@@ -461,6 +514,56 @@ mod tests {
         }
     }
 
+    fn usable(name: &'static str, id: &'static str) -> Usable<'static> {
+        Usable {
+            name,
+            id,
+            animated: false,
+            server: "Games",
+        }
+    }
+
+    /// The names are compared where they are: the same rank as once put in
+    /// lower case, ASCII or not.
+    #[test]
+    fn a_name_ranks_as_it_does_in_lower_case() {
+        let names = [
+            "Pog", "pog", "POGgers", "aPog", "po", "", "é_POG", "Épog", "a",
+        ];
+        for query in ["pog", "p", "é", "épog", "ers", "", "pogg", "zz"] {
+            for name in names {
+                let lower = name.to_lowercase();
+                let was = if lower == query {
+                    Some(0)
+                } else if lower.starts_with(query) {
+                    Some(1)
+                } else if lower.contains(query) {
+                    Some(2)
+                } else {
+                    None
+                };
+                assert_eq!(rank(name, query), was, "{name:?} for {query:?}");
+            }
+        }
+    }
+
+    /// A colon typed that can close no name looks through no emoji.
+    #[test]
+    fn a_colon_that_closes_no_name_asks_for_no_emoji() {
+        let asked = std::cell::Cell::new(false);
+        let custom = || {
+            std::iter::once_with(|| {
+                asked.set(true);
+                usable("pog", "5")
+            })
+        };
+        for text in ["note:", "at 10:30:", ":p:", "`:pog:", "x:pog:"] {
+            assert_eq!(typed(text, text.len(), custom()), None, "{text}");
+            assert!(!asked.get(), "{text}");
+        }
+        assert!(typed(":pog:", 5, custom()).is_some() && asked.get());
+    }
+
     #[test]
     fn names_go_out_as_their_emoji() {
         assert_eq!(unicode("so :sob::sob: \\:sob:"), "so 😭😭 \\😭");
@@ -559,30 +662,24 @@ mod tests {
         assert_eq!(query(":thumbs up", 10), None, "a space ends it");
         assert_eq!(query(":pog:", 5), None, "a closed name");
 
-        let custom = [EmojiSet {
-            id: "90".into(),
-            server: "Games".into(),
-            icon: None,
-            emoji: vec![custom(":thunk:", "5", true)],
-        }];
+        let custom = [usable("thunk", "5")];
         let all = |_: &str| true;
-        let found = suggestions("thu", &custom, all, 10);
-        assert_eq!(found[0].key, "thunk:5", "a server's emoji first");
-        assert_eq!(found[0].name, ":thunk:");
-        assert!(
-            found[1..]
-                .iter()
-                .any(|found| found.key == "👍" && found.name == ":thumbsup:")
-        );
+        let found = suggestions("thu", custom, all, 10);
+        assert_eq!(found[0].found.key, "thunk:5", "a server's emoji first");
+        assert_eq!(found[0].found.name, ":thunk:");
+        assert_eq!(found[0].custom, Some(custom[0]));
+        assert!(found[1..].iter().any(|one| one.found.key == "👍"
+            && one.found.name == ":thumbsup:"
+            && one.custom.is_none()));
         assert!(found.len() <= 10);
-        let exact = suggestions("pizza", &[], all, 10);
+        let exact = suggestions("pizza", [], all, 10);
         assert_eq!(
-            (exact[0].key.as_str(), exact[0].name.as_str()),
+            (exact[0].found.key.as_str(), exact[0].found.name.as_str()),
             ("🍕", ":pizza:")
         );
-        assert!(suggestions("zzzzzz", &[], all, 10).is_empty());
+        assert!(suggestions("zzzzzz", [], all, 10).is_empty());
         assert!(
-            suggestions("pizza", &[], |_| false, 10).is_empty(),
+            suggestions("pizza", [], |_| false, 10).is_empty(),
             "only what the client draws"
         );
     }
@@ -591,16 +688,11 @@ mod tests {
     /// backtick stood right before it.
     #[test]
     fn an_emoji_typed_in_code_stays_as_typed() {
-        let sets = [EmojiSet {
-            id: "90".into(),
-            server: "Games".into(),
-            icon: None,
-            emoji: vec![custom(":pog:", "5", true)],
-        }];
+        let sets = [usable("pog", "5")];
         for kept in ["`say :pog:", "```\nsay :pog:", "`a` `b :pog:"] {
-            assert_eq!(typed(kept, kept.len(), &sets), None, "{kept}");
+            assert_eq!(typed(kept, kept.len(), sets), None, "{kept}");
         }
-        assert_eq!(typed("`say :pog: now`", 10, &sets), None, "closed after it");
+        assert_eq!(typed("`say :pog: now`", 10, sets), None, "closed after it");
         for (written, tagged) in [
             ("say :pog:", "say <:pog:5>"),
             ("`a` :pog:", "`a` <:pog:5>"),
@@ -608,7 +700,7 @@ mod tests {
             ("a `\nb :pog:", "a `\nb <:pog:5>"),
             ("\\` :pog:", "\\` <:pog:5>"),
         ] {
-            let after = typed(written, written.len(), &sets);
+            let after = typed(written, written.len(), sets);
             assert_eq!(after, Some((tagged.to_owned(), tagged.len())));
         }
     }

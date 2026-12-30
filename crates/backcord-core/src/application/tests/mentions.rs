@@ -304,3 +304,169 @@ fn discord_mentions_search_the_server_and_name_roles() {
     app.dispatch(Action::SelectRoom("dm".into()));
     assert!(app.state.mention_groups.is_empty() && app.state.found_members.is_empty());
 }
+
+/// The suggestions as they were once worked out: everyone copied, put in
+/// order, then matched.
+fn copied_suggestions(state: &AppState) -> Vec<Candidate> {
+    let Some((sigil, query)) = &state.mention_query else {
+        return vec![];
+    };
+    let (groups, mut people): (Vec<Candidate>, Vec<Candidate>) = state
+        .mention_candidates()
+        .into_iter()
+        .filter(|candidate| candidate.sigil() == *sigil)
+        .partition(|candidate| candidate.group);
+    if *sigil == '#' {
+        return mention::matching(&groups, query, MENTION_SUGGESTIONS)
+            .into_iter()
+            .cloned()
+            .collect();
+    }
+    let mut wrote = HashMap::new();
+    for (ago, message) in state.messages.iter().rev().enumerate() {
+        let sender = message.sender.as_str();
+        wrote
+            .entry(discord::sender_user(sender).unwrap_or(sender))
+            .or_insert(ago);
+    }
+    people.sort_by_cached_key(|person| {
+        let id = match person.mention.strip_prefix("<@") {
+            Some(id) => id.trim_end_matches('>'),
+            None => person.username.as_deref().unwrap_or_default(),
+        };
+        wrote.get(id).copied().unwrap_or(usize::MAX)
+    });
+    let people = mention::matching(&people, query, MENTION_SUGGESTIONS);
+    let groups = mention::matching(&groups, query, MENTION_GROUPS);
+    people.into_iter().chain(groups).cloned().collect()
+}
+
+/// `room` open with `count` members, some found by name, messages of a few
+/// of them and of one who left, and groups and channels.
+fn crowd(room: &str, count: usize) -> Application {
+    let names = [
+        "Sam", "Sara", "Old Sam", "Zoé", "sa", "Marisa", "🎉", "Bob [x]",
+    ];
+    let person = |at: usize| ChatMember {
+        username: at.is_multiple_of(3).then(|| format!("sammy{at}")),
+        color: at.is_multiple_of(4).then_some(0x3498db),
+        ..member(
+            &format!("{}", 1000 + at),
+            &match at / names.len() {
+                0 => names[at].to_owned(),
+                _ => format!("{} {at}", names[at % names.len()]),
+            },
+        )
+    };
+    let mut app = Application::default();
+    app.state.selected = Some(room.into());
+    app.state.discord_user = Some("1002".into());
+    app.state.members = Some(Ok(Arc::new((0..count).map(person).collect())));
+    // One of them listed already.
+    app.state.found_members = (count - 1..count + 5).map(person).collect();
+    app.state.messages = Arc::new(timeline(
+        (0..200)
+            .map(|at| ChatMessage {
+                sender: match at % 5 {
+                    0 => discord::sender_id("7777"),
+                    kind => discord::sender_id(&format!("{}", 1000 + kind * 8 + at / 50)),
+                },
+                author: "Sally".into(),
+                ..message(&format!("d:{at}"), false)
+            })
+            .collect(),
+    ));
+    app.state.mention_groups = (0..20)
+        .map(|at| MentionGroup {
+            name: format!("{} {at}", ["samples", "Mods"][at % 2]),
+            mention: format!("<{}{at}>", if at % 4 < 2 { "@&" } else { "#" }),
+            color: None,
+            channel: at % 4 >= 2,
+            voice: at % 8 == 2,
+        })
+        .collect();
+    app
+}
+
+/// An `@` or `#` word suggests the same, in the same order, as with
+/// everyone copied and put in order first.
+#[test]
+fn a_mention_suggests_as_with_everyone_copied() {
+    for room in ["discord:10:21", "dm"] {
+        for count in [5, 40] {
+            let mut app = crowd(room, count);
+            for sigil in ['@', '#'] {
+                for query in ["", "s", "sa", "SAM", "zoe", "old", "mod", "🎉", "[", "qq"] {
+                    app.state.mention_query = Some((sigil, query.into()));
+                    assert_eq!(
+                        app.state.mention_suggestions(),
+                        copied_suggestions(&app.state),
+                        "{sigil}{query} in {room}, {count}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The server is searched for the same names as when the suggestions were
+/// counted for each, and what was worked out is handed over once.
+#[test]
+#[cfg(feature = "discord")]
+fn typing_a_mention_searches_the_same_names_and_works_them_out_once() {
+    let mut app = crowd("discord:10:21", 60);
+    let mut searched = HashSet::new();
+    let typed = [
+        "s", "sa", "sam", "sa", "SA", "zo", "zoe", "ZOE", "q", "qq", "", "q",
+    ];
+    for query in typed {
+        app.state.mention_query = Some(('@', query.into()));
+        let known = copied_suggestions(&app.state)
+            .iter()
+            .filter(|one| !one.group && mention::starts(one, query))
+            .count();
+        let searches = !query.is_empty()
+            && known < MENTION_SUGGESTIONS
+            && searched.insert(query.to_lowercase());
+        let effects = app.dispatch(Action::MentionQuery(Some(('@', query.into()))));
+        let sent = matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::Discord(DiscordCommand::SearchMembers { query: sent, .. }))]
+                if sent == query
+        );
+        assert_eq!(sent, searches, "{query:?}");
+        assert_eq!(effects.is_empty(), !searches, "{query:?}");
+        if let Some(found) = app.take_mentions_found() {
+            assert_eq!(found, app.state.mention_suggestions(), "{query:?}");
+        } else {
+            assert!(!searches, "{query:?}: worked out to know");
+        }
+        assert!(app.take_mentions_found().is_none(), "handed over once");
+    }
+    assert!(!searched.is_empty());
+    // Left behind, it's never another word's.
+    app.dispatch(Action::MentionQuery(Some(('@', "new".into()))));
+    app.dispatch(Action::MentionQuery(None));
+    assert!(app.take_mentions_found().is_none());
+}
+
+/// What a letter after an `@` costs with 1,000 members and 200 messages:
+/// everyone copied, twice, as it was, and as it is.
+#[test]
+#[ignore = "measures what a mention costs; run it by name with --ignored --nocapture"]
+fn mention_typing_cost() {
+    use std::hint::black_box;
+    let mut app = crowd("discord:10:21", 1000);
+    app.state.mention_query = Some(('@', "sa".into()));
+    let was = median(200, || {
+        black_box(copied_suggestions(&app.state));
+        black_box(copied_suggestions(&app.state));
+    });
+    let is = median(200, || {
+        app.searched.clear();
+        black_box(app.dispatch(Action::MentionQuery(Some(('@', "sa".into())))));
+        let found = app.take_mentions_found();
+        black_box(found.unwrap_or_else(|| app.state.mention_suggestions()));
+    });
+    eprintln!("`@sa` among 1,000 members (median): as it was {was:?}, as it is {is:?}");
+}

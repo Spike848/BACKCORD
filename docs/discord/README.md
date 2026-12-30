@@ -90,7 +90,9 @@ BACKCORD follows the rules Discord documents for every client:
   only when Discord won't resume: op 9 with `d: false`, close codes 4007 and
   4009, six failed attempts (about a minute, waiting twice as long each
   time), or three minutes without the connection. After op 9 it waits a random one to five
-  seconds first, or longer when sessions keep ending. Opening a connection,
+  seconds first, or longer when sessions keep ending: a wait for the new
+  IDENTIFY, so the connection it goes on opens within its last second
+  (`gateway::Early`), and says nothing until it's over. Opening a connection,
   Discord's HELLO and each send give up after 10 seconds, so a dead connection
   fails rather than hangs. A host's addresses are tried 250 ms apart, IPv6 and
   IPv4 in turn, and the first to answer is used (`net::connect_any`, for voice
@@ -913,9 +915,23 @@ the preview logs it with its first frame, with `chat shown -`.
 Settings › Performance shows the same marks as steps (`startup::report`), with
 the time Settings sync took when it's on.
 An account's HTTP client is made beside reading its saved files, at the start
-and when switching account (`Discord::start`). A first start, with no
-build number kept, reads Discord's page and its update server at once before
-it connects.
+and when switching account (`Discord::start`), and its gateway connection
+opens beside them too, up to Discord's HELLO (`gateway::Early`): only once
+the proxy or tunnel is in place (`net::wait_released`), and IDENTIFY goes on
+it as soon as the account is read. If it failed before that, is ten seconds
+old, its first heartbeat is due, Discord closed it, or the network or the
+version BACKCORD says changed meanwhile, another opens in its place. So
+`gateway connect` and `hello` may come before `cached snapshot shown`, and a
+`reconnect:` line after a refused resume counts from up to a second before the
+wait's end. A first start, with no build number kept, reads Discord's page and
+its update server at once before it connects.
+
+A server READY leaves equal in every field stays the same object in the
+snapshot, and so do its marks (`Tracker::keep_same`), so the window keeps its
+rooms rather than make them again. Its member count, version and boosts count
+too: a busy server is seldom equal. With `BACKCORD_LOG=debug` each READY logs how
+many were (`servers READY left as they were`). After Better God Mode was on,
+none is kept until the next start.
 
 ## Later
 

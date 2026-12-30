@@ -5,6 +5,7 @@ use crate::graphics::futures::{MaybeSend, MaybeSync};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
@@ -40,6 +41,14 @@ pub trait Primitive: Debug + MaybeSend + MaybeSync + 'static {
         bounds: &Rectangle,
         viewport: &Viewport,
     );
+
+    /// BACKCORD port: which picture it draws, as it was last prepared: while
+    /// this stays the same, so does every pixel it draws in the same place,
+    /// and a frame that changes elsewhere leaves it as it is
+    /// (`crate::canvas`). By default none: it may draw another each time.
+    fn drawn(&self, _pipeline: &Self::Pipeline) -> Option<u64> {
+        None
+    }
 
     /// Draws the [`Primitive`] in the given [`wgpu::RenderPass`].
     ///
@@ -119,6 +128,9 @@ pub(crate) trait Stored:
         viewport: &Viewport,
     );
 
+    /// [`Primitive::drawn`]; none too while it isn't prepared.
+    fn drawn(&self, storage: &Storage) -> Option<u64>;
+
     fn draw(
         &self,
         storage: &Storage,
@@ -178,6 +190,15 @@ impl<P: Primitive> Stored for BlackBox<P> {
         self.prepared.store(true, Ordering::Relaxed);
     }
 
+    fn drawn(&self, storage: &Storage) -> Option<u64> {
+        let pipeline = storage
+            .get::<P::Pipeline>()
+            .filter(|_| self.prepared.load(Ordering::Relaxed))?
+            .downcast_ref::<P::Pipeline>()?;
+
+        self.primitive.drawn(pipeline)
+    }
+
     fn draw(
         &self,
         storage: &Storage,
@@ -224,6 +245,9 @@ pub struct Instance {
 
     /// The [`Primitive`] to render.
     pub(crate) primitive: Box<dyn Stored>,
+
+    /// BACKCORD port: which picture it drew in its window's last frame.
+    shown: Cell<Option<u64>>,
 }
 
 impl Instance {
@@ -235,7 +259,16 @@ impl Instance {
                 primitive,
                 prepared: AtomicBool::new(false),
             }),
+            shown: Cell::new(None),
         }
+    }
+
+    /// BACKCORD port: whether it may draw another picture than in the last
+    /// frame this was asked for, once prepared. To be asked at each frame.
+    pub(crate) fn changed(&self, storage: &Storage) -> bool {
+        let now = self.primitive.drawn(storage);
+        let last = self.shown.replace(now);
+        now.is_none() || last != now
     }
 }
 
@@ -430,6 +463,56 @@ mod tests {
             .get::<<Other as Primitive>::Pipeline>()
             .and_then(|pipeline| pipeline.downcast_ref::<Shared>());
         assert_eq!(found.map(|shared| shared.0), Some(7));
+    }
+
+    /// A shader's box is drawn again only when it says its picture is
+    /// another, or can't say.
+    #[test]
+    fn a_shader_changed_unless_it_says_it_did_not() {
+        #[derive(Debug)]
+        struct Tells(bool);
+
+        impl Primitive for Tells {
+            type Pipeline = Shared;
+
+            fn prepare(
+                &self,
+                _pipeline: &mut Shared,
+                _device: &wgpu::Device,
+                _queue: &wgpu::Queue,
+                _bounds: &Rectangle,
+                _viewport: &Viewport,
+            ) {
+            }
+
+            fn drawn(&self, pipeline: &Shared) -> Option<u64> {
+                self.0.then_some(u64::from(pipeline.0))
+            }
+        }
+
+        let instance = |tells, prepared| Instance {
+            bounds: Rectangle::default(),
+            primitive: Box::new(BlackBox {
+                primitive: Tells(tells),
+                prepared: AtomicBool::new(prepared),
+            }),
+            shown: Cell::new(None),
+        };
+        let mut storage = Storage::default();
+        let told = instance(true, true);
+        assert!(told.changed(&storage), "no pipeline yet");
+        storage.store::<Shared, _>(Shared(7));
+        assert!(told.changed(&storage), "it's there");
+        assert!(!told.changed(&storage));
+        storage.store::<Shared, _>(Shared(8));
+        assert!(told.changed(&storage), "another picture");
+        assert!(!told.changed(&storage));
+        assert!(instance(true, true).changed(&storage), "drawn anew");
+
+        for unsure in [instance(false, true), instance(true, false)] {
+            assert!(unsure.changed(&storage));
+            assert!(unsure.changed(&storage));
+        }
     }
 
     /// Every pipeline lets go of what it can at each asking, though one

@@ -1746,10 +1746,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::ParentGone if is_child() => {
             tracing::info!("the BACKCORD that opened this chat window ended");
+            saves_its_account();
             app.quit()
         }
         Event::Close if is_child() => {
             tracing::info!("the main window is on another account; this chat window closes");
+            saves_its_account();
             app.quit()
         }
         Event::Ended if is_child() => {
@@ -1946,7 +1948,12 @@ pub fn start_child(app: &mut App) -> Task<Message> {
         own.on_top = on_top;
         own.place = kept;
     });
-    if std::env::var_os(PARENT).is_none() || cfg!(test) {
+    if cfg!(test) {
+        return Task::none();
+    }
+    if std::env::var_os(PARENT).is_none() {
+        // Started by hand: there's no main window.
+        saves_its_account();
         return Task::none();
     }
     let (sender, told) = tokio::sync::mpsc::unbounded_channel();
@@ -1977,6 +1984,15 @@ pub fn start_child(app: &mut App) -> Task<Message> {
         }),
         Message::ChatWin,
     )
+}
+
+/// The main window no longer saves this chat window's account: this one does,
+/// unless that one did as it left.
+fn saves_its_account() {
+    // The tests' threads share the files' state.
+    if !cfg!(test) {
+        backcord_core::backcord_discord::cache::main_window_ended();
+    }
 }
 
 /// What a chat window's own window takes: its least size, and its level.

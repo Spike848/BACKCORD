@@ -6,9 +6,11 @@
 //! edited) and its files, those kept on disk with Save, and offers Jump to
 //! message, which opens it in its channel, Ignore for its author, channel
 //! or server, and Remove; Clear log empties it, files and all, once asked.
-//! What it shows is the core's, read again as the log changes.
+//! What it shows is the core's, read again as the log changes, its entries
+//! shared with it; the search is worked out then and as it's changed, not at
+//! each view.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use backcord_core::{
     application::Action,
@@ -56,10 +58,14 @@ pub enum Who {
 #[derive(Debug, Default)]
 pub struct Shown {
     /// The log, the newest first, as it was read.
-    entries: Vec<Entry>,
+    entries: Vec<Arc<Entry>>,
     version: u64,
-    pub query: String,
-    pub filter: usize,
+    query: String,
+    filter: usize,
+    /// Where in `entries` the newest that the search and the filter leave
+    /// are: [`SHOWN`], and one more if there are others. [`Self::search`]
+    /// follows each change of the three.
+    found: Vec<usize>,
     /// Clear log was pressed: it asks first.
     pub clearing: bool,
     /// What the last Save said went wrong.
@@ -71,27 +77,40 @@ impl Shown {
         self.version = message_log::version();
         self.entries = message_log::entries();
         self.entries.reverse();
+        self.search();
     }
 
-    /// The entries the search and the filter leave, the newest first.
-    pub fn found(&self) -> impl Iterator<Item = &Entry> {
+    /// Works out again which entries the search and the filter leave.
+    fn search(&mut self) {
         let words = self.query.trim().to_lowercase();
-        let filter = self.filter;
-        self.entries.iter().filter(move |entry| {
-            let kind = match filter {
+        let leaves = |entry: &Entry| {
+            let kind = match self.filter {
                 1 => entry.kind == Logged::Deleted,
                 2 => entry.kind == Logged::Edited,
                 3 => entry.ghost_ping,
                 _ => true,
             };
             kind && entry.matches(&words)
-        })
+        };
+        let entries = self.entries.iter().enumerate();
+        self.found = entries
+            .filter(|(_, entry)| leaves(entry))
+            .map(|(at, _)| at)
+            .take(SHOWN + 1)
+            .collect();
+    }
+
+    /// The newest entries the search and the filter leave, the newest first:
+    /// [`SHOWN`], and one more if there are others.
+    fn found(&self) -> impl Iterator<Item = &Entry> {
+        self.found.iter().map(|at| &*self.entries[*at])
     }
 
     fn entry(&self, (id, at): &Key) -> Option<&Entry> {
         self.entries
             .iter()
             .find(|entry| entry.id == *id && entry.at == *at)
+            .map(|entry| &**entry)
     }
 }
 
@@ -255,11 +274,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Query(query) => {
             if let Some(shown) = &mut app.message_log {
                 shown.query = query;
+                shown.search();
             }
         }
         Event::Filter(filter) => {
             if let Some(shown) = &mut app.message_log {
                 shown.filter = filter;
+                shown.search();
             }
         }
         Event::Jump(key) => {
@@ -404,8 +425,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             |index| message(Event::Filter(index)),
         ),
     ];
-    let mut found = shown.found().peekable();
-    if found.peek().is_none() {
+    if shown.found.is_empty() {
         let empty = if shown.entries.is_empty() {
             tr("Nothing logged yet: messages deleted or edited show here.")
         } else {
@@ -414,12 +434,10 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         body.push(form::note(theme, empty));
     }
     let twelve_hour = ctx.layout.prefs.twelve_hour_clock;
-    let mut count = 0;
-    for entry in found.by_ref().take(SHOWN) {
+    for entry in shown.found().take(SHOWN) {
         body.push(entry_view(entry, twelve_hour, ctx));
-        count += 1;
     }
-    if count == SHOWN && found.next().is_some() {
+    if shown.found.len() > SHOWN {
         body.push(form::note(
             theme,
             t(format!(
@@ -598,7 +616,132 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+
+    /// `count` entries, the newest first, of a few people, places and kinds.
+    fn logged(count: usize) -> Vec<Arc<Entry>> {
+        (0..count)
+            .map(|at| {
+                Arc::new(Entry {
+                    kind: if at % 3 == 0 {
+                        Logged::Edited
+                    } else {
+                        Logged::Deleted
+                    },
+                    at: (count - at) as u64,
+                    id: format!("{}", 9_000_000 + at),
+                    channel: format!("{}", 100 + at % 7),
+                    guild: (at % 2 == 0).then(|| "10".to_owned()),
+                    place: format!("#room-{}", at % 7),
+                    server: (at % 2 == 0).then(|| "Ferry Fans".to_owned()),
+                    author_id: format!("{}", 20 + at % 5),
+                    author: ["Ann", "BEA", "Zoë", "Marlo", "Gus"][at % 5].to_owned(),
+                    bot: false,
+                    content: format!(
+                        "Message {at}: the ferry leaves at nine, bring the map {}",
+                        "and some more words ".repeat(at % 5)
+                    ),
+                    edited: (at % 3 == 0).then(|| format!("It left at {at}")),
+                    files: Vec::new(),
+                    ghost_ping: at % 11 == 0,
+                    antilog: None,
+                })
+            })
+            .collect()
+    }
+
+    /// The search as each view made it, through every entry until enough
+    /// were found.
+    fn anew(shown: &Shown) -> Vec<&Entry> {
+        let words = shown.query.trim().to_lowercase();
+        let entries = shown.entries.iter().map(|entry| &**entry);
+        entries
+            .filter(|entry| match shown.filter {
+                1 => entry.kind == Logged::Deleted,
+                2 => entry.kind == Logged::Edited,
+                3 => entry.ghost_ping,
+                _ => true,
+            })
+            .filter(|entry| entry.matches(&words))
+            .take(SHOWN + 1)
+            .collect()
+    }
+
+    #[test]
+    fn the_search_kept_finds_what_one_at_each_view_did() {
+        let mut shown = Shown {
+            entries: logged(700),
+            ..Shown::default()
+        };
+        for query in ["", " FERRY ", "zoë", "room-3", "message 69", "24", "none"] {
+            for (filter, name) in FILTERS.iter().enumerate() {
+                shown.query = query.to_owned();
+                shown.filter = filter;
+                shown.search();
+                let found: Vec<&Entry> = shown.found().collect();
+                assert_eq!(found, anew(&shown), "{query:?}, {name}");
+            }
+        }
+        // More than show are told apart from just as many.
+        for (count, found) in [
+            (0, 0),
+            (SHOWN, SHOWN),
+            (SHOWN + 1, SHOWN + 1),
+            (SHOWN + 200, SHOWN + 1),
+        ] {
+            let mut shown = Shown {
+                entries: logged(count),
+                ..Shown::default()
+            };
+            shown.search();
+            assert_eq!(shown.found().count(), found);
+        }
+    }
+
+    /// The full log open on a word nothing has: what each view searched, and
+    /// each change copied, before the search was kept and the entries shared.
+    #[test]
+    #[ignore = "measures what the Message Log costs; run it by name with --ignored --nocapture"]
+    fn message_log_cost() {
+        let median = |work: &mut dyn FnMut()| {
+            let mut times: Vec<Duration> = (0..50)
+                .map(|_| {
+                    let started = Instant::now();
+                    work();
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[times.len() / 2]
+        };
+        let mut shown = Shown {
+            entries: logged(message_log::MOST),
+            query: "nothing says this".to_owned(),
+            ..Shown::default()
+        };
+        shown.search();
+        let before = median(&mut || {
+            std::hint::black_box(anew(&shown));
+        });
+        let now = median(&mut || {
+            std::hint::black_box(shown.found().count());
+        });
+        let copied = median(&mut || {
+            let entries = shown.entries.iter();
+            let copies: Vec<Entry> = entries.map(|entry| (**entry).clone()).collect();
+            std::hint::black_box(copies);
+        });
+        let shared = median(&mut || {
+            std::hint::black_box(shown.entries.clone());
+        });
+        let once = median(&mut || shown.search());
+        eprintln!("Message Log, {} entries (median):", message_log::MOST);
+        eprintln!("  a view's search: {before:?} before, {now:?} now");
+        eprintln!("  the log read at a change: {copied:?} before, {shared:?} now");
+        eprintln!("  the search at a change: {once:?}");
+    }
 
     /// A look that finds the log as it's shown builds nothing again.
     #[test]

@@ -376,8 +376,9 @@ round the lit one (`suggest::rows_shown`). Over the field typed in last
 (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`; a custom one's name typed whole in code stays as
-typed), and in the composer, once Chat's "Show stickers
+(`backcord_core::emoji`, which looks through the servers' emoji where they are,
+`Application::usable_emoji`, and copies the ones it offers alone; a custom one's
+name typed whole in code stays as typed), and in the composer, once Chat's "Show stickers
 in autocomplete results" is on (Discord's
 `include_stickers_in_autocomplete`, off unless set, kept in the account's
 settings), up to four stickers under "Stickers matching" the word, those
@@ -467,7 +468,11 @@ quarter second after typing pauses, suggested terms under a search that
 found few, the GIFs in a masonry of columns about 200 px wide; a click
 sends one, Shift and a click puts it in the composer, its star ("Add to
 Favorites", "Remove from Favorites") keeps it, Back goes home,
-Escape goes home and then closes, and Ctrl+G closes. With GIF Collections
+Escape goes home and then closes, and Ctrl+G closes. The files of a search's
+and Trending's tiles stay in memory, never on the disk, up to 16 MiB, the one
+used longest ago out first (core's `gif_files.rs`), so scrolling back or
+opening it again downloads none twice; they go with the account, as App Lock
+shuts and after an hour unused. With GIF Collections
 on (`picker/gif_tags.rs`; `gif_collections` in `layout.json`, each a name
 and its GIFs' addresses, compared without an attachment's signature, up to
 100), chips over Favorites show one collection, or with Ctrl or Shift the

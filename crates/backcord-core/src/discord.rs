@@ -4071,6 +4071,66 @@ mod tests {
         assert!(shared(&rooms, &servers, &kept));
     }
 
+    /// What the window's list costs after a READY that changed nothing, on
+    /// 300 servers of 67 channels: with every server made anew, as it was,
+    /// and with the servers and marks of before (`Tracker::keep_same`).
+    #[test]
+    #[ignore = "measures the list after a READY; run it by name with --ignored --nocapture"]
+    fn ready_again_cost() {
+        const ROUNDS: usize = 21;
+        let channel = |id: usize| Channel {
+            id: id.to_string(),
+            name: format!("channel-{id}"),
+            ..Default::default()
+        };
+        let servers: Vec<MarkedServer> = (0..300)
+            .map(|at| {
+                let first = 1_000 + at * 100;
+                let server = Server {
+                    id: first.to_string(),
+                    name: format!("Server {at}"),
+                    text_channels: (1..56).map(|n| channel(first + n)).collect(),
+                    voice_channels: (56..68).map(|n| channel(first + n)).collect(),
+                    ..Default::default()
+                };
+                marked(server, &[])
+            })
+            .collect();
+        let same = Snapshot {
+            servers,
+            ..Default::default()
+        };
+        let median = |next: &dyn Fn() -> Snapshot| {
+            let mut kept = Index::default();
+            kept.update(&same, false);
+            let mut times: Vec<_> = (0..ROUNDS)
+                .map(|_| {
+                    let next = next();
+                    let started = Instant::now();
+                    kept.update(&next, false);
+                    started.elapsed()
+                })
+                .collect();
+            assert_eq!(kept.rooms().count(), 300 * 67);
+            times.sort_unstable();
+            times[ROUNDS / 2]
+        };
+        let anew = median(&|| Snapshot {
+            servers: same
+                .servers
+                .iter()
+                .map(|known| MarkedServer {
+                    server: Arc::new((*known.server).clone()),
+                    marks: Arc::new((*known.marks).clone()),
+                })
+                .collect(),
+            ..Default::default()
+        });
+        let shared = median(&|| same.clone());
+        println!("the list after a READY that changed nothing, median of {ROUNDS}:");
+        println!("  every server anew {anew:?}, the ones of before {shared:?}");
+    }
+
     /// An Activity starting or ending in a voice channel or a DM's call
     /// changes nothing else, and still shows in the list.
     #[test]

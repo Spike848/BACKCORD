@@ -76,6 +76,15 @@ fn same_window(a: Size, b: Size) -> bool {
     (a.width - b.width).abs() < 2.0 && (a.height - b.height).abs() < 2.0
 }
 
+/// Whether a copy of the window of `viewport` waits for its next frame.
+pub(crate) fn wanted(viewport: &Viewport) -> bool {
+    ASKED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|asked| same_window(asked.window, viewport.logical_size()))
+}
+
 /// As a frame of `viewport` is drawn: where to draw it again, if its copy
 /// was asked for.
 pub(crate) fn target(

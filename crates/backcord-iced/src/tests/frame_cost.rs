@@ -101,6 +101,145 @@ fn frame_cost() {
     }
 }
 
+/// `count` messages for the room `room`, as mixed as a busy channel's: plain
+/// ones, Markdown, custom emoji, links, code, and cards of an app.
+fn mixed(app: &App, room: &str, count: usize) -> crate::app::Messages {
+    use backcord_core::chat::{ChatMessage, CustomEmoji, Embed, EmbedField};
+    let last = (**app.client.state().messages.last().expect("a message")).clone();
+    let field = |at: usize| EmbedField {
+        name: format!("Field {at}"),
+        name_mentions: Vec::new(),
+        value: "**Nine** o'clock, at [the pier](https://example.com/pier)".into(),
+        value_mentions: Vec::new(),
+        inline: at.is_multiple_of(2),
+    };
+    let messages = (0..count)
+        .map(|at| {
+            let words = "and some more words ".repeat(at % 9);
+            let body = match at % 8 {
+                0 | 1 => format!("Message {at}: the ferry leaves at nine {words}"),
+                2 => format!("**Message {at}** with _marks_, ~~more~~ and ||one hidden|| {words}"),
+                3 => format!("Look, :pog: 😀 {words} :pog:"),
+                4 => format!("https://example.com/{at}/page?q=ferry {words}"),
+                5 => format!("```rust\nfn at() -> usize {{ {at} }}\n```\n{words}"),
+                6 => format!("> as said\n- one\n- two\n- three {words}"),
+                _ => String::new(),
+            };
+            Arc::new(ChatMessage {
+                id: format!("{room}-mixed-{at}"),
+                item: format!("{room}-mixed-{at}"),
+                formatted: at % 8 > 1,
+                body,
+                emoji: if at % 8 == 3 {
+                    vec![CustomEmoji {
+                        text: ":pog:".into(),
+                        id: "6000".into(),
+                        animated: false,
+                        usable: true,
+                        picture: "https://cdn.discordapp.com/emojis/6000.png?size=64".into(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                embeds: if at % 8 == 7 {
+                    vec![Embed {
+                        title: format!("Departures {at}"),
+                        description: format!("The **next** ones: `nine`, ten. {words}"),
+                        fields: (0..4).map(field).collect(),
+                        ..Default::default()
+                    }]
+                } else {
+                    Vec::new()
+                },
+                timestamp: last.timestamp + at as u64 * 400,
+                ..last.clone()
+            })
+        })
+        .collect();
+    Arc::new(messages)
+}
+
+/// What going from one room to another costs before its first frame:
+/// `App::sync` alone, between two rooms of 200 mixed messages and between the
+/// same two with one message each, which is what the rest of a switch takes;
+/// then the parts of it that grow with the messages, by themselves: the rows
+/// (looks and heights), the looks, and the text laid out in them (`body_of`),
+/// of all 200 and of the last 30, about what shows.
+#[test]
+#[ignore = "measures what opening a room costs; run it by name with --ignored --nocapture"]
+fn switch_cost() {
+    let (mut app, _folder) = crowded();
+    let rooms = ["games", "general"];
+    let switched = |app: &mut App, count: usize| {
+        let messages = rooms.map(|room| mixed(app, room, count));
+        let mut times: Vec<Duration> = (0..60)
+            .map(|round| {
+                app.client
+                    .dispatch(Action::SelectRoom(rooms[round % 2].into()));
+                let state = &mut app.client.app.state;
+                state.messages = messages[round % 2].clone();
+                state.room_ready = true;
+                let started = Instant::now();
+                drop(app.sync());
+                let took = started.elapsed();
+                assert_eq!(app.timeline.looks.len(), count, "the room's own rows");
+                took
+            })
+            .collect();
+        times.sort();
+        (times[times.len() / 2], times[times.len() - 1])
+    };
+    let one = switched(&mut app, 1);
+    let whole = switched(&mut app, 200);
+    let messages = app.timeline.messages.clone();
+    let none = crate::app::Messages::default();
+    let rows = measured(60, || {
+        drop(app.measured_rows(crate::sync::Measuring {
+            old: &none,
+            old_looks: &[],
+            old_heights: &[],
+            messages: &messages,
+            marks: crate::timeline::Marks::default(),
+            width: app.timeline.width,
+            edge: 0.0,
+            edge_changed: true,
+            foot: 0.0,
+        }));
+    });
+    let body = |message: &backcord_core::chat::ChatMessage| {
+        Arc::new(crate::timeline::body_of(message, 0, 0, 0, |_| false))
+    };
+    let looks = measured(60, || {
+        drop(crate::timeline::row_looks(
+            &messages,
+            crate::timeline::Marks::default(),
+            crate::timeline::Clock::default(),
+            |_| None,
+            |index| body(&messages[index]),
+            |_| None,
+        ));
+    });
+    let bodies = measured(60, || {
+        messages.iter().for_each(|message| drop(body(message)));
+    });
+    let near = measured(60, || {
+        messages[170..]
+            .iter()
+            .for_each(|message| drop(body(message)));
+    });
+    eprintln!("another room opened (60 rounds; median, slowest):");
+    for (what, (median, slowest)) in [
+        ("sync, 1 message", one),
+        ("sync, 200 messages", whole),
+        ("rows of 200", rows),
+        ("looks of 200", looks),
+        ("body_of, 200", bodies),
+        ("body_of, last 30", near),
+    ] {
+        eprintln!("  {what:<18} {median:>12?} {slowest:>12?}");
+    }
+}
+
 /// The Friends page with 1,000 friends on that account, a few of them in
 /// voice: its view with the list's lines kept, with them made again at each
 /// (as every view made them once), and after one friend's presence.

@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include <algorithm>
-#include <array>
 #include <memory>
 #include <vector>
 
@@ -50,6 +49,26 @@ struct backcord_camera_mode {
 typedef int (*backcord_camera_choose)(const struct backcord_camera_mode *modes, int count,
                                       int width, int height, int fps);
 
+/* JPEG's full range (0-255) brought into the limited range, in place: 16-235
+ * for `count` bytes of brightness, 16-240 for colour (`chroma`). In 16-bit
+ * sums and with no table, so the compiler does many bytes at once.
+ *
+ * Brightness is 16 + value * 219 / 255, and colour 128 + (value - 128) * 224
+ * / 255, each rounded to the nearest. Colour's two constants are taken into
+ * the sum, where nothing is negative: 128 * 255 - 128 * 224 + 127 is 4095. The
+ * largest sum is 61215, and (n + 1 + n / 256) / 256 is n / 255 rounded down for
+ * every n below 65535. camera.rs's test holds every value to the plain sums. */
+void backcord_camera_limit_range(unsigned char *bytes, size_t count, int chroma) {
+  const uint16_t range = chroma ? 224 : 219;
+  const uint16_t added = chroma ? 4095 : 127;
+  const uint16_t lowest = chroma ? 0 : 16;
+  for (size_t at = 0; at < count; at++) {
+    uint16_t sum = (uint16_t)(bytes[at] * range + added);
+    uint16_t share = (uint16_t)(sum + 1 + (sum >> 8)) >> 8;
+    bytes[at] = (unsigned char)(lowest + share);
+  }
+}
+
 }  // extern "C"
 
 namespace {
@@ -81,18 +100,9 @@ struct Planes {
    * resolution takes: webcams send their larger sizes as MJPEG, which
    * libyuv decodes without changing the range. */
   void limit_range() {
-    static const std::array<std::array<uint8_t, 256>, 2> tables = [] {
-      std::array<std::array<uint8_t, 256>, 2> made{};
-      for (int value = 0; value < 256; value++) {
-        made[0][value] = (uint8_t)(16 + (value * 219 + 127) / 255);
-        int chroma = (value - 128) * 224;
-        made[1][value] = (uint8_t)(128 + (chroma + (chroma >= 0 ? 127 : -127)) / 255);
-      }
-      return made;
-    }();
     size_t luma = (size_t)width * height;
-    for (size_t at = 0; at < luma; at++) data[at] = tables[0][data[at]];
-    for (size_t at = luma; at < data.size(); at++) data[at] = tables[1][data[at]];
+    backcord_camera_limit_range(y(), luma, 0);
+    backcord_camera_limit_range(u(), data.size() - luma, 1);
   }
 };
 

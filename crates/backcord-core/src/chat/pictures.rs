@@ -292,6 +292,20 @@ impl Picture {
             .is_some_and(|animation| animation.file.gone())
     }
 
+    /// Plays from `data` from now on, the file it was decoded from, rather
+    /// than from a copy of its own.
+    #[cfg(feature = "discord")]
+    pub(crate) fn share_file(&mut self, data: &Arc<[u8]>) {
+        if let Some(Animation {
+            file: AnimationFile::Memory(own),
+            ..
+        }) = &mut self.animation
+            && own.len() == data.len()
+        {
+            own.clone_from(data);
+        }
+    }
+
     /// Reads an animation's frames from `kept` from now on, rather than
     /// keeping its bytes in memory: `kept` is the picture at `url` it was
     /// decoded from, kept on disk. One of another size isn't, and is left

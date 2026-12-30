@@ -202,6 +202,9 @@ pub(super) struct Tracker {
     /// The map [`Self::published`] was before the last snapshot, emptied,
     /// for the next to fill.
     emptied: HashMap<String, Published>,
+    /// The servers as the session before this one published them, for the
+    /// first snapshot to share those that came out equal; empty after it.
+    earlier: HashMap<String, MarkedServer>,
     /// Until when (Unix ms) the unread marks the last snapshot published
     /// still hold: nothing unread changed since, and no thread went quiet
     /// nor mute ended. 0 once something did, so the next one marks again.
@@ -527,6 +530,7 @@ impl Tracker {
             servers: servers.into_iter().map(Arc::new).collect(),
             published: HashMap::new(),
             emptied: HashMap::new(),
+            earlier: HashMap::new(),
             marks_hold_until: 0,
             marks_stale: HashSet::new(),
             status_emoji: std::sync::Mutex::new(None),
@@ -654,6 +658,39 @@ impl Tracker {
                 .threads
                 .sort_by_key(|thread| std::cmp::Reverse(thread.id.parse::<u64>().unwrap_or(0)));
         }
+    }
+
+    /// Goes on with `earlier`'s own copy of each server that READY left equal
+    /// in every field, and has the first snapshot share its marks where
+    /// they're equal too, so the window doesn't make its rooms again.
+    /// Returns how many servers were equal. After [`Self::keep_unavailable`]
+    /// and [`Self::keep_thread`], which change the servers.
+    pub(super) fn keep_same(&mut self, earlier: &[MarkedServer]) -> usize {
+        // The rooms made under Better God Mode follow it, not the marks alone.
+        if ready::god_mode_used() {
+            return 0;
+        }
+        let known: HashMap<&str, &MarkedServer> = earlier
+            .iter()
+            .map(|known| (known.id.as_str(), known))
+            .collect();
+        let mut same = 0;
+        for server in &mut self.servers {
+            let Some(known) = known.get(server.id.as_str()) else {
+                continue;
+            };
+            // Beneath Local Edits, as Discord has it.
+            let before = known.server.real.as_ref().unwrap_or(&known.server);
+            if before == server {
+                *server = before.clone();
+                same += 1;
+            }
+        }
+        self.earlier = known
+            .into_iter()
+            .map(|(id, known)| (id.to_owned(), known.clone()))
+            .collect();
+        same
     }
 
     /// Takes a server's events as `GET /guilds/{id}/scheduled-events`
@@ -790,6 +827,8 @@ impl Tracker {
         // and marks the last snapshot published the same. Each moves from
         // the last snapshot's map to this one's with its id.
         let mut published = std::mem::take(&mut self.emptied);
+        // What the session before published, for the first snapshot alone.
+        let mut earlier = std::mem::take(&mut self.earlier);
         published.reserve(self.servers.len());
         let mut servers = Vec::with_capacity(self.servers.len());
         let now = now_ms();
@@ -854,9 +893,14 @@ impl Tracker {
                         server.clone()
                     };
                     let marks = ServerMarks::new(&server, &self.me, roles, &self.unreads, now);
-                    MarkedServer {
+                    let listed = MarkedServer {
                         server,
                         marks: Arc::new(marks),
+                    };
+                    match earlier.remove(&id) {
+                        // Local Edits may have changed without the server.
+                        Some(known) if !edited => super::marks::as_before(listed, known),
+                        _ => listed,
                     }
                 }
             };
@@ -1159,6 +1203,147 @@ mod tests {
         // A partial server BACKCORD doesn't have can't be merged.
         let missing = Tracker::from_ready_kept("1".into(), &second, Default::default(), &[], None);
         assert!(missing.is_err());
+    }
+
+    /// READY made every server anew, and the window every one's rooms with
+    /// them, though most were as before.
+    #[test]
+    fn a_ready_keeps_the_servers_it_left_as_they_were() {
+        let guild = |id: &str, channel: &str| {
+            json!({"id": id, "version": "1", "data_mode": "full", "member_count": 5,
+                "joined_at": "2026-01-01T00:00:00+00:00",
+                "properties": {"name": id, "owner_id": "2"},
+                "channels": [{"id": channel, "name": "general", "type": 0, "position": 0,
+                    "last_message_id": "500"}],
+                "roles": [{"id": id, "name": "@everyone", "permissions": "1024", "position": 0}]})
+        };
+        let first = json!({
+            "user": {"id": "1"},
+            "guilds": [guild("10", "11"), guild("20", "21")],
+            // Pending in the second: its snapshot is a copy that says so.
+            "merged_members": [[{"user_id": "1", "roles": []}],
+                               [{"user_id": "1", "roles": [], "pending": true}]],
+            "read_state": {"entries": [{"id": "11", "last_message_id": "500"},
+                                       {"id": "21", "last_message_id": "500"}],
+                           "partial": false, "version": 7},
+        });
+        let (mut tracker, _) =
+            Tracker::from_ready_kept("1".into(), &first, Default::default(), &[], None).unwrap();
+        let earlier = tracker.snapshot().servers;
+        let kept = tracker.kept_state();
+        let pending = |servers: &[MarkedServer]| {
+            let server = servers.iter().find(|server| server.id == "20");
+            server.unwrap().my_pending
+        };
+        assert!(pending(&earlier));
+
+        // A READY of `one` for the first server and `other` for the second,
+        // each beside what a partial server always says, with `members` and
+        // `reads`: the first snapshot, and how many servers were equal.
+        let again = |one: Value, other: Value, members: Value, reads: Value, keep: bool| {
+            let partial = |id: &str, more: Value| {
+                let mut guild = json!({"id": id, "version": "1", "data_mode": "partial"});
+                for (name, value) in more.as_object().unwrap() {
+                    guild[name] = value.clone();
+                }
+                guild
+            };
+            let ready = json!({
+                "user": {"id": "1"},
+                "guilds": [partial("10", one), partial("20", other)],
+                "merged_members": members,
+                "read_state": {"entries": reads, "partial": true, "version": 8},
+            });
+            let (mut tracker, _) = Tracker::from_ready_kept(
+                "1".into(),
+                &ready,
+                Default::default(),
+                &earlier,
+                Some(kept.clone()),
+            )
+            .unwrap();
+            tracker.keep_unavailable(&earlier);
+            let same = if keep { tracker.keep_same(&earlier) } else { 0 };
+            let snapshot = tracker.snapshot();
+            assert!(tracker.earlier.is_empty(), "held for one snapshot");
+            (snapshot.servers, same)
+        };
+        // Whether server `id` and its marks are the ones of before.
+        let shared = |servers: &[MarkedServer], id: &str| {
+            let find = |servers: &[MarkedServer]| {
+                let found = servers.iter().find(|server| server.id == id);
+                found.unwrap().clone()
+            };
+            let (now, before) = (find(servers), find(&earlier));
+            (
+                Arc::ptr_eq(&now.server, &before.server),
+                Arc::ptr_eq(&now.marks, &before.marks),
+            )
+        };
+        let nothing = || json!({});
+        let none = || json!([[], []]);
+
+        let (servers, same) = again(nothing(), nothing(), none(), json!([]), true);
+        assert_eq!(shared(&servers, "10"), (true, true));
+        // Its published copy is shared, though what it's made from is new.
+        assert_eq!(shared(&servers, "20"), (true, true));
+        assert_eq!(same, 1);
+
+        // Whatever READY changes shows, as without sharing.
+        let role = json!({"partial_updates": {"roles": [
+            {"id": "10", "name": "@everyone", "permissions": "3072", "position": 0}]}});
+        for (one, both) in [
+            (json!({"member_count": 6}), (false, true)),
+            (json!({"version": "2"}), (false, true)),
+            (json!({"premium_subscription_count": 3}), (false, true)),
+            (json!({"properties": {"name": "Renamed"}}), (false, true)),
+            // What the account may do there changes too.
+            (role, (false, false)),
+        ] {
+            let (servers, same) = again(one.clone(), nothing(), none(), json!([]), true);
+            assert_eq!(shared(&servers, "10"), both, "{one}");
+            assert_eq!(shared(&servers, "20"), (true, true), "{one}");
+            assert_eq!(same, 0, "{one}");
+            let (plain, _) = again(one.clone(), nothing(), none(), json!([]), false);
+            assert_eq!(servers, plain, "{one}");
+        }
+
+        // Read further elsewhere: the server is the same, its marks aren't.
+        let reads = json!([{"id": "11", "last_message_id": "600"}]);
+        let (servers, _) = again(nothing(), nothing(), none(), reads.clone(), true);
+        assert_eq!(shared(&servers, "10"), (true, false));
+        let (plain, _) = again(nothing(), nothing(), none(), reads, false);
+        assert_eq!(servers, plain);
+
+        // No longer pending: the copy that said so isn't kept.
+        let members = json!([[], [{"user_id": "1", "roles": [], "pending": false}]]);
+        let (servers, _) = again(nothing(), nothing(), members, json!([]), true);
+        assert!(!pending(&servers));
+        assert!(!shared(&servers, "20").0);
+    }
+
+    /// A server in an outage at READY shows as it was, out of reach; back at
+    /// the next, it doesn't stay so.
+    #[test]
+    fn a_server_out_of_reach_isnt_taken_for_the_same() {
+        let first = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "One"},
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0}]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &first, Default::default());
+        let earlier = tracker.snapshot().servers;
+        let outage = json!({"user": {"id": "1"}, "guilds": [{"id": "10", "unavailable": true}]});
+        let mut tracker = Tracker::from_ready("1".into(), &outage, Default::default());
+        tracker.keep_unavailable(&earlier);
+        assert_eq!(tracker.keep_same(&earlier), 0);
+        let out = tracker.snapshot().servers;
+        assert!(out[0].unavailable && !earlier[0].unavailable);
+        assert_eq!(out[0].text_channels.len(), 1);
+        let mut tracker = Tracker::from_ready("1".into(), &first, Default::default());
+        tracker.keep_unavailable(&out);
+        assert_eq!(tracker.keep_same(&out), 0);
+        assert!(!tracker.snapshot().servers[0].unavailable);
     }
 
     #[test]

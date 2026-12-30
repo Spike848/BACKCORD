@@ -190,18 +190,24 @@ pub(crate) fn forget() {
 }
 
 /// Puts what [`next`] and [`next_parts`] were given in `layers`. `changed`
-/// gets where what's drawn may differ now, in units.
+/// gets where what's drawn may differ now, in units, each with the number of
+/// the layer it's in.
 pub(crate) fn apply<'a>(
     layers: impl Iterator<Item = &'a Layer>,
-    mut changed: Option<&mut Vec<Rectangle>>,
+    mut changed: Option<&mut Vec<(usize, Rectangle)>>,
 ) {
     let next = NEXT.take();
     let parts = NEXT_PARTS.take();
     if next.is_empty() && parts.is_empty() {
         return;
     }
-    for layer in layers {
-        layer.replace_parts(&parts, changed.as_deref_mut());
+    for (number, layer) in layers.enumerate() {
+        let mut places = changed.is_some().then(Vec::new);
+        layer.replace_parts(&parts, places.as_mut());
+        if let (Some(changed), Some(places)) = (changed.as_deref_mut(), places)
+        {
+            changed.extend(places.into_iter().map(|place| (number, place)));
+        }
         if next.is_empty() {
             continue;
         }
@@ -215,7 +221,9 @@ pub(crate) fn apply<'a>(
             shown.handle = new.clone();
             if let Some(changed) = changed.as_deref_mut() {
                 changed.extend(
-                    crate::image::extent(image).intersection(&layer.bounds),
+                    crate::image::extent(image)
+                        .intersection(&layer.bounds)
+                        .map(|place| (number, place)),
                 );
             }
         }
@@ -528,7 +536,10 @@ mod tests {
         assert!(!words_next());
         assert_eq!(said(&kept), said(&window(&new)));
         assert!(!changed.is_empty());
-        assert!(changed.iter().all(|place| place.x > 40.0), "{changed:?}");
+        assert!(
+            changed.iter().all(|(_, place)| place.x > 40.0),
+            "{changed:?}"
+        );
     }
 
     #[test]

@@ -356,7 +356,8 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   plays in its cell, its frames coming through the stream worker's shared
   mapping as a watched stream's do (`video::Sources::clip`). The pointer
   reaching its poster readies it (`Action::WarmVideo`): a stream worker
-  starts and waits for it (`Worker::warm`, gone after a minute unused)
+  starts and waits for it (`Worker::warm`, gone after a minute unused, or
+  taken by a stream watched meanwhile)
   and, once the pointer has stayed 60 ms, the file's first 256 KB download,
   with an MP4's index at its end when that's 1 MB or less, so a click plays
   it at once; one is readied at a time, and one played lately needs none; the speakers open while the file does, the first picture showing
@@ -405,7 +406,9 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   moving picture over its span (`Piece::moving`), in its reaction chip,
   on an app's button and in its menus,
   and in the hover bar's and the menu's quick reactions when this
-  account may use it there. Text in no timeline row (a bio, a topic, a
+  account may use it there (`Application::known_emoji`: where the emoji is in
+  the servers' lists is kept until they change, whether it may be used is
+  asked at each draw). Text in no timeline row (a bio, a topic, a
   found card, the composer's reply bar) plays its own too.
 - A poll (`polls.rs`) lists its answers to pick, one or several, then
   Vote; once voted or ended it shows each answer's share with a bar, and

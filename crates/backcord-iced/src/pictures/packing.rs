@@ -12,6 +12,8 @@
 //! processor puts a whole block back at once, none of it hanging on the pixel
 //! beside it.
 
+use std::sync::{Mutex, PoisonError};
+
 use iced::{Size, advanced::image::Handle};
 
 /// The pixels of a block.
@@ -261,15 +263,25 @@ pub(super) fn packed(before: &[u8], after: &[u8], width: usize) -> Vec<u8> {
     out
 }
 
-/// How a still kept by itself begins ([`still`]), before its width and
-/// height: no kind of picture file does.
+/// How a still kept by itself begins ([`still`]), before its width, its
+/// height and how many rows each of its bands has: no kind of picture file
+/// does. Each band follows, after how many bytes it takes, packed as a frame
+/// of its own, so several threads unpack them at once.
 const STILL: [u8; 8] = *b"\0bk-pack";
 
+/// The fewest pixels' bytes worth a band of a still, about a thousandth of a
+/// second to unpack: a smaller one is one band, unpacked where it's asked for.
+const BAND: usize = 512 * 1024;
+/// The most bands of a still, and the most threads that unpack one. There are
+/// more bands than threads, so one whose rows take longer isn't waited for.
+const MOST_BANDS: usize = 16;
+const MOST_THREADS: usize = 8;
+
 /// A still of straight RGBA for the GPU to upload, packed: about a third of a
-/// photo's bytes. It's unpacked at some 500 MB a second, in the frame that
-/// uploads it, so it's for a large one drawn for as long as the window
-/// shows. As it is where the CPU draws, from the very bytes, or where
-/// packing leaves out little.
+/// photo's bytes. It's unpacked in the frame that uploads it, at some 500 MB
+/// a second for each thread that does, so it's for a large one drawn for as
+/// long as the window shows. As it is where the CPU draws, from the very
+/// bytes, or where packing leaves out little.
 pub(crate) fn still(width: u32, height: u32, pixels: Vec<u8>) -> Handle {
     if crate::renderer::gpu()
         && let Some(kept) = packed_still(width, height, &pixels)
@@ -280,40 +292,97 @@ pub(crate) fn still(width: u32, height: u32, pixels: Vec<u8>) -> Handle {
 }
 
 fn packed_still(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
-    let frame = packed(&vec![0; pixels.len()], pixels, width as usize);
-    if frame.len() > pixels.len() / 4 * 3 {
-        return None;
+    let row = width as usize * 4;
+    let rows = band_rows(row, height as usize);
+    let mut kept = [
+        &STILL[..],
+        &width.to_le_bytes(),
+        &height.to_le_bytes(),
+        &(rows as u32).to_le_bytes(),
+    ]
+    .concat();
+    let clear = vec![0; (rows * row).min(pixels.len())];
+    for band in pixels.chunks((rows * row).max(1)) {
+        let frame = packed(&clear[..band.len()], band, width as usize);
+        kept.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        kept.extend_from_slice(&frame);
+        if kept.len() > pixels.len() / 4 * 3 {
+            return None;
+        }
     }
-    Some(
-        [
-            &STILL[..],
-            &width.to_le_bytes(),
-            &height.to_le_bytes(),
-            &frame,
-        ]
-        .concat(),
-    )
+    kept.shrink_to_fit();
+    Some(kept)
 }
 
-/// The size in front of a packed still, and what's behind it.
-fn opened(kept: &[u8]) -> Option<(Size<u32>, &[u8])> {
+/// How many rows each band has of a still of `height` rows of `row` bytes;
+/// the last may have fewer.
+fn band_rows(row: usize, height: usize) -> usize {
+    height.div_ceil((row * height / BAND).clamp(1, MOST_BANDS))
+}
+
+/// The size in front of a packed still, how many rows a band has, and the
+/// bands behind them.
+fn opened(kept: &[u8]) -> Option<(Size<u32>, usize, &[u8])> {
     let kept = kept.strip_prefix(&STILL)?;
     let (width, kept) = kept.split_first_chunk()?;
-    let (height, frame) = kept.split_first_chunk()?;
+    let (height, kept) = kept.split_first_chunk()?;
+    let (rows, bands) = kept.split_first_chunk()?;
     let size = Size::new(u32::from_le_bytes(*width), u32::from_le_bytes(*height));
-    Some((size, frame))
+    Some((size, u32::from_le_bytes(*rows) as usize, bands))
+}
+
+/// Each band of a still, packed; none for one cut short.
+fn bands(mut kept: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut bands = Vec::new();
+    while !kept.is_empty() {
+        let (length, rest) = kept.split_first_chunk()?;
+        let (band, rest) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        bands.push(band);
+        kept = rest;
+    }
+    Some(bands)
 }
 
 /// The size of a still made by [`still`]; none for any other bytes.
 pub(super) fn still_size(kept: &[u8]) -> Option<Size<u32>> {
-    opened(kept).map(|(size, _)| size)
+    opened(kept).map(|(size, ..)| size)
 }
 
 /// Its pixels.
 pub(super) fn still_pixels(kept: &[u8]) -> Option<Vec<u8>> {
-    let (size, frame) = opened(kept)?;
-    let mut pixels = vec![0; size.width as usize * size.height as usize * 4];
-    unpack(frame, &mut pixels, size.width as usize);
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    still_pixels_by(kept, threads.min(MOST_THREADS))
+}
+
+/// [`still_pixels`], unpacked by `threads` threads at the most, this one
+/// among them.
+fn still_pixels_by(kept: &[u8], threads: usize) -> Option<Vec<u8>> {
+    let (size, rows, kept) = opened(kept)?;
+    let bands = bands(kept)?;
+    let width = size.width as usize;
+    let mut pixels = vec![0; width * size.height as usize * 4];
+    let left = Mutex::new(
+        bands
+            .iter()
+            .zip(pixels.chunks_mut((rows * width * 4).max(1))),
+    );
+    let next = || left.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let work = || {
+        while let Some((packed, band)) = next() {
+            unpack(packed, band, width);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads.min(bands.len()) {
+            // Without one of them, the others do its bands.
+            drop(
+                std::thread::Builder::new()
+                    .name("backcord-unpack".into())
+                    .spawn_scoped(scope, work),
+            );
+        }
+        work();
+    });
     Some(pixels)
 }
 
@@ -531,6 +600,91 @@ mod tests {
         assert!(packed_still(200, 101, &noise(1, pixels.len())).is_none());
         assert_eq!(still_size(b"\x89PNG\r\n\x1a\n and what follows"), None);
         assert_eq!(still_pixels(&kept[..11]), None, "cut short");
+    }
+
+    /// A large still in bands comes back to the byte whoever unpacks it, one
+    /// thread, two, or more than it has bands: at odd sizes, with fewer rows
+    /// than bands, with clear bands, which take nothing.
+    #[test]
+    fn a_still_in_bands_comes_back_as_it_was() {
+        for (width, height, count) in [
+            (701, 801, 4),
+            (1283, 1721, 16),
+            (150_001, 3, 3),
+            (300_000, 1, 1),
+            (17, 17_001, 2),
+            (300, 200, 1),
+        ] {
+            let mut pixels = soft(3, width, height);
+            let middle = pixels.len() / 4 / 2 * 4;
+            let clear = middle..middle + pixels.len() / 4 / 3 * 4;
+            pixels[clear].fill(0);
+            let kept = packed_still(width as u32, height as u32, &pixels).expect("it packs");
+            let (size, rows, frames) = opened(&kept).expect("its start");
+            assert_eq!(size, Size::new(width as u32, height as u32));
+            let frames = bands(frames).expect("its bands");
+            assert_eq!(frames.len(), count, "{width} by {height}");
+            assert_eq!(height.div_ceil(rows), count);
+            for threads in [1, 2, 8, 40] {
+                let came = still_pixels_by(&kept, threads).expect("its pixels");
+                assert!(came == pixels, "{width} by {height}, {threads} threads");
+            }
+            assert!(still_pixels(&kept).expect("its pixels") == pixels);
+            assert_eq!(still_pixels(&kept[..kept.len() - 1]), None, "cut short");
+        }
+    }
+
+    /// What the background picture costs the frame that uploads it: as one
+    /// frame unpacked by one thread, as it was, and in bands by more. Run with
+    /// `cargo test -p backcord-iced --profile measure --lib unpack_cost --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn unpack_cost() {
+        let (width, height) = (2560, 1440);
+        let mut pixels = soft(3, width, height);
+        // Grain, as a photo has.
+        for (pixel, grain) in pixels
+            .chunks_exact_mut(4)
+            .zip(noise(5, width * height * 3).chunks_exact(3))
+        {
+            for (value, grain) in pixel.iter_mut().zip(grain) {
+                *value = value.wrapping_add(grain % 8);
+            }
+        }
+        let whole = packed(&vec![0; pixels.len()], &pixels, width);
+        let kept = packed_still(width as u32, height as u32, &pixels).expect("it packs");
+        let time = |work: &dyn Fn() -> Vec<u8>| {
+            let mut times: Vec<_> = (0..40)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    let came = std::hint::black_box(work());
+                    let took = began.elapsed();
+                    assert!(came == pixels);
+                    took
+                })
+                .collect();
+            times.sort();
+            (times[times.len() / 2], times[times.len() - 1])
+        };
+        println!(
+            "{width} by {height}, {} bytes: {} in one piece, {} in bands (median, slowest)",
+            pixels.len(),
+            whole.len(),
+            kept.len()
+        );
+        let one = time(&|| {
+            let mut now = vec![0; pixels.len()];
+            unpack(&whole, &mut now, width);
+            now
+        });
+        println!("  in one piece, as before: {one:?}");
+        for threads in [1, 2, 4, 8] {
+            let bands = time(&|| still_pixels_by(&kept, threads).expect("its pixels"));
+            println!("  in bands, {threads} threads: {bands:?}");
+        }
+        let window = time(&|| still_pixels(&kept).expect("its pixels"));
+        println!("  as the window does: {window:?}");
     }
 
     /// The CPU draws from the very bytes, so there it stays as it is.

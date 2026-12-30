@@ -169,6 +169,15 @@ pub struct Renderer {
     /// BACKCORD port: the size and scale the layers were last prepared at,
     /// with nothing drawn in them since.
     prepared: Option<(Size<u32>, f32)>,
+    /// BACKCORD port: words were put in the layers since they were prepared.
+    words: bool,
+    /// BACKCORD port: where what was put in the layers since the last frame
+    /// shows, in pixels, while there's a canvas.
+    changed: Vec<Rectangle<u32>>,
+    /// BACKCORD port: what the frame being drawn is for, if all of it is
+    /// there, and what the one on the screen was.
+    drawing: Option<canvas::Seen>,
+    screen: Option<canvas::Seen>,
     /// BACKCORD port: when its last frame was drawn for the window.
     presented: Option<std::time::Instant>,
     /// BACKCORD port: where the frames that change little are drawn, when
@@ -199,6 +208,10 @@ impl Renderer {
             text: text::State::new(),
             text_viewport: engine.text_pipeline.create_viewport(&engine.device),
             prepared: None,
+            words: false,
+            changed: Vec::new(),
+            drawing: None,
+            screen: None,
             presented: None,
             canvas: canvas::wanted().then(canvas::Canvas::default),
             shaders: 0,
@@ -233,7 +246,7 @@ impl Renderer {
         clear_color: Option<Color>,
         target: &wgpu::TextureView,
         viewport: &Viewport,
-        changed: Option<Vec<Rectangle>>,
+        changed: Option<Vec<Rectangle<u32>>>,
     ) -> wgpu::CommandEncoder {
         let mut encoder = self.engine.device.create_command_encoder(
             &wgpu::CommandEncoderDescriptor {
@@ -245,24 +258,24 @@ impl Renderer {
         let missing = self.image.missing.len();
         self.prepare(&mut encoder, viewport);
         // BACKCORD port: the window's frame, on its canvas if it can be.
-        #[cfg_attr(
-            not(any(feature = "svg", feature = "image")),
-            expect(unused_mut, reason = "only pictures come late")
-        )]
-        let kept = changed.is_some_and(|mut changed| {
+        let kept = changed.is_some_and(|changed| {
             // A picture that wasn't there may be now, and the other way
             // round.
             #[cfg(any(feature = "svg", feature = "image"))]
-            {
-                changed.extend_from_slice(&self.image.missing);
+            let late = {
+                let late = self.image.missing.clone();
                 drop(self.image.missing.drain(..missing));
-            }
+                late
+            };
+            #[cfg(not(any(feature = "svg", feature = "image")))]
+            let late: Vec<Rectangle> = Vec::new();
             self.render_on_canvas(
                 &mut encoder,
                 target,
                 clear_color,
                 viewport,
                 &changed,
+                &late,
             )
         });
         if !kept {
@@ -338,17 +351,22 @@ impl Renderer {
         let text = &self.engine.text_pipeline;
         text.limit(moving.then_some(LETTERS_A_FRAME));
         swap::presented();
-        // New words among them: the letters are prepared, those that stayed
-        // kept.
-        if swap::words_next() {
-            self.prepared = None;
-        }
-        let mut changed = self.canvas.is_some().then(Vec::new);
-        swap::apply(self.layers.iter(), changed.as_mut());
+        self.screen = None;
+        self.drawing = clear_color.map(|color| canvas::Seen::of(viewport, color));
+        self.take_in(viewport);
+        let changed = self
+            .canvas
+            .is_some()
+            .then(|| std::mem::take(&mut self.changed));
         let encoder = self.draw(clear_color, frame, viewport, changed);
         let text = &self.engine.text_pipeline;
         text.limit(None);
+        #[cfg(any(feature = "svg", feature = "image"))]
+        if !self.image.missing.is_empty() {
+            self.drawing = None;
+        }
         if text.unfinished() {
+            self.drawing = None;
             if let Some(canvas) = &mut self.canvas {
                 canvas.anew();
             }
@@ -405,6 +423,8 @@ impl Renderer {
     pub(crate) fn release(&mut self) {
         self.layers = layer::Stack::new();
         self.prepared = None;
+        self.changed.clear();
+        self.screen = None;
         self.quad = quad::State::new();
         self.triangle = None;
         if let Some(canvas) = &mut self.canvas {
@@ -567,7 +587,10 @@ impl Renderer {
         // BACKCORD port: only pictures and parts were put in them since: the
         // letters are as they were.
         let now = Some((viewport.physical_size(), scale_factor));
-        let still = std::mem::replace(&mut self.prepared, now) == now;
+        // New words among them: the letters are prepared, those that stayed
+        // kept.
+        let words = std::mem::take(&mut self.words);
+        let still = std::mem::replace(&mut self.prepared, now) == now && !words;
 
         self.layers.merge();
 
@@ -1220,6 +1243,8 @@ impl core::Renderer for Renderer {
     fn reset(&mut self, new_bounds: Rectangle) {
         self.layers.reset(new_bounds);
         self.prepared = None;
+        self.changed.clear();
+        self.screen = None;
         // BACKCORD port: it's drawn anew.
         if let Some(canvas) = &mut self.canvas {
             canvas.anew();

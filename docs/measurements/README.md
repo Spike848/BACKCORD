@@ -388,6 +388,33 @@ at the file's own pace. On Windows H264 and AV1 play on the graphics card as wel
 `BACKCORD_FFMPEG` names another ffmpeg, and `BACKCORD_VIDEO_BENCH` a folder
 that keeps the files, so another build or Windows plays the same ones.
 
+## A watched stream's worker, and an MJPEG camera's colours
+
+`BACKCORD_STREAM_WORKER=PATH cargo test -p backcord-core --profile fast --lib
+spare_worker_cost -- --ignored --nocapture`, `PATH` being a built BACKCORD,
+prints how long a stream's worker takes to be ready once Discord has answered:
+started then, and started at the click on Watch.
+
+`cargo test -p backcord-core --profile fast --lib limit_range_cost -- --ignored
+--nocapture` prints what bringing a camera's picture into the limited range
+takes at 720p and 1080p, looked up in a table byte by byte and worked out many
+bytes at a time.
+
+## Connecting, and the list after READY
+
+`cargo test -p backcord-discord --profile fast --lib early_connection_cost --
+--ignored --nocapture` prints the time to IDENTIFY with the gateway's connection
+opened after the saved account is read and beside it, on made-up times for
+both: it shows what overlaps. The real gain is in the `startup:` line's
+`gateway connect`, `hello` and `READY`, over ten warm starts of each build in
+turn.
+
+`cargo test -p backcord-core --profile fast --lib ready_again_cost -- --ignored
+--nocapture` prints what the window's list of 300 servers of 67 channels costs
+after a READY that changed nothing, with every server made anew and with the
+ones of before. How many are equal on a real account is in the debug log
+(`servers READY left as they were`).
+
 ## The Discord tracker's hot paths
 
 `scripts/bench-discord [ROUNDS]` times the work the Discord session does
@@ -431,6 +458,22 @@ commit, unpack it apart (`git archive COMMIT | tar -x -C DIR`), copy
 `bench.rs` and the `mod bench` line in `service.rs` into it, and give it
 a `CARGO_TARGET_DIR` of its own.
 
+## Reading and saving a large account
+
+`cargo test -p backcord-discord --profile fast --lib account_cost --
+--ignored --nocapture` (`crates/backcord-discord/src/cache.rs`) makes up an
+account of 300 servers of 67 channels and 20,000 people, and prints the way
+before beside the one now:
+
+- the median of 21 reads of the whole save and of what changed since, one after
+  the other and side by side on two threads, in turn;
+- eight rounds of saves with two chat windows open, saved by all three
+  processes and by the main one alone: how many were whole, the KiB written
+  and the time.
+
+The files are in the system's cache by then; a first read from the disk takes
+longer. In the app, the `startup:` line's `session restored` has the read.
+
 ## A frame on a large account
 
 `cargo test -p backcord-iced --profile fast --lib frame_cost -- --ignored
@@ -448,6 +491,23 @@ moving pictures, a speaker's glow) redraw their own widgets with
 `request_redraw_at` and build nothing; the tree is built again only after
 a message. Friends' page of 1,000 friends, under WSL, is built and laid out in
 1.24 ms anew, 0.75 ms from what's kept.
+
+`switch_cost`, in the same file and run the same way, times going from one
+room to another: `App::sync` alone, between two rooms of 200 mixed messages and
+of one message each, then what of it grows with the messages, by itself: the
+rows, their looks, and the text laid out in them (`body_of`), of all 200 and of
+the last 30.
+
+What typing asks of the core is timed in `backcord-core`, each as it was once
+worked out beside as it is, in one run:
+
+```sh
+cargo test -p backcord-core --profile fast --lib typing_cost -- --ignored --nocapture
+```
+
+`emoji_typing_cost` has 100 servers of 100 emoji: a letter of a `:name`, a colon
+that closes none (`note:`), and the hover bar's three custom quick reactions.
+`mention_typing_cost` has a letter after an `@` among 1,000 members.
 
 With nothing happening, `wakes_at_rest` (`tests/plugin_audit.rs`) prints what
 the window's timers and widgets still ask for. Under WSL, with every plug-in on
@@ -497,6 +557,40 @@ graphics card.
 --nocapture` (`perf.rs`) prints what a frame of eight things done costs with
 Performance's slow frames noted, a tenth of them late, and without; it fails
 at 5 µs a frame. Measured under WSL: 19 ns without, 236 ns with.
+
+## What unpacking the background picture costs
+
+`cargo test -p backcord-iced --profile measure --lib unpack_cost -- --ignored
+--nocapture` (`pictures/packing.rs`) unpacks a 2560×1440 picture as one piece
+on one thread and in bands on one to eight, with the size it's kept at each
+way. In the window it's in the `perf:` line's longest frame as BACKCORD comes
+back from ten seconds minimized. Not measured yet.
+
+## What GIF tiles download again
+
+`cargo test -p backcord-core --profile measure --lib gif_tiles_cost -- --ignored
+--nocapture` (`discord_text/gifs.rs`) shows 60 tiles scrolled down, back up and
+opened again, with every one downloaded and with their files kept, and prints
+the downloads, their bytes and what decoding took; it uses no network.
+
+## The first zoom into a large picture
+
+The viewer uploads the full picture in the frame that first draws it zoomed
+(`Cache::upload_raster` in `vendor/iced_wgpu/src/image/cache.rs`). To measure
+it, with `BACKCORD_LOG=debug` and nothing else moving, open a picture of 4000×3000,
+wait until it's sharp, turn the wheel one notch, and read the `perf:` line's
+`late while moving` and longest wait; five times at 100% and at 150% display
+scale, against a second notch, which uploads nothing. Not measured yet.
+
+## What the Message Log's and Stalking's searches cost
+
+`cargo test -p backcord-iced --profile fast --lib message_log_cost -- --ignored
+--nocapture` (`message_log.rs`) prints what a view's search of a full log
+costs, worked out at each view as it was and kept as it is, and what reading
+the log at a change costs, copied and shared. `stalking_page_cost`
+(`backy/stalking.rs`), run the same way, prints the same of Stalking's viewer,
+and what reading its logs took on the window's thread beside what asking for
+them takes. Its logs are plain ones: sealed ones take longer to read.
 
 ## What each screen draws
 
@@ -594,6 +688,33 @@ after. DevTools' Performance, under GPU memory, lists it as `backcord
 canvas` while it's there, and says how many frames went each way and how much
 of the window those on it drew; DevTools itself redraws the window, so close it
 to measure.
+
+A frame whose changes are all under a solid card (flames or a video behind
+Settings) isn't shown at all; the same line counts them. To see it, open
+Settings so that its card hides all that moves in the window, and compare the
+GPU's share with and
+without `BACKCORD_CANVAS=0`: with nothing moving round the card, about one
+frame a second is left. `cargo test --profile fast -p iced_wgpu -- --ignored
+--nocapture under_a_card_costs` prints both ways in one run. For a shader
+that stays between its frames (Animated Background at 30 frames a second with
+the typing dots over it, a video with Upscale), `a_shader_that_stays` in the
+same place prints the pixels drawn before and now.
+
+Whether windows on screens of different rates hold each other back isn't
+measured yet. One thread draws them all, and each frame waits for its own
+window's screen (`get_current_texture` in
+`vendor/iced_wgpu/src/window/compositor.rs`), so a window that moves at 60 a
+second may take turns from one at 144. It takes two screens of different
+rates and Intel's PresentMon, which logs each window's presents by its swap
+chain. Pop a call or a video with AI Smoothness out, which moves at every
+frame, scroll a long channel in the main window on the fast screen without a
+stop, and log 30 seconds each with the popped-out window closed, on the fast
+screen, and on the slow one. The main window's time between presents going
+from the fast screen's (6.9 ms at 144 Hz) towards the slow one's (16.7 ms)
+only in the last case says it does; the same in all three says it doesn't.
+Without PresentMon, the `perf:` line's `late while moving` says the time
+between frames too, for those the scroll has drawn whole; its slow frames then
+name `Waiting for the graphics card`.
 
 The window's swap chain holds three buffers rather than two (at 1920×1080,
 8 MB more), so a frame that takes longer than one refresh isn't missed on the

@@ -16,6 +16,20 @@ fn owned<T: Clone>(list: &[Arc<T>]) -> Vec<T> {
     list.iter().map(|item| (**item).clone()).collect()
 }
 
+/// The median time `work` takes, of `rounds` runs: for the tests that print
+/// what something costs.
+fn median(rounds: usize, mut work: impl FnMut()) -> std::time::Duration {
+    let mut times: Vec<_> = (0..rounds)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            work();
+            started.elapsed()
+        })
+        .collect();
+    times.sort();
+    times[times.len() / 2]
+}
+
 fn connected() -> Application {
     let mut app = Application::default();
     app.apply(Event::Connected {

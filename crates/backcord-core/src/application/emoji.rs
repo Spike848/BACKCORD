@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// How many custom emoji's places are kept at once: more than the reactions
+/// offered, and those counted that are gone, come to.
+#[cfg(feature = "discord")]
+const EMOJI_AT: usize = 256;
+
+/// Where Discord's lists hold the custom emoji asked for by id, the server
+/// and the emoji in it, and which they don't: the quick reactions ask on each
+/// draw, and looked through every server's emoji each time. Only the place is
+/// kept, for the snapshot it was found in, so whether one may be used is
+/// worked out each time it's asked.
+#[cfg(feature = "discord")]
+#[derive(Default)]
+pub(super) struct EmojiAt {
+    /// The snapshot they're the places in. Held weakly: another can't be
+    /// mistaken for it, and it goes once the lists let go of it.
+    of: std::sync::Weak<backcord_discord::service::Snapshot>,
+    at: HashMap<String, Option<(usize, usize)>>,
+}
+
 impl Application {
     /// Whether the Discord account has Nitro, which join sounds need.
     pub fn discord_nitro(&self) -> bool {
@@ -179,48 +198,146 @@ impl Application {
         Vec::new()
     }
 
-    /// The custom emoji this account may use in the selected room, by server, the
-    /// room's own server first: with Nitro every server's, and without it only
-    /// that server's, none animated; with Fake Nitro every one.
-    pub fn usable_emoji(&self) -> Vec<chat::EmojiSet> {
-        self.emoji_sets()
-            .into_iter()
-            .map(|set| chat::EmojiSet {
-                emoji: set.emoji.into_iter().filter(|emoji| emoji.usable).collect(),
-                ..set
+    /// The custom emoji this account may use in the selected room, the room's
+    /// own server's first: with Nitro every server's, and without it only
+    /// that server's, none animated; with Fake Nitro every one. Those
+    /// [`Application::emoji_sets`] says are usable, in its order, borrowed: a
+    /// `:name` being typed looks through them on each key.
+    pub fn usable_emoji(&self) -> impl Iterator<Item = crate::emoji::Usable<'_>> {
+        #[cfg(feature = "discord")]
+        {
+            self.discord.iter().flat_map(move |snapshot| {
+                let room = self.state.selected.as_deref();
+                let here = room.and_then(discord::parse_room).map(|(guild, _)| guild);
+                let fake = crate::extras::fake_nitro().on;
+                let nitro = self.discord_nitro();
+                let external =
+                    nitro && self.may_use_external_in(room, chat::Permission::UseExternalEmojis);
+                let mut servers: Vec<_> = snapshot.servers.iter().collect();
+                servers.sort_by_key(|server| Some(server.id.as_str()) != here);
+                servers.into_iter().flat_map(move |server| {
+                    let ours = Some(server.id.as_str()) == here;
+                    server
+                        .emojis
+                        .iter()
+                        .filter(move |emoji| {
+                            let usable = if ours {
+                                nitro || !emoji.animated
+                            } else {
+                                external
+                            };
+                            emoji.available && (fake || usable)
+                        })
+                        .map(move |emoji| crate::emoji::Usable {
+                            name: emoji.name.trim_matches(':'),
+                            id: &emoji.id,
+                            animated: emoji.animated,
+                            server: &server.name,
+                        })
+                })
             })
-            .filter(|set| !set.emoji.is_empty())
-            .collect()
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            std::iter::empty()
+        }
+    }
+
+    /// The server and the emoji Discord's lists hold under `id`, the place
+    /// found once for each snapshot (see [`EmojiAt`]).
+    #[cfg(feature = "discord")]
+    fn emoji_place<'a>(
+        &self,
+        snapshot: &'a Arc<backcord_discord::service::Snapshot>,
+        id: &str,
+    ) -> Option<(
+        &'a backcord_discord::ready::Server,
+        &'a backcord_discord::ready::Emoji,
+    )> {
+        let mut known = self
+            .emoji_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !std::ptr::eq(known.of.as_ptr(), Arc::as_ptr(snapshot)) {
+            known.at.clear();
+            known.of = Arc::downgrade(snapshot);
+        }
+        let place = if let Some(place) = known.at.get(id) {
+            *place
+        } else {
+            let place = snapshot
+                .servers
+                .iter()
+                .enumerate()
+                .find_map(|(server, held)| {
+                    let emoji = held.emojis.iter().position(|emoji| emoji.id == id)?;
+                    Some((server, emoji))
+                });
+            if known.at.len() >= EMOJI_AT {
+                known.at.clear();
+            }
+            known.at.insert(id.to_owned(), place);
+            place
+        };
+        let (server, emoji) = place?;
+        let server: &backcord_discord::ready::Server = snapshot.servers.get(server)?;
+        Some((server, server.emojis.get(emoji)?))
+    }
+
+    /// The custom emoji `id` as [`Application::emoji_by_id`] gives it, for
+    /// what asks for a few on each draw.
+    pub fn known_emoji(&self, id: &str) -> Option<chat::CustomEmoji> {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = &self.discord {
+            let (server, emoji) = self.emoji_place(snapshot, id)?;
+            let here = self
+                .state
+                .selected
+                .as_deref()
+                .and_then(discord::parse_room)
+                .map(|(guild, _)| guild);
+            let ours = Some(server.id.as_str()) == here;
+            return emoji.available.then(|| chat::CustomEmoji {
+                text: format!(":{}:", emoji.name),
+                id: emoji.id.clone(),
+                animated: emoji.animated,
+                usable: crate::extras::fake_nitro().on
+                    || self.discord_nitro()
+                    || (ours && !emoji.animated),
+                picture: backcord_discord::ready::custom_emoji(
+                    &emoji.id,
+                    emoji.animated,
+                    chat::EMOJI_PICTURE_SIZE,
+                ),
+            });
+        }
+        #[cfg(not(feature = "discord"))]
+        let _ = id;
+        None
     }
 
     /// Whether this account may react here with the custom emoji `id`: one
     /// a server it's in still has, the open room's own unless it moves, any
     /// other with Nitro where external emoji are allowed. Fake Nitro's links
-    /// can't be reactions. Without Nitro only the open server's few are
-    /// looked through, as this is asked on each draw.
+    /// can't be reactions.
     fn may_react_with(&self, id: &str) -> bool {
         #[cfg(feature = "discord")]
         if let Some(snapshot) = &self.discord {
             let room = self.state.selected.as_deref();
             let here = room.and_then(discord::parse_room).map(|(guild, _)| guild);
             let nitro = self.discord_nitro();
-            return snapshot
-                .servers
-                .iter()
-                .filter(|server| nitro || Some(server.id.as_str()) == here)
-                .find_map(|server| {
-                    let emoji = server.emojis.iter().find(|emoji| emoji.id == id)?;
-                    let ours = Some(server.id.as_str()) == here;
-                    Some(
-                        emoji.available
-                            && if ours {
-                                nitro || !emoji.animated
-                            } else {
-                                self.may_use_external_in(room, chat::Permission::UseExternalEmojis)
-                            },
-                    )
-                })
-                .unwrap_or(false);
+            return self
+                .emoji_place(snapshot, id)
+                .is_some_and(|(server, emoji)| {
+                    emoji.available
+                        && if Some(server.id.as_str()) == here {
+                            nitro || !emoji.animated
+                        } else {
+                            nitro
+                                && self
+                                    .may_use_external_in(room, chat::Permission::UseExternalEmojis)
+                        }
+                });
         }
         #[cfg(not(feature = "discord"))]
         let _ = id;
@@ -245,12 +362,16 @@ impl Application {
             }
             _ => true,
         };
-        let mut used: Vec<_> = self.reaction_uses.iter().collect();
-        used.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        // The most used first, and by name of those used alike: only the few
+        // taken are put in order, as each draw of the hover bar asks.
+        let mut used: std::collections::BinaryHeap<_> = self
+            .reaction_uses
+            .iter()
+            .map(|(key, count)| (*count, std::cmp::Reverse(key.as_str())))
+            .collect();
         let mut frequent: Vec<String> = Vec::with_capacity(count);
-        for key in used
-            .into_iter()
-            .map(|(key, _)| key.as_str())
+        for key in std::iter::from_fn(|| used.pop())
+            .map(|(_, std::cmp::Reverse(key))| key)
             .chain(DEFAULT_REACTIONS)
         {
             if frequent.len() == count {

@@ -1587,7 +1587,7 @@ fn fake_nitro_unlocks_every_emoji_and_sends_those_it_may_not_use_as_links() {
             .iter()
             .all(|emoji| emoji.usable)
     );
-    assert!(app.usable_emoji().iter().any(|set| set.id == "20"));
+    assert!(app.usable_emoji().any(|emoji| emoji.server == "Elsewhere"));
     assert_eq!(
         sent(&mut app, ":talk: :dance: hi:party:"),
         "<:talk:5> https://cdn.discordapp.com/emojis/7.gif?size=64&quality=lossless&name=dance \
@@ -1803,4 +1803,362 @@ fn a_search_left_open_asks_the_new_gif_provider() {
         Effect::Backend(Command::Discord(DiscordCommand::Gifs(Some(query)))) if query == "happy"
     )));
     assert!(app.state.gifs.loading);
+}
+
+/// An account with Nitro.
+#[cfg(feature = "discord")]
+fn with_nitro() -> backcord_discord::service::Account {
+    backcord_discord::service::Account {
+        username: String::new(),
+        name: "Alice".into(),
+        avatar: String::new(),
+        decoration: None,
+        nameplate: None,
+        premium_type: 2,
+        mfa_enabled: false,
+        has_email: true,
+        nsfw_allowed: false,
+        nsfw_commands_in_dms: false,
+        premium_group: 0,
+        reaction_notifications: 0,
+        convert_emoticons: true,
+        email_verified: false,
+        required_action: None,
+        typing_style: None,
+        auth_session: None,
+    }
+}
+
+/// An account with Nitro in `servers` servers of `each` emoji, some of one
+/// name, the last server's channel open.
+#[cfg(feature = "discord")]
+fn many_emoji(servers: usize, each: usize) -> Application {
+    use backcord_discord::{
+        ready::{Emoji, Server},
+        service::Snapshot,
+    };
+    let names = ["smile", "Smirk", "POGGERS", "wave_hi", "bigSmile", "cat"];
+    let mut app = connected();
+    app.discord = Some(Arc::new(Snapshot {
+        user_id: Some("1".into()),
+        account: Some(with_nitro()),
+        servers: (0..servers)
+            .map(|server| {
+                MarkedServer::from(Server {
+                    id: format!("{}", 100 + server),
+                    name: format!("Server {server}"),
+                    emojis: Arc::new(
+                        (0..each)
+                            .map(|at| Emoji {
+                                id: format!("{}", 1_400_000_000_000_000_000 + server * each + at),
+                                name: match at % 7 {
+                                    6 => names[at % names.len()].to_owned(),
+                                    kind => format!("{}{at}", names[kind]),
+                                },
+                                animated: at % 3 == 0,
+                                available: at % 11 != 0,
+                            })
+                            .collect(),
+                    ),
+                    ..Default::default()
+                })
+            })
+            .collect(),
+        ..Default::default()
+    }));
+    app.state.selected = Some(format!("discord:{}:1", 99 + servers));
+    app
+}
+
+/// The usable emoji as they were once listed: every server's copied, then
+/// those that aren't usable left out.
+#[cfg(feature = "discord")]
+fn copied_usable(app: &Application) -> Vec<crate::chat::EmojiSet> {
+    app.emoji_sets()
+        .into_iter()
+        .map(|mut set| {
+            set.emoji.retain(|emoji| emoji.usable);
+            set
+        })
+        .filter(|set| !set.emoji.is_empty())
+        .collect()
+}
+
+/// What a `:name` suggested as once worked out, from [`copied_usable`]: each
+/// one's key, name, picture and server.
+#[cfg(feature = "discord")]
+fn copied_suggestions(
+    app: &Application,
+    query: &str,
+    limit: usize,
+) -> Vec<(String, String, Option<String>, Option<String>)> {
+    let sets = copied_usable(app);
+    let query = query.to_lowercase();
+    let rank = |name: &str| {
+        let lower = name.to_lowercase();
+        if lower == query {
+            Some(0)
+        } else if lower.starts_with(&query) {
+            Some(1)
+        } else if lower.contains(&query) {
+            Some(2)
+        } else {
+            None
+        }
+    };
+    let mut found = Vec::new();
+    for emoji in sets.iter().flat_map(|set| &set.emoji) {
+        let name = emoji.text.trim_matches(':');
+        if let Some(rank) = rank(name) {
+            found.push((
+                rank,
+                false,
+                name.to_owned(),
+                crate::emoji::custom_key(emoji),
+            ));
+        }
+    }
+    for emoji in crate::emoji::table::iter().filter(|emoji| crate::emoji::offered(emoji, |_| true))
+    {
+        if let Some((rank, code)) = emoji
+            .shortcodes()
+            .filter_map(|code| Some((rank(code)?, code)))
+            .min_by_key(|(rank, _)| *rank)
+        {
+            found.push((rank, true, code.to_owned(), emoji.as_str().to_owned()));
+        }
+    }
+    found.sort_by_key(|(rank, unicode, ..)| (*rank, *unicode));
+    found
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, name, key)| {
+            let custom = key.split_once(':').and_then(|(_, id)| {
+                sets.iter()
+                    .flat_map(|set| set.emoji.iter().map(move |emoji| (set, emoji)))
+                    .find(|(_, emoji)| emoji.id == id)
+            });
+            let picture = custom.map(|(_, emoji)| emoji.picture.clone());
+            let server = custom.map(|(set, _)| set.server.clone());
+            (key, format!(":{name}:"), picture, server)
+        })
+        .collect()
+}
+
+/// [`copied_suggestions`], as the window asks for them now.
+#[cfg(feature = "discord")]
+fn suggested(
+    app: &Application,
+    query: &str,
+    limit: usize,
+) -> Vec<(String, String, Option<String>, Option<String>)> {
+    crate::emoji::suggestions(query, app.usable_emoji(), |_| true, limit)
+        .into_iter()
+        .map(|one| {
+            let picture = one.custom.and_then(|custom| {
+                crate::discord::custom_emoji_picture(custom.id, custom.animated)
+            });
+            let server = one.custom.map(|custom| custom.server.to_owned());
+            (one.found.key, one.found.name, picture, server)
+        })
+        .collect()
+}
+
+/// A `:name` suggests the same emoji in the same order, with their pictures
+/// and servers, as with every server's emoji copied first.
+#[test]
+#[cfg(feature = "discord")]
+fn a_colon_word_suggests_as_with_every_emoji_copied() {
+    let mut app = many_emoji(5, 40);
+    for nitro in [true, false] {
+        if !nitro {
+            let mut snapshot = (**app.discord.as_ref().expect("the account")).clone();
+            snapshot.account = None;
+            app.discord = Some(Arc::new(snapshot));
+        }
+        for query in ["smi", "SMI", "smile", "pog", "_h", "2", "cat", "zzz"] {
+            for limit in [10, 80] {
+                assert_eq!(
+                    suggested(&app, query, limit),
+                    copied_suggestions(&app, query, limit),
+                    "{query}, {limit}, Nitro: {nitro}"
+                );
+            }
+        }
+    }
+    assert!(
+        suggested(&app, "smi", 10)
+            .iter()
+            .any(|(.., server)| server.as_deref() == Some("Server 4")),
+        "without Nitro, the open server's"
+    );
+}
+
+/// The usable emoji are those the picker shows as usable, in its order,
+/// whatever this account has and wherever it writes.
+#[test]
+#[cfg(feature = "discord")]
+fn the_usable_emoji_are_the_pickers_usable_ones() {
+    use crate::extras::{FakeNitro, test_fake_nitro};
+    let mut app = many_emoji(3, 20);
+    let same = |app: &Application| {
+        let copied: Vec<_> = copied_usable(app)
+            .into_iter()
+            .flat_map(|set| {
+                set.emoji
+                    .into_iter()
+                    .map(move |emoji| (emoji, set.server.clone()))
+            })
+            .map(|(emoji, server)| {
+                let name = emoji.text.trim_matches(':').to_owned();
+                (name, emoji.id, emoji.animated, server)
+            })
+            .collect();
+        let usable: Vec<_> = app
+            .usable_emoji()
+            .map(|emoji| {
+                let (name, id) = (emoji.name.to_owned(), emoji.id.to_owned());
+                (name, id, emoji.animated, emoji.server.to_owned())
+            })
+            .collect();
+        assert_eq!(usable, copied);
+        usable.len()
+    };
+    let all = same(&app);
+    app.state.selected = Some("dm".into());
+    assert_eq!(same(&app), all, "Nitro's go anywhere");
+    let mut snapshot = (**app.discord.as_ref().expect("the account")).clone();
+    snapshot.account = None;
+    app.discord = Some(Arc::new(snapshot));
+    assert_eq!(same(&app), 0, "none in a DM without it");
+    app.state.selected = Some("discord:101:1".into());
+    assert!(same(&app) > 0, "the open server's still ones");
+    test_fake_nitro(FakeNitro {
+        on: true,
+        ..FakeNitro::OFF
+    });
+    assert_eq!(same(&app), all);
+    test_fake_nitro(FakeNitro::OFF);
+}
+
+/// A quick reaction's place is kept, never whether it may be used: another
+/// room, Nitro come, the servers in another order, an emoji taken away.
+#[test]
+#[cfg(feature = "discord")]
+fn an_emoji_known_by_id_follows_every_change() {
+    use crate::extras::{FakeNitro, test_fake_nitro};
+    let mut app = without_nitro();
+    let usable = |app: &Application| {
+        for id in ["5", "6", "7", "404"] {
+            let ids = HashSet::from([id]);
+            assert_eq!(
+                app.known_emoji(id),
+                app.emoji_by_id(&ids).into_iter().next(),
+                "{id}"
+            );
+        }
+        ["5", "6", "7"].map(|id| app.known_emoji(id).is_some_and(|emoji| emoji.usable))
+    };
+    app.remember_reaction_uses(HashMap::from([("party:6".to_owned(), 3)]));
+    assert_eq!(usable(&app), [true, false, false]);
+    assert_eq!(app.frequent_reactions(1), ["👍"]);
+    app.state.selected = Some("discord:20:1".into());
+    assert_eq!(usable(&app), [false, true, false], "in the other server");
+    assert_eq!(app.frequent_reactions(1), ["party:6"]);
+    app.state.selected = Some("discord:10:21".into());
+    assert_eq!(usable(&app), [true, false, false]);
+    // Nitro comes.
+    let mut snapshot = (**app.discord.as_ref().expect("the account")).clone();
+    snapshot.account = Some(with_nitro());
+    app.discord = Some(Arc::new(snapshot.clone()));
+    assert_eq!(usable(&app), [true; 3]);
+    assert_eq!(app.frequent_reactions(1), ["party:6"]);
+    // The servers in another order, then its emoji kept but not usable.
+    snapshot.servers.reverse();
+    app.discord = Some(Arc::new(snapshot.clone()));
+    assert_eq!(usable(&app), [true; 3]);
+    let elsewhere = Arc::make_mut(&mut snapshot.servers[0].server);
+    let mut emojis = (*elsewhere.emojis).clone();
+    emojis[0].available = false;
+    elsewhere.emojis = Arc::new(emojis);
+    app.discord = Some(Arc::new(snapshot.clone()));
+    assert_eq!(usable(&app), [true, false, true]);
+    assert!(app.known_emoji("6").is_none());
+    assert_eq!(app.frequent_reactions(1), ["👍"]);
+    // Nitro goes; Fake Nitro shows them, but not as reactions.
+    snapshot.account = None;
+    app.discord = Some(Arc::new(snapshot));
+    assert_eq!(usable(&app), [true, false, false]);
+    test_fake_nitro(FakeNitro {
+        on: true,
+        ..FakeNitro::OFF
+    });
+    assert_eq!(usable(&app), [true, false, true]);
+    test_fake_nitro(FakeNitro::OFF);
+    app.discord = None;
+    assert_eq!(usable(&app), [false; 3], "signed out");
+}
+
+/// What a letter of a `:name`, a colon that closes none and the hover bar's
+/// quick reactions cost with 100 servers of 100 emoji: with every one copied
+/// or looked through, as they were, and as they are.
+#[test]
+#[cfg(feature = "discord")]
+#[ignore = "measures what emoji cost; run it by name with --ignored --nocapture"]
+fn emoji_typing_cost() {
+    use std::hint::black_box;
+    let mut app = many_emoji(100, 100);
+    let ids: Vec<String> = (0..3)
+        .map(|at| format!("{}", 1_400_000_000_000_009_000_u64 + at * 300 + 1))
+        .collect();
+    app.remember_reaction_uses(
+        ids.iter()
+            .map(|id| (format!("smile:{id}"), 1000))
+            .chain((0..200).map(|at| (format!("gone:{at}"), at)))
+            .collect(),
+    );
+    assert!(ids.iter().all(|id| app.known_emoji(id).is_some()));
+    let rows = [
+        (
+            "`:smi`",
+            median(60, || drop(black_box(copied_suggestions(&app, "smi", 80)))),
+            median(60, || drop(black_box(suggested(&app, "smi", 80)))),
+        ),
+        (
+            "`note:`",
+            median(60, || drop(black_box(copied_usable(&app)))),
+            median(60, || {
+                black_box(crate::emoji::typed("note:", 5, app.usable_emoji()));
+            }),
+        ),
+        (
+            "3 quick reactions",
+            median(200, || {
+                let mut used: Vec<_> = app.reaction_uses.iter().collect();
+                used.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+                black_box(&used);
+                let snapshot = app.discord.as_ref().expect("the account");
+                for id in &ids {
+                    // Whether it may be used, then its picture.
+                    black_box(
+                        snapshot
+                            .servers
+                            .iter()
+                            .find_map(|server| server.emojis.iter().find(|emoji| emoji.id == *id)),
+                    );
+                    black_box(app.emoji_by_id(&HashSet::from([id.as_str()])));
+                }
+            }),
+            median(200, || {
+                black_box(app.frequent_reactions(3));
+                for id in &ids {
+                    black_box(app.known_emoji(id));
+                }
+            }),
+        ),
+    ];
+    eprintln!("100 servers of 100 emoji (median, as it was and as it is):");
+    for (what, was, is) in rows {
+        eprintln!("  {what:<18} {was:>12?} {is:>12?}");
+    }
 }

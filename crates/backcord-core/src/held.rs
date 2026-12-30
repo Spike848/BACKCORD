@@ -99,7 +99,9 @@ pub fn everywhere() -> Vec<Row> {
         let (spare, frames) = crate::discord_audio::spare_held();
         let (replay, replayed) = crate::clips::held();
         let (log, logged) = crate::message_log::held();
+        let (gifs, gif_files) = crate::gif_files::held();
         rows.extend([
+            Row::new("Pictures", "Files of GIFs searched", gifs, gif_files),
             Row::new("Call", "Sound frames to use again", spare, frames),
             SOUNDS.row("Call", "Soundboard files"),
             Row {

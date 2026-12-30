@@ -614,7 +614,17 @@ impl shader::Primitive for Frame {
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect();
-        queue.write_buffer(&pipeline.uniforms, 0, &bytes);
+        if pipeline.shows != bytes {
+            queue.write_buffer(&pipeline.uniforms, 0, &bytes);
+            pipeline.shows = bytes;
+            pipeline.turn += 1;
+        }
+    }
+
+    /// The same picture until it moves on: with fewer frames asked for than
+    /// the screen's, what else moves between two has only its own place drawn.
+    fn drawn(&self, pipeline: &Pipeline) -> Option<u64> {
+        Some(pipeline.turn)
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut iced::wgpu::RenderPass<'_>) -> bool {
@@ -630,6 +640,10 @@ pub struct Pipeline {
     pipeline: iced::wgpu::RenderPipeline,
     uniforms: iced::wgpu::Buffer,
     bind: iced::wgpu::BindGroup,
+    /// What `uniforms` holds, all that its picture is made from, and how
+    /// many times that became something else.
+    shows: Vec<u8>,
+    turn: u64,
 }
 
 impl shader::Pipeline for Pipeline {
@@ -704,6 +718,8 @@ impl shader::Pipeline for Pipeline {
             pipeline,
             uniforms,
             bind,
+            shows: Vec::new(),
+            turn: 0,
         }
     }
 }
@@ -1258,6 +1274,64 @@ mod tests {
         let uniforms = frame.uniforms(&Rectangle::new(Point::ORIGIN, Size::new(800.0, 600.0)), 1.5);
         assert_eq!(&uniforms[..7], &[0.0, 0.0, 1200.0, 900.0, 3.5, 2.0, 1.0]);
         assert_eq!(std::mem::size_of_val(&uniforms), 64);
+    }
+
+    /// The window leaves the pack as it is while this says it's the same
+    /// picture: until it moves on, or is drawn in another place.
+    #[test]
+    fn a_pack_drawn_again_at_the_same_moment_is_the_same_picture() {
+        use iced::wgpu;
+        use shader::{Pipeline as _, Primitive as _};
+
+        fn now<T>(future: impl Future<Output = T>) -> Option<T> {
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            match std::pin::pin!(future).poll(&mut context) {
+                std::task::Poll::Ready(value) => Some(value),
+                std::task::Poll::Pending => None,
+            }
+        }
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::from_env().unwrap_or_default(),
+            ..Default::default()
+        });
+        let adapter = now(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
+        let Some(Ok(adapter)) = adapter else {
+            return;
+        };
+        let made = now(adapter.request_device(&wgpu::DeviceDescriptor::default()));
+        let Some(Ok((device, queue))) = made else {
+            return;
+        };
+
+        let mut pipeline = Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+        let moment = Arc::new(Moment::default());
+        let frame = Frame {
+            pack: 0.0,
+            speed: 1.0,
+            moment: moment.clone(),
+            accent: [1.0, 0.0, 0.0, 1.0],
+            base: [0.0, 0.0, 0.0, 1.0],
+        };
+        let viewport = shader::Viewport::with_physical_size(Size::new(800, 600), 1.0);
+        let mut drawn = |width: f32| {
+            let bounds = Rectangle::new(Point::ORIGIN, Size::new(width, 600.0));
+            frame.prepare(&mut pipeline, &device, &queue, &bounds, &viewport);
+            frame.drawn(&pipeline).expect("it always says")
+        };
+        let mut last = drawn(800.0);
+        assert_eq!(drawn(800.0), last, "nothing moved");
+        for (what, value) in [
+            (&moment.seconds, 0.5),
+            (&moment.detail, 1.0),
+            (&moment.level, 0.25),
+        ] {
+            Moment::put(what, value);
+            let now = drawn(800.0);
+            assert_ne!(now, last);
+            assert_eq!(drawn(800.0), now);
+            last = now;
+        }
+        assert_ne!(drawn(700.0), last, "another box");
     }
 
     #[test]

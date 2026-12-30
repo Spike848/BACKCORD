@@ -4,8 +4,18 @@
 //! each with its own words and default, Open Stalking Folder and Export
 //! Logs, which saves the logs, sealed on disk, as plain JSON where the
 //! person chooses; the targets, written as user ids apart by commas or chosen from a person's
-//! menu (Stalk and Unstalk); and the log viewer, its entries searched.
+//! menu (Stalk and Unstalk); and the log viewer, its entries searched. The
+//! logs are read off the window's thread, the ones read before showing until
+//! then, and searched once for each change, not at each view.
 //! Turning it on the first time asks first, with the same warning.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use backcord_core::{
     chat,
@@ -33,6 +43,7 @@ use crate::{
     menus::{MenuAct, MenuRow},
     pictures::Icon,
     settings::Event as SettingsEvent,
+    theme::Theme,
 };
 
 /// The most log entries the viewer shows.
@@ -54,35 +65,105 @@ const API_RISK: &str = "This plugin is not flagged for bulk Discord API automati
 /// whether turning it on is being asked.
 #[derive(Debug, Default)]
 pub struct Stalking {
-    entries: Vec<Entry>,
-    /// The logs' version they were read at; none before they were.
+    entries: Arc<Vec<Entry>>,
+    /// The logs' version they were last asked for at, and the account's
+    /// folder they're of; none before.
     version: Option<u64>,
-    pub query: String,
+    folder: Option<PathBuf>,
+    /// The ask whose answer is still to come.
+    asked: Option<u64>,
+    /// This account's logs were read: before, how many there are isn't known.
+    known: bool,
+    query: String,
+    /// Where in `entries` those the search finds are. [`Self::search`]
+    /// follows each change of either.
+    found: Vec<usize>,
     /// The first turning on waits for the warning's answer.
     pub asking: bool,
 }
 
 impl Stalking {
-    /// Reads the logs again.
-    pub fn read(&mut self) {
-        self.version = Some(stalking::version());
-        self.entries = stalking::logs();
+    /// Has the logs read again.
+    pub fn read(&mut self) -> Task<Message> {
+        self.read_from(stalking::folder())
     }
 
-    /// Reads the logs again if one was written.
-    pub fn fresh(&mut self) {
-        if self.version != Some(stalking::version()) {
-            self.read();
+    /// Has the logs read again if one was written, or the account is another;
+    /// one still being read is waited for first.
+    fn fresh(&mut self) -> Task<Message> {
+        let folder = stalking::folder();
+        let same = self.folder == folder;
+        if same && (self.asked.is_some() || self.version == Some(stalking::version())) {
+            return Task::none();
         }
+        self.read_from(folder)
+    }
+
+    /// Has the logs under `folder` read, on a thread of their own. Those
+    /// shown stay until they come ([`Self::take`]), but another account's.
+    fn read_from(&mut self, folder: Option<PathBuf>) -> Task<Message> {
+        /// Counts the asks, those of pages closed since too.
+        static ASKS: AtomicU64 = AtomicU64::new(0);
+        if self.folder != folder {
+            self.entries = Arc::default();
+            self.found.clear();
+            self.known = false;
+        }
+        // Before they're read: one written meanwhile has them read again.
+        self.version = Some(stalking::version());
+        self.folder.clone_from(&folder);
+        let Some(folder) = folder else {
+            // No account, no logs.
+            self.asked = None;
+            self.known = true;
+            return Task::none();
+        };
+        let ask = ASKS.fetch_add(1, Ordering::Relaxed);
+        self.asked = Some(ask);
+        Task::perform(
+            async move {
+                let read = tokio::task::spawn_blocking(move || stalking::logs_in(&folder));
+                match read.await {
+                    Ok(entries) => Some(Arc::new(entries)),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read Stalking's logs");
+                        None
+                    }
+                }
+            },
+            move |entries| message(Event::Read(ask, entries)),
+        )
+    }
+
+    /// Takes in the logs read for `ask`, none if they couldn't be, while
+    /// `folder` is the account's. False for an older ask's, or another
+    /// account's, which are let go.
+    fn take(&mut self, ask: u64, entries: Option<Arc<Vec<Entry>>>, folder: Option<&Path>) -> bool {
+        if self.asked != Some(ask) || self.folder.as_deref() != folder {
+            return false;
+        }
+        self.asked = None;
+        self.known = true;
+        if let Some(entries) = entries {
+            self.entries = entries;
+            self.search();
+        }
+        true
+    }
+
+    /// Works out again which entries the search finds.
+    fn search(&mut self) {
+        let words = self.query.trim().to_lowercase();
+        let entries = self.entries.iter().enumerate();
+        self.found = entries
+            .filter(|(_, entry)| entry.matches(&words))
+            .map(|(at, _)| at)
+            .collect();
     }
 
     /// The entries the search finds, the newest first.
-    pub fn found(&self) -> Vec<&Entry> {
-        let words = self.query.trim().to_lowercase();
-        self.entries
-            .iter()
-            .filter(|entry| entry.matches(&words))
-            .collect()
+    fn found(&self) -> impl Iterator<Item = &Entry> {
+        self.found.iter().map(|at| &self.entries[*at])
     }
 }
 
@@ -96,6 +177,8 @@ pub enum Event {
     /// A target's Unstalk, by user id.
     Unstalk(String),
     Query(String),
+    /// The logs read for the ask with this number, none if they couldn't be.
+    Read(u64, Option<Arc<Vec<Entry>>>),
     OpenFolder,
     /// Asks where to save the logs in the clear, and saves them there.
     Export,
@@ -182,7 +265,16 @@ pub fn update(stalking: &mut Stalking, event: Event, cx: &mut Cx<'_>) -> Task<Me
                 .collect();
             super::set(Setting::StalkingTargets(left.join(",")), cx);
         }
-        Event::Query(query) => stalking.query = query,
+        Event::Query(query) => {
+            stalking.query = query;
+            stalking.search();
+        }
+        // One written since is read at the page's next look.
+        Event::Read(ask, entries) => {
+            if stalking.take(ask, entries, stalking::folder().as_deref()) {
+                return Task::none();
+            }
+        }
         Event::OpenFolder => {
             if let Some(folder) = stalking::folder() {
                 crate::browser::open_folder(&folder);
@@ -191,8 +283,7 @@ pub fn update(stalking: &mut Stalking, event: Event, cx: &mut Cx<'_>) -> Task<Me
         Event::Export => return export(),
         Event::Exported(words) => exported(words, cx),
     }
-    stalking.fresh();
-    Task::none()
+    stalking.fresh()
 }
 
 /// Asks where to save the logs, in Downloads unless another folder is
@@ -248,8 +339,8 @@ pub fn exported(words: Option<String>, cx: &mut Cx<'_>) {
 }
 
 /// The page's look for changes: the logs read again once written.
-pub fn tick(stalking: &mut Stalking) {
-    stalking.fresh();
+pub fn tick(stalking: &mut Stalking) -> Task<Message> {
+    stalking.fresh()
 }
 
 /// Tells the notices waiting, while Stalking is on and stalks someone: the
@@ -315,6 +406,19 @@ pub fn page<'a>(stalking: &'a Stalking, cx: Ctx<'a>) -> Vec<Element<'a, Message>
     let prefs = &cx.layout.prefs;
     let on = on(prefs);
     let logging = switched(prefs, Switch::EnableLogging);
+    let mut tags = vec![
+        kit::chip(theme, t(format!("{} targets", targets(prefs).len())), true),
+        kit::chip(
+            theme,
+            if logging {
+                tr("Logging on")
+            } else {
+                tr("Logging off")
+            },
+            true,
+        ),
+    ];
+    tags.extend(count(stalking, theme, true));
     vec![
         kit::hero(
             cx.look,
@@ -323,23 +427,7 @@ pub fn page<'a>(stalking: &'a Stalking, cx: Ctx<'a>) -> Vec<Element<'a, Message>
             tr(
                 "Notifies you whenever a person you choose does something: comes online, changes status, starts an activity, joins or leaves voice. It only hears what Discord already sends BACKCORD and asks it for nothing; its logs stay on this computer.",
             ),
-            vec![
-                kit::chip(theme, t(format!("{} targets", targets(prefs).len())), true),
-                kit::chip(
-                    theme,
-                    if logging {
-                        tr("Logging on")
-                    } else {
-                        tr("Logging off")
-                    },
-                    true,
-                ),
-                kit::chip(
-                    theme,
-                    t(format!("{} entries", stalking.entries.len())),
-                    true,
-                ),
-            ],
+            tags,
         ),
         warning(cx),
         settings_panel(on, !stalking.entries.is_empty(), cx),
@@ -507,21 +595,24 @@ fn action_name(action: &str) -> &'static str {
     }
 }
 
+/// How many entries there are, once they were read.
+fn count<'a>(stalking: &Stalking, theme: &Theme, accent: bool) -> Option<Element<'a, Message>> {
+    stalking.known.then(|| {
+        let words = t(format!("{} entries", stalking.entries.len()));
+        kit::chip(theme, words, accent)
+    })
+}
+
 /// The log viewer: its count, the search, and a card each entry found.
 fn log<'a>(stalking: &'a Stalking, logging: bool, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let twelve_hour = cx.layout.prefs.twelve_hour_clock;
-    let found = stalking.found();
     let mut body = column![
         kit::head(
             theme,
             tr("Stalking log"),
             tr("What was logged, the newest first, from the files in the Stalking folder."),
-            Some(kit::chip(
-                theme,
-                t(format!("{} entries", stalking.entries.len())),
-                false
-            )),
+            count(stalking, theme, false),
         ),
         kit::search(
             cx.look,
@@ -532,7 +623,8 @@ fn log<'a>(stalking: &'a Stalking, logging: bool, cx: Ctx<'a>) -> Element<'a, Me
         ),
     ]
     .spacing(kit::GAP);
-    if found.is_empty() {
+    // Before they were read, it says neither that there are any nor none.
+    if stalking.found.is_empty() && stalking.known {
         body = body.push(if !stalking.entries.is_empty() {
             kit::empty(
                 cx.look,
@@ -556,7 +648,7 @@ fn log<'a>(stalking: &'a Stalking, logging: bool, cx: Ctx<'a>) -> Element<'a, Me
             )
         });
     }
-    for entry in found.iter().take(SHOWN) {
+    for entry in stalking.found().take(SHOWN) {
         let at = chrono::DateTime::parse_from_rfc3339(&entry.timestamp)
             .map(|at| at.timestamp_millis() as u64)
             .unwrap_or_default();
@@ -588,13 +680,11 @@ fn log<'a>(stalking: &'a Stalking, logging: bool, cx: Ctx<'a>) -> Element<'a, Me
         }
         body = body.push(kit::card(theme, words));
     }
-    if found.len() > SHOWN {
+    let found = stalking.found.len();
+    if found > SHOWN {
         body = body.push(form::note(
             theme,
-            t(format!(
-                "{} more: search to narrow them.",
-                found.len() - SHOWN
-            )),
+            t(format!("{} more: search to narrow them.", found - SHOWN)),
         ));
     }
     kit::panel(theme, body)
@@ -673,4 +763,184 @@ pub fn menu_act(app: &mut App, user: &str, focus: Task<Message>) -> Task<Message
     app.layout.prefs.stalking_targets = Some(written);
     super::apply(&app.layout.prefs);
     focus
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use iced::futures::StreamExt;
+
+    use super::*;
+
+    fn entry(user: usize, day: usize, at: usize, details: String) -> Entry {
+        Entry {
+            timestamp: format!(
+                "2025-12-{day:02}T{:02}:{:02}:00.000Z",
+                at / 60 % 24,
+                at % 60
+            ),
+            user_id: user.to_string(),
+            username: format!("Gus {user}"),
+            action: "status_change".into(),
+            details,
+            channel_name: None,
+            guild_name: at.is_multiple_of(2).then(|| "Ferry Fans".into()),
+            metadata: Default::default(),
+        }
+    }
+
+    /// Writes `entries` as `user`'s log of `day` under `folder`, a plain one,
+    /// which reads without a key.
+    fn write(folder: &Path, user: usize, day: usize, entries: &[Entry]) {
+        let target = folder.join(format!("@gus_{user}"));
+        std::fs::create_dir_all(&target).expect("the target's folder");
+        let file = target.join(format!("stalker-log-2025-12-{day:02}.json"));
+        std::fs::write(file, serde_json::to_vec(entries).expect("JSON")).expect("a log");
+    }
+
+    /// What the read asked for answers: its number and the entries.
+    fn answer(task: Task<Message>) -> (u64, Option<Arc<Vec<Entry>>>) {
+        let mut actions = iced_runtime::task::into_stream(task).expect("a read");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime
+            .block_on(async {
+                while let Some(action) = actions.next().await {
+                    if let iced_runtime::Action::Output(Message::Settings(SettingsEvent::Backy(
+                        super::super::Event::Stalking(Event::Read(ask, entries)),
+                    ))) = action
+                    {
+                        return Some((ask, entries));
+                    }
+                }
+                None
+            })
+            .expect("an answer")
+    }
+
+    fn details(stalking: &Stalking) -> Vec<&str> {
+        let found = stalking.found();
+        found.map(|entry| entry.details.as_str()).collect()
+    }
+
+    /// The logs shown stay while they're read again, and only the last ask's
+    /// answer, for the account linked now, takes their place.
+    #[test]
+    fn the_logs_shown_stay_until_the_last_read_of_this_account_comes() {
+        let ann = tempfile::tempdir().expect("a folder");
+        let bob = tempfile::tempdir().expect("a folder");
+        let of = |folder: &tempfile::TempDir| Some(folder.path().to_owned());
+        write(ann.path(), 6, 1, &[entry(6, 1, 1, "one".into())]);
+        write(bob.path(), 7, 1, &[entry(7, 1, 1, "bob's".into())]);
+        let mut stalking = Stalking::default();
+        let first = stalking.read_from(of(&ann));
+        assert!(!stalking.known, "nothing says there are none yet");
+        let (ask, entries) = answer(first);
+        assert!(stalking.take(ask, entries, Some(ann.path())));
+        assert!(stalking.known);
+        assert_eq!(details(&stalking), ["one"]);
+        // One more is written: the old list stays while it's read, twice.
+        let both = [entry(6, 1, 1, "one".into()), entry(6, 1, 2, "two".into())];
+        let older = stalking.read_from(of(&ann));
+        let (older, before) = answer(older);
+        write(ann.path(), 6, 1, &both);
+        let newer = stalking.read_from(of(&ann));
+        assert!(stalking.known);
+        assert_eq!(details(&stalking), ["one"]);
+        assert!(
+            !stalking.take(older, before, Some(ann.path())),
+            "an older ask"
+        );
+        assert!(stalking.asked.is_some(), "the newer is still to come");
+        let (ask, entries) = answer(newer);
+        assert!(stalking.take(ask, entries.clone(), Some(ann.path())));
+        assert_eq!(details(&stalking), ["two", "one"]);
+        assert!(!stalking.take(ask, entries, Some(ann.path())), "taken once");
+        // One that couldn't be read leaves what's there.
+        let _failed = stalking.read_from(of(&ann));
+        let ask = stalking.asked.expect("asked");
+        assert!(stalking.take(ask, None, Some(ann.path())));
+        assert_eq!(details(&stalking), ["two", "one"]);
+        // Switched to Bob while Ann's are read: hers are let go, and neither
+        // they nor what showed is Bob's.
+        let (ask, entries) = answer(stalking.read_from(of(&ann)));
+        assert!(!stalking.take(ask, entries.clone(), Some(bob.path())));
+        let bobs = stalking.read_from(of(&bob));
+        assert!(details(&stalking).is_empty() && !stalking.known);
+        assert!(!stalking.take(ask, entries, Some(bob.path())));
+        let (ask, entries) = answer(bobs);
+        assert!(stalking.take(ask, entries, Some(bob.path())));
+        assert_eq!(details(&stalking), ["bob's"]);
+        // Nobody linked: none, and nothing is asked.
+        let none = stalking.read_from(None);
+        assert!(iced_runtime::task::into_stream(none).is_none());
+        assert!(details(&stalking).is_empty() && stalking.known);
+    }
+
+    /// The search follows the query and the logs, as one at each view did.
+    #[test]
+    fn the_search_kept_finds_what_one_at_each_view_did() {
+        let entries = |count: usize| -> Arc<Vec<Entry>> {
+            let each = |at| entry(at % 3, 1, at, format!("now online {at}"));
+            Arc::new((0..count).map(each).collect())
+        };
+        let mut stalking = Stalking::default();
+        for count in [300, 40] {
+            let _read = stalking.read_from(Some("ann".into()));
+            let ask = stalking.asked.expect("asked");
+            assert!(stalking.take(ask, Some(entries(count)), Some(Path::new("ann"))));
+            for query in ["", " GUS 2 ", "online 3", "ferry", "1", "none"] {
+                stalking.query = query.to_owned();
+                stalking.search();
+                let words = query.trim().to_lowercase();
+                let all = stalking.entries.iter();
+                let anew: Vec<&Entry> = all.filter(|entry| entry.matches(&words)).collect();
+                assert_eq!(stalking.found().collect::<Vec<_>>(), anew, "{query:?}");
+            }
+            // The last query still holds for the logs read next.
+            assert!(stalking.found.is_empty());
+        }
+    }
+
+    /// The newest 2,000 entries of ten people over thirty days read, as the
+    /// window's thread did, and what it does now; and the search at a view.
+    #[test]
+    #[ignore = "measures what Stalking's page costs; run it by name with --ignored --nocapture"]
+    fn stalking_page_cost() {
+        let median = |work: &mut dyn FnMut()| {
+            let mut times: Vec<Duration> = (0..30)
+                .map(|_| {
+                    let started = Instant::now();
+                    work();
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[times.len() / 2]
+        };
+        let folder = tempfile::tempdir().expect("a folder");
+        for user in 0..10 {
+            for day in 1..=30 {
+                let each = |at: usize| entry(user, day, at * 60, format!("now online {at}"));
+                let entries: Vec<Entry> = (0..8).map(each).collect();
+                write(folder.path(), user, day, &entries);
+            }
+        }
+        let read = median(&mut || drop(stalking::logs_in(folder.path())));
+        let mut page = Stalking::default();
+        let asked = median(&mut || drop(page.read_from(Some(folder.path().to_owned()))));
+        page.query = "nothing says this".to_owned();
+        page.entries = Arc::new(stalking::logs_in(folder.path()));
+        let count = page.entries.len();
+        let taken = median(&mut || page.search());
+        let shown = median(&mut || {
+            std::hint::black_box(page.found().count());
+        });
+        eprintln!("Stalking's page, {count} entries, on the window's thread (median):");
+        eprintln!("  the logs read again: {read:?} before, {asked:?} to ask now");
+        eprintln!("  a view's search: {taken:?} before, {shown:?} now");
+    }
 }

@@ -18,7 +18,7 @@ use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{Action, AppState},
     chat::{ChatMember, ChatMessage},
-    emoji::{self, Found},
+    emoji::{self, Found, Suggested},
     mention,
 };
 
@@ -36,26 +36,27 @@ use crate::{
 /// Favorite Emoji First, in Plugins: `found`, the account's favourite
 /// emoji first and in their order, the rest after as they were, as many as
 /// a `:name` suggests.
-fn favorites_lead(
-    mut found: Vec<Found>,
-    favorites: &[String],
-    sets: &[backcord_core::chat::EmojiSet],
-) -> Vec<Found> {
-    let by_id: std::collections::HashMap<&str, &backcord_core::chat::CustomEmoji> = sets
+fn favorites_lead<'a>(mut found: Vec<Suggested<'a>>, favorites: &[String]) -> Vec<Suggested<'a>> {
+    use std::collections::HashMap;
+    // Discord keeps a custom emoji by its id, a Unicode one by its name. Of
+    // the custom ones only those found matter.
+    let by_id: HashMap<&str, &str> = found
         .iter()
-        .flat_map(|set| &set.emoji)
-        .map(|emoji| (emoji.id.as_str(), emoji))
+        .filter_map(|one| Some((one.custom?.id, one.found.key.as_str())))
         .collect();
-    let keys: Vec<String> = emoji::discord_keys(favorites, &by_id)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
+    let none = HashMap::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for (at, name) in favorites.iter().enumerate() {
+        let key = match by_id.get(name.as_str()) {
+            Some(key) => Some((*key).to_owned()),
+            None => emoji::discord_key(name, &none).map(|(key, _)| key),
+        };
+        if let Some(key) = key {
+            places.entry(key).or_insert(at);
+        }
+    }
     // Stable, so each side keeps its order.
-    found.sort_by_key(|one| {
-        keys.iter()
-            .position(|key| *key == one.key)
-            .unwrap_or(usize::MAX)
-    });
+    found.sort_by_key(|one| places.get(&one.found.key).copied().unwrap_or(usize::MAX));
     found.truncate(EMOJI_SUGGESTIONS);
     found
 }
@@ -389,56 +390,39 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
             let favorites_first = app.layout.prefs.favorite_emoji_first.unwrap_or(true);
             let unicode_only = app.layout.prefs.no_server_emoji.unwrap_or(false);
             // No Server Emojis, in Plugins: Unicode's alone.
-            let sets = if unicode_only {
-                Vec::new()
-            } else {
-                app.client.app.usable_emoji()
-            };
-            suggest.emoji = if favorites_first {
+            let custom = (!unicode_only)
+                .then(|| app.client.app.usable_emoji())
+                .into_iter()
+                .flatten();
+            let found = if favorites_first {
                 favorites_lead(
-                    emoji::suggestions(name, &sets, crate::picker::drawn, EMOJI_SUGGESTIONS * 8),
+                    emoji::suggestions(name, custom, crate::picker::drawn, EMOJI_SUGGESTIONS * 8),
                     &app.client.state().discord_emojis.favorites,
-                    &sets,
                 )
             } else {
-                emoji::suggestions(name, &sets, crate::picker::drawn, EMOJI_SUGGESTIONS)
+                emoji::suggestions(name, custom, crate::picker::drawn, EMOJI_SUGGESTIONS)
             };
-            suggest.emoji_pictures = suggest
-                .emoji
+            suggest.emoji_pictures = found
                 .iter()
-                .map(|found| {
-                    let (_, id) = found.key.split_once(':')?;
-                    sets.iter()
-                        .flat_map(|set| &set.emoji)
-                        .find(|emoji| emoji.id == id)
-                        .map(|emoji| emoji.picture.clone())
+                .map(|one| {
+                    let custom = one.custom?;
+                    backcord_core::discord::custom_emoji_picture(custom.id, custom.animated)
                 })
                 .collect();
-            let names: Vec<&str> = suggest
-                .emoji
-                .iter()
-                .map(|found| found.name.as_str())
-                .collect();
-            suggest.emoji_from = suggest
-                .emoji
+            suggest.emoji_from = found
                 .iter()
                 .enumerate()
-                .map(|(at, found)| {
-                    let Some((_, id)) = found.key.split_once(':') else {
+                .map(|(at, one)| {
+                    let Some(custom) = one.custom else {
                         return (None, None);
                     };
-                    let server = sets
-                        .iter()
-                        .find(|set| set.emoji.iter().any(|emoji| emoji.id == id))
-                        .map(|set| set.server.clone());
-                    let same = names.iter().filter(|name| **name == found.name).count();
-                    let nth = names[..=at]
-                        .iter()
-                        .filter(|name| **name == found.name)
-                        .count();
-                    (server, (same > 1).then_some(nth))
+                    let alike = |other: &&Suggested<'_>| other.found.name == one.found.name;
+                    let same = found.iter().filter(alike).count();
+                    let nth = found[..=at].iter().filter(alike).count();
+                    (Some(custom.server.to_owned()), (same > 1).then_some(nth))
                 })
                 .collect();
+            suggest.emoji = found.into_iter().map(|one| one.found).collect();
             // Twitch Emotes: the emotes of this name, after the emoji, each
             // with its picture and, where a server's name goes, its source.
             for (found, picture, source) in crate::emojiplus::suggestions(name, 5) {
@@ -463,11 +447,14 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
     if query.is_some() && app.client.state().mention_beside != beside {
         app.client.dispatch(Action::MentionBeside(beside));
     }
+    let mut worked_out = None;
     if app.client.state().mention_query != query {
         app.composer.suggest.index = 0;
         app.client.dispatch(Action::MentionQuery(query));
+        // The core looked through everyone to know whether to search.
+        worked_out = app.client.app.take_mentions_found();
     }
-    mentions_sync(app);
+    mentions_from(app, worked_out);
     // With neither a `/` word nor a command, the commands' list is gone,
     // and opens again at its top.
     if !crate::commands::open_in(app.client.state(), which) {
@@ -494,6 +481,12 @@ pub fn turn_to(app: &mut App, which: Writing) {
 /// changed; on each sync and as the caret moves. The commands' list is worked
 /// out anew when it's next shown, and a new pill comes in.
 pub fn mentions_sync(app: &mut App) {
+    mentions_from(app, None);
+}
+
+/// [`mentions_sync`], with the suggestions the core just worked out for this
+/// word, if it did.
+fn mentions_from(app: &mut App, worked_out: Option<Vec<mention::Candidate>>) {
     let state = app.client.state();
     let suggest = &mut app.composer.suggest;
     for (which, kept) in [
@@ -518,7 +511,7 @@ pub fn mentions_sync(app: &mut App) {
     {
         return;
     }
-    app.composer.suggest.mentions = state.mention_suggestions();
+    app.composer.suggest.mentions = worked_out.unwrap_or_else(|| state.mention_suggestions());
     app.composer.suggest.mentions_for = Some(from);
 }
 
@@ -749,8 +742,7 @@ pub fn custom_emoji(ctx: crate::ctx::Ctx<'_>, id: &str) -> Option<String> {
 
 /// A custom emoji by its id, among those this account has.
 fn custom(ctx: crate::ctx::Ctx<'_>, id: &str) -> Option<backcord_core::chat::CustomEmoji> {
-    let ids = std::collections::HashSet::from([id]);
-    ctx.app.emoji_by_id(&ids).into_iter().next()
+    ctx.app.known_emoji(id)
 }
 
 /// Whether suggestions over `which` take its arrow keys.
@@ -1089,7 +1081,74 @@ fn picture_face<'a>(ctx: crate::ctx::Ctx<'a>, url: &str, size: u32) -> Element<'
 
 #[cfg(test)]
 mod tests {
-    use super::rows_shown;
+    use super::{EMOJI_SUGGESTIONS, favorites_lead, rows_shown};
+    use backcord_core::{
+        chat::CustomEmoji,
+        emoji::{self, Usable},
+    };
+
+    /// The favourites lead in their own order, custom and Unicode ones, as
+    /// when every usable emoji was looked through to know them.
+    #[test]
+    fn favourites_lead_in_their_order() {
+        let ids: Vec<String> = (0..30)
+            .map(|at| format!("{}", 1_400_000_000_000_000_000_u64 + at))
+            .collect();
+        let names: Vec<String> = (0..30).map(|at| format!("smile{at}")).collect();
+        let usable: Vec<Usable<'_>> = ids
+            .iter()
+            .zip(&names)
+            .map(|(id, name)| Usable {
+                name,
+                id,
+                animated: false,
+                server: "Games",
+            })
+            .collect();
+        let whole: Vec<CustomEmoji> = usable
+            .iter()
+            .map(|emoji| CustomEmoji {
+                text: format!(":{}:", emoji.name),
+                id: emoji.id.to_owned(),
+                animated: emoji.animated,
+                usable: true,
+                picture: String::new(),
+            })
+            .collect();
+        let by_id = whole
+            .iter()
+            .map(|emoji| (emoji.id.as_str(), emoji))
+            .collect();
+        let favorites = [
+            "heart".to_owned(),
+            ids[21].clone(),
+            "1400000000000000999".to_owned(),
+            "smiley".to_owned(),
+            ids[3].clone(),
+            "no_such_emoji".to_owned(),
+            ids[21].clone(),
+        ];
+        for query in ["smi", "smile", "smile2", "hea"] {
+            let found = || emoji::suggestions(query, usable.iter().copied(), |_| true, 80);
+            let keys: Vec<String> = emoji::discord_keys(&favorites, &by_id)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            let mut was = found();
+            was.sort_by_key(|one| {
+                keys.iter()
+                    .position(|key| *key == one.found.key)
+                    .unwrap_or(usize::MAX)
+            });
+            was.truncate(EMOJI_SUGGESTIONS);
+            assert_eq!(favorites_lead(found(), &favorites), was, "{query}");
+        }
+        let led = favorites_lead(
+            emoji::suggestions("smile", usable.iter().copied(), |_| true, 80),
+            &favorites,
+        );
+        assert_eq!(led[0].found.name, ":smile21:");
+    }
 
     /// In a short window the list shows the rows round the lit one, never
     /// fewer than three, and all where they fit.

@@ -71,7 +71,9 @@ Changes, marked `BACKCORD port` in the source:
 - `src/canvas.rs` (new), `draw` and `present` in `src/lib.rs`: a window
   whose frames only swap pictures or parts (`src/swap.rs`) three times in a
   row is drawn on a texture of its size that stays, only where they changed
-  (`swap::apply` says where, a shader's own box always), and copied to the
+  (`swap::apply` says where; a shader's own box too, unless it says it's the
+  picture it drew last, `Primitive::drawn`; neither under a solid card,
+  `covered::shown`), and copied to the
   screen's, whose textures hold nothing once shown. Drawn whole on the
   screen, as without it: a frame that changes over a third of the window, one
   with meshes, a window drawn anew but for the first time after a frame on
@@ -82,11 +84,20 @@ Changes, marked `BACKCORD port` in the source:
   (`Pace::blinks`), which doesn't keep it either. A thread (`backcord-gpu-canvas`) makes it
   and its shader and lets go of it; one that can't be made spoils no frame
   (`errors::tried`), and is asked for again after a minute. A screen that
-  can't be copied to has none. Its ground is filled by a shader
+  can't be copied to has none. Where but one small frame comes between two
+  large ones, it goes to the screen too (`Pace::short`). Its ground is filled by a shader
   (`src/shader/ground.wgsl`), as a pass clears all or nothing.
   `BACKCORD_CANVAS=0` as the client starts has it off.
   `cargo test -p iced_wgpu -- --ignored canvas` compares the pixels with
   whole frames' on the graphics card.
+- `src/canvas.rs` `rests`, `src/window/compositor.rs` `present`: a frame
+  whose changed pictures and parts are all wholly under solid boxes (the
+  window under Settings' card) isn't drawn or presented, on Windows, which
+  keeps what a window showed. What changed is put in the layers all the same,
+  so the next frame drawn has it. Round corners, shadows and see-through
+  cards hide nothing. Never with a shader in the window, a picture or letter
+  still to come, a copy asked for the glass, or anything else than such
+  changes since the frame on the screen. With `BACKCORD_CANVAS=0`, never.
 - `src/quad.rs`, `src/text.rs` and `src/image/mod.rs` `render`: boxes,
   letters and pictures that don't reach the place being drawn are left out.
   `src/text.rs` `stays`: while nothing was drawn in the window's layers since

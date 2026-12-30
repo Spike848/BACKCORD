@@ -234,9 +234,11 @@ impl Settings {
         } else {
             Task::none()
         };
-        if crate::backy::is_page(section) {
-            self.backy.read(section);
-        }
+        let backy = if crate::backy::is_page(section) {
+            self.backy.read(section)
+        } else {
+            Task::none()
+        };
         let looked = if section == Section::Security {
             self.hardening.open(&cx.layout.prefs)
         } else {
@@ -256,6 +258,7 @@ impl Settings {
             clips,
             copies,
             usage,
+            backy,
             iced::widget::operation::snap_to(
                 iced::widget::Id::new(PAGE),
                 iced::widget::scrollable::RelativeOffset::START,
@@ -500,7 +503,7 @@ impl Settings {
                         && let Some((typed, caret)) = backcord_core::emoji::typed(
                             &written,
                             caret,
-                            &cx.client.app.usable_emoji(),
+                            cx.client.app.usable_emoji(),
                         )
                     {
                         self.auto_status.replace(&typed, caret);

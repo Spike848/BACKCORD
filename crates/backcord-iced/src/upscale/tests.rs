@@ -321,6 +321,48 @@ fn prepare_one(
     frame.prepare(pipeline, device, queue, &picture, &viewport);
 }
 
+/// The window leaves an upscaled video as it is while this says it's the
+/// same picture: only for the same frame, drawn the same way in the same
+/// place.
+#[test]
+fn a_frame_drawn_again_is_the_same_picture() {
+    use shader::{Pipeline as _, Primitive as _};
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    let from = (320, 180);
+    let handle = |shade: u8| raster::Handle::from_rgba(from.0, from.1, vec![shade; 320 * 180 * 4]);
+    let viewport = shader::Viewport::with_physical_size(Size::new(1280, 720), 1.0);
+    let mut drawn = |handle: &raster::Handle, at: Rectangle, opacity: f32| {
+        let frame = gpu::Upscaled::new("test", handle, from, at, (at, 0.0), opacity, false)
+            .expect("pixels");
+        assert_eq!(frame.drawn(&pipeline), None, "not prepared");
+        frame.prepare(&mut pipeline, &device, &queue, &at, &viewport);
+        frame.drawn(&pipeline).expect("prepared")
+    };
+    let at = |x: f32, width: f32| {
+        Rectangle::new(Point::new(x, 0.0), Size::new(width, width * 9.0 / 16.0))
+    };
+    let (one, other) = (handle(40), handle(200));
+    let first = drawn(&one, at(0.0, 640.0), 1.0);
+    assert_eq!(drawn(&one, at(0.0, 640.0), 1.0), first);
+    let mut before = vec![first];
+    for (frame, place, opacity) in [
+        (&other, at(0.0, 640.0), 1.0),
+        (&other, at(8.0, 640.0), 1.0),
+        (&other, at(8.0, 640.0), 0.5),
+        (&other, at(8.0, 320.0), 0.5),
+        // As it was first, though its textures may be other ones since.
+        (&one, at(0.0, 640.0), 1.0),
+    ] {
+        let now = drawn(frame, place, opacity);
+        assert!(!before.contains(&now), "{place:?} at {opacity}");
+        assert_eq!(drawn(frame, place, opacity), now);
+        before.push(now);
+    }
+}
+
 /// A video's options turned off: its textures go at once, not two
 /// seconds after it was last drawn; only its own, and only when asked.
 #[test]

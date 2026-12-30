@@ -81,6 +81,21 @@ log or deletes files (`message_log.rs`'s `take_theirs`).
 Word Suggestions' words (`word_suggestions.json`) are written by the main
 window alone, whole; what a chat window learns lasts until it closes.
 
+The account as last seen (`discord-account.json` and what changed since) is
+saved by the main window alone, which has the same from Discord and has the
+messages of the chat windows' servers sent to it too. Saved by both, each save
+had the other process write the whole account again. What only a chat window
+learned (a member list shown there, a name looked up) lasts until it closes.
+Once the main window ended or is on another account, the chat window saves it
+as it closes, unless it was saved in the last 20 seconds, as the main window
+does on its way out (`cache::main_window_ended`): one that was killed, or was
+offline as it quit, leaves the newer copy to it.
+
+Opening a chat window reads which pictures are kept and tidies nothing: the
+videos played before, downloads left halfway and the pruning of GIFs,
+messages and profiles wait for the main window's next start
+(`cache::at_start`).
+
 ## The two processes
 
 The main window keeps a pipe to each chat window's standard input and reads

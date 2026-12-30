@@ -32,6 +32,23 @@ fn quiet(channel: &Channel, now: u64) -> bool {
         .is_some_and(|thread| thread.quiet_at(&channel.id) <= now)
 }
 
+/// `listed`, sharing `known`'s server and marks where they're equal: what
+/// was made from them, the window's rooms, is found again by their address.
+pub(super) fn as_before(listed: MarkedServer, known: MarkedServer) -> MarkedServer {
+    MarkedServer {
+        server: if known.server == listed.server {
+            known.server
+        } else {
+            listed.server
+        },
+        marks: if known.marks == listed.marks {
+            known.marks
+        } else {
+            listed.marks
+        },
+    }
+}
+
 impl ServerMarks {
     /// What [`super::tracker::Tracker::snapshot`] marks on `server` for
     /// this account, `me`, with `roles` there.

@@ -176,16 +176,8 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
     }
     // The Encrypted Messages passwords read so far were the login before's.
     crate::secret::forget();
-    let Some(saved) =
-        file().and_then(|file| read_sealed::<Saved>(&file, "the saved Discord account"))
-    else {
+    let Some(saved) = read_account() else {
         return Loaded::default();
-    };
-    let latest = account_latest_file()
-        .and_then(|file| read_sealed::<Latest>(&file, "what changed of the Discord account"));
-    let saved = match latest {
-        Some(latest) => saved.renewed(latest),
-        None => saved,
     };
     let mut snapshot = Arc::unwrap_or_clone(saved.snapshot);
     snapshot.status = Status::Connecting;
@@ -198,6 +190,53 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
         lists: saved.lists,
         state: saved.state,
     }
+}
+
+/// The last whole save with what changed since. A start waits for this before
+/// it shows anything.
+pub(super) fn read_account() -> Option<Saved> {
+    let (whole, latest) = (file()?, account_latest_file()?);
+    // With only one of them there's nothing to read beside it.
+    if [&whole, &latest].iter().all(|file| mine(file).is_file()) {
+        side_by_side(&whole, &latest)
+    } else {
+        one_after_another(&whole, &latest)
+    }
+}
+
+/// Reads both at once, on two threads: the second may take up to half as long
+/// as the first, and neither needs the other before [`Saved::renewed`].
+pub(super) fn side_by_side(whole: &Path, latest: &Path) -> Option<Saved> {
+    let (saved, latest) = std::thread::scope(|threads| {
+        let latest = threads.spawn(|| read_latest(latest));
+        let saved = read_whole(whole);
+        let latest = latest
+            .join()
+            .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+        (saved, latest)
+    });
+    put_together(saved?, latest)
+}
+
+/// The same on this thread alone.
+pub(super) fn one_after_another(whole: &Path, latest: &Path) -> Option<Saved> {
+    let saved = read_whole(whole)?;
+    put_together(saved, read_latest(latest))
+}
+
+fn read_whole(file: &Path) -> Option<Saved> {
+    read_sealed(file, "the saved Discord account")
+}
+
+fn read_latest(file: &Path) -> Option<Latest> {
+    read_sealed(file, "what changed of the Discord account")
+}
+
+fn put_together(saved: Saved, latest: Option<Latest>) -> Option<Saved> {
+    Some(match latest {
+        Some(latest) => saved.renewed(latest),
+        None => saved,
+    })
 }
 
 /// The member lists to save with the account from now on, shared with the
@@ -220,6 +259,10 @@ const LAST_STATE_WAIT: Duration = Duration::from_millis(300);
 
 /// BACKCORD closes: each [`keep`] saves now and ends.
 static CLOSING: std::sync::LazyLock<watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| watch::Sender::new(false));
+/// In a chat window: the main window, which saves the account, ended or is on
+/// another one, so this one's [`keep`] saves it.
+pub(super) static MAIN_GONE: std::sync::LazyLock<watch::Sender<bool>> =
     std::sync::LazyLock::new(|| watch::Sender::new(false));
 /// How many [`keep`] go on, and what tells when one ends.
 static KEEPING: Mutex<usize> = Mutex::new(0);
@@ -264,9 +307,26 @@ pub fn finish_saving(within: Duration) {
     }
 }
 
-/// Waits until BACKCORD closes.
-async fn closes(closing: &mut watch::Receiver<bool>) {
-    closing.wait_for(|closing| *closing).await.ok();
+/// A chat window's main window ended, or is on another account now: the
+/// account is this one's to save, unless that one just did.
+pub fn main_window_ended() {
+    MAIN_GONE.send_replace(true);
+}
+
+/// Waits until `told` says so: that BACKCORD closes, or that the main window
+/// is gone.
+async fn comes(told: &mut watch::Receiver<bool>) {
+    told.wait_for(|told| *told).await.ok();
+}
+
+/// Whether some BACKCORD here saved this login's account a moment ago, as the
+/// main window does on its way out.
+fn saved_lately() -> bool {
+    [file(), account_latest_file()]
+        .into_iter()
+        .flatten()
+        .filter_map(|file| printed(&mine(&file)))
+        .any(|(at, _)| at.elapsed().is_ok_and(|since| since < SAVE_DELAY))
 }
 
 /// Saves the account while connected, a while after it changes, and once
@@ -275,6 +335,11 @@ async fn closes(closing: &mut watch::Receiver<bool>) {
 /// dropped after; a session that ends leaves it in `last` instead. Without
 /// one the account is saved without it, which only makes the next READY
 /// whole.
+///
+/// A chat window leaves it to the main window, which has the same account from
+/// Discord and lives longer: each that saved too had the others write the
+/// whole account again at every save. It saves once the main window is gone
+/// ([`main_window_ended`]) without having just saved.
 pub(crate) async fn keep(
     mut snapshots: watch::Receiver<Arc<Snapshot>>,
     names: Arc<RwLock<Names>>,
@@ -291,6 +356,17 @@ pub(crate) async fn keep(
     let mut ended = false;
     let mut delay = SAVE_DELAY;
     let mut base = None;
+    let mut after_main = crate::service::chat_window();
+    if after_main {
+        let mut gone = MAIN_GONE.subscribe();
+        tokio::select! {
+            // First: a chat window whose main one ended closes too.
+            biased;
+            () = comes(&mut gone) => {}
+            _ = &mut last => return,
+            () = comes(&mut closing) => return,
+        }
+    }
     while !ended {
         // What the session left, once it ended.
         let mut left = None;
@@ -300,7 +376,7 @@ pub(crate) async fn keep(
                 ended = true;
                 left = state.ok();
             }
-            () = closes(&mut closing) => ended = true,
+            () = comes(&mut closing) => ended = true,
             changed = snapshots.changed() => ended = changed.is_err(),
         }
         if !ended {
@@ -310,7 +386,7 @@ pub(crate) async fn keep(
                     ended = true;
                     left = state.ok();
                 }
-                () = closes(&mut closing) => ended = true,
+                () = comes(&mut closing) => ended = true,
                 () = tokio::time::sleep(delay) => {}
             }
         }
@@ -343,23 +419,30 @@ pub(crate) async fn keep(
         let (names, lists, login) = (names.clone(), lock(&LISTS).clone(), login.clone());
         let mut since = base.take();
         let written = tokio::task::spawn_blocking(move || {
-            let saved = save_since(
-                &mut since,
-                session,
-                &login,
-                &snapshot,
-                &names,
-                &lists,
-                state.as_ref(),
-            );
+            // The main window's last save has all this one would write.
+            let left_as_is = after_main && saved_lately();
+            let saved = if left_as_is {
+                Ok(())
+            } else {
+                save_since(
+                    &mut since,
+                    session,
+                    &login,
+                    &snapshot,
+                    &names,
+                    &lists,
+                    state.as_ref(),
+                )
+            };
             let size = file()
                 .and_then(|file| std::fs::metadata(file).ok())
                 .map_or(0, |kept| kept.len());
-            (saved, size, since)
+            (saved, size, since, left_as_is)
         })
         .await;
-        if let Ok((saved, size, since)) = written {
+        if let Ok((saved, size, since, left_as_is)) = written {
             base = since;
+            after_main = left_as_is;
             delay = save_delay(size);
             if let Err(error) = saved {
                 tracing::warn!(%error, "could not save the Discord account");

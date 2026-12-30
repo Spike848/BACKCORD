@@ -705,7 +705,7 @@ impl Editor {
                         .get(..caret)
                         .is_some_and(|before| before.ends_with(':'))
                         && let Some((written, caret)) =
-                            backcord_core::emoji::typed(&text, caret, &cx.client.app.usable_emoji())
+                            backcord_core::emoji::typed(&text, caret, cx.client.app.usable_emoji())
                     {
                         editor.bio.replace(&written, caret);
                         text = written;

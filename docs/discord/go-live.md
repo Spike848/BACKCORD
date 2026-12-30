@@ -469,7 +469,14 @@ with a sender Discord accepts. Messages the stream server sends are logged
 too, except those carrying keys.
 
 Watching works the same way in reverse. Clicking someone's LIVE badge, or their
-tile in the call, sends op 20 and starts a worker with a watch job. The worker
+tile in the call, sends op 20 and starts a worker with a watch job. The
+process itself starts at the click (`Worker::warm`), as its start took about
+80 ms on Windows, and waits for the job, which goes to it once Discord has
+named the server. It holds itself to the same limits as one started then, and
+one told another proxy, encrypted DNS or Voice Relay than is set by then isn't
+taken. There is one spare at a time: a second stream opened meanwhile starts
+its own. A stream Discord refuses leaves it unused, and it goes after a
+minute. The worker
 connects as a viewer, offers AV1, H265, H264 and VP8 for decoding only (H265
 only where it's built, on Linux and Windows), and asks for video with op 15. It
 learns the streamer's SSRCs and codec from op 12 and op 14, then puts RTP

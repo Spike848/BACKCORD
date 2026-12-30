@@ -74,6 +74,22 @@ fn the_message_log_finds_ignores_jumps_and_clears() {
     assert!(shows(&app, "<@1> the secret plan"));
     assert!(!shows(&app, "After: hello all"));
 
+    // One logged meanwhile that the search finds shows at the next look, and
+    // goes as it's removed.
+    log(&mut app, Event::Filter(0));
+    log(&mut app, Event::Query("dave".into()));
+    assert!(shows(&app, "No logged messages match."));
+    let late = logged("903", Kind::Deleted, ("22", "Dave"), "too late");
+    let late_key = (late.id.clone(), late.at);
+    message_log::record(late);
+    log(&mut app, Event::Tick);
+    assert!(shows(&app, "too late"));
+    assert!(!shows(&app, "No logged messages match."));
+    log(&mut app, Event::Remove(late_key));
+    assert!(!shows(&app, "too late"));
+    assert!(shows(&app, "No logged messages match."));
+    log(&mut app, Event::Query(String::new()));
+
     // Ignore user leaves Bob out from now on, as Settings' field writes it.
     log(&mut app, Event::Ignore(key.clone(), Who::User));
     log(&mut app, Event::Ignore(key.clone(), Who::Server));

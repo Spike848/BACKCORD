@@ -1038,6 +1038,9 @@ impl Watch {
             paused: false,
             frozen: false,
         });
+        // Its worker starts while Discord answers. A stream refused leaves it
+        // to go unused.
+        tokio::task::spawn_blocking(Worker::warm);
         let (discord, asked) = (discord.clone(), key.clone());
         let last = stopping.until(&key).map(|until| (discord.live(), until));
         Self {

@@ -971,6 +971,8 @@ impl App {
             }
             self.client.apply(event);
             if signed_out {
+                // Here too: with Matrix, unlinking Discord isn't leaving.
+                backcord_core::gif_files::forget();
                 crate::chatwin::signed_out(self.client.root());
             }
             if leaves {

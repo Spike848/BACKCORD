@@ -501,6 +501,7 @@ pub fn present(
             on_pre_present();
             let drawn = std::time::Instant::now();
             frame.present();
+            renderer.showed();
             crate::timing::add("showing", drawn);
 
             Ok(())
@@ -658,6 +659,13 @@ impl graphics::Compositor for Compositor {
         // would ask for another frame at once, over and over.
         if crate::errors::device_lost() {
             crate::swap::forget();
+            return Ok(());
+        }
+
+        // BACKCORD port: what moved on is all under a solid card: the screen
+        // shows this frame already. Only Windows always keeps what a window
+        // presented. `on_pre_present` isn't called, which tells the caller.
+        if cfg!(windows) && renderer.rests(viewport, background_color) {
             return Ok(());
         }
 

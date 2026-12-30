@@ -214,11 +214,13 @@ impl Worker {
         Ok(failed.is_none())
     }
 
-    /// Starts a worker for a video about to play, so it starts at once.
-    /// It blocks while the process starts: call it off the UI's thread.
+    /// Starts a worker for a video about to play, or a stream Discord is being
+    /// asked for, so it starts at once. It blocks while the process starts:
+    /// call it off the UI's thread and the call's.
     pub fn warm() {
-        let Some(since) = SPARE.warm(|| {
-            worker_command()?
+        let network = backcord_discord::net::for_worker();
+        let Some(since) = SPARE.warm(network.clone(), || {
+            worker_command(network.as_deref())?
                 .spawn()
                 .context("could not start the stream worker")
         }) else {
@@ -431,15 +433,20 @@ impl Worker {
     }
 
     fn spawn(job: &Job) -> Result<(Self, mpsc::UnboundedReceiver<Report>)> {
+        let network = backcord_discord::net::for_worker();
         // A video takes the worker started for it while the pointer was on
-        // it; a share starts its own, with the window's settings.
-        let spare = matches!(job, Job::Play { .. })
-            .then(|| SPARE.take())
-            .flatten();
+        // it, and a watched stream the one started at the click, if it was
+        // told to connect as one started now would be; a video connects to
+        // nothing. A share starts its own, with the window's settings.
+        let spare = match job {
+            Job::Play { .. } => SPARE.take(|_| true),
+            Job::Watch { .. } => SPARE.take(|told| told == network.as_deref()),
+            _ => None,
+        };
         let mut child = match spare {
             Some(child) => child,
             None => {
-                let mut command = worker_command()?;
+                let mut command = worker_command(network.as_deref())?;
                 // The camera's settings, Share to a Browser and Hide My Eyes,
                 // as the window has them.
                 if matches!(job, Job::Share { .. }) {
@@ -549,13 +556,24 @@ pub(super) fn next_report(reports: &mut impl BufRead, line: &mut String, most: u
 
 /// A worker with no job yet: BACKCORD's file starting again took about
 /// 80 ms on Windows, a wait a video needn't have. It's started while the
-/// pointer is on a video's poster ([`Worker::warm`]), waits for its job
-/// line as any worker does, and goes after [`SPARE_LIFE`] unused.
+/// pointer is on a video's poster, or at the click on Watch, while Discord
+/// is asked for the stream ([`Worker::warm`]). It waits for its job line as
+/// any worker does, and limits itself once it has it, and goes after
+/// [`SPARE_LIFE`] unused.
 pub(super) struct Spare {
-    worker: Mutex<Option<(Child, Instant)>>,
+    worker: Mutex<Option<Waiting>>,
 }
 
-/// How long a spare worker waits for a video before it goes.
+/// The worker a [`Spare`] holds.
+struct Waiting {
+    child: Child,
+    since: Instant,
+    /// How it was told to connect as it started
+    /// (`backcord_discord::net::for_worker`).
+    network: Option<String>,
+}
+
+/// How long a spare worker waits for a job before it goes.
 const SPARE_LIFE: Duration = Duration::from_secs(60);
 
 static SPARE: Spare = Spare::new();
@@ -567,19 +585,25 @@ impl Spare {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(Child, Instant)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Waiting>> {
         self.worker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Starts a worker with `start` unless one waits, fresh enough to
-    /// outlast the pointer resting on the poster; says when it started one.
-    pub(super) fn warm(&self, start: impl FnOnce() -> Result<Child>) -> Option<Instant> {
+    /// Starts a worker with `start`, told to connect as `network` says,
+    /// unless one told the same waits, fresh enough to outlast the pointer
+    /// resting on the poster; says when it started one.
+    pub(super) fn warm(
+        &self,
+        network: Option<String>,
+        start: impl FnOnce() -> Result<Child>,
+    ) -> Option<Instant> {
         let mut spare = self.lock();
-        if let Some((child, since)) = spare.as_mut()
-            && since.elapsed() < SPARE_LIFE / 2
-            && matches!(child.try_wait(), Ok(None))
+        if let Some(waiting) = spare.as_mut()
+            && waiting.network == network
+            && waiting.since.elapsed() < SPARE_LIFE / 2
+            && matches!(waiting.child.try_wait(), Ok(None))
         {
             return None;
         }
@@ -589,15 +613,28 @@ impl Spare {
             })
             .ok()?;
         let since = Instant::now();
-        if let Some((old, _)) = spare.replace((child, since)) {
-            retire(old);
+        let waiting = Waiting {
+            child,
+            since,
+            network,
+        };
+        if let Some(old) = spare.replace(waiting) {
+            retire(old.child);
         }
         Some(since)
     }
 
-    /// The worker waiting, if it still runs and isn't too old.
-    pub(super) fn take(&self) -> Option<Child> {
-        let (mut child, since) = self.lock().take()?;
+    /// The worker waiting, if it still runs, isn't too old and `fits`, by
+    /// how it was told to connect. One that doesn't fit goes on waiting.
+    pub(super) fn take(&self, fits: impl FnOnce(Option<&str>) -> bool) -> Option<Child> {
+        let mut spare = self.lock();
+        if !fits(spare.as_ref()?.network.as_deref()) {
+            return None;
+        }
+        let Waiting {
+            mut child, since, ..
+        } = spare.take()?;
+        drop(spare);
         if since.elapsed() < SPARE_LIFE && matches!(child.try_wait(), Ok(None)) {
             Some(child)
         } else {
@@ -609,10 +646,10 @@ impl Spare {
     /// Lets the worker started at `since` go, if it still waits.
     pub(super) fn expire(&self, since: Instant) {
         let mut spare = self.lock();
-        if spare.as_ref().is_some_and(|(_, started)| *started == since)
-            && let Some((child, _)) = spare.take()
+        if spare.as_ref().is_some_and(|waiting| waiting.since == since)
+            && let Some(waiting) = spare.take()
         {
-            retire(child);
+            retire(waiting.child);
         }
     }
 }
@@ -629,8 +666,9 @@ fn retire(mut child: Child) {
         });
 }
 
-/// A worker process, its input and reports piped, without its job.
-fn worker_command() -> Result<Command> {
+/// A worker process, its input and reports piped, without its job, told to
+/// connect as `network` says (`backcord_discord::net::for_worker`).
+fn worker_command(network: Option<&str>) -> Result<Command> {
     // Tests run from their own binary, so they name BACKCORD's.
     let program = match std::env::var_os("BACKCORD_STREAM_WORKER") {
         Some(program) => PathBuf::from(program),
@@ -647,7 +685,7 @@ fn worker_command() -> Result<Command> {
     }
     // A stream goes the way the call does: the proxy, the encrypted DNS and
     // Voice Relay.
-    match backcord_discord::net::for_worker() {
+    match network {
         Some(network) => command.env(backcord_discord::net::WORKER_ENV, network),
         None => command.env_remove(backcord_discord::net::WORKER_ENV),
     };

@@ -3217,3 +3217,63 @@ fn each_of_two_people_named_alike_can_be_mentioned() {
     mentioned.sort();
     assert_eq!(mentioned, ["<@720> ", "<@721> "]);
 }
+
+/// Two of a server's emoji of one name are told apart by their number, each
+/// with its own picture; one this account may not use isn't offered, and a
+/// name closed becomes the first of it, but not in code.
+#[test]
+fn a_colon_word_tells_emoji_of_one_name_apart() {
+    use crate::composer::Writing;
+    use backcord_core::{
+        application::{Action, Navigation},
+        backcord_discord::ready,
+        chat::Event,
+    };
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        let emoji = |id: &str, name: &str, animated| ready::Emoji {
+            id: id.into(),
+            name: name.into(),
+            animated,
+            available: true,
+        };
+        server.emojis = std::sync::Arc::new(vec![
+            emoji("61", "zqpog", false),
+            emoji("62", "zqpog", false),
+            emoji("63", "zqpogs", true),
+        ]);
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    crate::composer::replace_text(&mut app, Writing::Draft, ":zqp".into(), 4);
+    crate::suggest::caret_moved(&mut app, Writing::Draft, ":zqp", 4);
+    let keys: Vec<&str> = app
+        .composer
+        .suggest
+        .emoji
+        .iter()
+        .map(|found| found.key.as_str())
+        .collect();
+    assert_eq!(keys, ["zqpog:61", "zqpog:62"]);
+    let pictures = crate::suggest::suggestion_pictures(&app);
+    for id in ["61", "62"] {
+        let picture = backcord_core::discord::custom_emoji_picture(id, false).expect("an address");
+        assert!(pictures.contains(&picture), "{id}'s own");
+    }
+    assert!(shows(&app, ":zqpog~1:") && shows(&app, ":zqpog~2:"));
+    for (written, becomes) in [
+        (":zqpog:", "<:zqpog:61>"),
+        ("note:", "note:"),
+        ("`:zqpog:", "`:zqpog:"),
+        (":zqpogs:", ":zqpogs:"),
+    ] {
+        crate::composer::edited(&mut app, Writing::Draft, written.into(), written.len());
+        assert_eq!(app.client.state().draft(), becomes, "{written}");
+    }
+}

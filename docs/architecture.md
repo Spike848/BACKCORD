@@ -195,7 +195,9 @@ display's pixels where the picture has them. A moving picture decodes only its f
 frame before it shows: a GIF's, PNG's or WebP's timings come from its frames' headers, a
 video's (a Tenor GIF's MP4) from its packets (`video.c`'s `backcord_video_times`). A GIF
 that plays from a video shows its still while the video downloads, as Discord's poster does. `perf.rs` logs
-the copies the view made and how long they took. The pointer coming onto an
+the copies the view made and how long they took. A still background picture is
+kept packed too, in bands of rows that up to eight threads unpack at once in
+the frame that uploads it (`packing::still`). The pointer coming onto an
 image in the timeline and resting there a moment (`AHEAD_WAIT`) fetches it at
 viewing size for the viewer, one at a time, so a click opens it at once; the
 pointer moving to another calls it off, and a click before it came waits for

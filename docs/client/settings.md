@@ -670,9 +670,10 @@ out of its history (`copy_secret`).
   What wasn't used for an hour goes (`sleep_parts.rs`), looked at every 30
   minutes while someone uses BACKCORD and a last time an hour after: the
   emoji picker's pictures, styled names not drawn, the previews of messages
-  no row holds and, once nobody used BACKCORD for the hour, avatars and icons
-  off screen. All come back from the disk or are drawn again; what Discord
-  would be asked for again, drafts, chats and scroll places stay.
+  no row holds, the files of GIFs searched for and, once nobody used BACKCORD
+  for the hour, avatars and icons off screen. All but those GIFs come back from
+  the disk or are drawn again; what Discord would be asked for again, drafts,
+  chats and scroll places stay.
 - Content & Social (`pages/privacy.rs`), the Discord account's own
   settings: Allow DMs from other server members, which asks (Server
   Privacy, No or Yes, inline under it) whether the change goes for the
@@ -1381,7 +1382,9 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     its channel), Ignore user, channel or server (added to the fields
     above), and Remove. Clear log asks, then empties it, files and all.
     Open, it looks each second for what another window logged or took out
-    (`message_log::look_again`), and is built again only for a change.
+    (`message_log::look_again`), and is built again only for a change. Its
+    entries are shared with the log, not copied, and searched as the query,
+    the filter or the log changes, not at each view.
 - Show Me Your Name (`show_me_your_name`, with `name_format` for its
   dialog: Name (username), Name (display name) or Name (display name,
   username)), Show Roles in Chat (`roles_in_chat`) and Staff Tags

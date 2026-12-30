@@ -10,7 +10,8 @@
 //!   then. Compressed, and written at most every `SAVE_DELAY` while
 //!   connected, less often when it's large. Most saves write only what
 //!   changed since the last whole one, to `discord-account-latest.json`,
-//!   which names the whole one it goes with.
+//!   which names the whole one it goes with. The main window alone saves it;
+//!   a chat window does once that one is gone.
 //! - `discord-messages/`: each channel shown lately, its newest
 //!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last. Search on
 //!   this PC looks through them; see [`search_kept`].
@@ -150,7 +151,7 @@ mod texts;
 mod to_do;
 mod tool_logs;
 
-pub use account_state::finish_saving;
+pub use account_state::{finish_saving, main_window_ended};
 pub use counts::{Added as CountsAdded, Counts, CountsOf, joined as joined_counts};
 pub use kept_search::{
     FILE_HITS, FileLine, Held, HeldFile, KEPT_HITS, KeptFound, KeptQuery, change_messages,
@@ -226,10 +227,10 @@ use crate::{
     service::{ClientState, Snapshot, Status},
 };
 
-#[cfg(test)]
-use account_state::save_since;
 use account_state::{GIVEN_UP, printed};
 pub(crate) use account_state::{Loaded, keep, keep_lists, kept_lists, load};
+#[cfg(test)]
+use account_state::{MAIN_GONE, Saved, one_after_another, read_account, save_since, side_by_side};
 pub(crate) use late_key::ask_key_again;
 #[cfg(test)]
 use late_key::key_came;
@@ -339,7 +340,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Keeps the account in `file` from now on, and the rest beside it.
+/// Keeps the account in `file` from now on, and the rest beside it. A chat
+/// window leaves tidying the folder to the main window ([`at_start`]).
 pub fn keep_in(file: PathBuf) {
     let data = file.parent().map(Path::to_owned).unwrap_or_default();
     // Held until it's there: a disk that answers late comes after it.
@@ -351,33 +353,69 @@ pub fn keep_in(file: PathBuf) {
     if let (Some(gifs), Some(messages), Some(profiles), Some(videos)) =
         (gifs(), messages_directory(), profiles_directory(), videos())
     {
-        let text = [self::file(), favorite_gifs_file()];
-        let written = [
-            self::file().and_then(|file| Some(file.parent()?.to_owned())),
-            Some(messages.clone()),
-            Some(profiles.clone()),
-            message_log_folder(),
-        ];
+        let folders = Folders {
+            text: [self::file(), favorite_gifs_file()],
+            logged: message_log_folder(),
+            data,
+            gifs,
+            messages,
+            profiles,
+            videos,
+        };
+        let main = !crate::service::chat_window();
         crate::threads::on_its_own("backcord-tidy-cache", move || {
-            for folder in written.into_iter().flatten() {
-                delete_partials(&folder, PARTIAL_AGE);
-            }
-            unsealed(text.into_iter().flatten(), [&messages, &profiles]);
-            media.scan();
-            media::place::tidy(&data, &media);
-            // Downloads BACKCORD didn't finish before it last closed.
-            for_each_file(&gifs, |file| {
-                if is_gif_download(file) {
-                    let _ = std::fs::remove_file(file);
-                }
-            });
-            prune(&gifs, GIFS_SIZE, usize::MAX);
-            prune(&messages, u64::MAX, CHANNELS);
-            prune(&profiles, u64::MAX, PROFILES);
-            // Videos played before BACKCORD last closed.
-            prune(&videos, 0, 0);
+            at_start(main, &media, &folders);
         });
     }
+}
+
+/// What [`at_start`] tidies.
+struct Folders {
+    data: PathBuf,
+    /// The account's file and the favourite GIFs'.
+    text: [Option<PathBuf>; 2],
+    logged: Option<PathBuf>,
+    gifs: PathBuf,
+    messages: PathBuf,
+    profiles: PathBuf,
+    videos: PathBuf,
+}
+
+/// Reads which pictures are kept in `media`, and in the `main` window tidies
+/// what the last run left. A chat window opens while that one runs: tidying,
+/// it deleted the videos played there, which downloaded again to play again,
+/// and the GIFs on their way.
+fn at_start(main: bool, media: &Arc<media::Media>, folders: &Folders) {
+    if !main {
+        media.scan();
+        return;
+    }
+    let Folders {
+        data,
+        text,
+        logged,
+        gifs,
+        messages,
+        profiles,
+        videos,
+    } = folders;
+    for folder in [data, messages, profiles].into_iter().chain(logged) {
+        delete_partials(folder, PARTIAL_AGE);
+    }
+    unsealed(text.iter().flatten().cloned(), [messages, profiles]);
+    media.scan();
+    media::place::tidy(data, media);
+    // Downloads BACKCORD didn't finish before it last closed.
+    for_each_file(gifs, |file| {
+        if is_gif_download(file) {
+            let _ = std::fs::remove_file(file);
+        }
+    });
+    prune(gifs, GIFS_SIZE, usize::MAX);
+    prune(messages, u64::MAX, CHANNELS);
+    prune(profiles, u64::MAX, PROFILES);
+    // Videos played before BACKCORD last closed.
+    prune(videos, 0, 0);
 }
 
 /// A write this old that didn't finish never will: BACKCORD was closed, or
@@ -1430,6 +1468,301 @@ mod tests {
         std::fs::remove_file(&latest).unwrap();
     }
 
+    /// A chat window's save had the main window write the whole account again,
+    /// and the other way round. Part of the test below.
+    fn a_chat_window_leaves_the_account_to_the_main_one(snapshot: &Snapshot) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (whole, latest) = (file().unwrap(), account_latest_file().unwrap());
+        // One window's session, from its first snapshot to its end, and what
+        // the file is by then.
+        let run = |chat_window: bool, main_gone: bool| {
+            crate::service::AS_CHAT_WINDOW.set(chat_window);
+            MAIN_GONE.send_replace(main_gone);
+            let (_snapshots, shown) = watch::channel(Arc::new(snapshot.clone()));
+            let (asks, _asked) = tokio::sync::mpsc::unbounded_channel();
+            let (last, left) = tokio::sync::oneshot::channel();
+            assert!(last.send(ClientState::default()).is_ok());
+            runtime.block_on(keep(shown, Arc::default(), asks, left));
+            crate::service::AS_CHAT_WINDOW.set(false);
+            MAIN_GONE.send_replace(false);
+            std::fs::read(&whole).ok()
+        };
+        let long_ago = || {
+            std::fs::File::options()
+                .write(true)
+                .open(&whole)
+                .and_then(|kept| {
+                    kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(600))
+                })
+                .unwrap();
+        };
+        assert_eq!(run(true, false), None, "the main window saves it");
+        assert!(run(false, false).is_some(), "as it does");
+        std::fs::remove_file(&whole).unwrap();
+        // Gone with nothing saved, the chat window saves it, with what the
+        // next IDENTIFY needs.
+        let kept = run(true, true);
+        assert!(kept.is_some());
+        let read = load("token", Some(KEY));
+        assert_eq!(read.snapshot.servers, snapshot.servers);
+        assert!(read.state.is_some());
+        // Gone having just saved, whole or what changed: that stays.
+        assert!(run(true, true) == kept);
+        long_ago();
+        std::fs::write(&latest, b"just now").unwrap();
+        assert!(run(true, true) == kept);
+        std::fs::remove_file(&latest).unwrap();
+        // Killed a while after its last save: the chat window knows more.
+        assert!(run(true, false) == kept);
+        let newer = run(true, true);
+        assert!(newer.is_some() && newer != kept);
+        std::fs::remove_file(&whole).unwrap();
+    }
+
+    /// The two files of the account, whatever is wrong with either. Part of
+    /// the test below.
+    fn both_files_read_at_once_as_one_after_the_other(snapshot: &Snapshot) {
+        let (whole, latest) = (file().unwrap(), account_latest_file().unwrap());
+        // The name of a server and of someone, which only the second has new.
+        let read = || {
+            let told = |saved: Option<Saved>| {
+                saved.map(|saved| {
+                    let names = Names::restore(saved.names);
+                    (
+                        saved.stamp,
+                        saved.snapshot.servers.clone(),
+                        names.name("10", "3").map(str::to_owned),
+                        saved.lists.len(),
+                        saved.state.is_some(),
+                    )
+                })
+            };
+            let before = told(one_after_another(&whole, &latest));
+            assert_eq!(told(side_by_side(&whole, &latest)), before);
+            assert_eq!(told(read_account()), before);
+            assert!(lock(&UNREAD).is_empty());
+            before.map(|(_, servers, name, _, state)| {
+                let server = servers.iter().find(|server| server.id == "100");
+                (server.map(|server| server.name.clone()), name, state)
+            })
+        };
+        let server = |name: &str| {
+            Arc::new(Server {
+                id: "100".into(),
+                name: name.into(),
+                ..Default::default()
+            })
+        };
+        let save = |base: &mut _, snapshot: &Snapshot, names: &_, state: Option<&ClientState>| {
+            let session = current_session();
+            save_since(base, session, &hash("token"), snapshot, names, &[], state).unwrap();
+        };
+        let mut now = snapshot.clone();
+        now.servers.push(MarkedServer::from(server("Before")));
+        let names = RwLock::new(Names::default());
+        let mut base = None;
+        save(&mut base, &now, &names, None);
+        let place = now.servers.len() - 1;
+        now.servers[place].server = server("Renamed");
+        names.write().unwrap().learn_member(
+            "10",
+            &json!({"user": {"id": "3", "global_name": "Cid"}, "roles": []}),
+        );
+        save(&mut base, &now, &names, Some(&ClientState::default()));
+        let first = std::fs::read(&whole).unwrap();
+        let changed = std::fs::read(&latest).unwrap();
+        let old = Some((Some("Before".to_owned()), None, false));
+        let new = Some((Some("Renamed".to_owned()), Some("Cid".to_owned()), true));
+        assert_eq!(read(), new);
+        // The second missing, damaged, or another login's.
+        std::fs::remove_file(&latest).unwrap();
+        assert_eq!(read(), old);
+        std::fs::write(&latest, b"damaged").unwrap();
+        assert_eq!(read(), old);
+        std::fs::write(&latest, &changed[..changed.len() / 2]).unwrap();
+        assert_eq!(read(), old);
+        write_sealed_for(&latest, &hash("another"), &"theirs").unwrap();
+        assert_eq!(read(), old);
+        // The first damaged or missing: the second alone is nothing.
+        std::fs::write(&latest, &changed).unwrap();
+        std::fs::write(&whole, &first[..first.len() / 2]).unwrap();
+        assert_eq!(read(), None);
+        std::fs::remove_file(&whole).unwrap();
+        assert_eq!(read(), None);
+        // The second of another whole save.
+        save(&mut None, snapshot, &RwLock::default(), None);
+        std::fs::write(&latest, &changed).unwrap();
+        assert_eq!(read(), Some((None, None, false)));
+        std::fs::write(&whole, &first).unwrap();
+        assert_eq!(read(), new, "its own again");
+        std::fs::remove_file(&whole).unwrap();
+        std::fs::remove_file(&latest).unwrap();
+    }
+
+    /// A chat window opened after a video was played deleted it, and it
+    /// downloaded again to play again.
+    #[test]
+    fn a_chat_window_tidies_nothing_as_it_starts() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().to_owned();
+        let within = |name: &str| data.join(name);
+        let folders = Folders {
+            text: [Some(within("discord-account.json")), None],
+            logged: Some(within("discord-message-log")),
+            data: data.clone(),
+            gifs: within("discord-gifs"),
+            messages: within("discord-messages"),
+            profiles: within("discord-profiles"),
+            videos: within("discord-videos"),
+        };
+        let left = [
+            within("discord-account.json"),
+            folders.videos.join("played"),
+            folders.gifs.join("a.1.download"),
+            folders.messages.join("41.json"),
+            within("discord-message-log").join("5-0.partial-1-2"),
+        ];
+        let long_ago = std::time::SystemTime::now() - 2 * PARTIAL_AGE;
+        for file in &left {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"{}").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .and_then(|kept| kept.set_modified(long_ago))
+                .unwrap();
+        }
+        let kept = folders.gifs.join("kept");
+        std::fs::write(&kept, b"gif").unwrap();
+        let there = || left.iter().filter(|file| file.exists()).count();
+        let started = |main: bool| {
+            let before = [within("discord-pictures"), within("discord-previews")];
+            let media = media::Media::open(within("discord-media"), before);
+            assert!(!media.ready());
+            at_start(main, &media, &folders);
+            assert!(media.ready(), "either reads which pictures are kept");
+        };
+        started(false);
+        assert_eq!(there(), left.len(), "the main window's, which runs");
+        started(true);
+        assert_eq!(there(), 0, "what its last run left");
+        assert!(kept.exists());
+    }
+
+    /// What a start waits for to read a large account, and what saving it
+    /// takes with two chat windows open: the way before beside the one now.
+    /// See docs/measurements/README.md.
+    #[test]
+    #[ignore = "a measurement"]
+    fn account_cost() {
+        const ROUNDS: usize = 21;
+        const SAVES: usize = 8;
+        let folder = tempfile::tempdir().unwrap();
+        keep_in(folder.path().join("discord-account.json"));
+        load("cost", Some(KEY));
+        let (whole, latest) = (file().unwrap(), account_latest_file().unwrap());
+        let server = |id: u64, turn: u64| {
+            let named = |at: u64| (id * 7919 + at * 104_729 + turn).wrapping_mul(0x9E37_79B9);
+            Arc::new(Server {
+                id: id.to_string(),
+                name: format!("Server {:x}", named(0)),
+                text_channels: (1..=67)
+                    .map(|at| Channel {
+                        id: (id * 1000 + at).to_string(),
+                        name: format!("channel-{:x}", named(at)),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let mut now = Snapshot {
+            status: Status::Online,
+            servers: (1000..1300)
+                .map(|id| MarkedServer::from(server(id, 0)))
+                .collect(),
+            ..Default::default()
+        };
+        let names = RwLock::new(Names::default());
+        let meet = |people: std::ops::Range<u64>, turn: u64| {
+            let mut names = names.write().unwrap();
+            for id in people {
+                let name = format!("Person {:x}", (id * 31 + turn).wrapping_mul(0x9E37_79B9));
+                let user = json!({"id": (id + 1_000_000).to_string(), "global_name": name});
+                names.learn_member(
+                    "1000",
+                    &json!({"user": user, "nick": name, "roles": ["30"]}),
+                );
+            }
+        };
+        meet(0..20_000, 0);
+        let save = |base: &mut _, snapshot: &Snapshot| {
+            let session = current_session();
+            save_since(base, session, &hash("cost"), snapshot, &names, &[], None).unwrap();
+        };
+        let size = |file: &Path| std::fs::metadata(file).map_or(0, |kept| kept.len());
+
+        let mut base = None;
+        save(&mut base, &now);
+        // About as much changed as goes in the second file.
+        for (place, known) in now.servers.iter_mut().enumerate().take(120) {
+            known.server = server(1000 + place as u64, 1);
+        }
+        meet(0..8_000, 1);
+        save(&mut base, &now);
+        let mut took = [Vec::new(), Vec::new()];
+        for round in 0..ROUNDS * 2 {
+            let started = std::time::Instant::now();
+            let read = if round % 2 == 0 {
+                one_after_another(&whole, &latest)
+            } else {
+                side_by_side(&whole, &latest)
+            };
+            took[round % 2].push(started.elapsed());
+            assert_eq!(read.unwrap().snapshot.servers.len(), 300);
+        }
+        let [before, after] = took.map(|mut took| {
+            took.sort();
+            took[ROUNDS / 2]
+        });
+        eprintln!(
+            "read an account of {} KiB and {} KiB changed since: before {before:?}, now {after:?}",
+            size(&whole) / 1024,
+            size(&latest) / 1024,
+        );
+
+        // Each saves in turn as a server and a few people change.
+        for (what, windows) in [
+            ("before, all three save", 3),
+            ("now, the main one saves", 1),
+        ] {
+            let _ = std::fs::remove_file(&latest);
+            let mut bases: Vec<_> = std::iter::repeat_with(|| None).take(windows).collect();
+            save(&mut bases[0], &now);
+            let (mut wrote, mut wholes) = (0, 0);
+            let started = std::time::Instant::now();
+            for turn in 2..2 + SAVES as u64 {
+                now.servers[0].server = server(1000, turn);
+                meet(0..20, turn);
+                for base in &mut bases {
+                    save(base, &now);
+                    // A whole save takes the other file away.
+                    let changed = size(&latest);
+                    wholes += usize::from(changed == 0);
+                    wrote += if changed == 0 { size(&whole) } else { changed };
+                }
+            }
+            eprintln!(
+                "{SAVES} saves with two chat windows, {what}: {wholes} whole, {} KiB, {:?}",
+                wrote / 1024,
+                started.elapsed()
+            );
+        }
+    }
+
     #[test]
     fn keeps_the_account_messages_and_pictures_for_their_login() {
         let directory =
@@ -1506,6 +1839,8 @@ mod tests {
             )
             .unwrap();
         };
+        a_chat_window_leaves_the_account_to_the_main_one(&snapshot);
+        both_files_read_at_once_as_one_after_the_other(&snapshot);
         save("token", current_session(), &snapshot, names);
         let shown = load("token", Some(KEY));
         assert_eq!(shown.snapshot.status, Status::Connecting);

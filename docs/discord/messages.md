@@ -243,8 +243,10 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   written, to `discord-account-latest.json`: the servers and their marks that
   changed, the people learned, changed or looked up, the member lists that
   changed, and all of the rest with the unread state. It names the whole
-  save it goes with and is read only with that one; once it's over half as
-  large, the whole account is written again. It's saved once more as
+  save it goes with and is read only with that one, both at once on two
+  threads; once it's over half as large, the whole account is written again.
+  The main window alone saves it, not its [chat windows](../client/chatwin.md),
+  unless they outlive it. It's saved once more as
   BACKCORD closes, after its window is gone, which waits for that at most a second (`cache::finish_saving`): a
   save that takes longer stops, and as each is written beside the file and
   then put in its place, the file stays as the last one left it. When
@@ -1092,7 +1094,9 @@ BACKCORD is back, rather than showing an error.
   wrote lately, and server members a search by name finds (the gateway's
   member request with a query, as Discord's client does), matched without
   regard to accents or fancy letters, names that start with it before those
-  that hold it, and of those alike whoever wrote last first; then the roles
+  that hold it, and of those alike whoever wrote last first
+  (`AppState::mention_suggestions`; the list worked out to know whether to
+  search is the one the window shows); then the roles
   anyone may mention, and every role with @everyone and @here for those
   allowed to mention everyone. Sending turns each `@Name` into Discord's
   `<@id>` or `<@&id>`.
@@ -2716,7 +2720,10 @@ deleted; **Export Logs** asks where, and saves every entry there in the
 clear, as one JSON array in Stalker's shape, the oldest first. Logging out
 of an account leaves its logs. The section's **Stalking log** reads the
 newest 2,000 entries back, newest first, searched by name, event, channel
-or server.
+or server. They're read off the window's thread as the page opens and at its
+next look once one was written: the list before stays until they come, an
+answer to an older ask or for another account is let go, and the search is
+worked out as the query or the logs change, not at each view.
 
 ### Alert History
 

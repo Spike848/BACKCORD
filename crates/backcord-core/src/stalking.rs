@@ -1501,11 +1501,10 @@ pub fn folder() -> Option<PathBuf> {
     Some(backcord_discord::cache::stalking_folder()?.join(sanitize(&me)))
 }
 
-/// The entries logged for this account, the newest first.
-pub fn logs() -> Vec<Entry> {
-    folder().map_or_else(Vec::new, |folder| {
-        read_logs(&folder, LogKey::kept().as_ref(), MOST_READ)
-    })
+/// The entries logged under `folder`, an account's ([`folder`]), the newest
+/// first. It reads the disk, so callers do it off the window's thread.
+pub fn logs_in(folder: &Path) -> Vec<Entry> {
+    read_logs(folder, LogKey::kept().as_ref(), MOST_READ)
 }
 
 /// Whether this account's logs can be neither read nor added to, as the

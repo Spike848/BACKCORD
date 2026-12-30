@@ -834,13 +834,20 @@ async fn run_instance<P>(
                                 );
 
                                 work::step(work::Step::Present);
+                                let mut shown = false;
                                 let presented = current_compositor.present(
                                     &mut window.renderer,
                                     &mut window.surface,
                                     window.state.viewport(),
                                     window.state.background_color(),
-                                    || window.raw.pre_present_notify(),
+                                    || {
+                                        shown = true;
+                                        window.raw.pre_present_notify();
+                                    },
                                 );
+                                if !shown {
+                                    window.unshown(now);
+                                }
 
                                 // Drawn whole, it finds what's wrong and
                                 // does as ever about it.

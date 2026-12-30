@@ -172,6 +172,9 @@ const PROBE: Duration = Duration::from_millis(300);
 const OLD_NETWORK: Duration = Duration::from_secs(2);
 #[cfg(test)]
 const OLD_NETWORK: Duration = Duration::from_millis(100);
+/// How long a connection opened ahead ([`Early`]) may wait for its IDENTIFY,
+/// from Discord's HELLO; an older one isn't used.
+const EARLY_KEPT: Duration = Duration::from_secs(10);
 /// How long a session whose connection was lost is kept to resume, most of
 /// it while there's no network at all. A new one costs an IDENTIFY, of which
 /// a train's tunnels would use up the hour's.
@@ -356,21 +359,113 @@ impl Drop for Gateway {
 
 use websocket::Socket;
 
+/// Where the main gateway is, or the test server's.
+fn address() -> String {
+    match client::test_server() {
+        Some(server) => {
+            let server = server
+                .replacen("https://", "wss://", 1)
+                .replacen("http://", "ws://", 1);
+            format!("{server}{QUERY}")
+        }
+        None => format!("{URL}{QUERY}"),
+    }
+}
+
+/// The `User-Agent` a gateway connection says; a bot's describes no client.
+fn agent(bot: bool) -> String {
+    if bot {
+        crate::botlogin::user_agent()
+    } else {
+        client::user_agent()
+    }
+}
+
+/// A connection opened before its IDENTIFY may go, up to Discord's HELLO:
+/// while the saved account is still read, or while the wait after a refused
+/// resume runs out. It sends nothing. [`Gateway::connect_early`] identifies
+/// on it, or opens another when it's no longer good. Dropped, it closes.
+pub(crate) struct Early {
+    /// The connection, and when Discord's HELLO came.
+    task: JoinHandle<Result<(Connection, Instant)>>,
+    url: String,
+    bot: bool,
+    /// The `User-Agent` it was opened with: what IDENTIFY says must match.
+    agent: String,
+    /// How many times the network had changed; see [`crate::network::count`].
+    network: u64,
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Early {
+    /// Starts opening a connection for `token`'s account, on the current
+    /// Tokio runtime. Only once the network settings are in place
+    /// ([`crate::net::wait_released`]).
+    pub(crate) fn open(token: &str) -> Self {
+        Self::open_to(address(), token)
+    }
+
+    fn open_to(url: String, token: &str) -> Self {
+        let bot = crate::botlogin::is_bot(token);
+        let (to, token) = (url.clone(), token.to_owned());
+        Self {
+            bot,
+            agent: agent(bot),
+            network: crate::network::count(),
+            url,
+            task: tokio::spawn(async move {
+                let connection = Connection::open(&to, &token).await?;
+                Ok((connection, Instant::now()))
+            }),
+        }
+    }
+
+    /// The connection, waited for while it still opens; its failure
+    /// meanwhile is this try's. None when it can't be used, so another is
+    /// opened as if it had never been: it failed before it was needed, waited
+    /// too long, its first heartbeat is due, Discord sent something or closed
+    /// it, or the network or what BACKCORD says it is changed since.
+    async fn taken(mut self, url: &str, bot: bool) -> Option<Result<Connection>> {
+        if self.url != url
+            || self.bot != bot
+            || self.agent != agent(bot)
+            || self.network != crate::network::count()
+        {
+            tracing::debug!("the gateway connection opened ahead no longer fits");
+            return None;
+        }
+        let failed_before = self.task.is_finished();
+        let (mut connection, greeted) = match (&mut self.task).await.ok()? {
+            Ok(opened) => opened,
+            Err(error) if failed_before => {
+                tracing::debug!(%error, "the gateway connection opened ahead had failed");
+                return None;
+            }
+            Err(error) => return Some(Err(error)),
+        };
+        let now = Instant::now();
+        if now.duration_since(greeted) >= EARLY_KEPT
+            || now >= connection.next_heartbeat
+            || !connection.quiet()
+        {
+            tracing::debug!("the gateway connection opened ahead waited too long");
+            return None;
+        }
+        Some(Ok(connection))
+    }
+}
+
 /// Opens a gateway connection to `url`, as the web client does.
 async fn open(url: &str, bot: bool) -> Result<Socket> {
     let mut request = url.into_client_request()?;
     let headers = request.headers_mut();
-    if bot {
-        // Bot Accounts: a bot's connection describes no client.
-        headers.insert(
-            header::USER_AGENT,
-            HeaderValue::from_str(&crate::botlogin::user_agent())?,
-        );
-    } else {
-        headers.insert(
-            header::USER_AGENT,
-            HeaderValue::from_str(&client::user_agent())?,
-        );
+    headers.insert(header::USER_AGENT, HeaderValue::from_str(&agent(bot))?);
+    if !bot {
         headers.insert(
             header::ORIGIN,
             HeaderValue::from_static("https://discord.com"),
@@ -419,17 +514,29 @@ impl Gateway {
         client_state: Value,
         reconnects: &mut Reconnects,
     ) -> Result<(Self, Value)> {
-        let url = match client::test_server() {
-            Some(server) => {
-                let server = server
-                    .replacen("https://", "wss://", 1)
-                    .replacen("http://", "ws://", 1);
-                format!("{server}{QUERY}")
-            }
-            None => format!("{URL}{QUERY}"),
-        };
+        Self::connect_early(token, presence, client_state, reconnects, None).await
+    }
+
+    /// [`Self::connect`], on the connection opened ahead when there's one
+    /// and it's still good.
+    pub(crate) async fn connect_early(
+        token: &str,
+        presence: Value,
+        client_state: Value,
+        reconnects: &mut Reconnects,
+        early: Option<Early>,
+    ) -> Result<(Self, Value)> {
         let limiter = Limiter::new(SEND_LIMIT, SEND_WINDOW);
-        Self::connect_to(&url, token, presence, client_state, reconnects, limiter).await
+        Self::connect_on(
+            early,
+            &address(),
+            token,
+            presence,
+            client_state,
+            reconnects,
+            limiter,
+        )
+        .await
     }
 
     /// Connects as [`Self::connect`] does, to a fake Discord at `url`.
@@ -448,6 +555,7 @@ impl Gateway {
         .await
     }
 
+    #[cfg(test)]
     async fn connect_to(
         url: &str,
         token: &str,
@@ -456,37 +564,46 @@ impl Gateway {
         reconnects: &mut Reconnects,
         limiter: Limiter,
     ) -> Result<(Self, Value)> {
-        crate::startup::connecting();
-        // Bot Accounts: a bot identifies with intents, as itself; Emulate
-        // Platforms is for a person's session.
-        let bot = crate::botlogin::is_bot(token);
-        let socket = open(url, bot).await?;
-        crate::startup::opened();
-        let (losing, lost) = watch::channel(false);
-        let mut connection = Connection {
-            losing,
-            own: reconnects.own.clone(),
-            socket,
-            inflater: Decompressor::default(),
-            sequence: None,
-            interval: Duration::from_secs(40),
-            next_heartbeat: Instant::now(),
-            acked: true,
-            token: crate::botlogin::raw(token).to_owned(),
-            bot,
-            session_id: None,
-            resume_url: None,
+        Self::connect_on(
+            None,
+            url,
+            token,
+            presence,
+            client_state,
+            reconnects,
             limiter,
-            later: VecDeque::new(),
-            presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
-            presence: None,
-            resumes: 0,
-            emulated: if bot { None } else { client::emulated() },
-            wire: 0,
-            json: 0,
+        )
+        .await
+    }
+
+    async fn connect_on(
+        early: Option<Early>,
+        url: &str,
+        token: &str,
+        presence: Value,
+        client_state: Value,
+        reconnects: &mut Reconnects,
+        limiter: Limiter,
+    ) -> Result<(Self, Value)> {
+        let bot = crate::botlogin::is_bot(token);
+        let ahead = match early {
+            Some(early) => early.taken(url, bot).await,
+            None => None,
         };
-        connection.greeted().await?;
-        crate::startup::hello();
+        let mut connection = match ahead {
+            Some(opened) => opened?,
+            None => Connection::open(url, token).await?,
+        };
+        // The login and the platform as they are now: a connection opened
+        // ahead may be from before they changed. Bot Accounts: a bot
+        // identifies with intents, as itself; Emulate Platforms is for a
+        // person's session.
+        connection.own = reconnects.own.clone();
+        connection.limiter = limiter;
+        crate::botlogin::raw(token).clone_into(&mut connection.token);
+        connection.emulated = if bot { None } else { client::emulated() };
+        let lost = connection.losing.subscribe();
+        crate::gateway_stats::connected();
         reconnects.identify(Instant::now())?;
         tracing::info!(
             login = %crate::token::fingerprint(token),
@@ -1109,6 +1226,48 @@ struct Connection {
 }
 
 impl Connection {
+    /// Opens a connection to `url` for `token`'s account and waits for
+    /// Discord's HELLO. It has no session yet, and sent nothing.
+    async fn open(url: &str, token: &str) -> Result<Self> {
+        crate::startup::connecting();
+        let bot = crate::botlogin::is_bot(token);
+        let socket = open(url, bot).await?;
+        crate::startup::opened();
+        let mut connection = Self {
+            losing: watch::Sender::new(false),
+            own: crate::gateway_stats::Own::default(),
+            socket,
+            inflater: Decompressor::default(),
+            sequence: None,
+            interval: Duration::from_secs(40),
+            next_heartbeat: Instant::now(),
+            acked: true,
+            token: crate::botlogin::raw(token).to_owned(),
+            bot,
+            session_id: None,
+            resume_url: None,
+            limiter: Limiter::new(SEND_LIMIT, SEND_WINDOW),
+            later: VecDeque::new(),
+            presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
+            presence: None,
+            resumes: 0,
+            emulated: None,
+            wire: 0,
+            json: 0,
+        };
+        connection.greeted().await?;
+        crate::startup::hello();
+        Ok(connection)
+    }
+
+    /// Whether Discord said nothing since HELLO and didn't close the
+    /// connection, as far as this computer has heard; before IDENTIFY it has
+    /// nothing else to say.
+    fn quiet(&mut self) -> bool {
+        use futures_util::FutureExt;
+        self.socket.next().now_or_never().is_none()
+    }
+
     /// Carries the session until the gateway closes it or it ends; then
     /// passes on why.
     async fn run(
@@ -1372,7 +1531,6 @@ impl Connection {
         // Discord asks for the first heartbeat after a random part of the interval.
         self.next_heartbeat = Instant::now() + self.interval.mul_f64(rand::random::<f64>());
         self.acked = true;
-        crate::gateway_stats::connected();
         Ok(())
     }
 
@@ -1460,6 +1618,7 @@ impl Connection {
         self.inflater = Decompressor::default();
         self.limiter.sent.clear();
         self.greeted().await?;
+        crate::gateway_stats::connected();
         tracing::info!(
             login = %crate::token::fingerprint(&self.token),
             seq = ?self.sequence,
@@ -1708,6 +1867,181 @@ mod tests {
             let (gateway, ready) = connected.unwrap();
             assert_eq!(ready["session_id"], "session");
             (gateway, peer)
+        }
+    }
+
+    /// Connects on `early`, and what the connection after it, if one is
+    /// opened, or `first` heard: whose IDENTIFY it was.
+    async fn identified_on(discord: &Discord, early: Early, first: Option<Peer>) -> (usize, Peer) {
+        let mut reconnects = Reconnects::default();
+        let (connected, (sockets, peer)) = tokio::join!(
+            Gateway::connect_on(
+                Some(early),
+                &discord.url,
+                "token",
+                json!({}),
+                json!({}),
+                &mut reconnects,
+                limiter()
+            ),
+            async {
+                let (sockets, mut peer) = match first {
+                    Some(peer) => (0, peer),
+                    None => (1, discord.accept(SLOW_HEARTBEAT).await),
+                };
+                assert_eq!(peer.command().await["op"], IDENTIFY);
+                let ready = json!({"session_id": "session", "resume_gateway_url": discord.url});
+                peer.dispatch("READY", ready).await;
+                (sockets, peer)
+            },
+        );
+        let (_gateway, ready) = connected.unwrap();
+        assert_eq!(ready["session_id"], "session");
+        assert_eq!(reconnects.identifies.len(), 1, "one IDENTIFY counted");
+        (sockets, peer)
+    }
+
+    /// The longest interval BACKCORD takes: its first heartbeat, a random part
+    /// of it, isn't due while a test runs.
+    const NO_HEARTBEAT: Duration = Duration::from_secs(300);
+
+    #[tokio::test]
+    async fn a_connection_opened_ahead_takes_the_identify() {
+        let discord = Discord::new().await;
+        let early = Early::open_to(discord.url.clone(), "token");
+        let mut peer = discord.accept(NO_HEARTBEAT).await;
+        let sent = timeout(Duration::from_millis(30), peer.socket.next()).await;
+        assert!(sent.is_err(), "nothing goes before the account is read");
+        let (sockets, _peer) = identified_on(&discord, early, Some(peer)).await;
+        assert_eq!(sockets, 0);
+        let other = timeout(Duration::from_millis(30), discord.listener.accept()).await;
+        assert!(other.is_err(), "one connection a try");
+
+        // Still opening when it's needed, it's waited for.
+        let early = Early::open_to(discord.url.clone(), "token");
+        let (connected, _peer) = tokio::join!(early.taken(&discord.url, false), async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            discord.accept(NO_HEARTBEAT).await
+        });
+        let connection = connected.expect("it fits").unwrap();
+        // Its heartbeats count from HELLO.
+        assert_eq!(connection.interval, NO_HEARTBEAT);
+        assert!(connection.next_heartbeat <= Instant::now() + NO_HEARTBEAT);
+    }
+
+    #[tokio::test]
+    async fn a_connection_opened_ahead_no_longer_good_is_opened_again() {
+        let discord = Discord::new().await;
+        let moment = Duration::from_millis(50);
+        // Greeted, then taken only after `moment`.
+        let greeted = async |interval| {
+            let early = Early::open_to(discord.url.clone(), "token");
+            let peer = discord.accept(interval).await;
+            tokio::time::sleep(moment).await;
+            assert!(early.task.is_finished());
+            (early, peer)
+        };
+
+        // Discord closed it meanwhile.
+        let (early, mut old) = greeted(NO_HEARTBEAT).await;
+        old.close(4000).await;
+        tokio::time::sleep(moment).await;
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
+        // Its first heartbeat is due: at the latest 100 ms after HELLO.
+        let (early, _old) = greeted(Duration::from_millis(100)).await;
+        tokio::time::sleep(moment * 2).await;
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
+        // BACKCORD says it's another version since.
+        let (mut early, _old) = greeted(NO_HEARTBEAT).await;
+        early.agent = "an older version".into();
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
+        // The network changed under it.
+        let (early, _old) = greeted(NO_HEARTBEAT).await;
+        crate::network::nudge();
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
+        // It failed before it was needed.
+        let early = Early::open_to(discord.url.clone(), "token");
+        drop(discord.listener.accept().await.unwrap());
+        while !early.task.is_finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
+        // Failing while it's waited for is the try's own failure.
+        let early = Early::open_to(discord.url.clone(), "token");
+        let (failed, ()) = tokio::join!(early.taken(&discord.url, false), async {
+            drop(discord.listener.accept().await.unwrap());
+        });
+        assert!(failed.expect("the try's own").is_err());
+
+        // Unused, it closes.
+        let (early, mut old) = greeted(NO_HEARTBEAT).await;
+        drop(early);
+        let closed = timeout(Duration::from_secs(5), old.socket.next()).await;
+        assert!(!matches!(closed.unwrap(), Some(Ok(_))));
+    }
+
+    /// From the start of reading the saved account to IDENTIFY: connecting
+    /// after it, as before, and beside it. The account's reading and the way
+    /// to Discord are made up, so it shows what overlaps, not real times.
+    #[tokio::test]
+    #[ignore = "measures connecting beside the saved account; run it by name with --ignored --nocapture"]
+    async fn early_connection_cost() {
+        const ROUNDS: usize = 9;
+        const WAY: Duration = Duration::from_millis(40);
+        println!("to IDENTIFY, median of {ROUNDS}, a way of {WAY:?} to the gateway:");
+        for read in [20, 60, 200].map(Duration::from_millis) {
+            let mut medians = [Duration::ZERO; 2];
+            for (ahead, median) in [false, true].into_iter().zip(&mut medians) {
+                let mut times = Vec::new();
+                for _ in 0..ROUNDS {
+                    let discord = Discord::new().await;
+                    let started = Instant::now();
+                    let client = async {
+                        let early = ahead.then(|| Early::open_to(discord.url.clone(), "token"));
+                        tokio::time::sleep(read).await;
+                        let mut reconnects = Reconnects::default();
+                        Gateway::connect_on(
+                            early,
+                            &discord.url,
+                            "token",
+                            json!({}),
+                            json!({}),
+                            &mut reconnects,
+                            limiter(),
+                        )
+                        .await
+                        .unwrap()
+                    };
+                    let server = async {
+                        let (stream, _) = discord.listener.accept().await.unwrap();
+                        tokio::time::sleep(WAY).await;
+                        let socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        let mut peer = Peer {
+                            socket,
+                            sequence: 0,
+                            heartbeats: 0,
+                        };
+                        peer.send(json!({"op": HELLO, "d": {"heartbeat_interval": 300_000}}))
+                            .await;
+                        assert_eq!(peer.command().await["op"], IDENTIFY);
+                        let took = started.elapsed();
+                        peer.dispatch("READY", json!({"session_id": "session"}))
+                            .await;
+                        (took, peer)
+                    };
+                    let (_gateway, (took, _peer)) = tokio::join!(client, server);
+                    times.push(took);
+                }
+                times.sort_unstable();
+                *median = times[ROUNDS / 2];
+            }
+            let [after, beside] = medians;
+            println!("  account read in {read:?}: after it {after:?}, beside it {beside:?}");
         }
     }
 

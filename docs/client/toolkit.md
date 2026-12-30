@@ -67,9 +67,11 @@ window drawn whole each time. A part due
 within half a frame of the screen goes with the frame being made. So does a
 picture due up to 6 ms later (`swaps::EARLY`), once its frame is decoded and
 if its last one showed for most of its time: each present costs the same,
-however small the picture. A frame in which nothing changed isn't presented on
+however small the picture. A frame in which nothing changed, or only what a solid card hides
+(what moves under Settings), isn't presented on
 Windows. The renderer draws such
-frames only where they changed, on a copy of the window it keeps meanwhile
+frames only where they changed (a shader's box only once it draws another
+picture), on a copy of the window it keeps meanwhile
 (`vendor/iced_wgpu/src/canvas.rs`), which a caret that blinks in a window
 otherwise still neither brings nor keeps.
 

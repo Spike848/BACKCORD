@@ -1560,7 +1560,7 @@ pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
         .get(..caret)
         .is_some_and(|before| before.ends_with(':'))
         && let Some((text, caret)) =
-            backcord_core::emoji::typed(&text, caret, &app.client.app.usable_emoji())
+            backcord_core::emoji::typed(&text, caret, app.client.app.usable_emoji())
     {
         replace_text(app, which, text.clone(), caret);
         crate::suggest::caret_moved(app, which, &text, caret);

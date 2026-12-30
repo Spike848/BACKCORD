@@ -425,6 +425,8 @@ mod native {
             user: *mut c_void,
         ) -> *mut RawCamera;
         fn backcord_camera_close(camera: *mut RawCamera);
+        #[cfg(test)]
+        pub(super) fn backcord_camera_limit_range(bytes: *mut u8, count: usize, chroma: c_int);
     }
 
     extern "C" fn listed(user: *mut c_void, name: *const c_char, id: *const c_char) {
@@ -1143,6 +1145,90 @@ mod tests {
             .expect("opens once the other has")
             .unwrap();
         drop(camera);
+    }
+
+    /// The full range's values in the limited range, brightness and colour, as
+    /// `camera.cc` looked each byte up before it worked them out.
+    #[cfg(any(target_os = "linux", windows))]
+    fn limited() -> [[u8; 256]; 2] {
+        let luma = |value: i32| 16 + (value * 219 + 127) / 255;
+        let chroma = |value: i32| {
+            let chroma = (value - 128) * 224;
+            128 + (chroma + if chroma >= 0 { 127 } else { -127 }) / 255
+        };
+        [
+            std::array::from_fn(|value| luma(value as i32) as u8),
+            std::array::from_fn(|value| chroma(value as i32) as u8),
+        ]
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn limit_range(bytes: &mut [u8], chroma: bool) {
+        // SAFETY: the pointer and the length are the slice's own, which
+        // nothing else reads or writes during the call.
+        unsafe {
+            native::backcord_camera_limit_range(bytes.as_mut_ptr(), bytes.len(), chroma.into());
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn an_mjpeg_cameras_every_value_comes_into_the_limited_range() {
+        for (table, chroma) in limited().iter().zip([false, true]) {
+            assert_eq!((table[0], table[255]), (16, if chroma { 240 } else { 235 }));
+            let mut every: Vec<u8> = (0..=255).collect();
+            limit_range(&mut every, chroma);
+            assert_eq!(every, table, "chroma: {chroma}");
+            // Many bytes go at once, and those left over one by one: every
+            // length, from every place in a block, and none beside it.
+            for start in 0..32 {
+                for length in 0..100 {
+                    let before: Vec<u8> = (0..160u8).map(|at| at.wrapping_mul(37)).collect();
+                    let mut after = before.clone();
+                    limit_range(&mut after[start..start + length], chroma);
+                    for (at, (after, before)) in after.iter().zip(&before).enumerate() {
+                        let expected = if (start..start + length).contains(&at) {
+                            table[usize::from(*before)]
+                        } else {
+                            *before
+                        };
+                        assert_eq!(*after, expected, "{at} of {length} from {start}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a picture's range costs, looked up byte by byte as it was and as
+    /// it's worked out now. The look-up here is Rust's, of the same table.
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    #[ignore = "a measurement"]
+    fn limit_range_cost() {
+        const ROUNDS: u32 = 1000;
+        let tables = limited();
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            let luma = width * height;
+            let mut picture: Vec<u8> = (0..luma * 3 / 2).map(|at| (at * 31 % 251) as u8).collect();
+            let began = Instant::now();
+            for _ in 0..ROUNDS {
+                let (y, uv) = std::hint::black_box(&mut picture).split_at_mut(luma);
+                for (plane, table) in [y, uv].into_iter().zip(&tables) {
+                    for byte in plane {
+                        *byte = table[usize::from(*byte)];
+                    }
+                }
+            }
+            let looked_up = began.elapsed() / ROUNDS;
+            let began = Instant::now();
+            for _ in 0..ROUNDS {
+                let (y, uv) = std::hint::black_box(&mut picture).split_at_mut(luma);
+                limit_range(y, false);
+                limit_range(uv, true);
+            }
+            let worked_out = began.elapsed() / ROUNDS;
+            println!("{width}x{height}: looked up {looked_up:?}, worked out {worked_out:?}");
+        }
     }
 
     /// Films the first real camera for a second, or the first whose name

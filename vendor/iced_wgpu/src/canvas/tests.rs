@@ -78,6 +78,32 @@ fn a_window_drawn_anew_now_and_then_keeps_to_its_canvas() {
     assert_eq!(pace.next(SEEN, true, false), Way::Whole);
 }
 
+/// Something large that moves on every second frame of the screen, with small
+/// things at each: one lone small frame isn't worth copying the window for,
+/// more of them are.
+#[test]
+fn one_small_frame_between_large_ones_goes_to_the_screen() {
+    let mut pace = Pace::default();
+    let ways = |pace: &mut Pace, little: &[bool]| {
+        little
+            .iter()
+            .map(|little| pace.next(SEEN, *little, true))
+            .collect::<Vec<_>>()
+    };
+    let (screen, whole, changed) = (Way::Screen, Way::Whole, Way::Changed);
+    // Until it's seen that no more than one comes.
+    assert_eq!(ways(&mut pace, &[true, false]), [whole, screen]);
+    assert_eq!(
+        ways(&mut pace, &[true, false, true, false, false]),
+        [screen; 5]
+    );
+    // More follow now: it's drawn on again, and at once the next time.
+    assert_eq!(
+        ways(&mut pace, &[true, true, true, false, true, true]),
+        [screen, whole, changed, screen, whole, changed]
+    );
+}
+
 /// Frames that change little but come seldom (a clock's, each quarter of a
 /// minute) ask for no canvas, however many follow.
 #[test]
@@ -1396,4 +1422,445 @@ fn a_screen_that_takes_no_copy_is_drawn_on() {
     assert_eq!(crate::errors::count(), errors);
     let canvas = kept.canvas.as_ref().expect("a canvas");
     assert!(lock(&canvas.held).canvas.is_none(), "memory for nothing");
+}
+
+/// A box over most of the window, with room for a strip round it.
+const CARD: Rectangle = Rectangle {
+    x: 10.0,
+    y: 10.0,
+    width: 340.0,
+    height: 220.0,
+};
+
+fn viewport(scale: f32) -> Viewport {
+    Viewport::with_physical_size(Screen::of(scale).size, scale)
+}
+
+fn carded(bounds: Rectangle, radius: f32) -> Quad {
+    Quad {
+        bounds,
+        border: Border::default().rounded(radius),
+        snap: true,
+        ..Quad::default()
+    }
+}
+
+/// What changes under a solid card doesn't count, but for what of it shows
+/// round the card; under one that lets anything through, it all does.
+#[test]
+fn only_what_shows_counts_as_changed() {
+    use crate::graphics::Layer as _;
+
+    let at = |x: f32, y: f32| {
+        Rectangle::new(Point::new(x, y), Size::new(30.0, 30.0))
+    };
+    let seen = |card: Quad, ink: Color, layer: usize, changed: Rectangle| {
+        let all = Rectangle::with_size(WINDOW);
+        let under = crate::Layer::with_bounds(all);
+        let mut over = crate::Layer::with_bounds(all);
+        over.draw_quad(card, ink.into(), Transformation::IDENTITY);
+        let layers = [under, over];
+        shows(layers.iter(), &viewport(1.0), &[(layer, changed)])
+    };
+    let solid = carded(CARD, 0.0);
+    let round = carded(CARD, 10.0);
+    let (middle, edge) = (at(100.0, 100.0), at(0.0, 100.0));
+    assert!(seen(solid, Color::BLACK, 0, middle).is_empty());
+    assert!(seen(round, Color::BLACK, 0, middle).is_empty());
+
+    let half = seen(solid, Color::BLACK, 0, edge);
+    assert!(!half.is_empty());
+    assert!(half.iter().all(|place| place.x + place.width <= 10));
+
+    // The card's own layer, and all that a card may let through.
+    assert!(!seen(solid, Color::BLACK, 1, middle).is_empty());
+    let clear = Color {
+        a: 0.99,
+        ..Color::BLACK
+    };
+    assert!(!seen(solid, clear, 0, middle).is_empty());
+    let corner = seen(carded(CARD, 60.0), Color::BLACK, 0, at(10.0, 10.0));
+    assert!(!corner.is_empty(), "a round corner shows it");
+    let raised = Quad {
+        shadow: Shadow {
+            color: Color::BLACK,
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 8.0,
+        },
+        ..solid
+    };
+    assert!(!seen(raised, Color::BLACK, 0, middle).is_empty());
+}
+
+/// Windows of anything a widget draws under cards of any kind, whose pictures
+/// and parts move on: whenever a frame isn't shown, the screen has every
+/// pixel of that frame drawn whole, and so has each frame that's shown after.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_frame_not_shown_is_the_one_on_the_screen() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut kept = renderer(true);
+        let (mut rested, mut shown) = (0, 0);
+        for seed in 0..80 {
+            let mut random = Random(seed + (scale * 1000.0) as u64);
+            let mut scene = Scene::new(&mut random, false);
+            let all = Rectangle::with_size(WINDOW);
+            let inset = if random.one_in(3) {
+                0.0
+            } else {
+                random.at(0.0, 12.0)
+            };
+            let radius = if random.one_in(2) {
+                0.0
+            } else {
+                random.at(0.0, 20.0)
+            };
+            let card = carded(all.shrink(inset), radius);
+            let ink = Color {
+                a: if random.one_in(4) { 0.9 } else { 1.0 },
+                ..random.color()
+            };
+            scene.things.extend([
+                Thing::Layer(all),
+                Thing::Box(card, ink.into()),
+                Thing::LayerEnds,
+            ]);
+            let numbers = scene.draw(&mut kept);
+            let mut screen = Vec::new();
+            for frame in 0..12 {
+                if kept.rests(&viewport(scale), scene.ground) {
+                    assert!(frame > 0, "it was drawn anew");
+                    rested += 1;
+                } else {
+                    screen = presented(&mut kept, scale, scene.ground);
+                    shown += 1;
+                }
+                let anew = whole(&mut kept, scale, scene.ground);
+                kept.showed();
+                let width = (WINDOW.width * scale) as usize;
+                if let Some(differs) = differs(&screen, &anew, width) {
+                    panic!(
+                        "scale {scale}, scene {seed}, frame {frame}: {differs}"
+                    );
+                }
+                scene.moves(&mut random, &numbers);
+            }
+            // What the last frame was given goes with the window.
+            swap::next(HashMap::new());
+            swap::next_parts([]);
+        }
+        println!("scale {scale}: {rested} frames not shown, {shown} shown");
+        assert!(rested > 80 && shown > 80, "{rested}, {shown}");
+    }
+}
+
+/// A picture and words that move in the middle of the window, a picture at
+/// its edge, and a card over them.
+struct Under {
+    middle: Handle,
+    edge: Handle,
+    number: u64,
+}
+
+impl Under {
+    const AT: Rectangle = Rectangle {
+        x: 60.0,
+        y: 60.0,
+        width: 40.0,
+        height: 40.0,
+    };
+
+    fn words(content: &str) -> Arc<[Shape]> {
+        let words = crate::ghost::Held::new(&letters(content, 18.0));
+        let clip = Rectangle::with_size(WINDOW);
+        let at = Point::new(120.0, 100.0);
+        Arc::new([Shape::Text(words, at, Color::WHITE, clip)])
+    }
+
+    /// Draws the window with a card of this colour, or none.
+    fn draw(&mut self, kept: &mut Renderer, card: Option<Color>, blinks: bool) {
+        use crate::core::image::Renderer as _;
+
+        let all = Rectangle::with_size(WINDOW);
+        kept.reset(all);
+        kept.draw_image(core::Image::new(&self.middle), Self::AT, Self::AT);
+        let edge = Rectangle::new(Point::ORIGIN, Size::new(8.0, 8.0));
+        kept.draw_image(core::Image::new(&self.edge), edge, edge);
+        self.number = swap::draw_part(kept, &Self::words("first"));
+        if blinks {
+            let shade = Arc::new(AtomicU32::new(9));
+            kept.draw_primitive(Self::AT, Blinks(shade));
+        }
+        if let Some(ink) = card {
+            kept.start_layer(all);
+            kept.fill_quad(carded(CARD, 10.0), ink);
+            kept.end_layer();
+        }
+    }
+
+    /// The one in the middle moves on, and the words say `content`.
+    fn moves(&mut self, random: &mut Random, content: &str) {
+        let new = random.picture();
+        swap::next(HashMap::from([(self.middle.id(), new.clone())]));
+        self.middle = new;
+        swap::next_parts([(self.number, Self::words(content))]);
+    }
+}
+
+/// What moved while a card hid it is there in the first frame that shows it,
+/// as the card fades, or is gone, or something beside it moves; and whatever
+/// else may have changed the screen has the frame shown.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn what_a_card_hid_is_there_as_it_goes() {
+    let mut kept = renderer(true);
+    let mut random = Random(17);
+    let mut under = Under {
+        middle: random.picture(),
+        edge: random.picture(),
+        number: 0,
+    };
+    let ground = Color::from_rgb8(30, 31, 34);
+    let solid = Some(Color::from_rgb8(50, 51, 56));
+    let clear = solid.map(|ink| Color { a: 0.5, ..ink });
+    // Shows a frame, which has every pixel of the window drawn whole.
+    let shows = |kept: &mut Renderer, why: &str| {
+        assert!(!kept.rests(&viewport(1.0), ground), "{why}");
+        let shown = presented(kept, 1.0, ground);
+        assert!(shown == whole(kept, 1.0, ground), "{why}");
+        kept.showed();
+        shown
+    };
+    for (after, blinks) in [(clear, false), (None, false), (solid, true)] {
+        under.draw(&mut kept, solid, false);
+        let covered = shows(&mut kept, "drawn anew");
+        let hides = |kept: &mut Renderer, under: &mut Under, random: &mut _| {
+            for frame in 0..6 {
+                under.moves(random, &format!("hidden {frame}"));
+                assert!(kept.rests(&viewport(1.0), ground), "{frame}");
+            }
+        };
+        hides(&mut kept, &mut under, &mut random);
+        // Beside the card.
+        let new = random.picture();
+        swap::next(HashMap::from([(under.edge.id(), new.clone())]));
+        under.edge = new;
+        assert!(shows(&mut kept, "it shows") != covered);
+
+        hides(&mut kept, &mut under, &mut random);
+        under.draw(&mut kept, after, blinks);
+        let _ = shows(&mut kept, "the card changed");
+        under.moves(&mut random, "seen");
+        let _ = shows(&mut kept, "nothing solid hides it, or a shader's there");
+    }
+
+    under.draw(&mut kept, solid, false);
+    let _ = shows(&mut kept, "drawn anew");
+    assert!(kept.rests(&viewport(1.0), ground), "nothing moved");
+    assert!(!kept.rests(&viewport(1.25), ground), "another size");
+    assert!(!kept.rests(&viewport(1.0), Color::WHITE), "another ground");
+    // A frame that never reached the screen.
+    under.draw(&mut kept, solid, false);
+    let _ = presented(&mut kept, 1.0, ground);
+    assert!(!kept.rests(&viewport(1.0), ground), "nobody said it showed");
+    kept.showed();
+    assert!(kept.rests(&viewport(1.0), ground));
+    kept.release();
+    assert!(!kept.rests(&viewport(1.0), ground), "minimized");
+}
+
+/// [`Blinks`], which says when its colour is another.
+#[derive(Debug)]
+struct Tells(Blinks);
+
+struct Telling {
+    ground: Ground,
+    shade: Option<u32>,
+    turn: u64,
+}
+
+impl primitive::Pipeline for Telling {
+    fn new(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        Self {
+            ground: Ground::new(device, format),
+            shade: None,
+            turn: 0,
+        }
+    }
+}
+
+impl Primitive for Tells {
+    type Pipeline = Telling;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Telling,
+        _device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        _bounds: &Rectangle,
+        _viewport: &Viewport,
+    ) {
+        let shade = self.0.0.load(Ordering::Relaxed);
+        if pipeline.shade.replace(shade) != Some(shade) {
+            let shade = shade as f32 / 255.0;
+            pipeline.ground.set(queue, [shade, 0.5, 1.0 - shade, 1.0]);
+            pipeline.turn += 1;
+        }
+    }
+
+    fn drawn(&self, pipeline: &Telling) -> Option<u64> {
+        Some(pipeline.turn)
+    }
+
+    fn draw(
+        &self,
+        pipeline: &Telling,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> bool {
+        pipeline.ground.fill(pass);
+        true
+    }
+}
+
+/// Frames of a small picture that moves at each, over a shader over half the
+/// window that moves on at every `each`th: how they went. Each has every
+/// pixel of the window drawn whole.
+fn beside_a_shader(tells: bool, each: u32) -> Drawn {
+    use crate::core::image::Renderer as _;
+
+    let mut kept = renderer(true);
+    let mut random = Random(29);
+    let shade = Arc::new(AtomicU32::new(0));
+    let half = Rectangle::with_size(Size::new(200.0, WINDOW.height));
+    let at = Rectangle::new(Point::new(150.0, 50.0), Size::new(80.0, 30.0));
+    let mut picture = random.picture();
+    let mut last = Vec::new();
+    for frame in 0..60 {
+        // Drawn anew now and then, its box elsewhere or cut.
+        if frame % 30 == 0 {
+            kept.reset(Rectangle::with_size(WINDOW));
+            kept.start_layer(half);
+            let moved = half + Vector::new(frame as f32, 0.0);
+            let blinks = Blinks(shade.clone());
+            if tells {
+                kept.draw_primitive(moved, Tells(blinks));
+            } else {
+                kept.draw_primitive(moved, blinks);
+            }
+            kept.end_layer();
+            kept.draw_image(core::Image::new(&picture), at, at);
+        } else {
+            if frame % each == 0 {
+                shade.store(frame * 4, Ordering::Relaxed);
+            }
+            let new = random.picture();
+            swap::next(HashMap::from([(picture.id(), new.clone())]));
+            picture = new;
+        }
+        let shown = presented(&mut kept, 1.0, Color::BLACK);
+        let anew = whole(&mut kept, 1.0, Color::BLACK);
+        if let Some(differs) = differs(&shown, &anew, WINDOW.width as usize) {
+            panic!("tells {tells}, frame {frame}: {differs}");
+        }
+        assert!(shown != last, "frame {frame}: the picture moved");
+        last = shown;
+    }
+    drawn()
+}
+
+/// A large shader that moves on now and then, and says so, leaves the frames
+/// between to what else moved; one that doesn't say has each drawn whole, as
+/// all were.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_shader_that_stays_is_not_drawn_again() {
+    let (before, after) =
+        (beside_a_shader(false, 5), beside_a_shader(true, 5));
+    let window = (WINDOW.width * WINDOW.height) as u64;
+    let filled = |drawn: Drawn| {
+        u64::from(drawn.screen + drawn.whole) * window + drawn.pixels
+    };
+    println!(
+        "pixels drawn over 60 frames: {} before, {} now ({before:?}, {after:?})",
+        filled(before),
+        filled(after),
+    );
+    assert_eq!(before.changed, 0, "{before:?}");
+    assert!(after.changed >= 25, "{after:?}");
+    assert!(filled(after) * 3 < filled(before) * 2);
+    // Every second frame is large: no lone small one is drawn on the canvas.
+    let often = beside_a_shader(true, 2);
+    assert!(often.whole <= 6, "{often:?}");
+}
+
+/// What a frame costs whose changes a card hides: shown all the same, as
+/// before, and not. Both in one run:
+/// `cargo test --profile fast -p iced_wgpu -- --ignored --nocapture under_a_card_costs`.
+#[test]
+#[ignore = "a measurement, on the graphics card"]
+fn what_a_frame_under_a_card_costs() {
+    const FRAMES: u32 = 400;
+    let mut kept = renderer(true);
+    let mut random = Random(31);
+    let mut under = Under {
+        middle: random.picture(),
+        edge: random.picture(),
+        number: 0,
+    };
+    let ground = Color::BLACK;
+    // 1800 by 1200 pixels.
+    let screen = Screen::of(5.0);
+    let viewport = viewport(5.0);
+    under.draw(&mut kept, Some(Color::from_rgb8(50, 51, 56)), false);
+    for _ in 0..=FIRST {
+        let _ = presented(&mut kept, 5.0, ground);
+    }
+    kept.showed();
+    let device = kept.engine.device.clone();
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent(screen.size),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: kept.engine.format,
+        usage: screen.usage,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut costs = [Duration::ZERO; 2];
+    for (rests, cost) in [false, true].into_iter().zip(&mut costs) {
+        for frame in 0..FRAMES {
+            under.moves(&mut random, &format!("{}", frame % 10));
+            let start = Instant::now();
+            if rests {
+                assert!(kept.rests(&viewport, ground));
+            } else {
+                let _ = kept.present(
+                    Some(ground),
+                    kept.engine.format,
+                    &view,
+                    &viewport,
+                );
+                kept.showed();
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            }
+            *cost += start.elapsed();
+        }
+    }
+    let each = |cost: Duration| cost.as_secs_f64() * 1e6 / f64::from(FRAMES);
+    println!(
+        "a frame under a card, {} by {}: {:.1} µs shown (with the card's \
+         work, and {:.1} MB copied), {:.1} µs not shown",
+        screen.size.width,
+        screen.size.height,
+        each(costs[0]),
+        f64::from(screen.size.width * screen.size.height * 4) / 1e6,
+        each(costs[1]),
+    );
+    assert!(costs[1] < costs[0]);
 }

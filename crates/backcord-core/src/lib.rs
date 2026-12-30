@@ -181,6 +181,8 @@ pub mod folder_mirror;
 pub mod friend_link;
 pub mod gif_converter;
 #[cfg(feature = "discord")]
+pub mod gif_files;
+#[cfg(feature = "discord")]
 pub mod headless_mode;
 #[cfg(feature = "discord")]
 pub mod headless_panel;

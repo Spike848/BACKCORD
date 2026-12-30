@@ -1826,12 +1826,17 @@ impl Server {
 /// Better God Mode (Testcord 465): this account may do everything in every
 /// server, here only; Discord still refuses what it may not.
 static GOD_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Better God Mode was on at some time since BACKCORD started.
+static GOD_MODE_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Permission Free Will (Testcord 450): role order no longer limits what
 /// the permission and member screens offer, here only.
 static FREE_WILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Turns Better God Mode on or off.
 pub fn set_god_mode(on: bool) {
+    if on {
+        GOD_MODE_USED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if GOD_MODE.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
         // The session publishes again, with the new access.
         crate::localedit::touched();
@@ -1841,6 +1846,12 @@ pub fn set_god_mode(on: bool) {
 /// Whether Better God Mode is on.
 pub(crate) fn god_mode() -> bool {
     GOD_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether Better God Mode is on, or was since BACKCORD started: what was
+/// made of a server then may allow more than the server and its marks say.
+pub(crate) fn god_mode_used() -> bool {
+    GOD_MODE_USED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Turns Permission Free Will on or off.

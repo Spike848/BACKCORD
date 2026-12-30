@@ -167,6 +167,8 @@ pub fn shut(app: &mut App) -> Task<Message> {
     let panels = crate::panel_windows::lock(app);
     // Nor is what was open drawn going once it's unlocked, or kept till then.
     crate::widgets::ghost::forget();
+    // Nor do the files of the GIFs searched for stay in memory under it.
+    backcord_core::gif_files::forget();
     // An Activity's question can't be read under the lock: it's refused.
     app.client
         .dispatch(backcord_core::application::Action::WithdrawActivity(None));

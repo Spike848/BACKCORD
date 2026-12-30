@@ -70,12 +70,24 @@ pub(crate) fn wanted() -> bool {
 /// What a frame was drawn for: another of any of these is another frame
 /// everywhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Seen {
+pub(crate) struct Seen {
     size: Size<u32>,
     scale: f32,
     ground: [f32; 4],
     /// The device's errors by then: one may have spoiled what was drawn.
     errors: u32,
+}
+
+impl Seen {
+    /// A frame of `viewport` over `colour`, now.
+    pub(crate) fn of(viewport: &Viewport, colour: Color) -> Self {
+        Self {
+            size: viewport.physical_size(),
+            scale: viewport.scale_factor(),
+            ground: crate::ground(colour),
+            errors: crate::errors::count(),
+        }
+    }
 }
 
 /// Where a frame is drawn.
@@ -100,6 +112,9 @@ struct Pace {
     fresh: bool,
     /// The last frame went on the canvas, and only moved on.
     warm: bool,
+    /// Between the last two frames that changed much came but one that
+    /// changed little: drawing that one on the canvas would be for nothing.
+    short: bool,
 }
 
 impl Pace {
@@ -148,6 +163,9 @@ impl Pace {
         let fresh = std::mem::take(&mut self.fresh);
         let warm = std::mem::take(&mut self.warm);
         if !little {
+            if self.row > 0 {
+                self.short = self.row == 1;
+            }
             self.row = 0;
             self.held = None;
             return Way::Screen;
@@ -158,7 +176,7 @@ impl Pace {
             return Way::Changed;
         }
         let ready = if canvas {
-            warm || !fresh
+            (warm || !fresh) && !(self.short && self.row == 1)
         } else {
             self.row >= FIRST
         };
@@ -181,6 +199,8 @@ struct Drawn {
     changed: u32,
     pixels: u64,
     of: u64,
+    /// Those not handed to the screen, as nothing that changed showed.
+    under: u32,
 }
 
 thread_local! {
@@ -204,11 +224,13 @@ pub(crate) fn said() -> Option<String> {
             changed,
             pixels,
             of,
+            under,
         } = DRAWN.take();
         let part = pixels as f64 / of.max(1) as f64 * 100.0;
         format!(
             "canvas: {screen} frames on the screen, {whole} whole on it, \
-             {changed} where they changed ({part:.1}% of the window)"
+             {changed} where they changed ({part:.1}% of the window), \
+             {under} not shown, all under a solid card"
         )
     })
 }
@@ -628,10 +650,10 @@ impl Damage {
         }
     }
 
-    /// What's drawn in `bounds`, in units, changed. The shaders put an edge
-    /// on the nearest pixel's and draw a box half a pixel past it: a pixel
-    /// round the ones it touches has it all.
-    fn add(&mut self, bounds: Rectangle) {
+    /// The pixels of what's drawn in `bounds`, in units. The shaders put an
+    /// edge on the nearest pixel's and draw a box half a pixel past it: a
+    /// pixel round the ones it touches has it all.
+    fn touched(&self, bounds: Rectangle) -> Option<Rectangle<u32>> {
         let bounds = bounds * self.scale;
         let (x, y) = (bounds.x.floor() - 1.0, bounds.y.floor() - 1.0);
         let grown = Rectangle {
@@ -640,17 +662,32 @@ impl Damage {
             width: (bounds.x + bounds.width).ceil() + 1.0 - x,
             height: (bounds.y + bounds.height).ceil() + 1.0 - y,
         };
-        if let Some(seen) = self
-            .window
+        self.window
             .intersection(&grown)
             .filter(|seen| seen.width >= 1.0 && seen.height >= 1.0)
-        {
-            self.put(Rectangle {
+            .map(|seen| Rectangle {
                 x: seen.x as u32,
                 y: seen.y as u32,
                 width: seen.width as u32,
                 height: seen.height as u32,
-            });
+            })
+    }
+
+    /// What's drawn in `bounds`, in units, changed.
+    fn add(&mut self, bounds: Rectangle) {
+        if let Some(place) = self.touched(bounds) {
+            self.put(place);
+        }
+    }
+
+    /// What's drawn in `bounds` changed, but shows only in these `places`.
+    fn add_within(&mut self, bounds: Rectangle, places: &[Rectangle<u32>]) {
+        if let Some(touched) = self.touched(bounds) {
+            for place in places {
+                if let Some(seen) = common(&touched, place) {
+                    self.put(seen);
+                }
+            }
         }
     }
 
@@ -691,17 +728,109 @@ impl Damage {
     }
 }
 
+/// Where what `changed`, in units and by the number of its layer, shows in
+/// the window, in pixels: not under the solid boxes of the layers over it
+/// ([`crate::covered`]).
+///
+/// Leaving the rest out spoils nothing, though the boxes over it may have
+/// changed too: where one was and where it is are among what changed, in its
+/// own layer. So each pixel left out has the solid box over it that it had.
+fn shows<'a>(
+    layers: impl Iterator<Item = &'a crate::Layer>,
+    viewport: &Viewport,
+    changed: &[(usize, Rectangle)],
+) -> Vec<Rectangle<u32>> {
+    let window = Damage::new(viewport);
+    let shown = crate::covered::shown(
+        layers,
+        viewport.physical_size(),
+        viewport.scale_factor(),
+    );
+    let mut seen = Vec::new();
+    for (layer, bounds) in changed {
+        if let Some(touched) = window.touched(*bounds)
+            && let Some(shown) = shown.get(*layer)
+        {
+            seen.extend(
+                shown
+                    .places
+                    .iter()
+                    .filter_map(|place| common(&touched, place)),
+            );
+        }
+    }
+    seen
+}
+
 impl Renderer {
+    /// Puts what the window's pictures and parts became in the layers, and
+    /// notes where that shows.
+    pub(crate) fn take_in(&mut self, viewport: &Viewport) {
+        self.words |= crate::swap::words_next();
+        if self.canvas.is_none() {
+            crate::swap::apply(self.layers.iter(), None);
+            return;
+        }
+        let mut changed = Vec::new();
+        crate::swap::apply(self.layers.iter(), Some(&mut changed));
+        if !changed.is_empty() {
+            self.changed
+                .extend(shows(self.layers.iter(), viewport, &changed));
+        }
+    }
+
+    /// The frame drawn last is on the screen.
+    pub(crate) fn showed(&mut self) {
+        self.screen = self.drawing.take();
+    }
+
+    /// Whether the screen already shows the window's next frame: only
+    /// pictures and parts moved on since the last, and all of them wholly
+    /// under solid boxes, as the window is under Settings' card. They're put
+    /// in the layers all the same, for the next frame that's drawn; this one
+    /// needs none.
+    ///
+    /// The canvas stays right too: it has the pixels of the window as it
+    /// shows, and none of those changed. A card that moves, fades or closes
+    /// has the window drawn anew, or is itself among what changed.
+    ///
+    /// Never with a shader in the window: what it draws, and what it keeps
+    /// for its next frames, is only known once it's prepared.
+    pub(crate) fn rests(&mut self, viewport: &Viewport, colour: Color) -> bool {
+        let as_shown = self.canvas.is_some()
+            && self.prepared
+                == Some((viewport.physical_size(), viewport.scale_factor()))
+            && self.screen == Some(Seen::of(viewport, colour))
+            && !crate::glass::wanted(viewport)
+            && self.layers.iter().all(|layer| {
+                layer.primitives.is_empty() && layer.triangles.is_empty()
+            });
+        // A picture on its way may be there now.
+        #[cfg(any(feature = "svg", feature = "image"))]
+        let as_shown = as_shown && self.image.missing.is_empty();
+        if !as_shown {
+            return false;
+        }
+        self.take_in(viewport);
+        let rests = self.changed.is_empty();
+        if rests {
+            count(|drawn| drawn.under += 1);
+        }
+        rests
+    }
+
     /// Draws the frame prepared by way of the canvas; false when it goes to
-    /// the `screen` as any other. `changed` is what moved on since the last,
-    /// in units; none when the frame isn't the window's (a picture of it).
+    /// the `screen` as any other. `changed` is where what moved on since the
+    /// last shows, in pixels, and `late` where pictures were or are missing,
+    /// in units.
     pub(crate) fn render_on_canvas(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         screen: &wgpu::TextureView,
         clear_color: Option<Color>,
         viewport: &Viewport,
-        changed: &[Rectangle],
+        changed: &[Rectangle<u32>],
+        late: &[Rectangle],
     ) -> bool {
         let Some(canvas) = &mut self.canvas else {
             return false;
@@ -719,17 +848,40 @@ impl Renderer {
         };
 
         let mut damage = Damage::new(viewport);
-        for bounds in changed {
+        let whole = Rectangle::with_size(size);
+        for place in changed {
+            if let Some(place) = common(place, &whole) {
+                damage.put(place);
+            }
+        }
+        for bounds in late {
             damage.add(*bounds);
         }
-        // A shader may draw anything new, in its own bounds.
-        let mut meshes = false;
-        for layer in self.layers.iter() {
-            meshes |= !layer.triangles.is_empty();
-            for instance in &layer.primitives {
-                if let Some(seen) = instance.bounds.intersection(&layer.bounds)
-                {
-                    damage.add(seen);
+        let meshes =
+            self.layers.iter().any(|layer| !layer.triangles.is_empty());
+        // A shader may draw anything new, in its own bounds, unless it says
+        // it's the picture it drew in the last frame. Its box is where it
+        // was: elsewhere, or cut otherwise, the window is drawn anew.
+        if self.layers.iter().any(|layer| !layer.primitives.is_empty()) {
+            let shown = crate::covered::shown(
+                self.layers.iter(),
+                size,
+                viewport.scale_factor(),
+            );
+            let storage = self
+                .engine
+                .primitive_storage
+                .read()
+                .expect("Read primitive storage");
+            for (layer, shown) in self.layers.iter().zip(&shown) {
+                for instance in &layer.primitives {
+                    // Each is asked, hidden or not: it notes what it says.
+                    if instance.changed(&storage)
+                        && let Some(seen) =
+                            instance.bounds.intersection(&layer.bounds)
+                    {
+                        damage.add_within(seen, &shown.places);
+                    }
                 }
             }
         }

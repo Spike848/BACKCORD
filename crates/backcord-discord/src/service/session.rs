@@ -30,7 +30,7 @@ use crate::{
     api::Api,
     cache,
     event::Event,
-    gateway::{Closed, Dispatch, Gateway, Invalidated, Reconnects, TooManyIdentifies},
+    gateway::{Closed, Dispatch, Early, Gateway, Invalidated, Reconnects, TooManyIdentifies},
     member_list::Presence,
     message::{self, Names},
     ready,
@@ -84,12 +84,28 @@ pub(super) const RECONNECTING: &str = "Can't reach Discord. Reconnecting...";
 /// How long a lost connection may take to resume before the window says so:
 /// most take a moment, and nothing need blink for it.
 const UNSAID: Duration = Duration::from_secs(3);
+/// How long before the wait Discord asks for after it ended a session runs
+/// out the next connection opens: enough for most to have Discord's HELLO by
+/// then, and short enough that its first heartbeat is seldom due before.
+const OPENS_AHEAD: Duration = Duration::from_secs(1);
+
+/// When, within the `wait` before connecting again after `error`, the next
+/// connection opens ahead: only after Discord ended the session, as what it
+/// asks to wait for is the new IDENTIFY. After any other failure it may be
+/// the connecting itself that fails, and the wait holds that back.
+fn opens_ahead(error: &anyhow::Error, wait: Duration) -> Option<Duration> {
+    error
+        .downcast_ref::<Invalidated>()
+        .map(|_| wait.saturating_sub(OPENS_AHEAD))
+}
 
 pub(super) async fn run(
     mut token: String,
     mut requests: mpsc::UnboundedReceiver<Request>,
     mut shared: Shared,
     own: crate::gateway_stats::Own,
+    // The first connection, opened while the saved account was read.
+    mut early: Option<Early>,
 ) {
     tracing::info!(
         login = %crate::token::fingerprint(&token),
@@ -143,7 +159,14 @@ pub(super) async fn run(
                 shared.activity.borrow().as_deref().filter(|_| playing),
                 music.as_deref(),
             );
-            Gateway::connect(&token, shared.presence.clone(), state, &mut reconnects).await
+            Gateway::connect_early(
+                &token,
+                shared.presence.clone(),
+                state,
+                &mut reconnects,
+                early.take(),
+            )
+            .await
         };
         let connected = tokio::select! {
             connected = connect => connected,
@@ -255,6 +278,9 @@ pub(super) async fn run(
             snapshot.voice_unknown = true;
         });
         crate::gateway_stats::tries_after(wait);
+        let ahead = opens_ahead(&error, wait);
+        let opens = tokio::time::sleep(ahead.unwrap_or_default());
+        tokio::pin!(opens);
         let wait = tokio::time::sleep(wait);
         tokio::pin!(wait);
         if up.is_some() {
@@ -264,6 +290,9 @@ pub(super) async fn run(
         loop {
             tokio::select! {
                 () = &mut wait => break,
+                () = &mut opens, if ahead.is_some() && early.is_none() => {
+                    early = Some(Early::open(&token));
+                }
                 () = crate::network::changed(&mut network), if hurries => {
                     reconnects.start_over();
                     // A moment for the network's names to resolve.
@@ -525,6 +554,12 @@ async fn connected_session(
     for (guild, channel) in shared.viewing.iter().chain(&shared.beside) {
         tracker.keep_thread(&earlier, guild, channel);
     }
+    let same = tracker.keep_same(&earlier);
+    tracing::debug!(
+        same,
+        of = tracker.servers.len(),
+        "servers READY left as they were"
+    );
     drop(earlier);
     if let Some((guild, channel)) = &shared.viewing {
         tracker.view(guild, Some(channel));
@@ -2079,6 +2114,29 @@ mod tests {
         peer.send(Message::text(dispatch.to_string()))
             .await
             .unwrap();
+    }
+
+    /// Only the wait Discord asks for before a new IDENTIFY has a connection
+    /// open within it; the backoff after a failure holds back connecting too.
+    #[test]
+    fn a_connection_opens_ahead_only_after_discord_ended_the_session() {
+        let ended = anyhow::Error::new(Invalidated);
+        let wait = Duration::from_millis(4_200);
+        assert_eq!(
+            opens_ahead(&ended, wait),
+            Some(Duration::from_millis(3_200))
+        );
+        assert_eq!(
+            opens_ahead(&ended, Duration::from_millis(400)),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(opens_ahead(&anyhow!("lost"), wait), None);
+        assert_eq!(opens_ahead(&TooManyIdentifies.into(), wait), None);
+        let closed = Closed {
+            code: 4000,
+            reason: String::new(),
+        };
+        assert_eq!(opens_ahead(&closed.into(), wait), None);
     }
 
     /// A timeout or a status that ends beyond what a timer counts to

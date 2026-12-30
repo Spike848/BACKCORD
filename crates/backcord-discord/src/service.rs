@@ -1408,15 +1408,32 @@ impl Discord {
     pub fn start(token: String) -> Result<Self> {
         crate::botlogin::started(&token);
         let runtime = tokio::runtime::Handle::current();
+        // Small files, before anything asks: the gateway opens and the open
+        // channel's messages are asked for while the account is still read,
+        // and every request says the client's build.
+        if let Some(kept) = cache::build_number() {
+            crate::client::recall_build_number(kept);
+        }
+        if let Some(kept) = cache::desktop_version() {
+            crate::client::recall_desktop_version(&kept);
+        }
+        if let Some(kept) = cache::native_build_number() {
+            crate::client::recall_native_build_number(kept);
+        }
         // The HTTP client beside reading the saved account, which neither
         // needs of the other: both are most of what a start, or a switch to
         // another account, waits for. As BACKCORD opens, the client also
         // waits for the window to say how it connects.
-        let (api, loaded) = std::thread::scope(|threads| {
+        let (api, early, loaded) = std::thread::scope(|threads| {
             let api = threads.spawn(|| {
                 let _runtime = runtime.enter();
                 crate::net::wait_released();
-                Api::new(token.clone())
+                // Discord's gateway opens beside both: IDENTIFY alone waits
+                // for the saved account. Without a build number kept, the
+                // web client's page goes before connecting instead.
+                let early = (crate::client::has_build_number() || crate::botlogin::is_bot(&token))
+                    .then(|| crate::gateway::Early::open(&token));
+                (Api::new(token.clone()), early)
             });
             // What this account's last login left here is this one's.
             crate::token::claim(None, &token);
@@ -1426,22 +1443,10 @@ impl Discord {
                 .ok();
             let loaded = cache::load(&token, key);
             cache::ask_key_again();
-            // Small files, before anything asks: the open channel's messages
-            // are asked for while the session still connects, and every
-            // request says the client's build.
-            if let Some(kept) = cache::build_number() {
-                crate::client::recall_build_number(kept);
-            }
-            if let Some(kept) = cache::desktop_version() {
-                crate::client::recall_desktop_version(&kept);
-            }
-            if let Some(kept) = cache::native_build_number() {
-                crate::client::recall_native_build_number(kept);
-            }
-            let api = api
+            let (api, early) = api
                 .join()
                 .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
-            (api, loaded)
+            (api, early, loaded)
         });
         let api = Arc::new(api?);
         let (requests, receiver) = mpsc::unbounded_channel();
@@ -1549,6 +1554,7 @@ impl Discord {
                 last: Some(last),
             },
             gateway.clone(),
+            early,
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
         let (server_lists, lists) = watch::channel(None);

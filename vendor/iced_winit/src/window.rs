@@ -24,6 +24,19 @@ use winit::monitor::MonitorHandle;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// BACKCORD: how long the screen's rate is taken to stay what it was.
+const ASKED: Duration = Duration::from_secs(1);
+
+/// BACKCORD: how long a screen of `rate` thousandths of a frame a second
+/// shows one; one that doesn't say, or says nonsense, shows 60 a second.
+fn period_of(rate: Option<u32>) -> Duration {
+    let rate = rate
+        .filter(|rate| (24_000..=1_000_000).contains(rate))
+        .unwrap_or(60_000);
+    Duration::from_secs(1_000) / rate
+}
 
 pub struct WindowManager<P, C>
 where
@@ -82,6 +95,7 @@ where
                 mouse_interaction: mouse::Interaction::None,
                 redraw_at: None,
                 pictures_at: None,
+                period: None,
                 whole: true,
                 pictures: false,
                 presented: false,
@@ -192,6 +206,8 @@ where
     pub redraw_at: Option<Instant>,
     /// BACKCORD: when its moving pictures alone ask to be drawn again.
     pub pictures_at: Option<Instant>,
+    /// BACKCORD: how long its screen shows a frame, and when it was asked.
+    period: Option<(Instant, Duration)>,
     /// BACKCORD: its next redraw draws all of it.
     whole: bool,
     /// BACKCORD: its pictures asked for its next redraw.
@@ -234,6 +250,33 @@ where
     pub fn redraw_pictures(&mut self) {
         self.pictures = true;
         self.raw.request_redraw();
+    }
+
+    /// BACKCORD: its pictures' frame at `now` wasn't handed to the screen, as
+    /// nothing that changed shows. Handing one over is what waits for the
+    /// screen: without it, what moves with its every frame would ask again
+    /// at once, over and over, so the next comes with the screen's next.
+    pub fn unshown(&mut self, now: Instant) {
+        let Some(at) = self.pictures_at else {
+            return;
+        };
+        let period = match self.period {
+            Some((asked, period))
+                if now.saturating_duration_since(asked) < ASKED =>
+            {
+                period
+            }
+            _ => {
+                let period = period_of(
+                    self.raw
+                        .current_monitor()
+                        .and_then(|screen| screen.refresh_rate_millihertz()),
+                );
+                self.period = Some((now, period));
+                period
+            }
+        };
+        self.pictures_at = Some(at.max(now + period));
     }
 
     /// BACKCORD: something of it may have changed since it was drawn, though
@@ -534,5 +577,20 @@ where
                 );
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_lasts_as_long_as_the_screen_shows_it() {
+        let millis = |rate| period_of(rate).as_secs_f64() * 1000.0;
+        assert!((millis(Some(159_962)) - 6.2515).abs() < 1e-3);
+        assert!((millis(Some(60_000)) - 16.6667).abs() < 1e-3);
+        for unsaid in [None, Some(0), Some(1_000), Some(u32::MAX)] {
+            assert_eq!(period_of(unsaid), period_of(Some(60_000)));
+        }
     }
 }

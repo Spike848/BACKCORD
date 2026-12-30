@@ -483,17 +483,16 @@ impl shader::Primitive for Upscaled {
         }
     }
 
+    /// By what its textures hold, whoever put it there: another window that
+    /// shows the source may have.
+    fn drawn(&self, pipeline: &Pipeline) -> Option<u64> {
+        self.slot(pipeline).map(|slot| slot.turn)
+    }
+
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let Some(slot) = self
-            .target
-            .get()
-            .and_then(|target| pipeline.slots.get(&(self.key.clone(), *target)))
-        else {
+        let Some(slot) = self.slot(pipeline) else {
             return true;
         };
-        if slot.shows.is_none() {
-            return true;
-        }
         pass.set_pipeline(&pipeline.present);
         pass.set_bind_group(0, &slot.present, &[]);
         pass.draw(0..3, 0..1);
@@ -502,6 +501,14 @@ impl shader::Primitive for Upscaled {
 }
 
 impl Upscaled {
+    /// Its textures, once they hold something to draw.
+    fn slot<'a>(&self, pipeline: &'a Pipeline) -> Option<&'a Slot> {
+        pipeline
+            .slots
+            .get(&(self.key.clone(), *self.target.get()?))
+            .filter(|slot| slot.shows.is_some())
+    }
+
     /// [`shader::Primitive::prepare`]'s work.
     fn make(
         &self,
@@ -585,7 +592,10 @@ impl Upscaled {
             .smooth
             .filter(|_| pipeline.smoother.ask(device, queue));
         let Pipeline {
-            slots, smoother, ..
+            slots,
+            smoother,
+            turns,
+            ..
         } = pipeline;
         let Some(slot) = slots.get_mut(&key) else {
             return;
@@ -625,9 +635,12 @@ impl Upscaled {
                 )
             }
         });
+        // Whether what's drawn from here on differs from what was.
+        let mut new = !fits;
         if put == Some(true) {
             slot.shows = smooth;
             slot.made = false;
+            new = true;
         } else if (put.is_none() || slot.shows.is_none())
             && slot.shows != Some(shows)
             && latest.pixels.len() >= length
@@ -653,6 +666,7 @@ impl Upscaled {
             );
             slot.shows = Some(crate::smooth::Show::Real(latest.frame));
             slot.made = false;
+            new = true;
         }
         if let Some(network) = slot
             .passes
@@ -663,6 +677,7 @@ impl Upscaled {
             network.set_strength(queue, self.strength);
             slot.strength = self.strength;
             slot.made = false;
+            new = true;
         }
         let uniforms: [f32; 16] = [
             picture.x,
@@ -686,7 +701,15 @@ impl Upscaled {
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect();
-        queue.write_buffer(&slot.uniforms, 0, &bytes);
+        if slot.placed != bytes {
+            queue.write_buffer(&slot.uniforms, 0, &bytes);
+            slot.placed = bytes;
+            new = true;
+        }
+        if new {
+            *turns += 1;
+            slot.turn = *turns;
+        }
         // Grown: deblocked and grown once per frame (doubled by the network
         // first with AI Upscale), ahead of the window's own passes, which
         // RCAS then draws from.
@@ -749,6 +772,11 @@ struct Slot {
     made: bool,
     source: wgpu::Texture,
     uniforms: wgpu::Buffer,
+    /// What `uniforms` holds: where and how it's drawn.
+    placed: Vec<u8>,
+    /// Which of the pictures drawn so far this is ([`Pipeline::turns`]):
+    /// another once anything it's made or drawn from is.
+    turn: u64,
     passes: Option<Grown>,
     /// RCAS's, reading EASU's picture while grown, else the network's
     /// while doubled, else the frame.
@@ -858,6 +886,8 @@ impl Slot {
             made: false,
             source,
             uniforms,
+            placed: Vec::new(),
+            turn: 0,
             passes,
             present,
             used: Instant::now(),
@@ -938,6 +968,8 @@ pub struct Pipeline {
     smoother: crate::smooth::gpu::Smoother,
     /// The frames drawn, counted at each one's end ([`shader::Pipeline::trim`]).
     frame: u64,
+    /// The pictures drawn so far, of every source: no two have one number.
+    turns: u64,
     /// The errors that didn't last ([`lasts`]), for how long Upscale
     /// pauses after the next.
     errors: u32,
@@ -1258,6 +1290,7 @@ impl shader::Pipeline for Pipeline {
             waits: true,
             smoother: crate::smooth::gpu::Smoother::default(),
             frame: 0,
+            turns: 0,
             errors: 0,
             #[cfg(test)]
             spoiled: false,
