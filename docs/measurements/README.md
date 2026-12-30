@@ -683,7 +683,7 @@ filled before Settings' card left out the window behind it:
 
 | Screen | Layers | Filled | Hidden | Drawn |
 | --- | --- | --- | --- | --- |
-| Settings' Themes | 151 | 6.32 | 3.84 | 3.19 |
+| Settings' Themes | 23 | 6.32 | 3.84 | 3.19 |
 | Settings' Plugins | 15 | 5.67 | 3.35 | 2.58 |
 | Settings' Chat | — | 5.60 | 3.27 | 2.51 |
 | Settings' Performance | — | 5.56 | 3.22 | 2.47 |
