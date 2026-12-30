@@ -16,6 +16,9 @@ use std::sync::{Mutex, PoisonError};
 
 use iced::{Size, advanced::image::Handle};
 
+#[cfg(target_arch = "x86_64")]
+mod wide;
+
 /// The pixels of a block.
 const SIDE: usize = 16;
 
@@ -182,6 +185,16 @@ fn expected(kind: u16, before: &Block, above: &Block, above_before: &Block) -> B
 /// What turns `before` into `after`, both `width` pixels wide: nothing for
 /// the same frame.
 pub(super) fn packed(before: &[u8], after: &[u8], width: usize) -> Vec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    if wide::able() {
+        // SAFETY: this processor has what it needs.
+        return unsafe { wide::packed(before, after, width) };
+    }
+    packed_anywhere(before, after, width)
+}
+
+/// [`packed`] for a processor of any kind.
+fn packed_anywhere(before: &[u8], after: &[u8], width: usize) -> Vec<u8> {
     let mut out = Vec::new();
     if before == after || width == 0 {
         return out;
@@ -388,7 +401,17 @@ fn still_pixels_by(kept: &[u8], threads: usize) -> Option<Vec<u8>> {
 
 /// Turns the frame before into the one `packed` was made for, both `width`
 /// pixels wide.
-pub(super) fn unpack(mut packed: &[u8], frame: &mut [u8], width: usize) {
+pub(super) fn unpack(packed: &[u8], frame: &mut [u8], width: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if wide::able() {
+        // SAFETY: this processor has what it needs.
+        return unsafe { wide::unpack(packed, frame, width) };
+    }
+    unpack_anywhere(packed, frame, width);
+}
+
+/// [`unpack`] for a processor of any kind.
+fn unpack_anywhere(mut packed: &[u8], frame: &mut [u8], width: usize) {
     let row = width * 4;
     if packed.is_empty() || row == 0 {
         return;
@@ -564,6 +587,11 @@ mod tests {
                 let packed = packed(before, after, width);
                 unpack(&packed, &mut now, width);
                 assert!(now == *after, "frame {at} at {width} by {height}");
+                // The same on every processor.
+                assert!(packed == packed_anywhere(before, after, width));
+                let mut anywhere = before.clone();
+                unpack_anywhere(&packed, &mut anywhere, width);
+                assert!(anywhere == *after, "frame {at} at {width} by {height}");
             }
         }
     }
@@ -701,6 +729,7 @@ mod tests {
         let whole = packed(&noise(1, 40 * 9 * 4), &noise(2, 40 * 9 * 4), 40);
         for bytes in [&whole[..whole.len() / 2], &noise(3, 5000), &[1]] {
             unpack(bytes, &mut noise(1, 40 * 9 * 4), 40);
+            unpack_anywhere(bytes, &mut noise(1, 40 * 9 * 4), 40);
         }
     }
 }

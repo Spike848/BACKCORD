@@ -51,6 +51,7 @@ pub use backcord_discord::activity::{
 #[cfg(not(feature = "discord"))]
 pub use typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
 
+mod averaged;
 mod billing;
 pub use billing::*;
 mod community;

@@ -1,7 +1,7 @@
 //! Pictures and moving pictures: their pixels, and decoding them within
 //! bounds.
 
-use super::*;
+use super::{averaged::averaged, *};
 
 /// A decoded, size-limited preview. BACKCORD never hands undecoded media to the UI.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -448,6 +448,24 @@ pub fn picture_of(pixels: image::RgbaImage, width: u32, height: u32) -> Picture 
 /// it: averaged as it comes, the colour of its clear pixels (black, as a
 /// PNG's often are) would darken its edges into a rim round it.
 pub(crate) fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> image::RgbaImage {
+    if picture.width() > 0 && picture.height() > 0 {
+        let from = (picture.width(), picture.height());
+        // The size `thumbnail` makes it.
+        let scale = f64::min(
+            f64::from(width) / f64::from(from.0),
+            f64::from(height) / f64::from(from.1),
+        );
+        let side = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+        let to = (side(from.0), side(from.1));
+        let small = match &picture {
+            image::DynamicImage::ImageRgb8(rgb) => averaged::<3>(rgb, from, to),
+            image::DynamicImage::ImageRgba8(rgba) => averaged::<4>(rgba, from, to),
+            _ => None,
+        };
+        if let Some(small) = small.and_then(|small| image::RgbaImage::from_raw(to.0, to.1, small)) {
+            return small;
+        }
+    }
     if !picture.color().has_alpha() {
         return picture.thumbnail(width, height).into_rgba8();
     }
@@ -862,6 +880,9 @@ pub(super) fn image_frames<'a>(
 pub(crate) fn shrink(mut frame: image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
     if frame.dimensions() == (width, height) {
         return frame.into_raw();
+    }
+    if let Some(small) = averaged::<4>(&frame, frame.dimensions(), (width, height)) {
+        return small;
     }
     premultiply(&mut frame);
     let mut small = image::imageops::thumbnail(&frame, width, height);
