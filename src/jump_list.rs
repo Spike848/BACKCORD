@@ -3,7 +3,7 @@
 //! (`ICustomDestinationList`). Each row starts BACKCORD again with a link or
 //! `--jump`, which that start hands to the one running (`instance.rs`).
 //! Windows keeps the list in a file, so it's written on a thread of its own,
-//! once a second at most, and only when it changed.
+//! once in five seconds at most, and only when it changed.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -64,7 +64,7 @@ fn work() {
     let ready = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     loop {
         // Going through several places writes the last alone.
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(std::time::Duration::from_secs(5));
         let list = {
             let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
             let list = next.0.take();
