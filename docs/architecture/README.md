@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit 5671d38d, 30 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit da9ca9da, 30 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -165,7 +165,7 @@ One connection per call: voice gateway version 8, media over UDP, DAVE end-to-en
 ### Send
 
 - **Capture**: WASAPI shared, PulseAudio on Linux, mono (`audio_io/wasapi.rs, audio_io/pulse.rs`)
-- **Noise suppression**: DeepFilterNet 3, RNNoise or off. AVX2 where there is (`noise.rs, vendor/deep_filter, vendor/nnnoiseless`)
+- **Noise suppression**: DeepFilterNet 3, RNNoise or off. Its networks written out, in AVX2 where there is (`noise.rs, vendor/deep_filter, vendor/nnnoiseless`)
 - **Echo cancellation**: WebRTC AEC3 and high-pass, then the echo left is turned down. Off skips it all (`discord_audio.rs`)
 - **Volume and gate**: Pitch, VST, volume, then gate with 100 ms pre-roll, longer right after unmuting. Or push to talk (`discord_audio.rs, mic_gain.rs, microphone_vst.rs`)
 - **Stereo and sounds**: Mono until here. Widened, on by default, and panned. SoundPad and spoken text mixed in (`spatial.rs, soundpad.rs, call_connection.rs`)
