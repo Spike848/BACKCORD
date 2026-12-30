@@ -44,6 +44,8 @@ emojis = "0.9"
 futures-util.workspace = true
 # Decode received images with bounded dimensions before the UI sees them.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+# The same pictures, decoded faster on Windows (`still.rs`).
+blood-pictures = { path = "../../vendor/blood-pictures" }
 # Invisible Chat: StegCloak's ciphers, as Vencord's reads them.
 aes = "0.8"
 ctr = "0.9"

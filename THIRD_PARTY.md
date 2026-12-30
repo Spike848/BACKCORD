@@ -282,3 +282,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Blood
+
+On Windows, still JPEG, PNG and WebP pictures are decoded by the `image`
+package of the Blood language 0.0.27 (https://github.com/anomalyco/blood),
+under the MIT licence, built into `vendor/blood-pictures/backcord_pictures.lib`
+by `scripts/build-blood.ps1`. Its licence, and that of the Unicode data its
+library holds, are in `vendor/blood-pictures`.

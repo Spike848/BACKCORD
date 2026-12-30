@@ -51,6 +51,8 @@ impl Drop for Room {
 /// A picture as its file has it, and what to do to it.
 struct Still {
     picture: DynamicImage,
+    /// Whether its file has see-through pixels, or could.
+    clear: bool,
     turn: Orientation,
     colours: Option<ToSrgb>,
     /// Kept while `picture` is.
@@ -67,8 +69,14 @@ impl Still {
             .flatten()
             .and_then(|icc| ToSrgb::read(&icc));
         let room = Room::take(decoder.total_bytes());
+        let clear = decoder.color_type().has_alpha();
+        let picture = match faster(data, &decoder) {
+            Some(picture) => picture.into(),
+            None => DynamicImage::from_decoder(decoder)?,
+        };
         Ok(Self {
-            picture: DynamicImage::from_decoder(decoder)?,
+            picture,
+            clear,
             turn,
             colours,
             room,
@@ -79,6 +87,24 @@ impl Still {
     fn on_its_side(&self) -> bool {
         on_its_side(&self.turn)
     }
+}
+
+/// The picture in `data`, which `decoder` has read the head of, from Blood's
+/// decoders: the same pixels, a WebP's in half the time. None for what they
+/// don't take, which `decoder` then decodes, and for a [`LARGE`] picture,
+/// as they hold it twice for a moment.
+fn faster(data: &[u8], decoder: &impl image::ImageDecoder) -> Option<RgbaImage> {
+    use image::{ColorType, ImageFormat};
+    let ours = matches!(
+        image::guess_format(data),
+        Ok(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)
+    ) && matches!(decoder.color_type(), ColorType::Rgb8 | ColorType::Rgba8);
+    let (width, height) = decoder.dimensions();
+    if !ours || u64::from(width) * u64::from(height) * 4 > LARGE {
+        return None;
+    }
+    let rgba = blood_pictures::picture(data, width, height)?;
+    RgbaImage::from_raw(width, height, rgba)
 }
 
 /// Whether `turn` is by a quarter, which swaps a picture's sides.
@@ -176,12 +202,17 @@ pub(crate) fn fitted(data: &[u8], width: u32, height: u32) -> Option<RgbaImage> 
     };
     let Still {
         picture,
+        clear,
         turn,
         colours,
         room,
     } = still;
     let small = if picture.width() > width || picture.height() > height {
-        crate::chat::shrunk(picture, width, height)
+        if clear {
+            crate::chat::shrunk(picture, width, height)
+        } else {
+            picture.thumbnail(width, height).into_rgba8()
+        }
     } else {
         picture.into_rgba8()
     };
@@ -280,6 +311,52 @@ pub(crate) mod tests {
         );
         let plain = fitted(&jpeg(&red, &[]), 16, 16).expect("decoded");
         assert!(plain.get_pixel(8, 8)[1] > 40, "without one it stays");
+    }
+
+    /// Whichever decoder read it: Blood's give an opaque picture as RGBA.
+    #[test]
+    fn an_opaque_picture_shrinks_the_same_with_alpha_or_without() {
+        let rgb = image::RgbImage::from_fn(97, 61, |x, y| {
+            image::Rgb([(x * 7 + y) as u8, (y * 11) as u8, (x * y) as u8])
+        });
+        let small = |picture: DynamicImage| picture.thumbnail(40, 40).into_rgba8();
+        let with = small(DynamicImage::ImageRgb8(rgb.clone()).into_rgba8().into());
+        assert!(small(rgb.into()) == with);
+    }
+
+    /// Blood's decoders, where they're built, against the image crate's: a
+    /// JPEG, a PNG and a WebP of see-through and of opaque pixels.
+    #[test]
+    fn bloods_decoders_give_the_same_pixels() {
+        let clear = RgbaImage::from_fn(97, 61, |x, y| {
+            image::Rgba([
+                (x * 7 + y) as u8,
+                (y * 11) as u8,
+                (x * y) as u8,
+                (x * 3) as u8,
+            ])
+        });
+        let opaque = DynamicImage::ImageRgba8(clear.clone()).into_rgb8();
+        let mut files = vec![jpeg(&opaque, &[])];
+        for format in [image::ImageFormat::Png, image::ImageFormat::WebP] {
+            for picture in [DynamicImage::from(clear.clone()), opaque.clone().into()] {
+                let mut data = std::io::Cursor::new(Vec::new());
+                picture.write_to(&mut data, format).expect("written");
+                files.push(data.into_inner());
+            }
+        }
+        for data in files {
+            let (decoder, _) = opened(&data, decode_limits::sent()).expect("opened");
+            let blood = faster(&data, &decoder);
+            let ours = DynamicImage::from_decoder(decoder).expect("decoded");
+            if let Some(blood) = blood {
+                assert!(
+                    blood == ours.into_rgba8(),
+                    "{:?}",
+                    image::guess_format(&data)
+                );
+            }
+        }
     }
 
     /// Photos dropped on the window together were all decoded at once, each

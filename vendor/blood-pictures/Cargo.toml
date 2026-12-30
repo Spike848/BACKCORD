@@ -1,0 +1,9 @@
+[package]
+name = "blood-pictures"
+description = "Decodes JPEG, PNG and WebP pictures with the decoders of the Blood language"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+repository = "https://github.com/anomalyco/blood"
+links = "backcord_pictures"

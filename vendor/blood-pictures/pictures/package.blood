@@ -1,0 +1,7 @@
+Package {
+    name: "pictures"
+    src: "."
+    caps: []
+    deps: [Dep { name: "image", source: .Blood, caps: [] }]
+    ffi: Ffi { symbols: ["backcord_*"] }
+}

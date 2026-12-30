@@ -1,0 +1,16 @@
+namespace pictures
+
+/// The JPEG, PNG or still WebP in `data` as RGBA, straight alpha, in `out`, which is exactly its size.
+/// 1 when done, 0 when this decoder won't have it.
+@export("backcord_picture")
+pub fn picture(data: [u8], mut out: [u8]) -> u32 {
+    let most = out.len() / 4u64
+    match try image.decode(data, image.Caps { max_pixels: most }) {
+        .Ok(got) => {
+            if got.pixels.len() != out.len() { return 0u32 }
+            let _ = std.slice.copy_bytes(mut out, got.pixels)
+            1u32
+        }
+        .Err(_) => 0u32
+    }
+}
