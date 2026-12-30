@@ -488,6 +488,9 @@ impl Application {
     /// Something done on Invites.
     pub(in crate::application) fn invite_input(&mut self, input: InviteInput) -> Vec<Effect> {
         let now = crate::clock::now_ms() / 1000;
+        if self.settings_stale() {
+            return vec![];
+        }
         let Some((server, page)) = self.invites_page(None) else {
             return vec![];
         };
@@ -540,6 +543,13 @@ impl Application {
             .map(|action| invites(server, action))
             .into_iter()
             .collect()
+    }
+
+    /// Whether the page shown is one kept from before, still on its way from
+    /// Discord: nothing on it can be changed yet.
+    fn settings_stale(&self) -> bool {
+        let settings = self.state.server_settings.as_ref();
+        settings.is_some_and(|settings| settings.stale)
     }
 
     /// The open Invites, and its server's id, if it's `server`'s.
@@ -661,6 +671,9 @@ impl Application {
 
     /// Something done on Webhooks.
     pub(in crate::application) fn webhook_input(&mut self, input: WebhookInput) -> Vec<Effect> {
+        if self.settings_stale() {
+            return vec![];
+        }
         let Some(server) = self
             .state
             .server_settings
@@ -1020,7 +1033,9 @@ impl Application {
                     page.made(hook);
                 }
             }
-            Made::Role(role) => self.role_made(place, role),
+            Made::RoleFirst(role) => self.role_made(place, role, true),
+            Made::RoleUnlisted(role) => self.role_unlisted(place, &role),
+            Made::Role(role) => self.role_made(place, role, false),
         }
     }
 

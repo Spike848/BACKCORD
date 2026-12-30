@@ -145,11 +145,16 @@ pub fn link_shown(app: &App) -> bool {
 
 /// The stage's tiles read what the details measure: a watched stream says
 /// when its quality drops, this account's live screen when the network or
-/// the encoder holds it back, and a tile under the pointer its size, frame
-/// rate and codec.
+/// the encoder holds it back, and a camera or stream under the pointer its
+/// size, frame rate and codec.
 fn tiles_read(app: &App) -> bool {
     let voice = &app.client.state().voice;
-    app.call.pointed.is_some()
+    // Someone's picture or this account's own tile has no figures.
+    let cameras = || {
+        let mut people = voice.participants.iter();
+        people.any(|person| !person.local && person.video.is_some())
+    };
+    (app.call.pointed.is_some() && cameras())
         || !voice.watching.is_empty()
         || voice
             .sharing
@@ -157,20 +162,25 @@ fn tiles_read(app: &App) -> bool {
             .is_some_and(|sharing| sharing.phase == backcord_core::voice::SharePhase::Live)
 }
 
-/// What the stage's tiles draw of the details with no tile pointed at: the
-/// size of each picture coming in, by which one that came smaller is told,
-/// and this account's live screen's notices, as the network and the encoder
-/// give them, with what limits its quality where that shows.
+/// What the stage's tiles draw of the details: the size of each picture
+/// coming in, by which one that came smaller is told, this account's live
+/// screen's notices, as the network and the encoder give them, with what
+/// limits its quality where that shows, and the figures of the tile under
+/// the pointer.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Glance {
     videos: Vec<(String, bool, u32, u32)>,
     sending: Option<(bool, bool)>,
     limit: Option<Limit>,
+    pointed: Option<(u32, u32, u32, String)>,
 }
 
 impl Glance {
-    fn of(stats: &LinkStats, limits: bool) -> Self {
+    /// With the tile `pointed` at, by what it shows ([`super::stage`]'s
+    /// keys).
+    fn of(stats: &LinkStats, limits: bool, pointed: Option<&str>) -> Self {
         Self {
+            pointed: pointed.and_then(|key| figures(stats, key)),
             limit: limits.then(|| limit_of(stats)).flatten(),
             videos: stats
                 .incoming
@@ -183,6 +193,28 @@ impl Glance {
                 .map(|stream| (held_back(stream), on_the_cpu(stream))),
         }
     }
+}
+
+/// The size, frame rate and codec that the tile `key` says under the
+/// pointer, as [`sending_info`] and [`incoming_info`] write them; none for
+/// one that has none.
+fn figures(stats: &LinkStats, key: &str) -> Option<(u32, u32, u32, String)> {
+    if key == super::stage::OWN_SCREEN {
+        let stream = stats.stream.as_ref()?;
+        let codec = stream.codec.clone();
+        return Some((stream.width, stream.height, stream.fps, codec));
+    }
+    let video = stats
+        .incoming
+        .iter()
+        .find(|video| video_key(video) == key)?;
+    let codec = video.inbound.as_ref().map(|inbound| inbound.codec.clone());
+    Some((
+        video.width,
+        video.height,
+        video.fps,
+        codec.unwrap_or_default(),
+    ))
 }
 
 /// What limits this account's live screen now, if anything does.
@@ -203,32 +235,41 @@ fn on_the_cpu(stream: &backcord_core::voice::StreamStats) -> bool {
     words::encoder(&stream.engine).ends_with("on the CPU")
 }
 
-/// The call whose details show, what the tiles drew of them last, and
-/// whether they say what limits the live screen.
+/// The call whose details show, what the tiles drew of them last, whether
+/// they say what limits the live screen, and the tile under the pointer.
 #[derive(Clone, Hash)]
-struct Reading(backcord_core::voice::Link, Option<Glance>, bool);
+struct Reading(
+    backcord_core::voice::Link,
+    Option<Glance>,
+    bool,
+    Option<String>,
+);
 
 /// Each second the details are read again, while they or the signal's
-/// tooltip show ([`link_shown`]). Where only the stage's tiles read them,
-/// with none pointed at, a second in which nothing they draw changed sends
-/// no message, which would build the window again.
+/// tooltip show ([`link_shown`]). Where only the stage's tiles read them, a
+/// second in which nothing they draw changed sends no message, which would
+/// build the window again. A smoothed picture's frames are counted apart
+/// from the call's figures: with one pointed at, each second does.
 pub fn seconds(app: &App) -> iced::Subscription<Message> {
     let every = iced::time::every(std::time::Duration::from_secs(1));
     let details = &app.call.details;
     let figures = app.call.popup == Some(Popup::Link) || details.pointed;
     let limits = app.layout.voice.stream_limit_line;
+    let pointed = super::stage::pointed_key(app);
+    let smoothed = |key: &String| app.call.smoothed.contains(key);
     match &app.client.state().voice.link {
-        Some(link) if !figures && app.call.pointed.is_none() => every
+        Some(link) if !figures && !pointed.as_ref().is_some_and(smoothed) => every
             .with(Reading(
                 link.clone(),
                 details
                     .stats
                     .as_ref()
-                    .map(|stats| Glance::of(stats, limits)),
+                    .map(|stats| Glance::of(stats, limits, pointed.as_deref())),
                 limits,
+                pointed,
             ))
-            .filter_map(|(Reading(link, drawn, limits), _)| {
-                (drawn.as_ref() != Some(&Glance::of(&link.read(), limits)))
+            .filter_map(|(Reading(link, drawn, limits, pointed), _)| {
+                (drawn.as_ref() != Some(&Glance::of(&link.read(), limits, pointed.as_deref())))
                     .then_some(Message::Call(Event::Second))
             }),
         _ => every.map(|_| Message::Call(Event::Second)),
@@ -1081,34 +1122,37 @@ fn local_sections(ctx: crate::ctx::Ctx<'_>) -> Vec<Section> {
                 backcord_core::backcord_discord::level::MICROPHONE_OUT.read(),
             ),
         ),
-        Section {
-            title: "Engine",
-            place: Place::Overview,
-            lines: vec![
-                ("BACKCORD version:", ctx.build.version.clone()),
-                (
-                    "GPU encoding for streams:",
-                    if ctx.layout.voice.gpu_encoding.unwrap_or(true) {
-                        "On".to_owned()
-                    } else {
-                        "Off".to_owned()
-                    },
-                ),
-            ],
-        },
+        engine_section(ctx),
     ]
+}
+
+/// The build and its encoding setting, which the Engine tab shows alone.
+/// Apart from the audio's, whose reading of this account's own light would
+/// build the whole view again as they start and stop speaking.
+fn engine_section(ctx: crate::ctx::Ctx<'_>) -> Section {
+    Section {
+        title: "Engine",
+        place: Place::Overview,
+        lines: vec![
+            ("BACKCORD version:", ctx.build.version.clone()),
+            (
+                "GPU encoding for streams:",
+                if ctx.layout.voice.gpu_encoding.unwrap_or(true) {
+                    "On".to_owned()
+                } else {
+                    "Off".to_owned()
+                },
+            ),
+        ],
+    }
 }
 
 /// How long the call's own work takes, task by task, and how late its
 /// timers fire, a row each: turns, mean, longest, slow.
 fn engine_page<'a>(ctx: crate::ctx::Ctx<'a>, stats: &LinkStats) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let local = local_sections(ctx);
-    let mut page = sections(
-        ctx,
-        column![].spacing(8),
-        local.iter().filter(|section| section.title == "Engine"),
-    );
+    let local = engine_section(ctx);
+    let mut page = sections(ctx, column![].spacing(8), std::iter::once(&local));
     for (timers, title, head) in [
         (false, "Tasks", "Task"),
         (true, "Timers, how late", "Timer"),
@@ -1940,11 +1984,51 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            Glance::of(&stats, false)
+            Glance::of(&stats, false, None)
         };
         let drawn = stats(720, 30, 6000);
         assert_eq!(stats(720, 28, 5900), drawn, "figures no tile shows");
         assert_ne!(stats(480, 30, 6000), drawn, "it came smaller");
         assert_ne!(stats(720, 30, 2000), drawn, "the network holds it back");
+    }
+
+    /// The tile under the pointer says its own figures: another's, and what
+    /// it doesn't write, change nothing.
+    #[test]
+    fn only_the_pointed_tiles_figures_change_its_glance() {
+        let stats = |bob: u32, ann: u32, own: u32, codec: &str| {
+            let video = |user: &str, fps: u32| IncomingVideo {
+                user: user.into(),
+                stream: true,
+                width: 1280,
+                height: 720,
+                fps,
+                kbps: fps * 100,
+                ..Default::default()
+            };
+            LinkStats {
+                incoming: vec![video("bob", bob), video("ann", ann)],
+                stream: Some(StreamStats {
+                    fps: own,
+                    codec: codec.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+        };
+        let glance = |stats: &LinkStats, key| Glance::of(stats, false, key);
+        let was = stats(30, 30, 60, "H264");
+        let bob = Some("stream:bob");
+        assert_eq!(glance(&stats(30, 25, 50, "H264"), bob), glance(&was, bob));
+        assert_ne!(glance(&stats(29, 30, 60, "H264"), bob), glance(&was, bob));
+        let own = Some(crate::call::stage::OWN_SCREEN);
+        assert_eq!(glance(&stats(20, 20, 60, "H264"), own), glance(&was, own));
+        assert_ne!(glance(&stats(30, 30, 59, "H264"), own), glance(&was, own));
+        assert_ne!(glance(&stats(30, 30, 60, "AV1"), own), glance(&was, own));
+        // Someone's picture has none.
+        assert_eq!(
+            glance(&stats(1, 2, 3, "AV1"), Some("cat")),
+            glance(&was, Some("cat"))
+        );
     }
 }

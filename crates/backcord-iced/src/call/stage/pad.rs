@@ -4,7 +4,9 @@
 //! then what was just drawn shows here.
 
 use std::{
+    cell::RefCell,
     collections::VecDeque,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -28,6 +30,70 @@ const TOLD_EVERY: Duration = Duration::from_millis(16);
 /// How long what was drawn shows here, until the picture has it.
 const SHOWS: Duration = Duration::from_millis(500);
 
+/// How long a hand may rest before its stroke is told as a message again:
+/// what's drawn fades a while after (`on_air::INK_LASTS`), which the window
+/// looks at then.
+const RESTS: Duration = Duration::from_secs(1);
+
+/// What tells the stream how the stroke under way goes on; whether it took it.
+pub type Tells = Box<dyn Fn(Vec<Spot>) -> bool>;
+
+/// The stroke under way told straight to the stream's worker, with no message
+/// and so no view built for each piece of it. The window opens it once it
+/// knows of the stroke, and takes back what went by here ([`Straight::shut`])
+/// before it does anything else to the sheet.
+#[derive(Clone, Default)]
+pub struct Straight(Rc<RefCell<Went>>);
+
+#[derive(Default)]
+struct Went {
+    tells: Option<Tells>,
+    spots: Vec<Spot>,
+    /// When it last went on.
+    at: Option<Instant>,
+}
+
+impl Straight {
+    /// The stroke goes on by here from now on, if there's something to tell.
+    pub fn open(&self, tells: Option<Tells>) {
+        *self.0.borrow_mut() = Went {
+            tells,
+            spots: Vec::new(),
+            at: Some(Instant::now()),
+        };
+    }
+
+    /// It goes on by messages from now on: where it went by here, and when
+    /// it last did; none if it didn't.
+    pub fn shut(&self) -> Option<(Vec<Spot>, Instant)> {
+        let went = std::mem::take(&mut *self.0.borrow_mut());
+        went.at
+            .filter(|_| !went.spots.is_empty())
+            .map(|at| (went.spots, at))
+    }
+
+    /// Another stroke begins, which the window hasn't heard of yet: none of
+    /// it goes by here.
+    fn ends(&self) {
+        self.0.borrow_mut().tells = None;
+    }
+
+    /// Tells of `spots`; whether they went by here.
+    pub(crate) fn goes(&self, spots: &[Spot]) -> bool {
+        let went = &mut *self.0.borrow_mut();
+        let rested = went.at.is_none_or(|at| at.elapsed() >= RESTS);
+        let Some(tells) = went.tells.as_ref().filter(|_| !rested) else {
+            return false;
+        };
+        if !tells(spots.to_vec()) {
+            return false;
+        }
+        went.spots.extend_from_slice(spots);
+        went.at = Some(Instant::now());
+        true
+    }
+}
+
 /// What the next stroke is drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pen {
@@ -48,6 +114,7 @@ pub struct Pad<'a, M> {
     holds_wheel: bool,
     on_begin: Box<dyn Fn(Stroke) -> M + 'a>,
     on_more: Box<dyn Fn(Vec<Spot>) -> M + 'a>,
+    straight: Straight,
 }
 
 impl<'a, M> Pad<'a, M> {
@@ -67,7 +134,14 @@ impl<'a, M> Pad<'a, M> {
             holds_wheel: view.is_none(),
             on_begin: Box::new(on_begin),
             on_more: Box::new(on_more),
+            straight: Straight::default(),
         }
+    }
+
+    /// Has a stroke go on by `straight` while it's open, not by `on_more`.
+    pub fn straight(mut self, straight: &Straight) -> Self {
+        self.straight = straight.clone();
+        self
     }
 
     /// The place in the source under `at`, in a picture shown in `place`.
@@ -144,7 +218,10 @@ impl<M> Pad<'_, M> {
         }
         if now || state.told.is_none_or(|at| at.elapsed() >= TOLD_EVERY) {
             state.told = Some(Instant::now());
-            shell.publish((self.on_more)(std::mem::take(&mut state.owed)));
+            let spots = std::mem::take(&mut state.owed);
+            if !self.straight.goes(&spots) {
+                shell.publish((self.on_more)(spots));
+            }
         } else {
             shell.request_redraw();
         }
@@ -194,6 +271,7 @@ impl<M> Widget<M, Theme, Renderer> for Pad<'_, M> {
                 let spot = self.spot(at, place);
                 state.drawing = Some((self.pen, spot, spot));
                 state.owed.clear();
+                self.straight.ends();
                 if self.pen.tool.follows() {
                     state.told = Some(Instant::now());
                     state.show(self.pen, vec![spot]);
@@ -396,6 +474,59 @@ mod tests {
         };
         assert_eq!(told(Tool::Pen), [10], "the rest of it");
         assert_eq!(told(Tool::Line), [2], "whole");
+    }
+
+    /// A stroke goes on by the straight way once it's open, by messages
+    /// before that, after a rest, when it isn't taken, and once another
+    /// stroke begins.
+    #[test]
+    fn a_stroke_goes_straight_on_only_while_the_window_knows_of_it() {
+        let pen = Pen {
+            tool: Tool::Pen,
+            colour: 0,
+            width: 6,
+        };
+        let straight = Straight::default();
+        let pad = Pad::new(pen, None, (200, 100), |_| vec![], |spots| spots).straight(&straight);
+        let tell = |spot: Spot| {
+            let mut state = State {
+                owed: vec![spot],
+                ..State::default()
+            };
+            let mut messages: Vec<Vec<Spot>> = Vec::new();
+            pad.tell(&mut state, &mut Shell::new(&mut messages), true);
+            assert!(state.owed.is_empty());
+            messages
+        };
+        assert_eq!(tell((1, 1)), [[(1, 1)]], "not open");
+        let sent = Rc::new(RefCell::new(Vec::<Spot>::new()));
+        let takes = |taken: bool| -> Tells {
+            let sent = sent.clone();
+            Box::new(move |spots| {
+                sent.borrow_mut().extend(spots);
+                taken
+            })
+        };
+        straight.open(Some(takes(true)));
+        assert!(tell((2, 2)).is_empty() && tell((3, 3)).is_empty());
+        assert_eq!(*sent.borrow(), [(2, 2), (3, 3)]);
+        // Another begins: what went is still the last one's.
+        straight.ends();
+        assert_eq!(tell((4, 4)), [[(4, 4)]]);
+        let (went, _) = straight.shut().expect("what went");
+        assert_eq!(went, [(2, 2), (3, 3)]);
+        assert!(straight.shut().is_none(), "once");
+        // The backend is gone, or there's none.
+        straight.open(Some(takes(false)));
+        assert_eq!(tell((5, 5)), [[(5, 5)]]);
+        assert!(straight.shut().is_none());
+        straight.open(None);
+        assert_eq!(tell((6, 6)), [[(6, 6)]]);
+        // It rested.
+        straight.open(Some(takes(true)));
+        straight.0.borrow_mut().at = Instant::now().checked_sub(RESTS);
+        assert_eq!(tell((7, 7)), [[(7, 7)]]);
+        assert!(!sent.borrow().contains(&(7, 7)));
     }
 
     #[test]

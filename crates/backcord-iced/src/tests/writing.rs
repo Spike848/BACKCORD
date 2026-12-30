@@ -1753,6 +1753,55 @@ fn modify_attachment_renames_and_describes_a_waiting_picture() {
     );
 }
 
+/// A picture pasted as pixels has its preview as its tile comes: its file
+/// isn't read for it.
+#[test]
+fn a_pasted_bitmap_shows_at_once() {
+    use crate::uploads::Event as Uploads;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let picture = folder.path().join("image.png");
+    std::fs::write(&picture, "not read").expect("a file");
+    let preview = std::sync::Arc::new(backcord_core::chat::Picture::default());
+    let paste = Uploads::Clipboard("discord:10:11".into(), Some(vec![picture.clone()]));
+    let _ = app.update(Message::Write(crate::composer::Event::Uploads(
+        Uploads::Previewed(preview.clone(), Box::new(paste)),
+    )));
+    assert_eq!(app.client.state().staged().len(), 1);
+    let shown = app.uploads.thumbnails[&picture].as_ref().expect("shown");
+    assert!(std::sync::Arc::ptr_eq(shown, &preview));
+    app.client
+        .dispatch(backcord_core::application::Action::Unstage(0));
+    let _ = app.sync();
+    assert!(app.uploads.thumbnails.is_empty(), "it goes with its file");
+}
+
+/// A spoiler uncovered while it goes stays so once Discord has it.
+#[test]
+fn an_own_spoiler_stays_uncovered_as_it_arrives() {
+    let (mut app, _folder) = in_general(0);
+    let mut message = backcord_core::chat::ChatMessage {
+        id: "n:7".into(),
+        item: "n:7".into(),
+        attachments: vec![backcord_core::chat::Attachment {
+            image: true,
+            spoiler: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let covered = |app: &crate::app::App, message: &backcord_core::chat::ChatMessage| {
+        crate::message::attachments::covered(app.ctx(), message, 0)
+    };
+    assert!(covered(&app, &message));
+    let _ = crate::timeline::reveal(&mut app, "n:7", 0);
+    assert!(!covered(&app, &message));
+    message.item = "d:9".into();
+    assert!(!covered(&app, &message));
+    message.id = "d:9".into();
+    assert!(covered(&app, &message), "another message's");
+}
+
 /// A picture pasted with Paste Size on opens Modify Attachment, where its size
 /// and format are chosen: Save writes it again in its place. Off, the paste is
 /// as ever.

@@ -429,9 +429,9 @@ impl App {
         if shown && let Some(stirred) = crate::call::stage::controls_resting(self) {
             subscriptions.push(
                 iced::time::every(crate::call::stage::REST_BEAT)
-                    .with(stirred)
-                    .filter_map(|(stirred, _)| {
-                        crate::call::stage::rested(stirred)
+                    .with((stirred, self.call.moves.clone()))
+                    .filter_map(|((stirred, moves), _)| {
+                        crate::call::stage::rested(moves.since(stirred))
                             .then_some(Message::Call(crate::call::Event::Rest))
                     }),
             );

@@ -297,8 +297,14 @@ impl<'a> super::View<'a> {
                 }
             }
             // Each mark as Discord's voice state says, so muted, deafened
-            // and both tell apart, named in its tooltip.
-            for (icon, ink, label) in person_marks(theme, person) {
+            // and both tell apart, named in its tooltip; one this account
+            // just gave shows at once.
+            let asked = &self.cx.state.asked_voice;
+            let server = [
+                asked.marked(room, &person.id, false, person.server_muted),
+                asked.marked(room, &person.id, true, person.server_deafened),
+            ];
+            for (icon, ink, label) in person_marks(theme, person, server) {
                 face = face.push(
                     tooltip(
                         // In Neon icons and text's glow, every channel's.
@@ -456,19 +462,16 @@ impl<'a> super::View<'a> {
 
 /// Someone's muted and deafened marks under a voice channel, as Phoenix's
 /// list draws them: grey where they set them, red where a server's
-/// moderator did, with each one's tooltip.
+/// moderator did, muted then deafened as `server` says, with each one's
+/// tooltip.
 pub(crate) fn person_marks(
     theme: &crate::theme::Theme,
     person: &VoicePerson,
+    server: [bool; 2],
 ) -> impl Iterator<Item = (Icon, iced::Color, &'static str)> {
     let (danger, grey) = (theme.danger, theme.muted);
-    crate::call::voice_marks(
-        person.muted,
-        person.server_muted,
-        person.deafened,
-        person.server_deafened,
-    )
-    .map(move |(icon, server, label)| (icon, if server { danger } else { grey }, label))
+    crate::call::voice_marks(person.muted, server[0], person.deafened, server[1])
+        .map(move |(icon, server, label)| (icon, if server { danger } else { grey }, label))
 }
 
 /// Mark User: the colour of someone's name in voice while they're marked.

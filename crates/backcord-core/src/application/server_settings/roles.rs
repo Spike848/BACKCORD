@@ -83,6 +83,19 @@ pub struct RolesPage {
     /// Who was given a role or lost it, shown already, until Discord
     /// answers.
     pub(super) changing: Vec<HolderChange>,
+    /// The list that follows a role just made is on its way.
+    pub(super) listing: Option<Listing>,
+}
+
+/// What Discord said since a role was made, while the list asked for then is
+/// on its way: it may be older than that.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Listing {
+    /// The role made, by id.
+    pub made: String,
+    /// The roles changed or deleted, and those whose members were counted.
+    pub changed: Vec<String>,
+    pub counted: Vec<String>,
 }
 
 /// A role given to members or taken from one, shown before Discord answers
@@ -272,6 +285,7 @@ impl RolesPage {
             many: None,
             report: None,
             changing: Vec::new(),
+            listing: None,
         }
     }
 
@@ -280,6 +294,44 @@ impl RolesPage {
         let open = RoleDraft::new(&role, RoleTab::Display);
         self.follow(role);
         self.open = Some(open);
+    }
+
+    /// Whether the list that follows a role just made is still to come: no
+    /// other is made, copied or deleted until then.
+    pub fn awaits_list(&self) -> bool {
+        self.listing.is_some()
+    }
+
+    /// Takes the list that follows a role just made. What was written since
+    /// stays, and what Discord said of a role since stands.
+    pub(super) fn listed_anew(&mut self, now: ServerRoles) {
+        let wait = self.listing.take().unwrap_or_default();
+        self.original.role_icons = now.role_icons;
+        self.original.community = now.community;
+        self.original.role_styles = now.role_styles;
+        let gone: Vec<String> = self
+            .original
+            .roles
+            .iter()
+            .map(|known| &known.id)
+            .filter(|id| !wait.changed.contains(id) && !now.roles.iter().any(|r| r.id == **id))
+            .cloned()
+            .collect();
+        for id in gone {
+            self.forget(&id);
+        }
+        for role in now.roles {
+            let (id, members) = (role.id.clone(), role.members);
+            if !wait.changed.contains(&id) && self.role(&id) != Some(&role) {
+                self.follow(role);
+            }
+            if wait.counted.contains(&id) || self.changing.iter().any(|change| change.role == id) {
+                continue;
+            }
+            if let Some(known) = self.original.roles.iter_mut().find(|known| known.id == id) {
+                known.members = members;
+            }
+        }
     }
 
     /// Undoes giving `role` to `members` (`added`), or taking it from one,
@@ -370,11 +422,25 @@ impl RolesPage {
     /// The roles the list shows, in the draft's order, which the search
     /// filters by name, as Discord's does.
     pub fn listed(&self) -> Vec<&RoleDetail> {
+        let mut roles = self.ordered();
         let search = self.search.to_lowercase();
+        if !search.is_empty() {
+            roles.retain(|role| role.name.to_lowercase().contains(&search));
+        }
+        roles
+    }
+
+    /// Every role but @everyone, in the draft's order.
+    pub fn ordered(&self) -> Vec<&RoleDetail> {
+        let known: HashMap<&str, &RoleDetail> = self
+            .original
+            .roles
+            .iter()
+            .map(|role| (role.id.as_str(), role))
+            .collect();
         self.order
             .iter()
-            .filter_map(|id| self.role(id))
-            .filter(|role| search.is_empty() || role.name.to_lowercase().contains(&search))
+            .filter_map(|id| known.get(id.as_str()).copied())
             .collect()
     }
 
@@ -694,6 +760,19 @@ mod tests {
             roles: vec![role("3", 3), role("2", 2), role("1", 1), role("0", 0)],
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn the_roles_listed_are_the_orders_that_the_search_finds() {
+        let mut page = page();
+        page.order = vec!["1".into(), "gone".into(), "3".into(), "2".into()];
+        let ids = |roles: Vec<&RoleDetail>| -> Vec<String> {
+            roles.iter().map(|role| role.id.clone()).collect()
+        };
+        assert_eq!(ids(page.listed()), ["1", "3", "2"]);
+        page.search = "ROLE 3".into();
+        assert_eq!(ids(page.listed()), ["3"]);
+        assert_eq!(ids(page.ordered()), ["1", "3", "2"], "the search aside");
     }
 
     #[test]

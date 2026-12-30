@@ -206,7 +206,15 @@ impl Application {
             Command::Discord(DiscordCommand::PurgeSent { .. }) => {
                 self.purged_sent(0, 0, true, Some(STOPPED.into()));
             }
+            Command::Discord(DiscordCommand::Member {
+                server,
+                user,
+                change,
+            }) => self.state.asked_voice.refused(server, user, change),
             Command::Discord(DiscordCommand::Paced { kind, steps }) => {
+                if *kind == chat::PacedKind::Members {
+                    self.state.asked_voice.job_over();
+                }
                 self.paced_done(*kind, 0, steps.len(), &[STOPPED.into()], false);
             }
             Command::Discord(DiscordCommand::MakeRooms { .. }) => self.rooms_unanswered(),
@@ -392,11 +400,10 @@ impl Application {
             wall.indexing = false;
             wall.error = Some(STOPPED.into());
         }
-        if let Some(pins) = self
-            .state
-            .pins
-            .as_mut()
-            .filter(|pins| pins.messages.is_none())
+        if let Some(pins) =
+            self.state.pins.as_mut().filter(|pins| {
+                pins.messages.is_none() || self.put_aside.pins_waiting.take().is_some()
+            })
         {
             pins.messages = Some(Err(STOPPED.into()));
         }
@@ -640,6 +647,7 @@ impl Application {
         self.forget_paced();
         self.rooms_unanswered();
         self.mod_undo.unanswered();
+        self.state.asked_voice.clear();
         self.export_stopped();
         self.scheduled_unanswered();
         self.state.unsent = Arc::default();

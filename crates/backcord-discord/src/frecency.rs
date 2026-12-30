@@ -6,9 +6,19 @@
 //! account's favourite emoji and the emoji it uses, which every client of
 //! the account shares.
 
-use base64::Engine;
+use std::{
+    sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
+};
 
-use crate::settings::{Field, fields, varint};
+use base64::Engine;
+use tokio::sync::broadcast;
+
+use crate::{
+    commands::Stale,
+    service::Live,
+    settings::{Field, fields, varint},
+};
 
 const FAVORITE_EMOJIS: u64 = 5;
 const EMOJI_FRECENCY: u64 = 6;
@@ -218,10 +228,202 @@ pub fn write_favorite_emojis(favorites: &[String]) -> String {
     base64::engine::general_purpose::STANDARD.encode(settings)
 }
 
+/// The places and commands used, kept from an answer of the second settings
+/// that was asked for something else, as the start does for the favourite
+/// GIFs and emoji: the quick switcher and the command list, which each ask
+/// once, take theirs from here rather than have the whole settings sent
+/// again. Only what ranks lists: what's written back whole, such as the
+/// favourite sounds, is always read afresh.
+///
+/// The gateway's updates change what's kept. It's dropped when one may have
+/// gone by unseen: a new session, or the listener fallen behind.
+#[derive(Clone, Default)]
+pub(crate) struct Kept(Arc<Mutex<Waiting>>);
+
+/// What waits to be taken.
+#[derive(Default)]
+struct Waiting {
+    places: Option<Vec<(String, Uses)>>,
+    commands: Option<Vec<(String, Uses)>>,
+    /// When the answer they're from was asked for.
+    asked: Option<Instant>,
+    /// When the gateway's session began.
+    session: Option<Instant>,
+    /// How many updates came, or may have.
+    changes: u64,
+}
+
+/// When the settings were asked for, and how many updates had come by then.
+pub(crate) struct Asked(Instant, u64);
+
+impl Kept {
+    /// Keeps them, following the gateway.
+    pub(crate) fn watching(mut live: broadcast::Receiver<Live>) -> Self {
+        let kept = Self::default();
+        let watched = kept.clone();
+        tokio::spawn(async move {
+            loop {
+                match live.recv().await {
+                    Ok(live) => watched.heard(&live),
+                    Err(broadcast::error::RecvError::Lagged(_)) => watched.missed(),
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        kept
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// An event of the gateway's, which may change what's kept.
+    fn heard(&self, live: &Live) {
+        match live {
+            Live::PlacesUsed(places) => {
+                let mut waiting = self.lock();
+                waiting.changes += 1;
+                if let Some(kept) = &mut waiting.places {
+                    kept.clone_from(places);
+                }
+            }
+            Live::CommandsUsed(commands) => {
+                let mut waiting = self.lock();
+                waiting.changes += 1;
+                if let Some(kept) = &mut waiting.commands {
+                    kept.clone_from(commands);
+                }
+            }
+            // A new session: what changed between the two went unseen.
+            Live::CommandIndexStale(Stale::Before(begun)) => {
+                let mut waiting = self.lock();
+                waiting.session = Some(*begun);
+                if waiting.asked.is_some_and(|asked| asked <= *begun) {
+                    waiting.places = None;
+                    waiting.commands = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Updates may have gone by unseen.
+    fn missed(&self) {
+        let mut waiting = self.lock();
+        waiting.changes += 1;
+        waiting.places = None;
+        waiting.commands = None;
+    }
+
+    /// The settings are about to be asked for.
+    pub(crate) fn asking(&self) -> Asked {
+        Asked(Instant::now(), self.lock().changes)
+    }
+
+    /// Keeps what base64 `settings`, the whole `FrecencyUserSettings`
+    /// `asked` for, say was used, unless something may have changed since.
+    pub(crate) fn keep(&self, settings: &str, asked: &Asked) {
+        // Nothing at all is more likely an answer not understood.
+        if settings.is_empty() {
+            return;
+        }
+        let places = read_places(settings).unwrap_or_default();
+        let commands = read_commands(settings).unwrap_or_default();
+        let mut waiting = self.lock();
+        if waiting.changes != asked.1 || waiting.session.is_some_and(|begun| asked.0 <= begun) {
+            return;
+        }
+        waiting.places = Some(places);
+        waiting.commands = Some(commands);
+        waiting.asked = Some(asked.0);
+    }
+
+    /// The places kept, for the core to follow from here on.
+    pub(crate) fn take_places(&self) -> Option<Vec<(String, Uses)>> {
+        self.lock().places.take()
+    }
+
+    /// The commands kept, as [`Self::take_places`].
+    pub(crate) fn take_commands(&self) -> Option<Vec<(String, Uses)>> {
+        self.lock().commands.take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::settings::put_bytes;
+
+    /// The whole settings, with one place and one command used `total`
+    /// times.
+    fn used(total: u32) -> String {
+        let uses = write_uses(&Uses {
+            total,
+            recent: vec![5],
+        });
+        let mut place = vec![(KEY << 3 | 1) as u8];
+        place.extend(20u64.to_le_bytes());
+        put_bytes(&mut place, VALUE, &uses);
+        let mut command = Vec::new();
+        put_bytes(&mut command, KEY, b"30");
+        put_bytes(&mut command, VALUE, &uses);
+        let mut settings = Vec::new();
+        for (field, map, entry) in [
+            (GUILD_AND_CHANNEL_FRECENCY, GUILD_AND_CHANNELS, place),
+            (APPLICATION_COMMAND_FRECENCY, APPLICATION_COMMANDS, command),
+        ] {
+            let mut entries = Vec::new();
+            put_bytes(&mut entries, map, &entry);
+            put_bytes(&mut settings, field, &entries);
+        }
+        base64::engine::general_purpose::STANDARD.encode(settings)
+    }
+
+    /// The switcher and the command list asked for the whole settings again
+    /// each, though the start had just read them.
+    #[test]
+    fn what_was_used_is_taken_from_an_answer_already_had() {
+        let kept = Kept::default();
+        assert_eq!(kept.take_places(), None, "nothing was asked yet");
+        kept.keep(&used(1), &kept.asking());
+        assert_eq!(kept.take_places(), read_places(&used(1)));
+        assert_eq!(kept.take_places(), None, "once: the core has it now");
+        // An update since is what's given.
+        let commands = read_commands(&used(9)).expect("a command");
+        kept.heard(&Live::CommandsUsed(commands.clone()));
+        assert_eq!(kept.take_commands(), Some(commands));
+    }
+
+    #[test]
+    fn what_was_used_is_asked_again_once_a_change_may_have_gone_unseen() {
+        let kept = Kept::default();
+        // An update while they were asked for: which is newer isn't known.
+        let asked = kept.asking();
+        kept.heard(&Live::PlacesUsed(Vec::new()));
+        kept.keep(&used(1), &asked);
+        assert_eq!(kept.take_places(), None);
+        // A new session, whether the answer came before it or after.
+        kept.keep(&used(1), &kept.asking());
+        let asked = kept.asking();
+        let session = |begun| Live::CommandIndexStale(Stale::Before(begun));
+        kept.heard(&session(Instant::now()));
+        assert_eq!((kept.take_places(), kept.take_commands()), (None, None));
+        kept.keep(&used(1), &asked);
+        assert_eq!(kept.take_places(), None);
+        // One asked for in the session stays as its news comes late.
+        let begun = Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        kept.keep(&used(1), &kept.asking());
+        kept.heard(&session(begun));
+        assert!(kept.take_places().is_some());
+        // Fallen behind the gateway.
+        kept.keep(&used(1), &kept.asking());
+        kept.missed();
+        assert_eq!(kept.take_places(), None);
+        assert_eq!(kept.take_commands(), None);
+    }
 
     #[test]
     fn writes_the_favourite_emoji_as_it_reads_them() {

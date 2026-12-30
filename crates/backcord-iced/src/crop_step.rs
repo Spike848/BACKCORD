@@ -115,8 +115,8 @@ pub struct Crop {
     center: (f32, f32),
     /// The middle as the last drag began.
     held: (f32, f32),
-    /// The dark around the frame.
-    shade: Handle,
+    /// The dark around the frame, there with the picture.
+    shade: Option<Handle>,
     /// It couldn't be read, or cut.
     failed: bool,
     saving: bool,
@@ -180,11 +180,30 @@ impl Drop for Made {
     }
 }
 
+/// A picture read for the framing, with what's drawn of it and round it: made
+/// where the picture is read, as the window's thread would stand still for it.
+#[derive(Clone, Debug)]
+pub struct Ready {
+    source: Arc<Picture>,
+    levels: Vec<(u32, Handle)>,
+    shade: Handle,
+}
+
+impl Ready {
+    pub fn new(kind: ProfilePicture, source: Arc<Picture>) -> Self {
+        Self {
+            levels: levels(&source),
+            shade: shade(kind),
+            source,
+        }
+    }
+}
+
 /// What's done in it.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// A picture read, by its number.
-    Loaded(u32, Option<Arc<Picture>>),
+    /// A picture read, by its number, with all that's drawn of it.
+    Loaded(u32, Option<Box<Ready>>),
     Zoom(f32),
     /// The wheel over it, in lines.
     Scroll(f32),
@@ -232,13 +251,13 @@ impl Crop {
             most,
             center: same.map_or((0.5, 0.5), |kept| kept.center),
             held: (0.5, 0.5),
-            shade: shade(kind),
+            shade: None,
             failed: false,
             saving: false,
             remember,
             round,
         };
-        (crop, load(path, moves, most, round))
+        (crop, load(path, kind, moves, most, round))
     }
 
     fn aspect(&self) -> f32 {
@@ -366,9 +385,9 @@ fn shade(kind: ProfilePicture) -> Handle {
 fn levels(picture: &Arc<Picture>) -> Vec<(u32, Handle)> {
     let mut levels = vec![(picture.width, crate::pictures::shared(picture))];
     let (mut width, mut height) = (picture.width, picture.height);
-    let mut last: Option<Vec<u8>> = None;
+    let mut last: Option<bytes::Bytes> = None;
     while width.max(height) > 512 && width.min(height) >= 2 {
-        let half = halved(width, last.as_deref().unwrap_or(&picture.rgba));
+        let half = bytes::Bytes::from(halved(width, last.as_deref().unwrap_or(&picture.rgba)));
         (width, height) = (width / 2, height / 2);
         levels.push((width, Handle::from_rgba(width, height, half.clone())));
         last = Some(half);
@@ -439,9 +458,9 @@ fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
-/// Reads the picture at `path` for the framing, in the background: sharp
-/// enough to be zoomed in `zoom` times.
-fn load(path: PathBuf, moves: bool, zoom: f32, round: u32) -> Task<Event> {
+/// Reads the picture at `path` for the framing, in the background, and makes
+/// all that's drawn of it there: sharp enough to be zoomed in `zoom` times.
+fn load(path: PathBuf, kind: ProfilePicture, moves: bool, zoom: f32, round: u32) -> Task<Event> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
@@ -460,13 +479,13 @@ fn load(path: PathBuf, moves: bool, zoom: f32, round: u32) -> Task<Event> {
                 if !moving {
                     picture.animation = None;
                 }
-                Some(Arc::new(picture))
+                Some(Box::new(Ready::new(kind, Arc::new(picture))))
             })
             .await
             .ok()
             .flatten()
         },
-        move |source| Event::Loaded(round, source),
+        move |ready| Event::Loaded(round, ready),
     )
 }
 
@@ -566,8 +585,14 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
         // What's being cut is what was framed as Apply was pressed.
         Event::Zoom(_) | Event::Scroll(_) | Event::Drag(_) | Event::Nudge(_) | Event::Reset
             if crop.saving => {}
-        Event::Loaded(_, Some(source)) => {
-            crop.levels = levels(&source);
+        Event::Loaded(_, Some(ready)) => {
+            let Ready {
+                source,
+                levels,
+                shade,
+            } = *ready;
+            crop.levels = levels;
+            crop.shade = Some(shade);
             crop.source = Some(source);
             crop.failed = false;
             crop.settle();
@@ -611,7 +636,7 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
             crop.failed = false;
             crop.saving = false;
             crop.round = next_round();
-            return load(path, crop.moves, crop.most, crop.round);
+            return load(path, crop.kind, crop.moves, crop.most, crop.round);
         }
         Event::Chosen(_, None) => {}
         Event::Original => {
@@ -927,8 +952,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
     let room = ctx.look.window;
     let scale = stage_scale(room);
     let sides = Size::new(STAGE.width * scale, STAGE.height * scale);
-    let picture: Element<'a, Event> = match &crop.source {
-        Some(source) => {
+    let picture: Element<'a, Event> = match crop.source.as_ref().zip(crop.shade.as_ref()) {
+        Some((source, shade)) => {
             let at = crop.placed((source.width, source.height)) * scale;
             let still = crop.level(at.width * ctx.scale);
             let picture: Element<'a, Event> = if ctx.plays && source.animation.is_some() {
@@ -941,7 +966,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
             };
             Element::new(Stage {
                 picture,
-                shade: crop.shade.clone(),
+                shade: shade.clone(),
                 scale,
             })
         }
@@ -1166,6 +1191,58 @@ mod tests {
         for (width, level) in [(200.0, 2), (280.0, 1), (900.0, 0), (5000.0, 0)] {
             let picked = crop.level(width).expect("a level");
             assert_eq!(picked.id(), crop.levels[level].1.id(), "{width}");
+        }
+    }
+
+    /// A picture that shows many colours and has more than one half to make.
+    fn many_coloured(width: u32, height: u32) -> Arc<Picture> {
+        let rgba: Vec<u8> = (0..width * height)
+            .flat_map(|at| [at as u8, (at / 7) as u8, (at / 640) as u8, 255])
+            .collect();
+        Arc::new(Picture {
+            width,
+            height,
+            rgba: backcord_core::chat::Pixels::new(width, height, rgba),
+            ..Default::default()
+        })
+    }
+
+    /// A picture comes read with its halves, each made of the one before, and
+    /// the dark around the frame.
+    #[test]
+    fn a_picture_read_brings_all_thats_drawn_of_it() {
+        let pixels = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels.to_vec(),
+            _ => panic!("pixels"),
+        };
+        for kind in [ProfilePicture::Avatar, ProfilePicture::Banner] {
+            let ready = Ready::new(kind, many_coloured(1200, 700));
+            let widths: Vec<u32> = ready.levels.iter().map(|level| level.0).collect();
+            assert_eq!(widths, [1200, 600, 300]);
+            assert_eq!(pixels(&ready.levels[0].1), ready.source.rgba.to_vec());
+            for pair in ready.levels.windows(2) {
+                assert_eq!(pixels(&pair[1].1), halved(pair[0].0, &pixels(&pair[0].1)));
+            }
+            assert_eq!(pixels(&ready.shade), pixels(&shade(kind)));
+        }
+    }
+
+    /// What the window's thread did as a picture came, and does no more.
+    #[test]
+    #[ignore = "measures what a picture to crop costs; run it by name with --ignored --nocapture"]
+    fn crop_cost() {
+        let picture = many_coloured(UNLOCKED_SOURCE, UNLOCKED_SOURCE);
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let halves = levels(&picture);
+            let halved = started.elapsed();
+            let started = std::time::Instant::now();
+            let dark = shade(ProfilePicture::Avatar);
+            println!(
+                "off the window's thread now: the halves {halved:?}, the dark {:?}",
+                started.elapsed()
+            );
+            drop((halves, dark));
         }
     }
 

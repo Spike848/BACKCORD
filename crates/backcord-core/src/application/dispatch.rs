@@ -896,6 +896,7 @@ impl Application {
                 roles,
                 all_servers,
             } => self.load_inbox(mentions, everyone, roles, all_servers),
+            Action::LeaveUnreads => self.leave_unreads(),
             Action::Peek(room) => self.peek(room),
             Action::MarkMentionRead(message) => self.mark_mention_read(message),
             Action::ForYou(input) => self.for_you_input(input),

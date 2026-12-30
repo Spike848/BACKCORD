@@ -252,14 +252,20 @@ impl Application {
     pub(super) fn forget_left(&mut self) {
         let state = &mut self.state;
         let servers = &state.servers;
-        state.inbox.messages.retain(|message| {
+        let listed = |message: &chat::InboxMessage| {
             discord::parse_room(&message.room).is_none_or(|(guild, _)| {
                 guild == discord::DM_GUILD || {
                     let server = discord::server_id(guild);
                     servers.iter().any(|listed| listed.id == server)
                 }
             })
-        });
+        };
+        state.inbox.messages.retain(listed);
+        // The other tab's, kept to show at once, too.
+        self.put_aside.unreads.retain(listed);
+        if let Some((_, mentions)) = &mut self.put_aside.mentions {
+            mentions.retain(listed);
+        }
     }
 
     /// Closes everything open about `place`, a server or a conversation that

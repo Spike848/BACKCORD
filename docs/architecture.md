@@ -48,8 +48,8 @@ beside channels. The methods of `Discord` the core calls are by area
 (`messages.rs`, `searching.rs`, `purging.rs`, `app_commands.rs`,
 `channels.rs`, `servers.rs`, `people.rs`, `profiles.rs`, `own_account.rs`,
 `calls.rs` and so on), as are the requests of `api.rs` in `api/`, where
-`failures.rs` has what a refusal means and `files.rs` the uploads and
-downloads. `message.rs` parses a message; `message/` has the names
+`failures.rs` has what a refusal means and `files.rs` the uploads, those
+kept between a message's tries too, and downloads. `message.rs` parses a message; `message/` has the names
 (`names.rs`), the notices, the pictures' addresses and the text. `cache.rs`
 keeps it all on disk, with its parts in `cache/`. Each module starts with
 `use super::*` and gives its siblings what they need through its parent. The
@@ -281,7 +281,7 @@ with its reason (`LOOKS`); `tests/frame_guard.rs` lists the quick ones.
 | Status plug-ins (`status_plugins.rs`) | 5 s | one is on; Wellbeing's day is written every 5 min |
 | Player read for the Dynamic Island and System Media Controls (`local_media.rs`, core) | 1 s | on; the Island only while the window shows, which wakes only as something else plays |
 | Controller Navigation (`controller.rs`) | 30 ms, 3 s with no controller | on, and the window is in front |
-| What only shows: DevTools, Backy's and Security's pages, Idle Games, the plug-ins' dialogs, an update's download | 200 ms to 10 s | it's open and the window shows; as the window comes back, `App::seen_again` (`shell.rs`) reads at once what goes by them |
+| What only shows: DevTools, Backy's and Security's pages, Idle Games, the plug-ins' dialogs, an update's download | 200 ms to 10 s | it's open and the window shows; DevTools has the window built again only for something new, or on Stores for its live figures; as the window comes back, `App::seen_again` (`shell.rs`) reads at once what goes by them |
 | Music and media presence | 20 s | a source that must be asked is chosen |
 | Permission for a while (`hardening.rs`) | 1 s | one goes on, Settings are open and the window shows; else one sleep to its end |
 | Progress of an export, a mass action, a rewrite | 0.5 to 1 s | it goes on; the window wakes as the count changes |

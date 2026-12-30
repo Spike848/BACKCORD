@@ -113,6 +113,259 @@ fn a_chat_window_leaves_the_login_to_the_main_window() {
     scheduled::AS_CHAT_WINDOW.set(false);
 }
 
+/// The first DM, "30", muted with something to read, and the server
+/// "10" with two channels and a forum, "23".
+#[cfg(feature = "discord")]
+fn dms_and_a_server(
+    status: backcord_discord::service::Status,
+    dms: &[&str],
+) -> backcord_discord::service::Snapshot {
+    use backcord_discord::{
+        ready::{Channel, Server},
+        service::{Conversation, Snapshot},
+    };
+    let channel = |id: &str, forum: bool| Channel {
+        id: id.into(),
+        name: format!("channel-{id}"),
+        forum: forum.then(Default::default),
+        ..Default::default()
+    };
+    let marks = |behind| ChannelMarks {
+        behind,
+        muted: behind,
+        ..Default::default()
+    };
+    Snapshot {
+        status,
+        user_id: Some("1".into()),
+        servers: vec![marked(
+            Server {
+                id: "10".into(),
+                name: "Test".into(),
+                text_channels: vec![
+                    channel("21", false),
+                    channel("22", false),
+                    channel("23", true),
+                ],
+                ..Default::default()
+            },
+            &[("21", marks(true)), ("23", marks(true))],
+        )],
+        conversations: dms
+            .iter()
+            .map(|id| {
+                Arc::new(Conversation {
+                    id: (*id).into(),
+                    name: "DM".into(),
+                    person: Some(format!("person-{id}")),
+                    people: 2,
+                    muted: true,
+                    behind: true,
+                    ..Default::default()
+                })
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// The conversations `effects` open, and those they mark read.
+#[cfg(feature = "discord")]
+fn opened_and_read(effects: &[Effect]) -> (Vec<String>, Vec<String>) {
+    let opened = effects.iter().filter_map(|effect| match effect {
+        Effect::Backend(Command::Open(room)) => Some(room.clone()),
+        _ => None,
+    });
+    let read = effects.iter().filter_map(|effect| match effect {
+        Effect::Backend(Command::MarkRead { room, .. }) => Some(room.clone()),
+        _ => None,
+    });
+    (opened.collect(), read.collect())
+}
+
+/// The list kept on this computer, its messages shown in front, then the
+/// one Discord sends: what each of the two opened and marked read.
+#[cfg(feature = "discord")]
+fn starts(app: &mut Application) -> [(Vec<String>, Vec<String>); 2] {
+    use backcord_discord::service::Status;
+    app.window_focused(true);
+    let kept = app.apply(discord_event(dms_and_a_server(
+        Status::Connecting,
+        &["30", "31"],
+    )));
+    if app.state.selected.is_some() {
+        app.state.room_ready = true;
+        app.dispatch(Action::Reading(true));
+    }
+    let online = app.apply(discord_event(dms_and_a_server(
+        Status::Online,
+        &["30", "31"],
+    )));
+    [opened_and_read(&kept), opened_and_read(&online)]
+}
+
+/// A chat window opened on the first DM, as the main one does, loaded it
+/// and could mark it read, before its own conversation opened.
+#[test]
+#[cfg(feature = "discord")]
+fn a_chat_window_never_opens_or_reads_the_first_dm() {
+    let first = "discord:@me:30".to_owned();
+    // The main window does.
+    let mut app = Application::default();
+    let [kept, online] = starts(&mut app);
+    assert_eq!(kept, (vec![first.clone()], vec![]));
+    assert_eq!(online, (vec![], vec![first.clone()]));
+
+    for own in ["discord:@me:31", "discord:10:22", "discord:10:21"] {
+        scheduled::AS_WINDOW_OF.set(Some(own.to_owned()));
+        let mut app = Application::default();
+        let [kept, online] = starts(&mut app);
+        assert_eq!(kept.0, [own], "its own alone, at once");
+        assert!(online.0.is_empty(), "and once");
+        assert_eq!(app.state.selected.as_deref(), Some(own));
+        assert!(!app.state.can_go_back(), "nothing showed before it");
+        for read in kept.1.iter().chain(&online.1) {
+            assert_eq!(read, own, "nothing else is read");
+        }
+        // From here on it goes where it's asked to.
+        app.dispatch(Action::Open(first.clone()));
+        assert_eq!(app.state.selected.as_ref(), Some(&first));
+        app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+        assert!(app.state.selected.is_some());
+    }
+    scheduled::AS_WINDOW_OF.set(None);
+}
+
+/// Its conversation isn't listed yet, such as a thread nobody joined: no
+/// other opens meanwhile, and no channel of its server on the way.
+#[test]
+#[cfg(feature = "discord")]
+fn a_chat_window_waits_for_a_conversation_not_listed_yet() {
+    use backcord_discord::service::Status;
+    let own = "discord:@me:32";
+    scheduled::AS_WINDOW_OF.set(Some(own.to_owned()));
+    let mut app = Application::default();
+    for (opened, read) in starts(&mut app) {
+        assert!(opened.is_empty() && read.is_empty());
+    }
+    assert_eq!(app.state.selected, None);
+    // A DM that isn't there: it says so, with nothing in its place.
+    app.dispatch(Action::OpenChat(own.into()));
+    assert!(app.state.notice.is_some());
+    assert_eq!(app.state.selected, None);
+    let listed = app.apply(discord_event(dms_and_a_server(
+        Status::Online,
+        &["32", "30", "31"],
+    )));
+    assert_eq!(opened_and_read(&listed).0, [own]);
+
+    // A thread is asked for, and opens once as it lists.
+    let thread = "discord:10:40";
+    scheduled::AS_WINDOW_OF.set(Some(thread.to_owned()));
+    let mut app = Application::default();
+    starts(&mut app);
+    let asked = app.dispatch(Action::OpenChat(thread.into()));
+    assert!(asked.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::OpenThread { room, .. })) if room == thread
+    )));
+    assert!(opened_and_read(&asked).0.is_empty());
+    assert_eq!(app.state.notice, None);
+    // Listed as a channel here: only its room matters.
+    let mut snapshot = dms_and_a_server(Status::Online, &["30"]);
+    snapshot.servers = vec![marked(
+        backcord_discord::ready::Server {
+            id: "10".into(),
+            name: "Test".into(),
+            text_channels: ["21", "40"]
+                .map(|id| backcord_discord::ready::Channel {
+                    id: id.into(),
+                    name: id.into(),
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        },
+        &[],
+    )];
+    let listed = app.apply(discord_event(snapshot));
+    assert_eq!(opened_and_read(&listed).0, [thread]);
+    assert_eq!(app.pending_open, None);
+    scheduled::AS_WINDOW_OF.set(None);
+}
+
+/// A server left on a forum opened it on the way to the chat window's
+/// channel, which marks a forum read.
+#[test]
+#[cfg(feature = "discord")]
+fn a_chat_window_passes_no_forum_on_the_way_to_its_channel() {
+    let own = "discord:10:22";
+    scheduled::AS_WINDOW_OF.set(Some(own.to_owned()));
+    let mut app = Application::default();
+    app.last_selected.insert(
+        Navigation::Server("discord:10".into()),
+        "discord:10:23".into(),
+    );
+    let [kept, online] = starts(&mut app);
+    scheduled::AS_WINDOW_OF.set(None);
+    assert_eq!(kept, (vec![own.to_owned()], vec![]));
+    assert_eq!(online, (vec![], vec![]));
+}
+
+/// What a chat window asks for ahead of its pickers and the Shop, which it
+/// seldom opens: not what the main window already keeps on disk for both.
+#[test]
+#[cfg(feature = "discord")]
+fn a_chat_window_reads_ahead_only_what_it_alone_needs() {
+    use backcord_discord::service::Status;
+    let ahead = |app: &mut Application| {
+        let mut snapshot = dms_and_a_server(Status::Online, &["30"]);
+        let mut server = backcord_discord::ready::Server::clone(&snapshot.servers[0]);
+        server.icon = Some("https://cdn.discordapp.com/icons/10/a.png".into());
+        snapshot.servers = vec![marked(server, &[])];
+        app.state.shop.precached = false;
+        let effects = app.apply(discord_event(snapshot));
+        let asks = |wanted: fn(&DiscordCommand) -> bool| {
+            effects.iter().any(
+                |effect| matches!(effect, Effect::Backend(Command::Discord(ask)) if wanted(ask)),
+            )
+        };
+        [
+            asks(|ask| matches!(ask, DiscordCommand::GifCategories)),
+            asks(|ask| {
+                matches!(ask, DiscordCommand::PrefetchPictures(urls)
+                if urls.iter().any(|url| url.contains("/icons/10/")))
+            }),
+            asks(|ask| matches!(ask, DiscordCommand::Shop(crate::chat::ShopAsk::Precache))),
+            // The composer suggests from these, and stars show on GIFs.
+            asks(|ask| matches!(ask, DiscordCommand::FavoriteGifs)),
+            asks(|ask| matches!(ask, DiscordCommand::StickerPacks)),
+        ]
+    };
+    assert_eq!(ahead(&mut Application::default()), [true; 5]);
+
+    scheduled::AS_CHAT_WINDOW.set(true);
+    let mut app = Application::default();
+    assert_eq!(ahead(&mut app), [false, false, false, true, true]);
+    // The picker's home is asked for as it opens.
+    app.state.room_ready = true;
+    app.state.busy = false;
+    assert!(app.open_gifs().iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::GifCategories))
+    )));
+    // A provider's home isn't kept on disk, so it's still read ahead.
+    #[cfg(feature = "test-fixtures")]
+    {
+        use crate::image_extras::{GifProvider, set_gif_provider};
+        set_gif_provider(Some((GifProvider::Tenor, "key".into())));
+        let provided = ahead(&mut Application::default());
+        set_gif_provider(None);
+        assert_eq!(provided, [true, false, false, true, true]);
+    }
+    scheduled::AS_CHAT_WINDOW.set(false);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn switching_accounts_keeps_the_login_and_connects_the_other() {

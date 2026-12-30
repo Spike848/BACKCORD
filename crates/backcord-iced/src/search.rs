@@ -521,7 +521,7 @@ impl Searching {
     /// search asked for the name the popout may offer people for.
     pub(crate) fn refresh_lit(&mut self, cx: &mut Cx<'_>) {
         let state = cx.state();
-        let shown = crate::search_popout::shown(self, state, &[]);
+        let shown = crate::search_popout::outline(self, state);
         self.lit = crate::search_popout::first_lit(shown.as_ref());
         if !matches!(
             shown,

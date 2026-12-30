@@ -509,12 +509,15 @@ pub(super) fn chat_poll(
 /// Gives `found`, as [`found`] made them from `messages`, the previews of
 /// their first [`crate::chat::FOUND_PICTURES`] pictures each, as the timeline shows
 /// them: from the previews the recent channels share, or downloaded a few
-/// at a time. One that can't be had is marked so.
+/// at a time. One that can't be had is marked so. While some are still
+/// coming, `shows` is given `found` with those that came, at most once
+/// every [`PICTURES_TOGETHER`]: one slow site used to hold them all back.
 pub(super) async fn with_previews(
     discord: &Discord,
     previews: &SharedPreviews,
     messages: &[Message],
     found: &mut [ChatMessage],
+    shows: &mut (dyn FnMut(&[ChatMessage]) + Send),
 ) {
     use futures_util::StreamExt;
     let wanted = wanted_previews(messages, found);
@@ -524,7 +527,7 @@ pub(super) async fn with_previews(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(url)
     };
-    let came: Vec<_> = futures_util::stream::iter(wanted)
+    let coming = futures_util::stream::iter(wanted)
         .map(|(at, index, url)| async move {
             if let Some(picture) = cached(&url) {
                 return (at, index, Some(picture));
@@ -548,13 +551,43 @@ pub(super) async fn with_previews(
             }
             (at, index, picture)
         })
-        .buffer_unordered(4)
-        .collect()
-        .await;
-    for (at, index, picture) in came {
+        .buffer_unordered(4);
+    arriving(coming, found, shows).await;
+}
+
+/// How long pictures that arrive wait for others, to show together.
+const PICTURES_TOGETHER: Duration = Duration::from_millis(100);
+
+/// Puts each picture that comes, by message and attachment, in `found`,
+/// and gives `shows` those that came, but for the last ones, which are the
+/// caller's to show.
+async fn arriving(
+    coming: impl futures_util::Stream<Item = (usize, usize, Option<Arc<Picture>>)>,
+    found: &mut [ChatMessage],
+    shows: &mut (dyn FnMut(&[ChatMessage]) + Send),
+) {
+    use futures_util::StreamExt;
+    let mut coming = std::pin::pin!(coming);
+    // When those that came and don't show yet do.
+    let mut due: Option<tokio::time::Instant> = None;
+    loop {
+        let next = match due {
+            Some(due) if due <= tokio::time::Instant::now() => None,
+            Some(due) => tokio::time::timeout_at(due, coming.next()).await.ok(),
+            None => Some(coming.next().await),
+        };
+        let Some(next) = next else {
+            due = None;
+            shows(found);
+            continue;
+        };
+        let Some((at, index, picture)) = next else {
+            return;
+        };
         let attachment = &mut found[at].attachments[index];
         attachment.preview_failed = picture.is_none();
         attachment.preview = picture;
+        due.get_or_insert_with(|| tokio::time::Instant::now() + PICTURES_TOGETHER);
     }
 }
 
@@ -739,6 +772,26 @@ fn preview_size(url: &str) -> (u32, u32) {
     } else {
         (side(crate::chat::PREVIEW_WIDTH), side(TALLEST_PREVIEW))
     }
+}
+
+/// The picture of the person's own file at `path`, going with a message, at
+/// the size its preview shows at, as Discord's copy of it would come.
+pub(super) async fn own_picture(path: std::path::PathBuf) -> Option<Arc<Picture>> {
+    let scale = backcord_discord::message::picture_scale();
+    let side = |side: u32| (f64::from(side) * scale) as u32;
+    let size = (
+        side(crate::chat::PREVIEW_WIDTH),
+        side(crate::chat::PREVIEW_HEIGHT),
+    );
+    let turn = DECODES.clone().acquire_owned().await.ok();
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        super::own_pictures::decoded(&path, size)
+    })
+    .await
+    .ok()
+    .flatten()
+    .map(Arc::new)
 }
 
 async fn download_preview(
@@ -1770,6 +1823,45 @@ pub(super) fn sent_id(item: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pictures of pins and results show as they come, a slow one holding
+    /// up none; all are there at the end, one that failed marked.
+    #[tokio::test]
+    async fn pictures_show_as_they_come_and_none_waits_for_a_slow_one() {
+        use futures_util::StreamExt;
+        let picture = || Some(Arc::new(Picture::default()));
+        let mut found = vec![
+            ChatMessage {
+                attachments: vec![Default::default(), Default::default()],
+                ..ChatMessage::default()
+            },
+            ChatMessage {
+                attachments: vec![Default::default()],
+                ..ChatMessage::default()
+            },
+        ];
+        let coming = futures_util::stream::iter([
+            (0, 0, picture(), 600),
+            (0, 1, None, 1),
+            (1, 0, picture(), 5),
+        ])
+        .map(|(at, index, picture, wait)| async move {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            (at, index, picture)
+        })
+        .buffer_unordered(3);
+        let has = |found: &[ChatMessage]| -> Vec<(bool, bool)> {
+            let files = found.iter().flat_map(|message| &message.attachments);
+            files
+                .map(|file| (file.preview.is_some(), file.preview_failed))
+                .collect()
+        };
+        let mut shown = Vec::new();
+        let mut shows = |found: &[ChatMessage]| shown.push(has(found));
+        arriving(coming, &mut found, &mut shows).await;
+        assert_eq!(shown, [[(false, false), (false, true), (true, false)]]);
+        assert_eq!(has(&found), [(true, false), (false, true), (true, false)]);
+    }
 
     /// An encrypted DM's notification showed its cipher text.
     #[test]

@@ -10,6 +10,7 @@
 //! "iPhone") keeps them when it's typed in lower case or comes next.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -125,6 +126,18 @@ pub struct Predict {
     /// The messages learned, the newest last.
     learned: VecDeque<String>,
     learned_set: HashSet<String>,
+    /// The words last suggested, and the [`digest`] of the text they're for:
+    /// every view asks for them, and they change only with that text or with
+    /// what's learned.
+    made: RefCell<Option<(u64, Vec<String>)>>,
+}
+
+/// A text's digest, so that no draft is kept here.
+fn digest(text: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -244,6 +257,7 @@ impl Predict {
             self.note_learned(item);
         }
         self.forms.extend(kept.forms);
+        *self.made.get_mut() = None;
     }
 
     /// Learns the words of `body`, each counting `weight`.
@@ -307,6 +321,7 @@ impl Predict {
         }
         if any {
             self.trim();
+            *self.made.get_mut() = None;
         }
         any
     }
@@ -393,6 +408,19 @@ impl Predict {
                 .map(|(word, form)| (word.clone(), form.clone()))
                 .collect(),
         }
+    }
+
+    /// [`Self::suggest`], worked out once for a text.
+    pub fn suggested(&self, before: &str) -> Vec<String> {
+        let of = digest(before);
+        if let Some((made, words)) = &*self.made.borrow()
+            && *made == of
+        {
+            return words.clone();
+        }
+        let words = self.suggest(before);
+        *self.made.borrow_mut() = Some((of, words.clone()));
+        words
     }
 
     /// The words for `before`, the text before the caret: those finishing
@@ -506,7 +534,7 @@ pub fn shown(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
         return Vec::new();
     }
     let draft = composer::writing(ctx, Writing::Draft);
-    ctx.composer.predict.suggest(&before_caret(draft))
+    ctx.composer.predict.suggested(&before_caret(draft))
 }
 
 /// The strip of words, the likeliest in the middle as a phone shows them.
@@ -596,6 +624,50 @@ mod tests {
             ("d:4", "tranquillo tranquillo"),
         ]);
         assert_eq!(predict.suggest("tutto tr")[0], "tranquillo");
+    }
+
+    /// The words kept from the last view are the ones worked out anew, as
+    /// the text changes and as more is learned.
+    #[test]
+    fn the_words_suggested_follow_the_text_and_what_is_learned() {
+        let mut predict = ready();
+        for before in ["gra", "gra", "grazie ", "GRA", "", "gra", "ok. Gra"] {
+            assert_eq!(predict.suggested(before), predict.suggest(before));
+        }
+        assert!(predict.suggested("zucc").is_empty());
+        predict.learn([("d:1", "zucchine")]);
+        assert_eq!(predict.suggested("zucc"), ["zucchine"], "learned since");
+        // Kept: another view doesn't look for them again.
+        *predict.made.get_mut() = Some((digest("zucc"), vec!["kept".into()]));
+        assert_eq!(predict.suggested("zucc"), ["kept"]);
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut unread = Predict::default();
+        assert!(unread.suggested("graz").is_empty());
+        unread.load(folder.path());
+        assert_eq!(unread.suggested("graz"), ["grazie"], "read since");
+    }
+
+    /// What a view asks with the most words learned: worked out at each, as
+    /// it was, and kept.
+    #[test]
+    #[ignore = "measures what Word Suggestions cost; run it by name with --ignored --nocapture"]
+    fn suggestions_cost() {
+        const VIEWS: u32 = 500;
+        let mut predict = Predict::default();
+        for at in 0..MOST_WORDS {
+            predict.words.insert(format!("g{at}"), at as u32);
+        }
+        let time = |views: &dyn Fn() -> Vec<String>| {
+            let started = std::time::Instant::now();
+            for _ in 0..VIEWS {
+                std::hint::black_box(views());
+            }
+            started.elapsed() / VIEWS
+        };
+        let anew = time(&|| predict.suggest("ci g"));
+        let kept = time(&|| predict.suggested("ci g"));
+        eprintln!("{MOST_WORDS} words, a view: anew {anew:?}, kept {kept:?}");
     }
 
     /// Each save had a thread, and whichever came last left its words.

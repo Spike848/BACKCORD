@@ -327,9 +327,12 @@ pub(super) fn community_body(change: &CommunityChange) -> Value {
 pub(super) async fn engagement(
     discord: &Discord,
     guild: &str,
+    following: bool,
 ) -> anyhow::Result<ServerSettingsPage> {
-    let (settings, found) =
-        tokio::join!(discord.guild_settings(guild), discord.guild_widget(guild));
+    let (settings, found) = tokio::join!(
+        super::server_settings::opening(discord, guild, following),
+        discord.guild_widget(guild)
+    );
     let mut settings = super::server_settings::guild_settings(settings?);
     settings.widget = match found {
         Ok(found) => Some(widget(&found)),
@@ -374,11 +377,13 @@ fn widget_of(answer: &Value, sent: &ServerWidget) -> ServerWidget {
     }
 }
 
-/// Loads Community, Welcome Screen, Onboarding or Server Template.
+/// Loads Community, Welcome Screen, Onboarding or Server Template;
+/// `following` as something changed since it was last asked for.
 pub(super) async fn load(
     discord: &Discord,
     guild: &str,
     section: SettingsSection,
+    following: bool,
 ) -> anyhow::Result<ServerSettingsPage> {
     match section {
         SettingsSection::Template => discord
@@ -408,9 +413,11 @@ pub(super) async fn load(
             .onboarding_setup(guild)
             .await
             .map(|found| ServerSettingsPage::Onboarding(onboarding_setup(&found))),
-        _ => discord.guild_settings(guild).await.map(|settings| {
-            ServerSettingsPage::Guild(super::server_settings::guild_settings(settings))
-        }),
+        _ => super::server_settings::opening(discord, guild, following)
+            .await
+            .map(|settings| {
+                ServerSettingsPage::Guild(super::server_settings::guild_settings(settings))
+            }),
     }
 }
 
@@ -458,7 +465,7 @@ pub(super) async fn template(
         return Ok(ServerSettingsPage::Templates(vec![]));
     }
     let listed = listed_after(made, LIST_AGAIN, || {
-        load(discord, guild, SettingsSection::Template)
+        load(discord, guild, SettingsSection::Template, false)
     });
     Ok(match listed.await? {
         Listed::All(page) => page,

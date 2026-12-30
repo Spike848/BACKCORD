@@ -2,9 +2,11 @@
 //! sensitivity. DeepFilterNet 3 takes out noise by default, keyboard clicks
 //! included; RNNoise stays available to compare. Both work on 10 ms blocks at
 //! 48 kHz, as the microphone does, two at a time: a call sends 20 ms.
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+use crate::shared::Shared;
 
 /// Which network takes out the microphone's noise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,41 +61,41 @@ const FULL: f32 = 100.0;
 /// processing.
 pub const DEFAULT_SENSITIVITY: f32 = -60.0;
 
-static SUPPRESSOR: AtomicU8 = AtomicU8::new(0);
-static LIMIT: AtomicU32 = AtomicU32::new(Strength::Medium.limit().to_bits());
-static SENSITIVITY: AtomicU32 = AtomicU32::new(DEFAULT_SENSITIVITY.to_bits());
+static SUPPRESSOR: Shared<u8> = Shared::<u8>::new(0);
+static LIMIT: Shared<u32> = Shared::<u32>::new(Strength::Medium.limit().to_bits());
+static SENSITIVITY: Shared<u32> = Shared::<u32>::new(DEFAULT_SENSITIVITY.to_bits());
 /// The voice gate finds its own sensitivity from the room's noise.
-static AUTOMATIC: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
+static AUTOMATIC: Shared<bool> = Shared::<bool>::new(false);
 static DECLICK: AtomicBool = AtomicBool::new(true);
 /// Whether the strength is [`Strength::Max`].
-static MAXIMUM: AtomicBool = AtomicBool::new(false);
+static MAXIMUM: Shared<bool> = Shared::<bool>::new(false);
 /// DeepFilterNet's post-filter at Max: libDF's own default is 0.02; higher
 /// turns down more of what the network is unsure is speech.
 #[cfg(feature = "discord")]
 const POST_FILTER: f32 = 0.05;
 /// How far the microphone's echo is taken out: 0 not at all, 1 WebRTC's
 /// echo canceller, 2 that and what it leaves turned down.
-static ECHO: AtomicU8 = AtomicU8::new(2);
+static ECHO: Shared<u8> = Shared::<u8>::new(2);
 
 /// Sets how far every call takes the speakers' echo out of the microphone:
 /// 0 off, 1 the echo canceller, 2 that and its leftover turned down.
 pub fn set_echo(level: u8) {
-    ECHO.store(level.min(2), Ordering::Relaxed);
+    ECHO.store(level.min(2));
 }
 
 /// How far echo is taken out, as [`set_echo`] set it.
 pub fn echo() -> u8 {
-    ECHO.load(Ordering::Relaxed)
+    ECHO.load()
 }
 
 /// Chooses the suppressor for every call; a call going on switches at its
 /// next block.
 pub fn set(suppressor: Suppressor) {
-    SUPPRESSOR.store(suppressor as u8, Ordering::Relaxed);
+    SUPPRESSOR.store(suppressor as u8);
 }
 
 pub fn chosen() -> Suppressor {
-    match SUPPRESSOR.load(Ordering::Relaxed) {
+    match SUPPRESSOR.load() {
         1 => Suppressor::RNNoise,
         2 => Suppressor::Off,
         _ => Suppressor::DeepFilterNet,
@@ -104,34 +106,34 @@ pub fn chosen() -> Suppressor {
 /// takes it at its next block.
 pub fn set_strength(strength: Strength) {
     set_limit(strength.limit());
-    MAXIMUM.store(strength == Strength::Max, Ordering::Relaxed);
+    MAXIMUM.store(strength == Strength::Max);
 }
 
 #[cfg(feature = "discord")]
 pub(crate) fn maximum() -> bool {
-    MAXIMUM.load(Ordering::Relaxed)
+    MAXIMUM.load()
 }
 
 /// Limits how far the suppressor turns noise down, in dB, by mixing some of
 /// the microphone back in.
 pub(crate) fn set_limit(decibels: f32) {
-    LIMIT.store(decibels.to_bits(), Ordering::Relaxed);
+    LIMIT.store(decibels.to_bits());
 }
 
 #[cfg(feature = "discord")]
 pub(crate) fn limit() -> f32 {
-    f32::from_bits(LIMIT.load(Ordering::Relaxed))
+    f32::from_bits(LIMIT.load())
 }
 
 /// Sets the quietest speech the voice gate sends in every call, in RMS dBFS
 /// after processing; a call going on takes it at its next block.
 pub fn set_sensitivity(decibels: f32) {
-    SENSITIVITY.store(decibels.to_bits(), Ordering::Relaxed);
+    SENSITIVITY.store(decibels.to_bits());
 }
 
 #[cfg(feature = "discord")]
 pub(crate) fn sensitivity() -> f32 {
-    f32::from_bits(SENSITIVITY.load(Ordering::Relaxed))
+    f32::from_bits(SENSITIVITY.load())
 }
 
 /// Lets the voice gate of every call find its sensitivity from the noise in
@@ -533,8 +535,8 @@ mod denoise {
 
     /// DeepFilterNet's weights, read once for the microphone and every voice
     /// whose noise is taken out: 8 MiB, and all of its 30 ms to load. They
-    /// run as written out for them (`df::dfn3`) where the processor can,
-    /// which takes half of tract's time.
+    /// run as written out for them (`df::dfn3`), which takes half of tract's
+    /// time.
     /// Each has a state of its own on them, so what one hears never touches
     /// another. They go with the last one running.
     pub(super) struct Loaded(Mutex<Weak<Networks>>);
@@ -784,7 +786,8 @@ mod tests {
     }
 
     /// libDF's networks run once for a pair of blocks, and each block comes
-    /// out as it does from networks run once for each.
+    /// out as it does from networks run once for each, by tract and written
+    /// out.
     #[test]
     fn deep_filter_net_takes_a_pair_as_it_takes_one_block_at_a_time() {
         let mut seed = 3u32;
@@ -802,11 +805,12 @@ mod tests {
                     }
             })
             .collect();
-        let run = |frames: usize| {
-            let settings = df::tract::RuntimeParams::default()
+        let run = |written_out: bool, frames: usize| {
+            let mut settings = df::tract::RuntimeParams::default()
                 .with_thresholds(-15.0, 35.0, 35.0)
                 .with_atten_lim(30.0)
                 .with_frames(frames);
+            settings.written_out = written_out;
             let mut network =
                 df::tract::DfTract::new(df::tract::DfParams::default(), &settings).unwrap();
             network.min_db_thresh = f32::NEG_INFINITY;
@@ -825,87 +829,263 @@ mod tests {
             }
             output
         };
-        let (one, pairs) = (run(1), run(PAIR));
-        let signal: f32 = one.iter().map(|sample| sample * sample).sum();
-        let error: f32 = one.iter().zip(&pairs).map(|(a, b)| (a - b).powi(2)).sum();
-        let below = 10.0 * (signal / error).log10();
-        assert!(below > 100.0, "pairs differ {below} dB below the signal");
+        for written_out in [false, true] {
+            let (one, pairs) = (run(written_out, 1), run(written_out, PAIR));
+            let signal: f32 = one.iter().map(|sample| sample * sample).sum();
+            let error: f32 = one.iter().zip(&pairs).map(|(a, b)| (a - b).powi(2)).sum();
+            let below = 10.0 * (signal / error).log10();
+            assert!(below > 100.0, "pairs differ {below} dB below the signal");
+        }
+    }
+
+    /// What the comparisons with tract hear, a pair of blocks at a time: a
+    /// voice, noise alone, a voice clipped at its loudest, silence, and a
+    /// quiet voice in noise, a second of each in turn.
+    #[cfg(target_arch = "x86_64")]
+    fn voices_and_noise(pairs: usize) -> Vec<Vec<f32>> {
+        let (mut seed, mut phase) = (5u32, 0.0f32);
+        (0..pairs)
+            .map(|pair| {
+                (0..PAIR * BLOCK)
+                    .map(|index| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
+                        let at = (pair * PAIR * BLOCK + index) as f32 / 48_000.0;
+                        phase += (130.0 + 40.0 * (at * 2.1).sin()) / 48_000.0;
+                        let voice: f32 = (1..20u8)
+                            .map(|harmonic| {
+                                let harmonic = f32::from(harmonic);
+                                (std::f32::consts::TAU * phase * harmonic).sin() / harmonic
+                            })
+                            .sum();
+                        let syllable = (at * 25.0).sin().max(0.0);
+                        match pair / 50 % 5 {
+                            0 => 0.2 * voice * syllable + 0.004 * noise,
+                            1 => 0.01 * noise,
+                            2 => (2.0 * voice * syllable + 0.05 * noise).clamp(-1.0, 1.0),
+                            3 => 0.0,
+                            _ => 0.03 * voice * syllable + 0.02 * noise,
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// A pair of blocks through `network`, and its speech-to-noise estimates.
+    #[cfg(target_arch = "x86_64")]
+    fn through(network: &mut df::tract::DfTract, noisy: &[f32]) -> (Vec<f32>, [f32; PAIR]) {
+        let (mut clean, mut snr) = (vec![0.0; PAIR * BLOCK], [0.0; PAIR]);
+        network
+            .process_frames(
+                ndarray::ArrayView2::from_shape((1, PAIR * BLOCK), noisy).unwrap(),
+                ndarray::ArrayViewMut2::from_shape((1, PAIR * BLOCK), &mut clean).unwrap(),
+                &mut snr,
+            )
+            .unwrap();
+        (clean, snr)
+    }
+
+    /// The settings the comparisons with tract run at.
+    #[cfg(target_arch = "x86_64")]
+    fn compared() -> df::tract::RuntimeParams {
+        df::tract::RuntimeParams::default()
+            .with_thresholds(-15.0, 35.0, 35.0)
+            .with_atten_lim(30.0)
+            .with_frames(PAIR)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn furthest(ours: &[f32], theirs: &[f32]) -> f32 {
+        ours.iter()
+            .zip(theirs)
+            .map(|(ours, theirs)| (ours - theirs).abs())
+            .fold(0.0, f32::max)
     }
 
     /// The networks written out put out what tract's do, far within one
-    /// 16-bit step, and hear as much speech in it: over a voice, clipped at
-    /// its loudest, over noise and over silence, and with the decoders left
-    /// out for a while, as in a pause.
+    /// 16-bit step, and hear as much speech in it, for each kind of processor
+    /// this one can stand in for: over a voice, clipped at its loudest, over
+    /// noise and over silence, and with the decoders left out for a while, as
+    /// in a pause.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn deep_filter_net_written_out_sounds_as_tract_runs_it() {
-        const PAIRS: usize = 500;
-        let settings = df::tract::RuntimeParams::default()
-            .with_thresholds(-15.0, 35.0, 35.0)
-            .with_atten_lim(30.0)
-            .with_frames(PAIR);
-        let mut by_tract =
-            df::tract::DfTract::new(df::tract::DfParams::default(), &settings).unwrap();
+        use df::{
+            dfn3::Kind,
+            tract::{DfParams, DfTract},
+        };
+        let loaded = denoise::Loaded::new().denoiser().unwrap();
+        assert_eq!(loaded.networks().kind(), Some(Kind::best()));
+        let mut by_tract = DfTract::new(DfParams::default(), &compared()).unwrap();
         assert!(!by_tract.networks().written_out());
-        let mut written_out = denoise::Loaded::new().denoiser().unwrap();
-        #[cfg(target_arch = "x86_64")]
-        assert_eq!(
-            written_out.networks().written_out(),
-            is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
-        );
-        written_out.set_atten_lim(30.0);
-        let (mut seed, mut phase) = (5u32, 0.0f32);
-        let (mut worst, mut worst_snr) = (0.0f32, 0.0f32);
-        for pair in 0..PAIRS {
-            let noisy: Vec<f32> = (0..PAIR * BLOCK)
-                .map(|index| {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
-                    let at = (pair * PAIR * BLOCK + index) as f32 / 48_000.0;
-                    phase += (130.0 + 40.0 * (at * 2.1).sin()) / 48_000.0;
-                    let voice: f32 = (1..20u8)
-                        .map(|harmonic| {
-                            let harmonic = f32::from(harmonic);
-                            (std::f32::consts::TAU * phase * harmonic).sin() / harmonic
-                        })
-                        .sum();
-                    let syllable = (at * 25.0).sin().max(0.0);
-                    match pair / 50 % 5 {
-                        0 => 0.2 * voice * syllable + 0.004 * noise,
-                        1 => 0.01 * noise,
-                        2 => (2.0 * voice * syllable + 0.05 * noise).clamp(-1.0, 1.0),
-                        3 => 0.0,
-                        _ => 0.03 * voice * syllable + 0.02 * noise,
-                    }
-                })
-                .collect();
-            let run = |network: &mut df::tract::DfTract| {
-                network.min_db_thresh = if (300..320).contains(&pair) {
-                    f32::INFINITY
-                } else {
-                    f32::NEG_INFINITY
-                };
-                let (mut clean, mut snr) = (vec![0.0; PAIR * BLOCK], [0.0; PAIR]);
-                network
-                    .process_frames(
-                        ndarray::ArrayView2::from_shape((1, PAIR * BLOCK), &noisy).unwrap(),
-                        ndarray::ArrayViewMut2::from_shape((1, PAIR * BLOCK), &mut clean).unwrap(),
-                        &mut snr,
-                    )
-                    .unwrap();
-                (clean, snr)
+        let mut written_out: Vec<(Kind, DfTract, f32, f32)> = Kind::ALL
+            .into_iter()
+            .filter(|kind| kind.supported())
+            .map(|kind| {
+                let network = DfTract::new(DfParams::default(), &compared().with_kind(kind));
+                (kind, network.unwrap(), 0.0, 0.0)
+            })
+            .collect();
+        for (pair, noisy) in voices_and_noise(500).iter().enumerate() {
+            let threshold = if (300..320).contains(&pair) {
+                f32::INFINITY
+            } else {
+                f32::NEG_INFINITY
             };
-            let ((clean, snr), (expected, expected_snr)) =
-                (run(&mut written_out), run(&mut by_tract));
-            for (sample, expected) in clean.iter().zip(&expected) {
-                worst = worst.max((sample - expected).abs() * 32768.0);
-            }
-            for (snr, expected) in snr.iter().zip(&expected_snr) {
-                worst_snr = worst_snr.max((snr - expected).abs());
+            by_tract.min_db_thresh = threshold;
+            let (expected, expected_snr) = through(&mut by_tract, noisy);
+            for (_, network, worst, worst_snr) in &mut written_out {
+                network.min_db_thresh = threshold;
+                let (clean, snr) = through(network, noisy);
+                *worst = worst.max(furthest(&clean, &expected) * 32768.0);
+                *worst_snr = worst_snr.max(furthest(&snr, &expected_snr));
             }
         }
-        eprintln!("{worst} of a 16-bit step apart, {worst_snr} dB");
-        assert!(worst < 0.5, "{worst} of a 16-bit step apart");
-        assert!(worst_snr < 0.01, "{worst_snr} dB apart");
+        for (kind, _, worst, worst_snr) in written_out {
+            eprintln!("{kind:?}: {worst} of a 16-bit step apart, {worst_snr} dB");
+            assert!(worst < 0.5, "{kind:?}: {worst} of a 16-bit step apart");
+            assert!(worst_snr < 0.01, "{kind:?}: {worst_snr} dB apart");
+        }
+    }
+
+    /// The weights are read as tract reads them, every one of the three
+    /// networks', to the byte.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn deep_filter_nets_weights_are_read_as_tract_reads_them() {
+        let read = df::tract::DfParams::default().read_as_tract_does().unwrap();
+        assert!(read > 300, "only {read} weights and nodes");
+    }
+
+    /// Compares the sigmoid and the hyperbolic tangent the networks use with
+    /// tract's, to the bit, at every `step`th number there is.
+    #[cfg(target_arch = "x86_64")]
+    fn compare_curves(step: usize) {
+        let kind = df::dfn3::Kind::best();
+        if kind != df::dfn3::Kind::Avx2Fma {
+            eprintln!("skipped: tract's are others without AVX2 and FMA");
+            return;
+        }
+        // The ends of the numbers too small to be normal, zeros, infinities
+        // and what's no number; then the rest, some of each sign and size.
+        let edges = [0, 1, 0x007f_ffff, 0x0080_0000, 0x7f80_0000, 0x7fc0_0000];
+        let edges = edges.into_iter().flat_map(|bits| [bits, bits | (1 << 31)]);
+        let mut numbers = edges.chain((0..=u32::MAX).step_by(step));
+        loop {
+            // Not a multiple of eight, for the last few to be taken alone.
+            let given: Vec<f32> = numbers.by_ref().take(8_003).map(f32::from_bits).collect();
+            if given.is_empty() {
+                break;
+            }
+            for tanh in [false, true] {
+                let (mut ours, mut theirs) = (given.clone(), given.clone());
+                df::dfn3::curve(kind, tanh, &mut ours).unwrap();
+                df::dfn3::curve_by_tract(tanh, &mut theirs).unwrap();
+                for ((given, ours), theirs) in given.iter().zip(&ours).zip(&theirs) {
+                    assert!(
+                        ours.to_bits() == theirs.to_bits(),
+                        "tanh {tanh} of {given:e}: {ours:e}, by tract {theirs:e}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// With AVX2 and FMA the sound is to the bit what it was with tract's
+    /// curves, all of tract that ran there.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn deep_filter_nets_curves_are_tracts_to_the_bit() {
+        compare_curves(4_099);
+    }
+
+    /// As above at each of the 4 billion numbers. Run it optimized:
+    /// `cargo test --release every_curve -- --ignored`.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "takes a minute or more"]
+    fn deep_filter_nets_every_curve_is_tracts_to_the_bit() {
+        compare_curves(1);
+    }
+
+    /// What a pair of blocks costs by tract and by the networks written out,
+    /// for each kind of processor this one can stand in for: each in a
+    /// process of its own, where `TRACT_CPU_ISA` has tract do without what
+    /// that kind hasn't. Run it optimized, alone:
+    /// `cargo test --release without_tract_cost -- --ignored --nocapture`.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "measures time, for a quiet machine"]
+    fn deep_filter_net_without_tract_cost() {
+        use df::{
+            dfn3::Kind,
+            tract::{DfParams, DfTract},
+        };
+        const NAME: &str = "noise::tests::deep_filter_net_without_tract_cost";
+        const CHOSEN: &str = "BACKCORD_NOISE_KIND";
+        let kinds = || Kind::ALL.into_iter().filter(|kind| kind.supported());
+        let Ok(chosen) = std::env::var(CHOSEN) else {
+            for kind in kinds() {
+                let without = match kind {
+                    Kind::Avx2Fma => "",
+                    Kind::AvxFma => ",-avx2",
+                    Kind::Avx => ",-avx2,-fma,-f16c",
+                    Kind::Sse2 => ",-avx2,-fma,-f16c,-avx",
+                };
+                let newer = "-avx512f,-avx512vnni,-avx512fp16,-avxvnni,-amx-int8,-amx-bf16";
+                let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([NAME, "--exact", "--ignored", "--nocapture"])
+                    .env(CHOSEN, format!("{kind:?}"))
+                    .env("TRACT_CPU_ISA", format!("{newer}{without}"))
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&ran.stderr);
+                eprint!("{said}");
+                assert!(ran.status.success(), "{kind:?} failed");
+                assert!(said.contains("written out"), "{kind:?} measured nothing");
+            }
+            return;
+        };
+        let kind = kinds().find(|kind| format!("{kind:?}") == chosen).unwrap();
+        if matches!(kind, Kind::Avx | Kind::Sse2) && Kind::Avx2Fma.supported() {
+            // Without FMA some come out otherwise: or tract still has it, and
+            // the times below are no old processor's.
+            let given: Vec<f32> = (-2_000i16..2_000).map(|at| f32::from(at) / 256.0).collect();
+            let (mut fused, mut theirs) = (given.clone(), given);
+            df::dfn3::curve(Kind::Avx2Fma, false, &mut fused).unwrap();
+            df::dfn3::curve_by_tract(false, &mut theirs).unwrap();
+            assert!(fused != theirs, "tract still runs with FMA");
+        }
+        let mut networks = [compared(), compared().with_kind(kind)].map(|settings| {
+            let mut network = DfTract::new(DfParams::default(), &settings).unwrap();
+            network.min_db_thresh = f32::NEG_INFINITY;
+            network
+        });
+        let mut times = [Vec::new(), Vec::new()];
+        let mut worst = 0f32;
+        for (pair, noisy) in voices_and_noise(1_500).iter().enumerate() {
+            let mut clean = [Vec::new(), Vec::new()];
+            // Each first every other time.
+            for turn in 0..2 {
+                let which = (pair + turn) % 2;
+                let started = Instant::now();
+                let (out, _) = through(&mut networks[which], noisy);
+                times[which].push(started.elapsed());
+                clean[which] = out;
+            }
+            worst = worst.max(furthest(&clean[1], &clean[0]) * 32768.0);
+        }
+        let [by_tract, written_out] = times.map(|mut times| {
+            times.sort();
+            times[times.len() / 2]
+        });
+        eprintln!(
+            "{kind:?}: a pair takes {by_tract:?} by tract, {written_out:?} written out, \
+             {worst} of a 16-bit step apart"
+        );
+        assert!(worst < 0.5, "{kind:?}: {worst} of a 16-bit step apart");
+        assert!(written_out <= by_tract, "{kind:?} is slower than tract");
     }
 
     /// The microphone and the voices run on the same weights, read once,

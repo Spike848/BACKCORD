@@ -7,7 +7,9 @@ use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self};
 use iced::{
     Alignment, Color, Element, Length, Padding, Size, Task,
+    advanced::Shell,
     keyboard::key::Named,
+    mouse,
     widget::{Space, button, column, container, mouse_area, row, scrollable::AbsoluteOffset, text},
 };
 
@@ -20,7 +22,7 @@ use crate::{
     picker::kit::Way,
     pictures::Icon,
     sync::MARGIN,
-    widgets::{Hover, Pic, Rows},
+    widgets::{At, Hooks, Hover, Inner, Pic, Rows, Stateless, Wrap},
 };
 use backcord_core::voice::TOP_SOUNDS;
 
@@ -74,6 +76,61 @@ pub(crate) fn matching<'a>(groups: &'a [voice::SoundGroup], query: &str) -> Vec<
             (!sounds.is_empty()).then_some(Listed { group, sounds })
         })
         .collect()
+}
+
+/// The words of every sound the call offers, folded once for the search
+/// rather than again for each thing drawn while something's typed.
+#[derive(Default)]
+struct Words {
+    /// The sounds they're of. Held weakly, their place in memory goes to no
+    /// others while these are kept.
+    of: Option<std::sync::Weak<[voice::SoundGroup]>>,
+    /// By group and sound, as the groups list them.
+    words: Vec<Vec<Vec<String>>>,
+}
+
+thread_local! {
+    static WORDS: std::cell::RefCell<Words> = std::cell::RefCell::default();
+}
+
+/// [`matching`], with the words kept from the last time these same sounds
+/// were searched.
+pub(crate) fn matching_kept<'a>(
+    groups: &'a std::sync::Arc<[voice::SoundGroup]>,
+    query: &str,
+) -> Vec<Listed<'a>> {
+    if query.is_empty() {
+        return matching(groups, query);
+    }
+    WORDS.with_borrow_mut(|kept| {
+        let of = std::sync::Arc::downgrade(groups);
+        if !kept.of.as_ref().is_some_and(|last| last.ptr_eq(&of)) {
+            kept.words = groups
+                .iter()
+                .map(|group| group.sounds.iter().map(voice::SoundChoice::words).collect())
+                .collect();
+            kept.of = Some(of);
+        }
+        groups
+            .iter()
+            .zip(&kept.words)
+            .filter_map(|(group, words)| {
+                let sounds: Vec<_> = group
+                    .sounds
+                    .iter()
+                    .zip(words)
+                    .filter(|(_, words)| words.iter().any(|word| word.contains(query)))
+                    .map(|(sound, _)| sound)
+                    .collect();
+                (!sounds.is_empty()).then_some(Listed { group, sounds })
+            })
+            .collect()
+    })
+}
+
+/// Lets the search's words go, as the soundboard closes.
+pub(super) fn forget_words() {
+    drop(WORDS.take());
 }
 
 /// What a board of sounds shows.
@@ -426,6 +483,32 @@ fn muted_note<'a>(theme: &crate::theme::Theme) -> Element<'a, Message> {
     .into()
 }
 
+/// Says its event as soon as its button is pressed, before the press ends
+/// and does what the button does.
+struct Pressed(Event);
+
+impl Hooks<Message> for Pressed {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        let taken = shell.is_event_captured();
+        child.update(shell);
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && !taken
+            && shell.is_event_captured()
+        {
+            shell.publish(Message::Call(self.0.clone()));
+        }
+    }
+}
+
 /// A sound to play: its emoji and name; with the pointer on it, a button to
 /// hear it first and its star.
 fn sound_button<'a>(
@@ -457,6 +540,10 @@ fn sound_button<'a>(
     );
     let (rest, lit) = (theme.button_default, theme.button_default_hover);
     let opacity = if enabled { 1.0 } else { 0.5 };
+    let pressed = match &press {
+        Some(Message::Call(Event::Play(id))) => Some(Event::PlayPressed(id.clone())),
+        _ => None,
+    };
     let base = crate::widgets::press::key_button(
         sound.name.as_str(),
         theme.text,
@@ -490,6 +577,10 @@ fn sound_button<'a>(
             ..Default::default()
         }),
     );
+    let base = match pressed {
+        Some(pressed) => Wrap::new(base, Pressed(pressed)).into(),
+        None => base,
+    };
     let small = |icon, label: String, tint, ground: Color, message: Message| {
         let face = crate::widgets::press::key_button(
             label.clone(),
@@ -1009,8 +1100,8 @@ pub(crate) fn group_key(group: &voice::SoundGroup) -> String {
 }
 
 fn shown<'a>(ctx: crate::ctx::Ctx<'a>, query: &str) -> Shown<'a> {
-    let all = ctx.state.voice.soundboard.as_deref().unwrap_or(&[]);
-    let mut groups = matching(all, query);
+    let all = ctx.state.voice.soundboard.as_ref();
+    let mut groups = all.map_or_else(Vec::new, |all| matching_kept(all, query));
     let rail = groups.iter().map(|listed| listed.group).collect();
     let only = ctx.call.board_group.as_deref().and_then(|key| {
         groups

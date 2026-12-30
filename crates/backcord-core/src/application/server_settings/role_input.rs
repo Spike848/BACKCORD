@@ -2,9 +2,9 @@
 //! order, the editor's tabs and fields, and what Discord's client does at
 //! once, making, copying and deleting roles and giving them to members.
 
-use super::roles::{HolderChange, TakenHolder};
+use super::roles::{HolderChange, Listing, TakenHolder};
 use super::*;
-use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleLink, RoleMember};
+use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleLink, RoleMember, ServerRoles};
 
 /// Something done on Roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +126,8 @@ impl Application {
         let Some(Page::Roles(page)) = settings.page.as_mut() else {
             return vec![];
         };
+        // A list still to come was read before what's done now.
+        let listing = page.awaits_list();
         let action = |action: RoleAction| {
             vec![Effect::Backend(Command::Discord(
                 DiscordCommand::RoleAction {
@@ -356,7 +358,7 @@ impl Application {
             RoleInput::Report(report) => page.report = report,
             RoleInput::Create => {
                 // An icon being read is a change to come.
-                if changed || saving || settings.reading.is_some() {
+                if changed || saving || listing || settings.reading.is_some() {
                     settings.nudge = settings.nudge.wrapping_add(1);
                     return vec![];
                 }
@@ -365,7 +367,7 @@ impl Application {
                 return action(RoleAction::Create);
             }
             RoleInput::Duplicate(id) => {
-                if changed || saving || settings.reading.is_some() {
+                if changed || saving || listing || settings.reading.is_some() {
                     settings.nudge = settings.nudge.wrapping_add(1);
                     return vec![];
                 }
@@ -418,7 +420,7 @@ impl Application {
             RoleInput::Cancel => page.confirm = None,
             RoleInput::Confirm => match page.confirm.take() {
                 Some(RoleConfirm::Delete(id)) => {
-                    if changed || saving {
+                    if changed || saving || listing {
                         page.confirm = Some(RoleConfirm::Delete(id));
                         settings.nudge = settings.nudge.wrapping_add(1);
                         return vec![];
@@ -561,6 +563,9 @@ impl Application {
         if result.is_ok() || count.is_some() {
             page.changing.retain(|change| change.role != role);
         }
+        if let Some(wait) = &mut page.listing {
+            wait.counted.push(role.clone());
+        }
         // Without a count, no fewer than those listed.
         let least = result.as_ref().map_or(0, |listed| listed.len() as u64);
         if let Some(known) = page
@@ -626,9 +631,20 @@ impl Application {
         settings.error = Some(why);
     }
 
-    /// Discord made a role but didn't list the others after: it opens among
-    /// those known.
-    pub(crate) fn role_made(&mut self, server: &str, role: RoleDetail) {
+    /// The list that was to follow a new role, by its id, won't come: Save
+    /// waits for it no more. Whatever else is being saved goes on.
+    pub(crate) fn role_unlisted(&mut self, server: &str, role: &str) {
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && let Some(Page::Roles(page)) = settings.page.as_mut()
+        {
+            page.listing.take_if(|wait| wait.made == role);
+        }
+    }
+
+    /// Discord made a role: it opens among those known. The others' list is
+    /// still to come (`listing`), which Save waits for, or won't.
+    pub(crate) fn role_made(&mut self, server: &str, role: RoleDetail, listing: bool) {
         let Some(settings) = self
             .state
             .server_settings
@@ -639,8 +655,32 @@ impl Application {
         };
         settings.saving = false;
         if let Some(Page::Roles(page)) = settings.page.as_mut() {
+            page.listing = listing.then(|| Listing {
+                made: role.id.clone(),
+                ..Listing::default()
+            });
             page.made(role);
         }
+    }
+
+    /// Whether `server`'s open Roles wait for the list that follows `made`,
+    /// a role just made, by its id: one that follows another is older.
+    pub(super) fn roles_listing(&self, server: &str, made: Option<&str>) -> bool {
+        self.state.server_settings.as_ref().is_some_and(|settings| {
+            settings.server == server
+                && matches!(&settings.page, Some(Page::Roles(page))
+                    if page.listing.as_ref().is_some_and(|wait| made == Some(wait.made.as_str())))
+        })
+    }
+
+    /// Takes in that list.
+    pub(super) fn roles_listed(&mut self, now: ServerRoles) {
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && let Some(Page::Roles(page)) = settings.page.as_mut()
+        {
+            page.listed_anew(now);
+        }
+        self.compare_roles_again();
     }
 
     /// The members holding a role that a search of all of them found, or
@@ -758,10 +798,16 @@ impl Application {
             return;
         };
         if let Some(role) = role {
+            if let Some(wait) = &mut page.listing {
+                wait.changed.push(role.id.clone());
+            }
             page.follow(role);
         }
         if let Some(gone) = gone {
             page.forget(&gone);
+            if let Some(wait) = &mut page.listing {
+                wait.changed.push(gone);
+            }
         }
         self.compare_roles_again();
     }

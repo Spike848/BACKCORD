@@ -495,6 +495,8 @@ fn speaking_lights_take_their_profile_colours() {
     assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
     // This account, listed under its voice channel as Discord lists it.
     let you = app.client.state().voice.participants[0].clone();
+    // Their row is there at once: gliding in, it wouldn't be drawn yet.
+    crate::widgets::motion::set_reduce_motion(true);
     super::change(&mut app, |state| {
         let lounge = state
             .rooms
@@ -507,6 +509,7 @@ fn speaking_lights_take_their_profile_colours() {
             ..Default::default()
         }];
     });
+    crate::widgets::motion::set_reduce_motion(false);
     let draw = |app: &App| {
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());

@@ -4,7 +4,7 @@
 //! of text, so one thing is selected at a time. The pieces that draw it and report presses and drags are
 //! the kit's ([`crate::piece`]).
 
-use std::ops::Range;
+use std::{cell::Cell, ops::Range, sync::Arc};
 
 use backcord_core::chat::ChatMessage;
 
@@ -49,6 +49,33 @@ pub struct Sel {
     part: PartNo,
     line: usize,
     index: usize,
+    found: Found,
+}
+
+/// Where among the messages a [`Sel`]'s was last found, looked at first:
+/// each piece of text drawn asks where both ends are. It says nothing of
+/// the place itself, so any two are the same.
+#[derive(Clone, Debug, Default)]
+struct Found(Cell<usize>);
+
+impl PartialEq for Found {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Sel {
+    /// Where its message is in `messages` now.
+    fn place(&self, messages: &[Arc<ChatMessage>]) -> Option<usize> {
+        let holds = |message: &Arc<ChatMessage>| message.item == self.item;
+        let last = self.found.0.get();
+        if !self.item.is_empty() && messages.get(last).is_some_and(holds) {
+            return Some(last);
+        }
+        let at = messages.iter().position(holds)?;
+        self.found.0.set(at);
+        Some(at)
+    }
 }
 
 /// A piece's report: a press starts a selection, a drag moves its end.
@@ -71,6 +98,7 @@ pub fn select(app: &mut crate::app::App, select: Select) {
         part: mark.part,
         line: mark.line,
         index: mark.index,
+        found: Found::default(),
     };
     match select {
         Select::Start(..) => {
@@ -182,19 +210,8 @@ impl crate::timeline::Lanes<'_> {
         let (a, b) = self.timeline.selection.as_ref()?;
         let place = |sel: &Sel| {
             let row = match sel.lane {
-                Lane::Aside => {
-                    crate::timeline::ASIDE
-                        + self
-                            .aside?
-                            .messages
-                            .iter()
-                            .position(|message| message.item == sel.item)?
-                }
-                Lane::Channel => self
-                    .timeline
-                    .messages
-                    .iter()
-                    .position(|message| message.item == sel.item)?,
+                Lane::Aside => crate::timeline::ASIDE + sel.place(&self.aside?.messages)?,
+                Lane::Channel => sel.place(&self.timeline.messages)?,
                 Lane::Bio(row) => row,
             };
             Some(Mark {
@@ -390,8 +407,50 @@ mod tests {
 
     use backcord_core::chat::ChatMessage;
 
-    use super::{Mark, Part, PartNo, copied_message, copied_names};
+    use super::{Found, Lane, Mark, Part, PartNo, Sel, copied_message, copied_names};
     use crate::timeline::{RowLook, body_of};
+
+    /// An end is where its message is, as messages come before it, go and
+    /// come back, wherever it was last found.
+    #[test]
+    fn an_ends_place_follows_its_message() {
+        let sel = |item: &str| Sel {
+            lane: Lane::Channel,
+            item: item.into(),
+            part: 0,
+            line: 0,
+            index: 0,
+            found: Found::default(),
+        };
+        let end = sel("d");
+        for items in [
+            &["a", "b", "c", "d", "e"][..],
+            &["a", "b", "c", "d", "e"],
+            &["y", "z", "a", "b", "c", "d", "e"],
+            &["c", "d"],
+            &["a", "b"],
+            &[],
+            &["d"],
+        ] {
+            let messages: Vec<Arc<ChatMessage>> = items
+                .iter()
+                .map(|item| {
+                    Arc::new(ChatMessage {
+                        item: (*item).into(),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let there = items.iter().position(|item| *item == "d");
+            assert_eq!(end.place(&messages), there, "{items:?}");
+        }
+        // A press that selected nothing has two ends alike, wherever each
+        // was last found.
+        assert_eq!(end, sel("d"));
+        end.found.0.set(7);
+        assert_eq!(end, sel("d"));
+        assert_ne!(end, sel("e"));
+    }
 
     /// An emoji's mark is a space people type too: one before the emoji
     /// took its name.

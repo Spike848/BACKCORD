@@ -714,6 +714,7 @@ impl Application {
         if !self
             .state
             .message(&item)
+            .filter(|message| message.opens_pictures())
             .and_then(|message| message.attachments.get(index))
             .is_some_and(|attachment| attachment.image)
         {
@@ -1054,6 +1055,7 @@ impl Application {
         let image = self
             .state
             .message(&item)
+            .filter(|message| message.opens_pictures())
             .and_then(|message| message.attachments.get(index))
             .is_some_and(|attachment| attachment.image);
         let held = self

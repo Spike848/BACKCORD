@@ -229,7 +229,9 @@ member list, the DMs, and the lists still to come build on it.
   moved with the arrows, zoomed with the wheel or the slider, moving while
   it's framed, and smaller in a window without room for it; Apply or Enter
   cuts it, a moving one into a GIF with every frame
-  (`backcord_core::moving_crop`), Use Original sends it whole. Closed while
+  (`backcord_core::moving_crop`), Use Original sends it whole. Its smaller
+  copies and the dark round the frame are made where it's read, off the
+  window's thread (`crop_step::Ready`). Closed while
   it cuts, the file goes with it (`crop_step::Made`). Each text is edited in
   place: the name and pronouns turn into fields when clicked, the bio into
   a text box of its own as Discord's (Enter breaks a line): the card's
@@ -256,7 +258,7 @@ member list, the DMs, and the lists still to come build on it.
   over a little card, the frame worn round a small blank card; the
   nameplate, decoration, effect and frame tiles open the choice of that
   kind (`profile/editor/wardrobe.rs`): None, Shop and what the account owns,
-  then the shop's 48 at a time (Show More), with a search by name
+  as soon as that comes, then the shop's 48 at a time (Show More), with a search by name
   (`Editor::wardrobe_query`) over more than nine and each one's name in its
   tip and, once chosen, along the foot; one clicked is chosen and
   ringed, and the preview beside the list and the editor's card wear it;

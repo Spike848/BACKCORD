@@ -50,9 +50,14 @@ fn wanted() -> bool {
 /// makes the device and compiles the pipelines there too: together most of
 /// what the window waited for once it was made. Only for a start that opens
 /// one: what's found is held until it does. `tell` is called on that thread
-/// after each step.
+/// after each step. What an earlier call found, or still looks for, stays:
+/// asked again, it starts nothing.
 pub fn start_ahead(tell: fn(Step)) {
     if !wanted() || !crate::enabled::enabled() {
+        return;
+    }
+    let mut ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+    if ahead.is_some() {
         return;
     }
     let looking = std::thread::Builder::new()
@@ -64,8 +69,29 @@ pub fn start_ahead(tell: fn(Step)) {
             tell(Step::Ready);
             ready
         });
-    *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =
-        looking.ok().map(Ahead::Looking);
+    *ahead = looking.ok().map(Ahead::Looking);
+}
+
+/// Lets go of what [`start_ahead`] found, or still looks for, when no window
+/// opened after all: the device holds memory, and the driver. On a thread, as
+/// it may have to wait for the look to end. Whether there was anything.
+pub fn let_go_ahead() -> bool {
+    let ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let Some(ahead) = ahead else {
+        return false;
+    };
+    // Should no thread start, what it was to drop goes here, or with the
+    // thread that looks.
+    let dropping = std::thread::Builder::new()
+        .name("backcord-gpu-drop".to_owned())
+        .spawn(move || match ahead {
+            Ahead::Looking(looking) => drop(looking.join()),
+            Ahead::Found(ready) => drop(ready),
+        });
+    if let Err(error) = dropping {
+        log::debug!("the graphics made ahead go at once: {error}");
+    }
+    true
 }
 
 /// After the device was lost and every window closed: waits, for `within`

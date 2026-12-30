@@ -14,12 +14,15 @@ use iced::{
 
 use super::{
     BUTTON, CARD, CARD_ICON, Event, GLYPH, HANDLE, HANDLE_DOT, MARK, MEMBERS, MORE, ROW, SEARCH,
-    SIDE, SIDE_DOT, SIDE_ROW, Spot, empty, input, local, lock_text, role_colour, role_fill, search,
+    SIDE, SIDE_DOT, SIDE_ROW, SettingsEvent, Spot, empty, input, local, lock_text, role_colour,
+    role_fill, search,
 };
-use crate::server_settings::Screen;
-use crate::server_settings::View;
+use crate::server_settings::{
+    Screen, View,
+    near_end::{self, NearEnd},
+};
 use crate::{
-    app::Message,
+    app::{Message, key},
     controls::{self, Check, Item, Kind, action},
     elide::elide,
     fonts::{MEDIUM, SEMIBOLD},
@@ -28,7 +31,8 @@ use crate::{
     popover::{Popover, Side, Width},
     reorder::Reorder,
     style::rounded,
-    widgets::{Hover, Pic, RightPress, press::key_button, scroll_view},
+    sync::Scroll,
+    widgets::{Hover, Pic, RightPress, Rows, Wrap, press::key_button, scroll_view},
 };
 
 impl<'a> View<'a> {
@@ -48,7 +52,7 @@ impl<'a> View<'a> {
                 theme,
                 tr("Create Role"),
                 Kind::Primary,
-                ready.then(|| input(RoleInput::Create)),
+                (ready && !page.awaits_list()).then(|| input(RoleInput::Create)),
             )
         };
         if page.order.is_empty() {
@@ -94,31 +98,51 @@ impl<'a> View<'a> {
             ));
         }
         let count = listed.len();
-        let mut rows = Vec::with_capacity(count);
-        let mut movable = Vec::with_capacity(count);
-        for (index, role) in listed.iter().enumerate() {
-            let lock = rules.lock(&role.id, role.position);
-            let can_move = may_drag && lock.is_none();
-            movable.push(can_move);
-            rows.push(self.role_row(
-                role,
-                lock,
-                (index, count, first_movable),
-                can_move,
-                screen.roles.more_at(&role.id, Spot::Row),
-            ));
-        }
+        let movable: Vec<bool> = listed
+            .iter()
+            .map(|role| may_drag && rules.lock(&role.id, role.position).is_none())
+            .collect();
+        // Only the rows in view and a little beyond are built, with the one
+        // being dragged and the one whose menu is open, wherever they are.
+        let part = screen
+            .roles
+            .list
+            .get()
+            .unwrap_or(Scroll::new(self.cx.look.window.height));
+        let held = screen
+            .roles
+            .wanted(Spot::Row)
+            .filter_map(|id| listed.iter().position(|role| role.id == id));
+        let places = near_end::places(count, part.range(count, ROW, 0.0), held);
+        let rows = places
+            .iter()
+            .map(|&index| {
+                let role = listed[index];
+                self.role_row(
+                    role,
+                    rules.lock(&role.id, role.position),
+                    (index, count, first_movable),
+                    movable[index],
+                    screen.roles.more_at(&role.id, Spot::Row),
+                )
+            })
+            .collect();
+        let keys = listed.iter().map(|role| key(&role.id)).collect();
         // The role itself goes with its move: one made elsewhere meanwhile
         // may have taken its place in the list.
-        let ids: Vec<String> = listed.iter().map(|role| role.id.clone()).collect();
-        let keys = ids.iter().map(|id| id.parse().unwrap_or(0)).collect();
-        list = list.push(
-            Reorder::new(rows, movable, HANDLE + 4.0, move |from, to| {
-                local(Event::Moved(ids.get(from).cloned().unwrap_or_default(), to))
-            })
-            .keys(keys)
-            .lifted(theme.raised, 6.0),
-        );
+        let id = move |index: usize| listed.get(index).map(|role| role.id.clone());
+        let lifted = id.clone();
+        let rows = Reorder::new(rows, movable, HANDLE + 4.0, move |from, to| {
+            local(Event::Moved(id(from).unwrap_or_default(), to))
+        })
+        .on_lift(move |index| local(Event::Lifted(index.and_then(&lifted))))
+        .keys(keys)
+        .part(places, ROW)
+        .lifted(theme.raised, 6.0);
+        list = list.push(Wrap::new(
+            rows,
+            NearEnd::new(part, |part| SettingsEvent::RoleLocal(Event::ListSeen(part))),
+        ));
         let find = column![
             row![
                 search(
@@ -404,70 +428,38 @@ impl<'a> View<'a> {
             .icon_button(
                 Icon::Plus,
                 tr("Create Role"),
-                ready.then(|| input(RoleInput::Create)),
+                (ready && !page.awaits_list()).then(|| input(RoleInput::Create)),
             )
             .size(28.0, 20)
             .ink(ink);
-        let roles = page
-            .order
-            .iter()
-            .filter_map(|id| page.role(id))
-            .chain(page.everyone());
-        let list = column(roles.map(|role| {
-            let fill = role_fill(role.color, role.secondary_color, role.tertiary_color);
-            let mut line = row![
-                container(Space::new())
-                    .width(SIDE_DOT)
-                    .height(SIDE_DOT)
-                    .style(move |_| container::Style {
-                        background: Some(fill),
-                        border: crate::style::round(SIDE_DOT / 2.0),
-                        ..Default::default()
-                    })
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center);
-            let lock = rules.lock(&role.id, role.position);
-            if lock.is_some() {
-                line = line.push(self.role_lock(lock));
-            }
-            line = line.push(
-                elide(role.name.as_str())
-                    .size(14)
-                    .font(MEDIUM)
-                    .color(theme.text),
+        let mut roles = page.ordered();
+        roles.extend(page.everyone());
+        let count = roles.len();
+        // Built as the list's rows are.
+        let part = screen
+            .roles
+            .side
+            .get()
+            .unwrap_or(Scroll::new(self.cx.look.window.height));
+        let held = screen
+            .roles
+            .wanted(Spot::Side)
+            .filter_map(|id| roles.iter().position(|role| role.id == id));
+        let places = near_end::places(count, part.range(count, SIDE_ROW, 0.0), held);
+        let mut list = Rows::new(count as f32 * SIDE_ROW);
+        for index in places {
+            let role = roles[index];
+            list.push(
+                key(&role.id),
+                index as f32 * SIDE_ROW,
+                SIDE_ROW,
+                self.side_row(page, role, role.id == open.id, rules, screen),
             );
-            let lit = role.id == open.id;
-            let pick = (!lit).then(|| input(RoleInput::Open(Some(role.id.clone()))));
-            let face = button(line.height(Length::Fill))
-                .padding([0, 8])
-                .width(Length::Fill)
-                .height(SIDE_ROW)
-                .on_press_maybe(pick.clone())
-                .style(controls::lit_style(
-                    lit.then_some(theme.active),
-                    if lit { theme.active } else { theme.hover },
-                    6.0,
-                ));
-            let face = key_button(role.name.as_str(), theme.text, 6.0, pick, face);
-            if page.is_everyone(&role.id) {
-                return face;
-            }
-            let menu = screen
-                .roles
-                .more_at(&role.id, Spot::Side)
-                .then(|| self.role_menu(role, lock, None));
-            let press = local(Event::More(Some((role.id.clone(), Spot::Side))));
-            Popover::new(
-                RightPress::new(face, move |_| press.clone()),
-                menu,
-                Side::Below,
-            )
-            .width(Width::Own(MORE))
-            .gap(4.0)
-            .outside(local(Event::More(None)))
-            .into()
-        }));
+        }
+        let list = Wrap::new(
+            list,
+            NearEnd::new(part, |part| SettingsEvent::RoleLocal(Event::SideSeen(part))),
+        );
         column![
             row![back, Space::new().width(Length::Fill), create].align_y(Alignment::Center),
             scroll_view(list).height(Length::Fill),
@@ -475,6 +467,70 @@ impl<'a> View<'a> {
         .spacing(12)
         .width(SIDE)
         .height(Length::Fill)
+        .into()
+    }
+
+    /// A role beside the editor, `lit` while it's the open one.
+    fn side_row(
+        self,
+        page: &'a RolesPage,
+        role: &'a RoleDetail,
+        lit: bool,
+        rules: &RoleRules,
+        screen: &'a Screen,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let fill = role_fill(role.color, role.secondary_color, role.tertiary_color);
+        let mut line = row![
+            container(Space::new())
+                .width(SIDE_DOT)
+                .height(SIDE_DOT)
+                .style(move |_| container::Style {
+                    background: Some(fill),
+                    border: crate::style::round(SIDE_DOT / 2.0),
+                    ..Default::default()
+                })
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        let lock = rules.lock(&role.id, role.position);
+        if lock.is_some() {
+            line = line.push(self.role_lock(lock));
+        }
+        line = line.push(
+            elide(role.name.as_str())
+                .size(14)
+                .font(MEDIUM)
+                .color(theme.text),
+        );
+        let pick = (!lit).then(|| input(RoleInput::Open(Some(role.id.clone()))));
+        let face = button(line.height(Length::Fill))
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(SIDE_ROW)
+            .on_press_maybe(pick.clone())
+            .style(controls::lit_style(
+                lit.then_some(theme.active),
+                if lit { theme.active } else { theme.hover },
+                6.0,
+            ));
+        let face = key_button(role.name.as_str(), theme.text, 6.0, pick, face);
+        if page.is_everyone(&role.id) {
+            return face;
+        }
+        let menu = screen
+            .roles
+            .more_at(&role.id, Spot::Side)
+            .then(|| self.role_menu(role, lock, None));
+        let press = local(Event::More(Some((role.id.clone(), Spot::Side))));
+        Popover::new(
+            RightPress::new(face, move |_| press.clone()),
+            menu,
+            Side::Below,
+        )
+        .width(Width::Own(MORE))
+        .gap(4.0)
+        .outside(local(Event::More(None)))
         .into()
     }
 

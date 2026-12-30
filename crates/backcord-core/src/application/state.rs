@@ -679,6 +679,44 @@ impl AppState {
         self.mention_candidates_from(self.mention_beside)
     }
 
+    /// The people of [`Self::mention_candidates`] with a username whom `word`
+    /// may name, at most `most`, best first, as [`mention::matching`] finds
+    /// them; `other` comes after the rest unless its username is among
+    /// theirs. Only those kept are copied.
+    pub fn people_named(
+        &self,
+        word: &str,
+        most: usize,
+        other: Option<Candidate>,
+    ) -> Vec<Candidate> {
+        let (people, _) = self.mentionable(self.mention_beside);
+        let other = other.filter(|other| {
+            let username = other.username.as_deref();
+            !people.iter().any(|person| person.username == username)
+        });
+        let mut ranks = mention::Ranks::new(word);
+        // None stands for `other`.
+        let mut matched: Vec<(u8, Option<&Mentionable<'_>>)> = people
+            .iter()
+            .filter(|person| person.username.is_some())
+            .filter_map(|person| Some((ranks.of(person.name, person.username)?, Some(person))))
+            .collect();
+        if let Some(other) = &other
+            && let Some(rank) = ranks.of(&other.name, other.username.as_deref())
+        {
+            matched.push((rank, None));
+        }
+        // Stable, so those who match as well keep the lists' order.
+        matched.sort_by_key(|(rank, _)| *rank);
+        matched
+            .into_iter()
+            .take(most)
+            .filter_map(|(_, person)| {
+                person.map_or_else(|| other.clone(), |found| Some(found.candidate()))
+            })
+            .collect()
+    }
+
     /// [`Self::mention_candidates`] for what's written in `room`, the open
     /// one or the one beside, whichever is typed in.
     pub(super) fn mention_candidates_in(&self, room: &str) -> Vec<Candidate> {

@@ -91,7 +91,7 @@ pub use profile::{BANNERS, DESCRIPTION_LIMIT, ProfilePage, SettingsText};
 pub use role_check::RoleCheckPanel;
 pub use role_compare::{ComparedChannel, ComparedPermission, RoleCompare};
 pub use role_input::RoleInput;
-pub use role_report::{RoleFinding, RoleFindings, RoleReport, RoleWhy};
+pub use role_report::{KeptReport, RoleFinding, RoleFindings, RoleReport, RoleWhy};
 pub use roles::{
     ADD_MEMBERS_LIMIT, AddMembers, DEFAULT_ROLE_COLOR, HOLOGRAPHIC, PermissionLock, ROLE_COLORS,
     ROLE_ICON_LIMIT, ROLE_NAME_LIMIT, RoleConfirm, RoleDraft, RoleLock, RoleRules, RoleStyle,
@@ -134,6 +134,12 @@ pub struct ServerSettings {
     /// What the page lists changed elsewhere and is being fetched anew;
     /// true once it changed again since it was asked for.
     following: Option<bool>,
+    /// Pages left, as Discord last had them, shown at once when they're
+    /// opened again.
+    kept: Vec<(SettingsSection, Page)>,
+    /// The page shown is one of those: until Discord sends it anew, which
+    /// takes its place, nothing on it can be changed.
+    stale: bool,
 }
 
 /// How many times in a row leaving with unsaved changes shakes the bar
@@ -295,6 +301,10 @@ impl ServerSettings {
     pub(super) fn stopped(&mut self) {
         let error = || STOPPED.to_owned();
         let mut failed = self.loading();
+        if std::mem::take(&mut self.stale) {
+            self.page = None;
+            failed = true;
+        }
         failed |= std::mem::take(&mut self.saving);
         failed |= self.reading.take().is_some();
         match &mut self.page {
@@ -332,6 +342,7 @@ impl ServerSettings {
                 }
             }
             Some(Page::Roles(page)) => {
+                page.listing = None;
                 if let Some(many) = &mut page.many {
                     many.stopped(error());
                 }
@@ -401,9 +412,23 @@ impl ServerSettings {
         }
     }
 
+    /// Whether Discord's answer is what the page waits for: none shows yet,
+    /// or one kept from before.
+    fn waiting(&self) -> bool {
+        self.loading() || self.stale
+    }
+
+    /// Lets go of the pages left that are kept to show at once.
+    pub(in crate::application) fn forget_kept(&mut self) {
+        self.kept.clear();
+    }
+
     /// Whether the page shows a list of `section`'s, which it follows as
-    /// it changes elsewhere.
+    /// it changes elsewhere. One kept from before is on its way anew.
     fn follows(&self, section: SettingsSection) -> bool {
+        if self.stale {
+            return false;
+        }
         match &self.page {
             // Its checklist counts AutoMod's rules.
             Some(Page::Safety(page)) => section == SettingsSection::AutoMod && page.community(),
@@ -570,10 +595,15 @@ impl ServerSettings {
         }
     }
 
-    /// Whether the draft may be saved: it has no problem, and no picture is
-    /// being read.
+    /// Whether the draft may be saved: it has no problem, no picture is
+    /// being read, and the page isn't still on its way from Discord.
     pub fn ready(&self) -> bool {
-        !self.saving && self.reading.is_none() && self.problem().is_none()
+        let listing = matches!(&self.page, Some(Page::Roles(page)) if page.listing.is_some());
+        !self.saving
+            && !self.stale
+            && !listing
+            && self.reading.is_none()
+            && self.problem().is_none()
     }
 }
 
@@ -704,6 +734,8 @@ impl Application {
             role_check: None,
             role_compare: None,
             following: None,
+            kept: Vec::new(),
+            stale: false,
         });
         effects.extend(self.load_page(server, section));
         effects
@@ -743,6 +775,8 @@ impl Application {
             role_check: None,
             role_compare: None,
             following: None,
+            kept: Vec::new(),
+            stale: false,
         });
         effects.extend(query.map(|query| {
             Effect::Backend(Command::Discord(DiscordCommand::AuditLog { server, query }))
@@ -752,7 +786,7 @@ impl Application {
 
     /// Goes to another page, unless the draft has changes, which the bar
     /// asks to reset or save first; a page without the bar holds its draft
-    /// back once.
+    /// back once. Some pages seen before show at once ([`Page::kept`]).
     pub(super) fn server_settings_section(&mut self, section: SettingsSection) -> Vec<Effect> {
         let Some(server) = self
             .state
@@ -787,11 +821,21 @@ impl Application {
             return effects;
         };
         settings.refused = 0;
-        settings.section = section;
+        // The page left is kept as Discord has it, without what was open on
+        // it; the one opened shows as it was kept while Discord sends it.
+        let left = std::mem::replace(&mut settings.section, section);
+        if let Some(page) = settings.page.take().and_then(Page::kept) {
+            settings.kept.push((left, page));
+        }
+        let kept = settings
+            .kept
+            .iter()
+            .position(|(known, _)| *known == section);
+        settings.page = kept.map(|at| settings.kept.swap_remove(at).1);
+        settings.stale = settings.page.is_some();
         settings.ownership = None;
         settings.role_check = None;
         settings.role_compare = None;
-        settings.page = None;
         settings.following = None;
         settings.reading = None;
         settings.error = None;
@@ -846,6 +890,18 @@ impl Application {
         section: SettingsSection,
         result: Result<ServerSettingsPage, String>,
     ) -> Vec<Effect> {
+        // The roles' list after one just made, which opened already.
+        let result = match result {
+            Ok(ServerSettingsPage::Roles(mut now)) => {
+                let made = now.open.take();
+                if self.roles_listing(&server, made.as_deref()) {
+                    self.roles_listed(now);
+                    return vec![];
+                }
+                Ok(ServerSettingsPage::Roles(now))
+            }
+            result => result,
+        };
         // The page shown, fetched anew as it changed elsewhere. One that
         // changed again since, or while Discord takes a change of its own,
         // may be out of date already, and is asked for again.
@@ -876,7 +932,7 @@ impl Application {
             return vec![];
         }
         let waiting = |settings: &ServerSettings| {
-            settings.server == server && settings.section == section && settings.loading()
+            settings.server == server && settings.section == section && settings.waiting()
         };
         if !self.state.server_settings.as_ref().is_some_and(waiting) {
             return vec![];
@@ -903,9 +959,18 @@ impl Application {
         let Some(settings) = self.state.server_settings.as_mut() else {
             return vec![];
         };
+        // What was kept goes: one Discord didn't send isn't to be changed.
+        let was = settings.page.take();
+        if std::mem::take(&mut settings.stale) {
+            settings.error = None;
+        }
         match result {
             Ok(page) => settings.page = page,
             Err(error) => settings.error = Some(error),
+        }
+        // The apps come after, by themselves: those known stay meanwhile.
+        if let (Some(Page::Webhooks(now)), Some(Page::Webhooks(was))) = (&mut settings.page, was) {
+            now.apps = was.apps.filter(|_| apps);
         }
         let counted = matches!(&settings.page, Some(Page::Safety(page)) if page.community());
         #[cfg(feature = "discord")]
@@ -1264,6 +1329,9 @@ impl Application {
         let Some(settings) = self.state.server_settings.as_mut() else {
             return vec![];
         };
+        if settings.stale {
+            return vec![];
+        }
         let server = settings.server.clone();
         settings.edited();
         let Some(Page::AutoMod(page)) = settings.page.as_mut() else {
@@ -1871,6 +1939,9 @@ impl Application {
             self.state.server_settings = None;
             return vec![];
         }
+        settings
+            .kept
+            .retain(|(section, _)| sections.contains(section));
         if let Some(Page::Profile(page)) = &mut settings.page {
             page.follow(name, icon);
         }
@@ -1951,6 +2022,34 @@ impl Application {
 }
 
 impl Page {
+    /// The page to show at once when it's opened again: as Discord last had
+    /// it, with nothing open on it. None for one that's always asked for
+    /// first, as its answer is part of what it does.
+    fn kept(self) -> Option<Self> {
+        Some(match self {
+            Self::Invites(mut page) => {
+                page.security = None;
+                Self::Invites(page)
+            }
+            Self::AutoMod(page) => Self::AutoMod(Box::new(AutomodPage {
+                rules: page.rules,
+                ..AutomodPage::default()
+            })),
+            Self::Webhooks(page) => Self::Webhooks(Box::new(WebhooksPage {
+                webhooks: page.webhooks,
+                apps: page.apps,
+                ..WebhooksPage::default()
+            })),
+            Self::WelcomeScreen(page) => {
+                Self::WelcomeScreen(Box::new(WelcomePage::new(page.original)))
+            }
+            Self::Onboarding(page) => {
+                Self::Onboarding(Box::new(OnboardingPage::new(page.original)))
+            }
+            _ => return None,
+        })
+    }
+
     fn new(section: SettingsSection, page: ServerSettingsPage) -> Option<Self> {
         Some(match (section, page) {
             (SettingsSection::Profile, ServerSettingsPage::Profile(profile)) => {
@@ -2113,6 +2212,9 @@ impl Application {
         else {
             return vec![];
         };
+        if settings.stale {
+            return vec![];
+        }
         // Sync gives the title and description back as Discord has them.
         if matches!(input, CommunityInput::TemplateSync) && settings.held() {
             return vec![];

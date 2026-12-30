@@ -324,6 +324,8 @@ pub struct Call {
     /// controls show until it has been still a while, as in Discord's
     /// client; none while they're hidden.
     pub stirred: Option<std::time::Instant>,
+    /// Its moves since, which build no view.
+    pub moves: awake::Moves,
     /// Those controls folded away by their arrow, which alone shows then.
     pub folded: bool,
     /// The pointer is on them, which keeps them.
@@ -471,6 +473,8 @@ pub enum Event {
     /// A DM's chat beside its call over the whole screen, or not.
     TheatreChat(bool),
     Scrolled(f32),
+    /// The same, from the grid of tiles alone.
+    StageScrolled(iced::widget::scrollable::Viewport),
     Point(usize, bool),
     /// A control's popup, opened above it, or the open one closed.
     Open(Popup),
@@ -534,8 +538,10 @@ pub enum Event {
     /// The microphone menu's sample rate, and whether it's let go of.
     MicRate(u32, bool),
     Suppressor(backcord_core::noise::Suppressor),
-    /// A soundboard sound played for everyone, heard here first, or starred.
+    /// A soundboard sound played for everyone, its button only pressed yet;
+    /// heard here first, or starred.
     Play(String),
+    PlayPressed(String),
     Preview(String),
     Favorite(String, bool),
     /// Someone's voice or stream volume in their menu, and whether it's the
@@ -944,6 +950,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.on_controls = on;
             return Task::none();
         }
+        Event::StageScrolled(viewport) => {
+            return update(app, Event::Scrolled(viewport.absolute_offset().y));
+        }
         Event::Scrolled(scrolled) => {
             app.call.scrolled = scrolled;
             crate::call::stage::place_videos(app);
@@ -1133,6 +1142,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Play(sound) => Action::Voice(Command::Soundboard(sound)),
+        Event::PlayPressed(sound) => {
+            // Nothing here changes for it.
+            app.client
+                .dispatch(Action::Voice(Command::LoadSound(sound)));
+            return Task::none();
+        }
         Event::Preview(sound) => Action::Voice(Command::PreviewSound(sound)),
         Event::Favorite(sound, on) => Action::Voice(Command::FavoriteSound(sound, on)),
         Event::Volume(stream, value, done) => {

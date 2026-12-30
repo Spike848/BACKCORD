@@ -427,6 +427,104 @@ fn a_role_dragged_by_its_handle_moves_in_the_list() {
     assert!(shows(&app, "Save Changes"));
 }
 
+/// Of many roles only those in view are built, others as the list is
+/// scrolled, and one is dragged past them all the same.
+#[test]
+fn a_long_list_of_roles_builds_those_in_view_and_drags_past_them() {
+    use crate::{
+        server_settings::{Event as Settings, roles::Event as Roles},
+        sync::Scroll,
+    };
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.owner_id = Some("1".into());
+    });
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Roles").expect("Roles");
+    });
+    let mut roles: Vec<RoleDetail> = (0..200)
+        .map(|n| RoleDetail {
+            id: (1000 + n).to_string(),
+            name: format!("Rank {n}"),
+            position: 200 - n,
+            ..Default::default()
+        })
+        .collect();
+    roles.push(RoleDetail {
+        id: "10".into(),
+        name: "@everyone".into(),
+        ..Default::default()
+    });
+    load(
+        &mut app,
+        SettingsSection::Roles,
+        ServerSettingsPage::Roles(ServerRoles {
+            roles,
+            ..Default::default()
+        }),
+    );
+    let built = |app: &mut App, name: &str| {
+        let mut found = false;
+        interact(app, |ui| found = ui.find(name).is_ok());
+        found
+    };
+    assert!(built(&mut app, "Rank 1") && !built(&mut app, "Rank 150"));
+    // The wheel over the list says where it is, before its rows end.
+    interact(&mut app, |ui| {
+        let over = text_bounds(ui, "Rank 0").center();
+        ui.point_at(over);
+        for _ in 0..100 {
+            ui.simulate([
+                iced::Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -20.0 },
+                }),
+                iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                )),
+            ]);
+        }
+    });
+    assert!(!built(&mut app, "Rank 0"), "scrolled past");
+    let seen = |offset| {
+        let part = Scroll {
+            offset,
+            height: 600.0,
+        };
+        Message::ServerSettings(Settings::RoleLocal(Roles::ListSeen(part)))
+    };
+    let _ = app.update(seen(150.0 * 61.0));
+    assert!(built(&mut app, "Rank 150") && !built(&mut app, "Rank 100"));
+    // The one being dragged stays, wherever the list is.
+    let lifted =
+        |role: Option<String>| Message::ServerSettings(Settings::RoleLocal(Roles::Lifted(role)));
+    let _ = app.update(lifted(Some("1001".into())));
+    assert!(built(&mut app, "Rank 1"));
+    let _ = app.update(lifted(None));
+    let _ = app.update(seen(0.0));
+
+    interact(&mut app, |ui| {
+        let second = text_bounds(ui, "Rank 1");
+        let handle = second.x - 54.0;
+        ui.point_at(Point::new(handle, second.center_y()));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        let to = Point::new(handle, second.center_y() + 150.0 * 61.0);
+        ui.point_at(to);
+        ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: to,
+        })]);
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
+    });
+    let SettingsPage::Roles(page) = page(&app) else {
+        panic!("not Roles");
+    };
+    assert_eq!(page.order[151], "1001");
+    assert_eq!(page.order[1], "1002");
+}
+
 #[test]
 fn a_roles_menu_opens_on_a_right_click_and_its_icon_takes_an_emoji_from_the_picker() {
     // Her own server, whose boosts give roles icons.

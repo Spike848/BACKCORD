@@ -26,7 +26,7 @@ pub(crate) mod from_picture;
 pub mod keybinds;
 mod pages;
 mod search;
-pub use search::{Finder, quiet as quiet_label};
+pub use search::{Finder, TOGETHER as SEARCH_TOGETHER, quiet as quiet_label};
 #[cfg(test)]
 pub use search::{index, laid_out, lands_on, met};
 pub(crate) mod shape_presets;

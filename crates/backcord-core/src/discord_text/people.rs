@@ -3,7 +3,10 @@
 //! revoking and pausing its invites. See "Members" and "Invites" in
 //! docs/discord/server-settings.md.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
 
 use backcord_discord::{
     api::MembersSearch,
@@ -13,7 +16,7 @@ use backcord_discord::{
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
-use super::{commands::NOT_DISCORD, *};
+use super::{channels::SEARCH_PAUSE, commands::NOT_DISCORD, *};
 use crate::chat::{
     AppCommand, AppCommands, ApplicationStatus, ApplicationsAction, BulkAction, CommandOverwrite,
     InvitesAction, JoinMethod, JoinRequest, ListedMember, Made, MemberLookup, MemberSignal,
@@ -41,6 +44,36 @@ const BYPASSES: u64 = 4;
 
 /// Unusual DMs count for two days after Discord last saw them.
 const UNUSUAL_DMS_MS: u64 = 2 * 86_400_000;
+
+/// The counts Prune asked for as its choices changed.
+#[derive(Default)]
+struct PruneCounts {
+    /// How many it asked for.
+    asked: u64,
+    /// When it last asked.
+    at: Option<Instant>,
+}
+
+static PRUNE_COUNTS: Mutex<PruneCounts> = Mutex::new(PruneCounts { asked: 0, at: None });
+
+impl PruneCounts {
+    /// Another count, asked for at `now`: its number, and whether it waits
+    /// for more changes first, as one coming right after another does.
+    fn next(&mut self, now: Instant) -> (u64, bool) {
+        let waits = self
+            .at
+            .is_some_and(|at| now.saturating_duration_since(at) < SEARCH_PAUSE);
+        self.asked += 1;
+        self.at = Some(now);
+        (self.asked, waits)
+    }
+}
+
+fn prune_counts() -> MutexGuard<'static, PruneCounts> {
+    PRUNE_COUNTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// Searches members or acts on invites, or gives back any other command.
 pub(super) fn command(
@@ -106,7 +139,16 @@ pub(super) fn command(
                 return None;
             };
             let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
+            // Roles ticked one after another cost a count for the first and
+            // one for them all: the dialog takes no other's.
+            let count = (!prune).then(|| prune_counts().next(Instant::now()));
             tokio::spawn(async move {
+                if let Some((number, true)) = count {
+                    tokio::time::sleep(SEARCH_PAUSE).await;
+                    if prune_counts().asked != number {
+                        return;
+                    }
+                }
                 let result = if prune {
                     discord
                         .stepping_up(|| discord.prune(&guild, days, &roles))
@@ -1233,6 +1275,20 @@ fn server_app(app: backcord_discord::server_settings::ServerApp) -> ServerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prunes_first_count_goes_at_once_and_those_right_after_wait() {
+        let mut counts = PruneCounts::default();
+        let began = Instant::now();
+        let after = |ms: u64| began + Duration::from_millis(ms);
+        assert_eq!(counts.next(after(0)), (1, false), "as the dialog opens");
+        // Ticked one after another: each waits, and only the newest is
+        // still the last one once it did.
+        assert_eq!(counts.next(after(200)), (2, true));
+        assert_eq!(counts.next(after(400)), (3, true));
+        assert_eq!(counts.asked, 3);
+        assert_eq!(counts.next(after(400) + SEARCH_PAUSE), (4, false));
+    }
 
     #[test]
     fn a_name_in_the_list_is_any_of_a_members_names() {

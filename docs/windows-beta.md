@@ -349,7 +349,8 @@ as its packages do. `SHA256SUMS.txt` in each folder covers the snapshot, the
 ZIP, the update file (`.update`) and the installer. The notices and `THIRD-PARTY.json` list only the crates
 the flavour builds. The snapshot holds only what git tracks; the full
 preview's adds the exact upstream source of the AGPL MatrixRTC crates, which
-the Discord release doesn't build. It excludes `.local`, ignored private material, account credentials, sessions,
+the Discord release doesn't build. It leaves out the README's pictures, and
+says where they are. It excludes `.local`, ignored private material, account credentials, sessions,
 logs and the Wine prefixes.
 
 ## Build for development
@@ -436,7 +437,9 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-tests.ps1 -Build '~/src
 That checkout must have the sources to test: nothing copies them there. The
 build alone is `scripts/build-windows-tests`, in the Windows Nix shell. It
 leaves the test programs and `tests.tsv`, their list, in
-`target/windows-tests`, or in the folder given, and without `-Build` the
+`target/windows-tests`, or in the folder given. It compiles as the release
+does, but for BACKCORD's own crates, made in 16 pieces each rather than one,
+which takes less time. Without `-Build` the
 script runs those that are there. `-Only WORD` picks tests by name and
 `-Quick` leaves out those that need a graphics card or the reader of text.
 The list comes from the sources (`scripts/windows_tests.py list` prints it), so

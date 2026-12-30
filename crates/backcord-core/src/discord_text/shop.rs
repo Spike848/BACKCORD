@@ -46,18 +46,22 @@ const KEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
 /// asks for, so it takes nothing from it.
 const PRECACHE_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The categories alone, as [`ShopAnswer::Kept`].
-fn send_kept(events: &UnboundedSender<Event>, categories: Vec<shop::Category>) {
-    let found = shop::Shop {
+/// The categories alone, with nothing of the account's.
+fn categories_alone(categories: Vec<shop::Category>) -> ShopCatalog {
+    catalog(shop::Shop {
         categories,
         ..shop::Shop::default()
-    };
-    let _ = events.send(Event::Shop(ShopAnswer::Kept(catalog(found))));
+    })
+}
+
+/// The categories kept on disk, as [`ShopAnswer::Kept`].
+fn send_kept(events: &UnboundedSender<Event>, categories: Vec<shop::Category>) {
+    let _ = events.send(Event::Shop(ShopAnswer::Kept(categories_alone(categories))));
 }
 
 /// Reads the Shop's catalog ahead, in the background: what's kept on disk
-/// at once, then Discord's unless that's recent, each as
-/// [`ShopAnswer::Kept`]. Nothing of the account's (what it owns, its Orbs,
+/// at once, as [`ShopAnswer::Kept`], then Discord's unless that's recent, as
+/// [`ShopAnswer::Ahead`]. Nothing of the account's (what it owns, its Orbs,
 /// how it pays) is asked: that's read as the Shop opens.
 async fn precache(discord: &Discord, events: &UnboundedSender<Event>) {
     tokio::time::sleep(KEPT_AFTER).await;
@@ -80,7 +84,7 @@ async fn precache(discord: &Discord, events: &UnboundedSender<Event>) {
                 categories = categories.len(),
                 "read the Shop's catalog ahead"
             );
-            send_kept(events, categories);
+            let _ = events.send(Event::Shop(ShopAnswer::Ahead(categories_alone(categories))));
         }
         Err(error) => {
             tracing::debug!(
@@ -94,6 +98,7 @@ async fn precache(discord: &Discord, events: &UnboundedSender<Event>) {
 fn failed(ask: ShopAsk, why: String) -> Option<ShopAnswer> {
     Some(match ask {
         ShopAsk::Load => ShopAnswer::Loaded(Err(why)),
+        ShopAsk::Account => ShopAnswer::Account(Err(why)),
         ShopAsk::Precache => return None,
         ShopAsk::Preview {
             load_id, source, ..
@@ -118,6 +123,12 @@ fn failed(ask: ShopAsk, why: String) -> Option<ShopAnswer> {
     })
 }
 
+/// What the Shop says when it couldn't be read.
+fn not_loaded(error: &anyhow::Error) -> String {
+    tracing::warn!(error = format!("{error:#}"), "could not open the shop");
+    format!("Couldn't load the Shop: {error}")
+}
+
 async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -> ShopAnswer {
     // A captcha's page opens in the browser; the purchase waits for it.
     let captcha = |page: &str| {
@@ -133,11 +144,15 @@ async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -
                 }
             };
             let (found, ()) = tokio::join!(discord.shop(), kept);
-            ShopAnswer::Loaded(found.map(catalog).map_err(|error| {
-                tracing::warn!(error = format!("{error:#}"), "could not open the shop");
-                format!("Couldn't load the Shop: {error}")
-            }))
+            ShopAnswer::Loaded(found.map(catalog).map_err(|error| not_loaded(&error)))
         }
+        ShopAsk::Account => ShopAnswer::Account(
+            discord
+                .shop_account()
+                .await
+                .map(catalog)
+                .map_err(|error| not_loaded(&error)),
+        ),
         // Carried out by [`precache`], which answers as it goes.
         ShopAsk::Precache => ShopAnswer::Kept(ShopCatalog::default()),
         ShopAsk::Preview {

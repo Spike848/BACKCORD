@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{channels::SEARCH_PAUSE, commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
     Made, MemberChange, MembersFilter, MembersQuery, PacedStep, RoleAction, RoleChange, RoleDetail,
-    RoleManager, RoleMember, ServerRoles, ServerSettingsPage, role_moves,
+    RoleManager, RoleMember, ServerRoles, ServerSettingsPage, SettingsSection, role_moves,
 };
 
 /// The searches of a role's holders asked for so far: typing on leaves the
@@ -279,12 +279,34 @@ pub(super) fn command(
             });
         }
         action => {
+            let creating = matches!(action, RoleAction::Create);
             tokio::spawn(async move {
-                let result = match act(&discord, &guild, action).await {
+                // A new role opens as soon as it's made, not once Discord
+                // listed them all again.
+                let first = |role: &RoleDetail| {
+                    let _ = events.send(Event::Made {
+                        place: server.clone(),
+                        made: Box::new(Made::RoleFirst(role.clone())),
+                    });
+                };
+                let done = act(&discord, &guild, action, first).await;
+                let result = match done {
+                    Ok(Listed::All(page)) if creating => {
+                        let _ = events.send(Event::ServerSettingsLoaded {
+                            server,
+                            section: SettingsSection::Roles,
+                            result: Ok(page),
+                        });
+                        return;
+                    }
                     Ok(Listed::Only(role)) => {
                         let _ = events.send(Event::Made {
                             place: server,
-                            made: Box::new(Made::Role(role)),
+                            made: Box::new(if creating {
+                                Made::RoleUnlisted(role.id)
+                            } else {
+                                Made::Role(role)
+                            }),
                         });
                         return;
                     }
@@ -320,12 +342,13 @@ impl std::fmt::Display for BareCopy {
 impl std::error::Error for BareCopy {}
 
 /// Makes, copies or deletes a role, as Discord's client does, then gives
-/// the page as it stands, opening the role made; or only that role, when
-/// Discord won't list them.
+/// the page as it stands, opening the role copied; or only the role made,
+/// when Discord won't list them. A new role is told to `first` before that.
 async fn act(
     discord: &Discord,
     guild: &str,
     action: RoleAction,
+    first: impl Fn(&RoleDetail),
 ) -> anyhow::Result<Listed<ServerSettingsPage, RoleDetail>> {
     let made = match action {
         RoleAction::Create => {
@@ -338,7 +361,9 @@ async fn act(
             let made = discord
                 .stepping_up(|| discord.create_role(guild, &body))
                 .await?;
-            Some(detail(made, 0))
+            let made = detail(made, 0);
+            first(&made);
+            Some(made)
         }
         RoleAction::Duplicate { role, name } => {
             let made = json!({

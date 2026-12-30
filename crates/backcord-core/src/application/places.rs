@@ -2120,15 +2120,7 @@ impl Application {
                 })
                 .flatten(),
         };
-        let inbox = &mut self.state.inbox;
-        if inbox.mentions != mentions || (mentions && inbox.filter != filter) {
-            inbox.messages.clear();
-        }
-        inbox.mentions = mentions;
-        inbox.filter = filter.clone();
-        inbox.loading = true;
-        inbox.error = None;
-        let rooms = if mentions {
+        let rooms: Vec<(String, Option<String>)> = if mentions {
             Vec::new()
         } else {
             self.state
@@ -2142,11 +2134,77 @@ impl Application {
                 .map(|room| (room.id.clone(), room.last_read.clone()))
                 .collect()
         };
+        let inbox = &mut self.state.inbox;
+        if inbox.mentions != mentions || (mentions && inbox.filter != filter) {
+            // The other list shows as it was left, until its answer comes.
+            let left = std::mem::take(&mut inbox.messages);
+            if inbox.mentions {
+                self.put_aside.mentions = Some((inbox.filter.clone(), left));
+            } else {
+                self.put_aside.unreads = left;
+            }
+            inbox.messages = if mentions {
+                let mut kept = self
+                    .put_aside
+                    .mentions
+                    .take()
+                    .filter(|(of, _)| *of == filter)
+                    .map_or_else(Vec::new, |(_, messages)| messages);
+                kept.retain(|message| !inbox.dismissed.contains(&message.id));
+                kept
+            } else {
+                std::mem::take(&mut self.put_aside.unreads)
+            };
+        }
+        if !mentions {
+            // What was read since isn't unread any more.
+            let snowflake = |id: &str| id.parse::<u64>().ok();
+            let read: HashMap<&str, Option<u64>> = rooms
+                .iter()
+                .map(|(room, last)| {
+                    let last = last.as_deref().and_then(|item| item.strip_prefix("d:"));
+                    (room.as_str(), last.and_then(snowflake))
+                })
+                .collect();
+            inbox.messages.retain(|message| {
+                read.get(message.room.as_str())
+                    .is_some_and(|last| snowflake(&message.id) > *last)
+            });
+        }
+        inbox.mentions = mentions;
+        inbox.filter = filter.clone();
+        inbox.loading = true;
+        inbox.error = None;
+        // The rest of an earlier ask isn't waited for.
+        let wait = self.inbox_wait.insert(crate::chat::Wait::default());
         vec![Effect::Backend(Command::Discord(DiscordCommand::Inbox {
             mentions,
             rooms,
             filter,
+            wanted: wait.wanted(),
         }))]
+    }
+
+    /// The inbox's Unreads closed, or another of its tabs shows: chats not
+    /// asked about yet aren't. What came stays, for the next time.
+    pub(super) fn leave_unreads(&mut self) -> Vec<Effect> {
+        let inbox = &mut self.state.inbox;
+        if !inbox.mentions && inbox.loading {
+            inbox.loading = false;
+            self.inbox_wait = None;
+        }
+        vec![]
+    }
+
+    /// One of the unread rooms answered, before the rest: its card shows
+    /// its messages at once.
+    pub(super) fn inbox_room_came(&mut self, room: &str, came: Vec<crate::chat::InboxMessage>) {
+        let inbox = &mut self.state.inbox;
+        if inbox.mentions || !inbox.loading {
+            return;
+        }
+        inbox.messages.retain(|message| message.room != room);
+        inbox.messages.extend(came);
     }
 
     /// Channel Peek looks into `room`, or lets go of the one it shows. Only

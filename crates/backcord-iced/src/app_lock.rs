@@ -169,6 +169,10 @@ pub fn shut(app: &mut App) -> Task<Message> {
     crate::widgets::ghost::forget();
     // Nor do the files of the GIFs searched for stay in memory under it.
     backcord_core::gif_files::forget();
+    // Nor the translations reverted, which show nowhere.
+    app.timeline.translations.forget_reverted();
+    // Nor what's kept of the inbox, pins, searches and forums to show at once.
+    app.client.app.forget_put_aside();
     // An Activity's question can't be read under the lock: it's refused.
     app.client
         .dispatch(backcord_core::application::Action::WithdrawActivity(None));

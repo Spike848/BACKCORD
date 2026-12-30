@@ -115,9 +115,10 @@ out of its history (`copy_secret`).
   plug-ins are Plugins' own cards. No picture is scaled, drawn or played for
   a page laid out so (`form::is_listing`). A button with an icon alone, as
   Make a sound in each sound's row, is gone to by the words beside it
-  (`lands_on`). The pages come one a message
-  (`Event::Gather`), 30 ms apart, from 400 ms after Settings open, so no
-  frame waits for them all; words typed before the last find what's there by
+  (`lands_on`). The pages come a few a message
+  (`Event::Gather`), as many as go in 3 ms and one at least (`TOGETHER`), as
+  each message has the window built again; 30 ms apart, from 400 ms after
+  Settings open, so no frame waits for them all; words typed before the last find what's there by
   then, and the rest as it comes. They're kept until Settings close, and
   begun anew when the language or the pages listed change; `cargo test
   search_pages_cost -- --ignored --nocapture` prints what each costs. `ENTRIES` only
@@ -589,7 +590,8 @@ out of its history (`copy_secret`).
   [Themes and Performance](../themes.md#themes-and-performance)). While a
   slider or colour changes, a small preview of just the part it changes
   (`theme_preview.rs`) shows over its row for about 1.5 s. Tab and
-  Shift+Tab go from field to field, as on every page. The Theme section has each theme as a
+  Shift+Tab go from field to field, as on every page. What's under More
+  options is made only while it's open, or as the search lists it. The Theme section has each theme as a
   small window in its own colours, as many 150 px or wider across as fit;
   a click shows one and keeps it. While Black Glass (or a copy of it) is
   the theme, Glass opacity and Glass blur follow the themes (see

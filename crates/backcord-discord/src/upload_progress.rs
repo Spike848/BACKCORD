@@ -77,6 +77,13 @@ impl Progress {
         self.prepared.fetch_add(1, Relaxed);
     }
 
+    /// A file of `bytes` went in an earlier try of the message, and counts as
+    /// gone in this one.
+    pub(crate) fn kept(&self, bytes: u64) {
+        self.prepared(bytes);
+        self.sent.fetch_add(bytes, Relaxed);
+    }
+
     pub fn stage(&self) -> Stage {
         let (files, prepared) = (self.files.load(Relaxed), self.prepared.load(Relaxed));
         if prepared < files {
@@ -281,6 +288,24 @@ mod tests {
         assert!(matches!(first, Poll::Ready(Some(Ok(_)))));
         assert_eq!(progress.stage(), Stage::Uploading { percent: 32 });
         assert_eq!(body.given().load(Relaxed), CHUNK as u64);
+    }
+
+    /// A file an earlier try sent counts as gone from the start of the next.
+    #[test]
+    fn a_file_kept_from_an_earlier_try_counts_as_gone() {
+        let progress = Progress::new(2);
+        progress.prepared(300);
+        progress.restart();
+        progress.kept(300);
+        assert_eq!(
+            progress.stage(),
+            Stage::Processing {
+                prepared: 1,
+                total: 2
+            }
+        );
+        progress.prepared(100);
+        assert_eq!(progress.stage(), Stage::Uploading { percent: 75 });
     }
 
     /// All that's left of `body`, and the most it held of its file.

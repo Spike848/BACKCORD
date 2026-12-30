@@ -318,8 +318,12 @@ pub(in crate::call) fn open_voice_menu(
     let live = in_call.map_or(listed.is_some_and(|person| person.streaming), |person| {
         person.streaming
     });
-    let server_muted = listed.is_some_and(|person| person.server_muted);
-    let server_deafened = listed.is_some_and(|person| person.server_deafened);
+    // What this account just asked, before Discord says it back.
+    let asked = |deafen| state.asked_voice.of(&room, &person, deafen);
+    let server_muted =
+        asked(false).unwrap_or_else(|| listed.is_some_and(|person| person.server_muted));
+    let server_deafened =
+        asked(true).unwrap_or_else(|| listed.is_some_and(|person| person.server_deafened));
     let slider = |kind| {
         backcord_core::volume::to_slider(backcord_core::volume::get(kind, &person)).round() as u32
     };

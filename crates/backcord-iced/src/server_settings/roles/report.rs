@@ -3,7 +3,9 @@
 //! works them out (`role_report.rs`); a click on one opens the role, and
 //! what can't be known is said first.
 
-use backcord_core::application::{RoleFinding, RoleInput, RoleReport, RoleWhy, ServerSettings};
+use backcord_core::application::{
+    RoleFinding, RoleFindings, RoleInput, RoleReport, RoleWhy, ServerSettings,
+};
 use backcord_iced_kit::i18n::{tf, tr};
 use iced::{
     Element, Length,
@@ -97,10 +99,10 @@ impl<'a> View<'a> {
         self,
         core: &'a ServerSettings,
         report: RoleReport,
+        found: &RoleFindings,
     ) -> Element<'a, Message> {
         let look = self.cx.look;
         let theme = look.theme;
-        let found = self.cx.app.role_report(report);
         let (title, says, none) = match report {
             RoleReport::Powerful => (
                 tr("Roles with a lot of power"),
@@ -136,7 +138,7 @@ impl<'a> View<'a> {
         if found.parts.is_empty() {
             list = list.push(note(none.to_owned()));
         }
-        for (heading, roles) in found.parts {
+        for &(heading, ref roles) in &found.parts {
             list = list.push(form::heading(theme, tr(heading)));
             for role in roles {
                 list = list.push(self.role_finding(role));
@@ -168,7 +170,7 @@ impl<'a> View<'a> {
     }
 
     /// A role listed: its name, which opens it, how many hold it, and why.
-    fn role_finding(self, role: RoleFinding) -> Element<'a, Message> {
+    fn role_finding(self, role: &RoleFinding) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let line = |words: String| {
             text(words)
@@ -194,10 +196,10 @@ impl<'a> View<'a> {
         .on_press(input(RoleInput::Open(Some(role.id.clone()))))
         .style(crate::controls::ink_style(theme.text, theme.link));
         let name = crate::widgets::press::key_button(
-            role.name,
+            role.name.as_str(),
             theme.text,
             4.0,
-            Some(input(RoleInput::Open(Some(role.id)))),
+            Some(input(RoleInput::Open(Some(role.id.clone())))),
             name,
         );
         column![name]

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Runs one test of a test program against a fake Discord of its own.
+# scripts/test-fake-discord gives it to cargo nextest as the runner of every
+# test program, which it calls as `testing/with-fake-discord PROGRAM
+# [ARGUMENT…]`, in the crate's folder.
+# backcord-core's tests and fake_env.rs find the fake through
+# BACKCORD_DISCORD_TEST_SERVER, and get temporary and data folders of their
+# own too, as tests in processes of their own no longer wait for each other.
+# The other programs start their fakes themselves, and nextest asks each for
+# its list of tests: those just run.
+# The fake's log is target/fake-discord-TEST.log.
+set -uo pipefail
+
+program=${1:?usage: testing/with-fake-discord PROGRAM [ARGUMENT…]}
+# nextest runs one test as `PROGRAM --exact NAME --nocapture`.
+name=
+previous=
+for argument in "$@"; do
+  [[ $previous != --exact ]] || name=$argument
+  previous=$argument
+done
+environment=()
+case ${program##*/} in
+  backcord_core-*) ;;
+  fake_env-*) environment=(--env testing/envs/example.json) ;;
+  *) name= ;;
+esac
+[[ -n $name ]] || exec "$@"
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+mkdir -p "$root/target"
+log=$root/target/fake-discord-${name//::/-}.log
+folder=$(mktemp -d "${TMPDIR:-/tmp}/backcord-fake-XXXXXX") || exit 1
+fake=
+finish() {
+  if [[ -n $fake ]]; then
+    kill "$fake" 2>/dev/null
+    wait "$fake" 2>/dev/null
+  fi
+  rm -rf -- "$folder"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# On a port the system picks, so fakes started at once never want the same.
+(cd "$root" && exec bun testing/fake_discord.ts --port 0 "${environment[@]}") >"$log" 2>&1 </dev/null &
+fake=$!
+# An environment's videos are converted at its first start since /tmp was
+# emptied, which takes longer than the rest.
+server=
+for _ in $(seq 1200); do
+  server=$(sed -n 's/^fake Discord on \([^ ]*\) .*/\1/p' "$log")
+  [[ -z $server ]] || break
+  kill -0 "$fake" 2>/dev/null || break
+  sleep 0.05
+done
+if [[ -z $server ]]; then
+  echo "The fake Discord never said where it listens; the end of $log:" >&2
+  tail -20 "$log" >&2
+  exit 1
+fi
+
+mkdir "$folder"/{tmp,data,config,cache}
+TMPDIR=$folder/tmp XDG_DATA_HOME=$folder/data XDG_CONFIG_HOME=$folder/config \
+  XDG_CACHE_HOME=$folder/cache BACKCORD_DISCORD_TEST_SERVER=$server "$@"
+status=$?
+exit "$status"

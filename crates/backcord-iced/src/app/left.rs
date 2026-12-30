@@ -24,6 +24,7 @@ impl App {
         self.client.app.forget_bring_backs();
         // What was searched for among the GIFs.
         backcord_core::gif_files::forget();
+        self.timeline.translations.forget_reverted();
         let Self {
             // The account's: what's open, typed, picked or on its way.
             inbox,

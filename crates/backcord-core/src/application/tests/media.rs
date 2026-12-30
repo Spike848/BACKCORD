@@ -390,6 +390,33 @@ fn an_image_under_the_pointer_is_fetched_ahead_for_the_viewer() {
     ));
 }
 
+/// A picture still going to Discord has nothing larger to open.
+#[test]
+fn a_picture_still_being_sent_opens_no_viewer() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: vec![Arc::new(ChatMessage {
+            id: "n:1".into(),
+            item: "n:1".into(),
+            attachments: vec![chat::Attachment {
+                name: "a.png".into(),
+                image: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })],
+    });
+    let (item, index) = ("n:1".to_owned(), 0);
+    let ahead = Action::ImageAhead {
+        item: item.clone(),
+        index,
+    };
+    assert!(app.dispatch(ahead).is_empty());
+    assert!(app.dispatch(Action::ViewImage { item, index }).is_empty());
+    assert!(app.state.viewer.is_none());
+}
+
 /// The viewer lets go of the pictures furthest from the one shown once
 /// they take too much, and never of the one shown.
 #[test]

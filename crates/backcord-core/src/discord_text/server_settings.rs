@@ -164,31 +164,38 @@ pub(super) fn command(
                         .await
                         .map(|profile| ServerSettingsPage::Profile(server_profile(profile))),
                     SettingsSection::ServerTag => {
-                        let (tag, settings) =
-                            tokio::join!(discord.guild_tag(&guild), discord.guild_settings(&guild));
+                        let (tag, settings) = tokio::join!(
+                            discord.guild_tag(&guild),
+                            opening(&discord, &guild, following)
+                        );
                         tag.and_then(|tag| {
                             let mut tag = server_tag(tag);
                             tag.packs = packs(&settings?.features);
                             Ok(ServerSettingsPage::Tag(tag))
                         })
                     }
-                    SettingsSection::BoostPerks => boost_perks(&discord, &guild).await,
+                    SettingsSection::BoostPerks => boost_perks(&discord, &guild, following).await,
                     SettingsSection::Engagement => {
-                        super::community::engagement(&discord, &guild).await
+                        super::community::engagement(&discord, &guild, following).await
                     }
                     SettingsSection::Community
                     | SettingsSection::Onboarding
                     | SettingsSection::WelcomeScreen
                     | SettingsSection::Template => {
-                        super::community::load(&discord, &guild, section).await
+                        super::community::load(&discord, &guild, section, following).await
                     }
                     SettingsSection::Access => access(&discord, &guild).await,
                     SettingsSection::Insights => discord
                         .insights(&guild, crate::chat::InsightsTab::Overview)
                         .await
                         .map(|insights| ServerSettingsPage::Insights(Box::new(insights))),
-                    SettingsSection::Safety | SettingsSection::Official => discord
+                    // Its pauses are asked for each time: Discord doesn't say
+                    // that GUILD_UPDATE tells of them.
+                    SettingsSection::Safety => discord
                         .guild_settings(&guild)
+                        .await
+                        .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
+                    SettingsSection::Official => opening(&discord, &guild, following)
                         .await
                         .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
                     SettingsSection::Roles => discord
@@ -209,7 +216,7 @@ pub(super) fn command(
                     SettingsSection::Emoji => {
                         let (emojis, settings) = tokio::join!(
                             super::expressions::emojis(&discord, &guild),
-                            discord.guild_settings(&guild)
+                            opening(&discord, &guild, following)
                         );
                         emojis.and_then(|emojis| {
                             Ok(ServerSettingsPage::Emoji {
@@ -221,7 +228,7 @@ pub(super) fn command(
                     SettingsSection::Stickers => {
                         let (stickers, settings) = tokio::join!(
                             super::expressions::stickers(&discord, &guild),
-                            discord.guild_settings(&guild)
+                            opening(&discord, &guild, following)
                         );
                         stickers.and_then(|stickers| {
                             Ok(ServerSettingsPage::Stickers {
@@ -572,15 +579,46 @@ fn packs(features: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Boost Perks: the server's settings and then, when it has the
-/// feature, its Custom Invite Link; a link Discord doesn't send leaves the
-/// page without its uses.
-async fn boost_perks(discord: &Discord, guild: &str) -> anyhow::Result<ServerSettingsPage> {
-    let settings = discord.guild_settings(guild).await?;
+/// A server's settings for a page that opens: another page's answer from
+/// just before does (see [`Discord::guild_settings_lately`]), but not when
+/// `following`, as something changed since.
+pub(super) async fn opening(
+    discord: &Discord,
+    guild: &str,
+    following: bool,
+) -> anyhow::Result<DiscordSettings> {
+    if following {
+        discord.guild_settings(guild).await
+    } else {
+        discord.guild_settings_lately(guild).await
+    }
+}
+
+/// Boost Perks: the server's settings and, when it has the feature, its
+/// Custom Invite Link: with them when the gateway said it has one, else
+/// after them. A link Discord doesn't send leaves the page without its uses.
+async fn boost_perks(
+    discord: &Discord,
+    guild: &str,
+    following: bool,
+) -> anyhow::Result<ServerSettingsPage> {
+    let known = async {
+        if discord.has_vanity(guild) {
+            Some(discord.vanity(guild).await)
+        } else {
+            None
+        }
+    };
+    let (settings, known) = tokio::join!(opening(discord, guild, following), known);
+    let settings = settings?;
     let has = settings.has("VANITY_URL");
     let mut settings = guild_settings(settings);
     if has {
-        match discord.vanity(guild).await {
+        let vanity = match known {
+            Some(vanity) => vanity,
+            None => discord.vanity(guild).await,
+        };
+        match vanity {
             Ok(vanity) => {
                 settings.vanity_code = vanity.code;
                 settings.vanity_uses = Some(vanity.uses);

@@ -572,8 +572,10 @@ pub(super) fn view<'a>(
             let (owned, shop, total) =
                 items(wardrobe, kind, editor.shop_shown, &editor.wardrobe_query);
             let searching = !editor.wardrobe_query.trim().is_empty();
-            // A handful needs no search.
-            if searching || owned.len() + total > SEARCHED_FROM {
+            let coming = core.is_some_and(|core| core.shop_coming);
+            // A handful needs no search. The shop on its way has more: its
+            // field coming with it would move the tiles under the pointer.
+            if searching || coming || owned.len() + total > SEARCHED_FROM {
                 body = body.push(
                     crate::form::field(
                         theme,
@@ -586,7 +588,7 @@ pub(super) fn view<'a>(
                     .on_input(|query| message(Event::WardrobeFind(query))),
                 );
             }
-            let nothing = searching && owned.is_empty() && total == 0;
+            let nothing = searching && !coming && owned.is_empty() && total == 0;
             let none = word_tile(
                 ctx,
                 Icon::Ban,
@@ -618,6 +620,14 @@ pub(super) fn view<'a>(
                 body = body
                     .push(container(label("See What's in Shop")).padding([4, 0]))
                     .push(list(sold.collect()));
+            }
+            if coming {
+                body = body
+                    .push(container(label("See What's in Shop")).padding([4, 0]))
+                    .push(crate::form::coming(
+                        theme,
+                        backcord_iced_kit::i18n::tr("Loading..."),
+                    ));
             }
             if nothing {
                 body = body.push(crate::form::note(

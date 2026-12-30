@@ -15,6 +15,8 @@
 //! back through it. Unlocked, its bar has Mute, Deafen and Disconnect: a
 //! small call window above everything else.
 
+mod lit;
+
 use std::collections::VecDeque;
 
 use iced::{
@@ -23,6 +25,7 @@ use iced::{
     window,
 };
 
+use self::lit::Lit;
 use crate::{
     app::{App, Message},
     controls::{self, Kind},
@@ -125,14 +128,9 @@ impl Display {
         }
     }
 
-    /// Whether it shows for someone with this light; one that comes and goes
-    /// with it has the view made again as it turns.
-    fn shows(self, light: &backcord_core::voice::Light) -> bool {
-        match self {
-            Display::Always => true,
-            Display::OnlyWhileSpeaking => light.told(),
-            Display::Never => false,
-        }
+    /// The light it comes and goes with, if it does.
+    fn follows(self, light: &backcord_core::voice::Light) -> Option<backcord_core::voice::Light> {
+        (self == Display::OnlyWhileSpeaking).then(|| light.clone())
     }
 }
 
@@ -430,12 +428,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     let voice = &app.client.state().voice;
     let size = if prefs.large_avatars { 32.0 } else { 24.0 };
-    let mut people = column![].spacing(4);
-    for person in voice
-        .participants
-        .iter()
-        .filter(|person| prefs.users.shows(&person.speaking))
-    {
+    let mut people = Lit::column(4.0);
+    for person in &voice.participants {
+        // Who shows only while speaking and hasn't spoken yet isn't built, so
+        // their picture isn't fetched for nothing: their first word has the
+        // view made again, and what follows only laid out ([`Lit`]).
+        let light = &person.speaking;
+        let unheard = || light.ended() == 0 && !light.told();
+        if prefs.users == Display::Never || (prefs.users == Display::OnlyWhileSpeaking && unheard())
+        {
+            continue;
+        }
         // Their ring round their avatar, drawn again alone as they speak.
         let across = size + 4.0;
         let ring =
@@ -452,9 +455,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
             container(ring).width(across).height(across),
             container(avatar).padding(2),
         ];
-        let mut line = row![face].spacing(8).align_y(Alignment::Center);
-        if prefs.names.shows(&person.speaking) {
+        let mut line = Lit::row(8.0).push(None, face);
+        if prefs.names != Display::Never {
             line = line.push(
+                prefs.names.follows(light),
                 container(
                     crate::elide::elide(person.user.as_str())
                         .size(if prefs.large_avatars { 14 } else { 12 })
@@ -472,11 +476,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
             );
         }
         if person.deafened {
-            line = line.push(ctx.look.glyph(Icon::HeadphoneOff, 14, theme.danger));
+            line = line.push(None, ctx.look.glyph(Icon::HeadphoneOff, 14, theme.danger));
         } else if person.muted {
-            line = line.push(ctx.look.glyph(Icon::MicOff, 14, theme.danger));
+            line = line.push(None, ctx.look.glyph(Icon::MicOff, 14, theme.danger));
         }
-        people = people.push(line);
+        people = people.push(prefs.users.follows(light), line);
     }
     let mut body = column![].spacing(8).width(Length::Fill);
     if !app.overlay.locked {

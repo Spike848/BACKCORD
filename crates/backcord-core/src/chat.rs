@@ -949,11 +949,14 @@ pub enum DiscordCommand {
     },
     /// The inbox's messages: those that mention this account, as
     /// `filter` picks them, or the unread ones of these rooms, each after
-    /// the message last read there; [`Event::Inbox`] follows.
+    /// the message last read there; [`Event::InboxRoom`] follows for each
+    /// of these rooms as it answers, then [`Event::Inbox`]. Once `wanted`
+    /// says nobody waits, no more rooms are asked about and nothing follows.
     Inbox {
         mentions: bool,
         rooms: Vec<(String, Option<String>)>,
         filter: MentionFilter,
+        wanted: Wanted,
     },
     /// Reads a room's newest messages for Channel Peek, as the inbox reads its
     /// rooms': nothing opens and nothing is marked read; [`Event::Peeked`]
@@ -1746,7 +1749,8 @@ pub enum DiscordCommand {
         id: String,
     },
     /// The collectibles this account owns and the shop's;
-    /// [`Event::Wardrobe`] follows.
+    /// [`Event::WardrobeOwned`] and [`Event::WardrobeShop`] follow, or
+    /// [`Event::Wardrobe`] with why not.
     Wardrobe,
     /// This account's badges; [`Event::OwnBadges`] follows.
     OwnBadges,

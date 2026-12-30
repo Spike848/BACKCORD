@@ -1,8 +1,12 @@
 //! The call full screen as its pointer rests: the pointer itself goes with
 //! the controls ([`Rest`]), and they fade back in as it moves ([`Rise`]),
-//! which is told now and then rather than at each of its moves ([`Stirs`]).
+//! which is told as they come back alone: while they show, each move only
+//! notes when it was ([`Stirs`], [`Moves`]).
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use iced::{
     Element, Transformation,
@@ -130,48 +134,58 @@ impl Hooks<Message> for Rise {
     }
 }
 
-/// The least time between two words of the pointer moving over the call.
-const TOLD_APART: Duration = Duration::from_millis(250);
+/// When the pointer last moved over the call full screen, noted by
+/// [`Stirs`] without a word to the window and read by what looks whether the
+/// controls should go: with the time they came, whose moves alone count.
+#[derive(Clone, Default)]
+pub struct Moves(Arc<Mutex<Option<(Instant, Instant)>>>);
 
-/// Says the pointer moves over its child ([`Event::Stir`]): at once while
-/// the controls are `away`, which it brings back, else at most every
-/// [`TOLD_APART`]. Each word builds the whole view again, and a mouse says
-/// it moved up to a thousand times a second: said each time, the call's
-/// pictures waited for views in which nothing had changed.
-pub struct Stirs {
-    away: bool,
-}
+impl Moves {
+    fn note(&self, stirred: Instant, now: Instant) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((stirred, now));
+    }
 
-impl Stirs {
-    pub fn new<'a>(child: impl Into<Element<'a, Message>>, away: bool) -> Wrap<'a, Self, Message> {
-        Wrap::new(child, Self { away })
+    /// Since when the pointer is still, the controls being there since
+    /// `stirred`.
+    pub fn since(&self, stirred: Instant) -> Instant {
+        match *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some((of, moved)) if of == stirred => moved.max(stirred),
+            _ => stirred,
+        }
     }
 }
 
-/// When the pointer's moving was last told.
-#[derive(Default)]
-pub struct Told(Option<Instant>);
+/// A move changes nothing of what listens for it.
+impl std::hash::Hash for Moves {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
 
-impl Told {
-    /// Whether a move at `now` is told.
-    fn moved(&mut self, away: bool, now: Instant) -> bool {
-        let tells = away
-            || self
-                .0
-                .is_none_or(|last| now.saturating_duration_since(last) >= TOLD_APART);
-        if tells {
-            self.0 = Some(now);
-        }
-        tells
+/// Says the pointer moves over its child ([`Event::Stir`](super::Event::Stir))
+/// while the controls are away, which it brings back; while they show, there
+/// since `stirred`, it's only noted in `moves`. Each word builds the whole
+/// view again, and a mouse says it moved up to a thousand times a second:
+/// the call's pictures waited for views in which nothing had changed.
+pub struct Stirs {
+    stirred: Option<Instant>,
+    moves: Moves,
+}
+
+impl Stirs {
+    pub fn new<'a>(
+        child: impl Into<Element<'a, Message>>,
+        stirred: Option<Instant>,
+        moves: Moves,
+    ) -> Wrap<'a, Self, Message> {
+        Wrap::new(child, Self { stirred, moves })
     }
 }
 
 impl Hooks<Message> for Stirs {
-    type State = Told;
+    type State = Stateless;
 
     fn update(
         &mut self,
-        state: &mut Told,
+        _state: &mut Stateless,
         event: &iced::Event,
         at: At,
         shell: &mut Shell<'_, Message>,
@@ -180,9 +194,11 @@ impl Hooks<Message> for Stirs {
         child.update(shell);
         if matches!(event, iced::Event::Mouse(mouse::Event::CursorMoved { .. }))
             && at.cursor.is_over(at.bounds)
-            && state.moved(self.away, Instant::now())
         {
-            shell.publish(Message::Call(super::Event::Stir));
+            match self.stirred {
+                Some(stirred) => self.moves.note(stirred, Instant::now()),
+                None => shell.publish(Message::Call(super::Event::Stir)),
+            }
         }
     }
 }
@@ -191,20 +207,36 @@ impl Hooks<Message> for Stirs {
 mod tests {
     use super::*;
 
+    /// The pointer moving over the call builds no view while the controls
+    /// show, and they still count from its last move.
     #[test]
-    fn a_second_of_the_pointer_moving_is_told_four_times() {
-        let (start, mut told) = (Instant::now(), Told::default());
-        let count = (0..1000)
-            .filter(|ms| told.moved(false, start + Duration::from_millis(*ms)))
-            .count();
-        assert_eq!(count, 4, "not at each of its thousand moves");
-        let mut told = Told::default();
-        assert!(told.moved(false, start));
-        assert!(!told.moved(false, start + Duration::from_millis(1)));
-        assert!(
-            told.moved(true, start + Duration::from_millis(2)),
-            "the controls away, it brings them back at once"
-        );
+    fn a_pointer_moving_over_shown_controls_says_nothing() {
+        let moves = Moves::default();
+        let told = |stirred| {
+            crate::tests::install_fonts();
+            let child = iced::widget::Space::new().width(400).height(300);
+            let view: Element<'_, Message> = Stirs::new(child, stirred, moves.clone()).into();
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(400.0, 300.0),
+                view,
+            );
+            for x in 0..20_u8 {
+                ui.point_at(iced::Point::new(10.0 + f32::from(x), 20.0));
+                let _ = ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+                    position: iced::Point::new(10.0 + f32::from(x), 20.0),
+                })]);
+            }
+            ui.into_messages().count()
+        };
+        assert_eq!(told(None), 20, "away, they come back at once");
+        let stirred = Instant::now();
+        assert_eq!(moves.since(stirred), stirred);
+        assert_eq!(told(Some(stirred)), 0);
+        assert!(moves.since(stirred) > stirred, "still since the last move");
+        // One before the controls came back isn't theirs.
+        let later = Instant::now();
+        assert_eq!(moves.since(later), later);
     }
 
     #[test]

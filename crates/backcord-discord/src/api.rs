@@ -32,10 +32,10 @@ mod sign_in;
 
 pub use failures::{
     DiscordError, INVALID_REMOTE_AUTH_TICKET, InvalidLogin, Lost, Refused, Resting, SlowDown,
-    Stalled, TooLarge, code, forbidden, lasting_refusal, lost, may_work_later, resting, slow_down,
-    unanswered,
+    Stalled, TooLarge, code, files_refused, forbidden, lasting_refusal, lost, may_work_later,
+    resting, slow_down, unanswered,
 };
-pub use files::{FilePart, NewFile, Upload, upload_limit};
+pub use files::{FilePart, Kept, NewFile, Upload, upload_limit};
 pub use messages::{NewAnswer, NewPoll, Searched, Sending, Span, VoiceClip};
 pub(crate) use servers::sent_reason;
 pub use servers::{MAX_BAN_DELETE, MembersSearch};
@@ -48,6 +48,7 @@ pub(crate) use apps::GameList;
 pub(crate) use failures::unposted;
 use failures::{Silent, refusal};
 use files::broke;
+pub(crate) use files::{Went, discard_apart};
 pub(crate) use messages::SUPPRESS_NOTIFICATIONS;
 use messages::post_body;
 

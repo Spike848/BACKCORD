@@ -309,6 +309,13 @@ static SAVING: AtomicBool = AtomicBool::new(false);
 static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 
+#[cfg(feature = "test-fixtures")]
+thread_local! {
+    /// This thread changed what's kept: a test that leaves its account
+    /// doesn't drop what another going on beside it learned.
+    static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn with<T>(act: impl FnOnce(&mut Kept) -> T) -> T {
     let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
     let store = store.get_or_insert_with(|| Store {
@@ -650,7 +657,14 @@ pub(crate) fn leave_account() {
     // First, so one still being read isn't put here after.
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     {
-        let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
+        #[cfg(feature = "test-fixtures")]
+        let ours = CHANGED.get();
+        #[cfg(not(feature = "test-fixtures"))]
+        let ours = true;
+        let left = STORE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|store| store.owner.is_some() || ours);
         if let Some(mut left) = left.filter(|left| left.owner.is_some())
             && left.kept.fold()
             && let Some(of) = FilesOf::now()
@@ -662,6 +676,8 @@ pub(crate) fn leave_account() {
 }
 
 fn changed() {
+    #[cfg(feature = "test-fixtures")]
+    CHANGED.set(true);
     VERSION.fetch_add(1, Ordering::Relaxed);
     if !cache::keeps_files() {
         return;

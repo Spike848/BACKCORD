@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Cursor,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 
 use anyhow::{Context, Result, bail};
@@ -404,6 +404,19 @@ impl Soundboard {
         Some(Some(groups.into()))
     }
 
+    /// Downloads the sound `id`, unless this call has it, for the play that
+    /// follows: it waits for this, and doesn't ask again.
+    pub(crate) fn fetch(&self, discord: &Discord, id: &str) {
+        let (discord, files, id) = (discord.clone(), self.files.clone(), id.to_owned());
+        tokio::spawn(async move {
+            if let Err(error) = file(&files, &id, discord.sound_file(&id)).await {
+                // A play that waited for it says why. One that comes after
+                // it failed asks for itself, as any new try does.
+                tracing::debug!(error = format!("{error:#}"), sound = id, "no sound yet");
+            }
+        });
+    }
+
     /// Plays the sound `id` into the call at its own `volume`, downloading
     /// it unless this call played it already.
     pub(crate) fn play(
@@ -719,6 +732,9 @@ fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
 /// The files this call downloaded, the latest last.
 struct Files {
     kept: VecDeque<(String, Arc<[u8]>)>,
+    /// What each file on its way is waited for by, by its sound's id: held
+    /// only by those who wait.
+    coming: HashMap<String, Weak<Turn>>,
     size: usize,
     /// Tells what they take ([`crate::held`]).
     held: crate::held::Held,
@@ -728,13 +744,29 @@ impl Default for Files {
     fn default() -> Self {
         Self {
             kept: VecDeque::new(),
+            coming: HashMap::new(),
             size: 0,
             held: crate::held::SOUNDS.hold(0),
         }
     }
 }
 
+/// Who holds it downloads the file; the others wait for that.
+/// If it couldn't come it says why, and those who waited don't ask again.
+type Turn = tokio::sync::Mutex<Option<String>>;
+
 impl Files {
+    /// The turn to download the sound `id`, one for all who want it now.
+    fn turn(&mut self, id: &str) -> Arc<Turn> {
+        self.coming.retain(|_, turn| turn.strong_count() > 0);
+        if let Some(turn) = self.coming.get(id).and_then(Weak::upgrade) {
+            return turn;
+        }
+        let turn = Arc::new(Turn::default());
+        self.coming.insert(id.to_owned(), Arc::downgrade(&turn));
+        turn
+    }
+
     fn get(&mut self, id: &str) -> Option<Arc<[u8]>> {
         let at = self.kept.iter().position(|(kept, _)| kept == id)?;
         let found = self.kept.remove(at)?;
@@ -761,16 +793,42 @@ impl Files {
 /// The sound `id`'s samples: from the call's kept files, or downloaded
 /// and kept there.
 async fn load(discord: &Discord, files: &Mutex<Files>, id: &str) -> Result<Vec<i16>> {
-    let kept = files.lock().unwrap().get(id);
-    let data = match kept {
-        Some(data) => data,
-        None => {
-            let data: Arc<[u8]> = discord.sound_file(id).await?.into();
-            files.lock().unwrap().keep(id, data.clone());
-            data
+    let data = file(files, id, discord.sound_file(id)).await?;
+    tokio::task::spawn_blocking(move || decode(&data)).await?
+}
+
+/// The sound `id`'s file: kept, or as `download` gives it, which goes only if
+/// it neither is nor comes for another who wanted it a moment before: who
+/// waits for that one takes its failure too.
+async fn file(
+    files: &Mutex<Files>,
+    id: &str,
+    download: impl Future<Output = Result<Vec<u8>>>,
+) -> Result<Arc<[u8]>> {
+    let turn = {
+        let mut files = files.lock().unwrap();
+        if let Some(data) = files.get(id) {
+            return Ok(data);
+        }
+        files.turn(id)
+    };
+    let mut failed = turn.lock().await;
+    let came = files.lock().unwrap().get(id);
+    if let Some(data) = came {
+        return Ok(data);
+    }
+    if let Some(error) = &*failed {
+        bail!("{error}");
+    }
+    let data: Arc<[u8]> = match download.await {
+        Ok(data) => data.into(),
+        Err(error) => {
+            *failed = Some(format!("{error:#}"));
+            return Err(error);
         }
     };
-    tokio::task::spawn_blocking(move || decode(&data)).await?
+    files.lock().unwrap().keep(id, data.clone());
+    Ok(data)
 }
 
 /// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
@@ -930,6 +988,47 @@ mod tests {
             ("never".to_owned(), uses(0, vec![])),
         ];
         assert_eq!(ranked(&played, now), ["often", "lately", "old"]);
+    }
+
+    /// A sound wanted again while it's on its way is waited for, and asked for
+    /// once, and so is one that couldn't come; a later try asks for it anew.
+    #[tokio::test]
+    async fn a_sound_on_its_way_isnt_asked_for_again() {
+        let files = Mutex::new(Files::default());
+        let asked = std::sync::atomic::AtomicU32::new(0);
+        let wants = |id: &'static str, comes: bool| {
+            let (files, asked) = (&files, &asked);
+            file(files, id, async move {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                for _ in 0..3 {
+                    tokio::task::yield_now().await;
+                }
+                if !comes {
+                    bail!("no such sound");
+                }
+                Ok(id.as_bytes().to_vec())
+            })
+        };
+        let times = || asked.swap(0, std::sync::atomic::Ordering::SeqCst);
+        // The press, then the click before it came.
+        let (press, click) = tokio::join!(wants("1", true), wants("1", true));
+        assert_eq!((&*press.unwrap(), &*click.unwrap()), (&b"1"[..], &b"1"[..]));
+        assert_eq!(times(), 1);
+        assert_eq!(&*wants("1", true).await.unwrap(), b"1");
+        assert_eq!(times(), 0, "kept");
+        let (press, click) = tokio::join!(wants("2", false), wants("2", true));
+        assert!(press.is_err());
+        assert_eq!(click.unwrap_err().to_string(), "no such sound");
+        assert_eq!(times(), 1, "the click takes the press's failure");
+        assert_eq!(&*wants("2", true).await.unwrap(), b"2");
+        assert_eq!(times(), 1, "a new try");
+        // Two sounds don't wait for each other, and nothing is left behind.
+        let (one, other) = tokio::join!(wants("3", true), wants("4", true));
+        assert!(one.is_ok() && other.is_ok());
+        assert_eq!(times(), 2);
+        let mut files = files.lock().unwrap();
+        files.turn("5");
+        assert_eq!(files.coming.len(), 1);
     }
 
     #[test]

@@ -170,6 +170,48 @@ fn escape_in_the_soundboard_clears_its_search_then_closes_it() {
     assert!(app.call.board_query.is_empty());
 }
 
+/// A sound's file is asked for as its button is pressed, before the click
+/// ends and plays it; not by a press on its star, nor where none may play.
+#[test]
+fn a_sounds_button_has_its_file_as_its_pressed() {
+    use backcord_core::chat::Command as Sent;
+    use iced::mouse::{self, Button};
+    let (mut app, _folder) = soundboard_open();
+    super::calls::leave_preview(&mut app);
+    assert_eq!(app.call.popup, Some(Popup::Soundboard), "still open");
+    // The sounds asked for, and whether to play them.
+    let asked = |app: &mut App| -> Vec<(bool, String)> {
+        let sent = std::mem::take(&mut app.client.sent).into_iter();
+        sent.filter_map(|sent| match sent {
+            Sent::Voice(voice::Command::LoadSound(id)) => Some((false, id)),
+            Sent::Voice(voice::Command::Soundboard(id)) => Some((true, id)),
+            _ => None,
+        })
+        .collect()
+    };
+    let pressed = |app: &mut App| {
+        app.client.sent.clear();
+        interact(app, |ui| {
+            let toot = super::last(ui, "Toot");
+            ui.point_at(toot);
+            ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+                Button::Left,
+            ))]);
+        });
+        asked(app)
+    };
+    assert_eq!(pressed(&mut app), [(false, "4".to_owned())]);
+    app.client.app.state.voice.deafened = true;
+    assert!(pressed(&mut app).is_empty(), "deafened, none plays");
+    app.client.app.state.voice.deafened = false;
+    app.client.sent.clear();
+    interact(&mut app, |ui| {
+        ui.click("Toot").expect("the sound");
+    });
+    let both = [(false, "4".to_owned()), (true, "4".to_owned())];
+    assert_eq!(asked(&mut app), both);
+}
+
 /// Enter in the soundboard's search plays the first sound it lists, and
 /// the soundboard stays open; with nothing typed, or deafened, none.
 #[test]
@@ -461,6 +503,79 @@ fn many_sounds(servers: usize) -> (App, tempfile::TempDir) {
         .collect();
     app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
     (app, folder)
+}
+
+/// The sounds a search lists, group by group, by id.
+fn listed(groups: &[crate::call::popups::soundboard::Listed<'_>]) -> Vec<(String, Vec<String>)> {
+    groups
+        .iter()
+        .map(|listed| {
+            let ids = listed.sounds.iter().map(|sound| sound.id.clone());
+            (listed.group.name.clone(), ids.collect())
+        })
+        .collect()
+}
+
+/// The search's kept words find what folding each sound again finds, and
+/// follow the sounds as they change.
+#[test]
+fn the_soundboards_kept_words_find_the_same_sounds() {
+    use crate::call::popups::soundboard::{matching, matching_kept};
+    let (app, _folder) = soundboard_open();
+    let sounds = app.client.state().voice.soundboard.clone().unwrap();
+    let queries = [
+        "",
+        "creme",
+        "brulee",
+        "duck",
+        "quack",
+        "trumpet",
+        "postal horn",
+        "e",
+        "zzz",
+        " ",
+    ];
+    let same = |sounds: &std::sync::Arc<[voice::SoundGroup]>| {
+        for query in queries {
+            let query = voice::search_fold(query);
+            assert_eq!(
+                listed(&matching_kept(sounds, &query)),
+                listed(&matching(sounds, &query)),
+                "{query:?}"
+            );
+        }
+    };
+    same(&sounds);
+    let mut renamed = sounds.to_vec();
+    renamed[0].sounds[1].name = "Zzz".into();
+    renamed[1].sounds.remove(0);
+    let renamed: std::sync::Arc<[voice::SoundGroup]> = renamed.into();
+    same(&renamed);
+    assert_eq!(listed(&matching_kept(&renamed, "zzz")).len(), 1);
+    same(&sounds);
+}
+
+/// What a letter typed costs in the search among 2,000 sounds, for each
+/// thing drawn while it stays: every name folded again, as before, and the
+/// words kept.
+#[test]
+#[ignore = "measures the soundboard's search; run it by name with --ignored --nocapture"]
+fn soundboard_search_cost() {
+    use crate::call::popups::soundboard::{matching, matching_kept};
+    let (app, _folder) = many_sounds(50);
+    let sounds = app.client.state().voice.soundboard.clone().unwrap();
+    let time = |work: &dyn Fn() -> usize| {
+        let started = std::time::Instant::now();
+        for _ in 0..200 {
+            std::hint::black_box(work());
+        }
+        started.elapsed() / 200
+    };
+    println!(
+        "2,000 sounds searched: before {:?}, after {:?}",
+        time(&|| matching(&sounds, "noise 7").len()),
+        time(&|| matching_kept(&sounds, "noise 7").len()),
+    );
 }
 
 /// The "Noise" sounds the window built, in view or not.

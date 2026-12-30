@@ -547,17 +547,30 @@ pub fn cadence(sessions: &[Session], user: &str, now: u64) -> [u32; DAYS] {
 /// The `sessions` `words` (in lower case) find, by what they say or the
 /// name of their person among `people`, the newest first.
 pub fn found<'a>(sessions: &'a [Session], people: &[Person], words: &str) -> Vec<&'a Session> {
+    found_at(sessions, people, words)
+        .into_iter()
+        .map(|at| &sessions[at])
+        .collect()
+}
+
+/// [`found`], as their places among `sessions`, to keep beside them.
+pub fn found_at(sessions: &[Session], people: &[Person], words: &str) -> Vec<usize> {
     let name = |user: &str| {
         people
             .iter()
             .find(|person| person.id == user)
             .map_or("", |person| person.name.as_str())
     };
-    let mut found: Vec<&Session> = sessions
-        .iter()
-        .filter(|session| session.matches(words, name(&session.user)))
+    let mut found: Vec<usize> = (0..sessions.len())
+        .filter(|at| {
+            let session = &sessions[*at];
+            session.matches(words, name(&session.user))
+        })
         .collect();
-    found.sort_by(|a, b| b.start.cmp(&a.start).then(b.id.cmp(&a.id)));
+    found.sort_by(|a, b| {
+        let (a, b) = (&sessions[*a], &sessions[*b]);
+        b.start.cmp(&a.start).then(b.id.cmp(&a.id))
+    });
     found
 }
 

@@ -6,12 +6,13 @@
 
 use std::time::Duration;
 
-use backcord_core::application::{Action, AppState};
+use backcord_core::application::{Action, AppState, Navigation, network_id};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Subscription, Task};
 
 use crate::app::{App, Message};
 use crate::layout::Prefs;
+use crate::lists_seen::{RoomsKey, rooms_key};
 use crate::settings::outside_services_page::{self as plugins, OutsideServices};
 
 /// What Anime and Manga Search's dialog says of the last search and what
@@ -83,6 +84,8 @@ pub struct State {
     /// Aurora: the port and state last sent, and a send under way.
     aurora: Option<(u16, String)>,
     aurora_sending: bool,
+    /// What Aurora is told of all the rooms, and what it was counted from.
+    aurora_marks: Option<(RoomsKey, Navigation, Marks)>,
     /// Image Text (OCR) is reading a picture.
     ocr_reading: bool,
 }
@@ -465,11 +468,67 @@ pub fn anime_found(prefs: &Prefs) -> Vec<Found> {
 
 // Aurora RGB Lighting.
 
+/// What Aurora is told of all the rooms: whether one in the place open has a
+/// mention or, not muted, an unread message, and whether someone calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Marks {
+    mentions: bool,
+    unread: bool,
+    called: bool,
+}
+
+impl Marks {
+    /// Those of `state`, in one pass over its rooms. Which are in the place
+    /// open is what [`AppState::in_scope`] says, its server found once.
+    fn of(state: &AppState) -> Self {
+        let mut marks = Self::default();
+        let channels: std::collections::HashSet<&str> = match &state.navigation {
+            Navigation::DirectMessages => Default::default(),
+            Navigation::Server(id) => state
+                .servers
+                .iter()
+                .filter(|server| server.id == *id)
+                .flat_map(|server| server.channels.iter().map(String::as_str))
+                .collect(),
+            Navigation::Favorites => state.favorite_ids(),
+        };
+        let listed = |room: &backcord_core::chat::ChatRoom| match &state.navigation {
+            Navigation::DirectMessages => room.direct,
+            Navigation::Server(_) => !room.direct && channels.contains(room.id.as_str()),
+            Navigation::Favorites => channels.contains(network_id(&room.id)),
+        };
+        for room in &state.rooms {
+            marks.called |= room.incoming;
+            let mentions = !marks.mentions && room.mentions > 0;
+            let unread = !marks.unread && room.unread > 0 && !room.muted;
+            if (mentions || unread) && listed(room) {
+                marks.mentions |= mentions;
+                marks.unread |= unread;
+            }
+        }
+        marks
+    }
+}
+
+/// The [`Marks`] of `state`, counted again once its rooms, servers or
+/// favorites change, or another place is open.
+fn aurora_marks(kept: &mut Option<(RoomsKey, Navigation, Marks)>, state: &AppState) -> Marks {
+    let key = rooms_key(state);
+    if let Some((rooms, navigation, marks)) = kept
+        && *rooms == key
+        && *navigation == state.navigation
+    {
+        return *marks;
+    }
+    let marks = Marks::of(state);
+    *kept = Some((key, state.navigation.clone(), marks));
+    marks
+}
+
 /// The account's state as AuroraGSI tells it to Aurora.
-pub fn aurora_json(state: &AppState) -> String {
+fn aurora_json(state: &AppState, marks: Marks) -> String {
     use serde_json::{Value, json};
     let nowhere = || json!({"id": -1, "name": "", "type": -1});
-    let listed = |room: &&std::sync::Arc<backcord_core::chat::ChatRoom>| state.in_scope(room);
     let place = |id: &str, name: &str, voice: bool| -> (Value, Option<String>) {
         let parsed = backcord_core::discord::parse_room(id);
         let server = parsed
@@ -486,11 +545,7 @@ pub fn aurora_json(state: &AppState) -> String {
             server.map(str::to_owned),
         )
     };
-    let open = state
-        .selected
-        .as_deref()
-        .and_then(|id| state.rooms.iter().find(|room| room.id == id));
-    let (text, server) = open.map_or_else(
+    let (text, server) = state.selected_room().map_or_else(
         || (nowhere(), None),
         |room| place(&room.id, &room.name, false),
     );
@@ -517,13 +572,9 @@ pub fn aurora_json(state: &AppState) -> String {
             "status": state.discord_presence.as_deref().unwrap_or("online"),
             "self_mute": call.muted,
             "self_deafen": call.deafened,
-            "mentions": state.rooms.iter().filter(listed).any(|room| room.mentions > 0),
-            "unread_messages": state
-                .rooms
-                .iter()
-                .filter(listed)
-                .any(|room| room.unread > 0 && !room.muted),
-            "being_called": state.rooms.iter().any(|room| room.incoming),
+            "mentions": marks.mentions,
+            "unread_messages": marks.unread,
+            "being_called": marks.called,
         },
         "guild": guild,
         "text": text,
@@ -570,6 +621,7 @@ async fn aurora_post(port: u16, body: String) -> Result<(), String> {
 fn aurora_sync(app: &mut App) -> Task<Message> {
     if !on(&app.layout.prefs, OutsideServices::Aurora) {
         app.outside_services.aurora = None;
+        app.outside_services.aurora_marks = None;
         return Task::none();
     }
     if app.outside_services.aurora_sending
@@ -579,7 +631,8 @@ fn aurora_sync(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     let port = aurora_port(&app.layout.prefs);
-    let json = aurora_json(app.client.state());
+    let marks = aurora_marks(&mut app.outside_services.aurora_marks, app.client.state());
+    let json = aurora_json(app.client.state(), marks);
     if app
         .outside_services
         .aurora
@@ -815,7 +868,8 @@ mod tests {
     #[test]
     fn aurora_is_told_a_state_of_auroragsis_shape() {
         let json: serde_json::Value =
-            serde_json::from_str(&aurora_json(&AppState::default())).expect("json");
+            serde_json::from_str(&aurora_json(&AppState::default(), Marks::default()))
+                .expect("json");
         assert_eq!(json["provider"]["name"], "discord");
         assert_eq!(json["user"]["id"], -1);
         assert_eq!(json["user"]["status"], "online");
@@ -823,6 +877,83 @@ mod tests {
         assert_eq!(json["guild"]["id"], -1);
         assert_eq!(json["text"]["type"], -1);
         assert_eq!(json["voice"]["id"], -1);
+    }
+
+    /// The marks as they were counted, a pass over the rooms for each.
+    fn marks_anew(state: &AppState) -> Marks {
+        let listed = |room: &&std::sync::Arc<backcord_core::chat::ChatRoom>| state.in_scope(room);
+        let mut rooms = state.rooms.iter().filter(listed);
+        let mentions = rooms.any(|room| room.mentions > 0);
+        let mut rooms = state.rooms.iter().filter(listed);
+        Marks {
+            mentions,
+            unread: rooms.any(|room| room.unread > 0 && !room.muted),
+            called: state.rooms.iter().any(|room| room.incoming),
+        }
+    }
+
+    #[test]
+    fn aurora_is_told_of_the_rooms_in_the_place_open() {
+        use backcord_core::chat::{ChatRoom, ChatServer};
+        use std::sync::Arc;
+        let (app, _folder) = crate::tests::preview();
+        let plain = app.client.state().rooms.first().expect("a room").clone();
+        let room = |id: &str, direct: bool| ChatRoom {
+            id: id.to_owned(),
+            direct,
+            unread: 0,
+            mentions: 0,
+            muted: false,
+            incoming: false,
+            ..(*plain).clone()
+        };
+        let mut state = AppState::default();
+        state.rooms = vec![
+            Arc::new(room("discord:@me:1", true)),
+            Arc::new(room("discord:7:2", false)),
+            Arc::new(room("discord:8:3", false)),
+        ];
+        state.servers = ["7", "8"]
+            .map(|id| {
+                let at = if id == "7" { 2 } else { 3 };
+                Arc::new(ChatServer {
+                    id: format!("discord:{id}"),
+                    channels: vec![format!("discord:{id}:{at}")],
+                    ..ChatServer::default()
+                })
+            })
+            .to_vec();
+        let places = [
+            Navigation::DirectMessages,
+            Navigation::Favorites,
+            Navigation::Server("discord:7".into()),
+            Navigation::Server("discord:8".into()),
+            Navigation::Server("discord:9".into()),
+        ];
+        let mut kept = None;
+        // Each room in turn with each mark, seen from each place.
+        for at in 0..3 {
+            for mark in 0..5 {
+                let before = state.rooms[at].clone();
+                let marked = Arc::make_mut(&mut state.rooms[at]);
+                match mark {
+                    0 => marked.mentions = 1,
+                    1 => marked.unread = 1,
+                    2 => (marked.unread, marked.muted) = (1, true),
+                    3 => marked.incoming = true,
+                    _ => (marked.mentions, marked.unread) = (2, 3),
+                }
+                state.list_changes += 1;
+                for place in &places {
+                    state.navigation = place.clone();
+                    let marks = aurora_marks(&mut kept, &state);
+                    assert_eq!(marks, marks_anew(&state), "room {at}, {mark}, {place:?}");
+                    assert_eq!(aurora_marks(&mut kept, &state), marks, "kept");
+                }
+                state.rooms[at] = before;
+                state.list_changes += 1;
+            }
+        }
     }
 
     #[test]

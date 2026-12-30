@@ -77,7 +77,13 @@ nothing. A page or list Discord didn't send says why with Try Again
   A role at or above this account's highest is
   locked, with Discord's words why under its lock; the others move by
   dragging their handle, which shows under the pointer, or from More. A row is 61 px with a line under it,
-  its mark the role's icon, or a shield in the role's colour. Edit opens the
+  its mark the role's icon, or a shield in the role's colour. Only the rows
+  in view and a little beyond are built, here and beside the editor
+  (`near_end.rs`, which sends a message as the list nears their end), with
+  the one being dragged and the one whose menu is open wherever they are, so
+  a role is dragged past them all the same. The two lists of powerful and
+  unused roles are worked out again only once a role or the server changed
+  (`KeptReport`). Edit opens the
   editor beside every role, or alone under Back where the page is under
   560 px wide (Back and Create Role over them, each with its
   colour's dot and its lock, @everyone last), the two scrolling apart: the
@@ -138,7 +144,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   and a countdown read each second as it's drawn, in the code's font,
   "Bypass Join Applications" on those that let people past them, and
   roles, "+N" listing them in its tip; at 80% while paused, the round X
-  under the pointer revokes.
+  under the pointer revokes. Only the rows in view are built, and only their
+  inviters' pictures asked for.
 - Safety Setup (`moderation.rs`): the verification level and the content
   filter, each a card with the one chosen, whose Change opens the kit's
   radio `options` under it, in Discord's colours, those a Community
@@ -176,7 +183,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   open row's line numbers in its kind's colour (`live`, `idle` or
   `danger`); Load More,
   and older entries loading as the list is scrolled to its end, which
-  sends a message only as it nears the end of the rows built (`NearEnd`):
+  sends a message only as it nears the end of the rows built (`NearEnd`, as
+  Members, Invites, Roles, Bans and Emoji do):
   those in view and a little beyond, at the heights they were measured at
   (`AuditList`); without entries, or without
   any the filters match, words for each; and why with Try Again for a page

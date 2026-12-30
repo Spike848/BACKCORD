@@ -74,6 +74,10 @@ pub struct CopyGroup {
     pub targets: Vec<CopyTarget>,
 }
 
+/// A category's name, or none, and its channels, each with whether the search
+/// finds it.
+type Searched = (Option<String>, Vec<(bool, CopyTarget)>);
+
 /// The rights a channel with `current` has once `rights` are copied to it:
 /// those alone with `replace`, else its own but for the roles and members
 /// they're for.
@@ -144,13 +148,37 @@ impl CopyRights {
 
 impl Application {
     /// The channels the open channel's rights may be copied to, by category
-    /// as the sidebar lists them, those the search finds.
-    pub fn copy_groups(&self) -> Vec<CopyGroup> {
-        self.copy_groups_named(true)
+    /// as the sidebar lists them, those the search finds; and how many of
+    /// those ticked would change, searched for or not. Together, as what each
+    /// channel would change is worked out for both.
+    pub fn copy_lists(&self) -> (Vec<CopyGroup>, usize) {
+        let mut going = 0;
+        let groups = self
+            .copy_targets()
+            .into_iter()
+            .filter_map(|(category, targets)| {
+                going += targets
+                    .iter()
+                    .filter(|(_, target)| self.copy_goes(target))
+                    .count();
+                let targets: Vec<CopyTarget> = targets
+                    .into_iter()
+                    .filter_map(|(found, target)| found.then_some(target))
+                    .collect();
+                (!targets.is_empty()).then_some(CopyGroup { category, targets })
+            })
+            .collect();
+        (groups, going)
     }
 
-    /// Those the search finds, or all of them.
-    fn copy_groups_named(&self, searched: bool) -> Vec<CopyGroup> {
+    /// Those the search finds alone.
+    pub fn copy_groups(&self) -> Vec<CopyGroup> {
+        self.copy_lists().0
+    }
+
+    /// Every channel the rights may be copied to, by category, each with
+    /// whether the search finds it.
+    fn copy_targets(&self) -> Vec<Searched> {
         #[cfg(feature = "discord")]
         if let Some(screen) = self.state.channel_settings.as_ref()
             && let Some(copying) = &screen.permissions.copying
@@ -158,11 +186,7 @@ impl Application {
         {
             let roles = &server.marks.roles;
             let rights = copying.rights(&screen.permissions);
-            let query = if searched {
-                copying.query.trim().to_lowercase()
-            } else {
-                String::new()
-            };
+            let query = copying.query.trim().to_lowercase();
             let mut channels: Vec<_> = server
                 .text_channels
                 .iter()
@@ -179,34 +203,31 @@ impl Application {
             categories.sort_by_key(|(id, category)| (category.position, id.as_str()));
             return std::iter::once(None)
                 .chain(categories.into_iter().map(Some))
-                .filter_map(|category| {
+                .map(|category| {
                     let id = category.map(|(id, _)| id.as_str());
                     let name = category.map(|(_, category)| category.name.clone());
-                    let all = name
-                        .as_ref()
-                        .is_some_and(|name| name.to_lowercase().contains(&query));
-                    let targets: Vec<CopyTarget> = channels
+                    let all = query.is_empty()
+                        || name
+                            .as_ref()
+                            .is_some_and(|name| name.to_lowercase().contains(&query));
+                    let targets = channels
                         .iter()
                         .filter(|(channel, _)| {
                             let parent = channel.parent.as_deref();
                             parent.filter(|parent| server.categories.contains_key(*parent)) == id
                         })
-                        .filter(|(channel, _)| {
-                            query.is_empty() || all || channel.name.to_lowercase().contains(&query)
-                        })
                         .filter_map(|(channel, voice)| {
+                            let found = all || channel.name.to_lowercase().contains(&query);
                             let room = discord::room_id(&server.id, &channel.id);
-                            self.copy_target(room, *voice, &rights, copying.replace)
+                            let target =
+                                self.copy_target(room, *voice, &rights, copying.replace)?;
+                            Some((found, target))
                         })
                         .collect();
-                    (!targets.is_empty()).then_some(CopyGroup {
-                        category: name,
-                        targets,
-                    })
+                    (name, targets)
                 })
                 .collect();
         }
-        let _ = searched;
         vec![]
     }
 
@@ -261,25 +282,25 @@ impl Application {
         })
     }
 
+    /// Whether a channel is ticked and would change.
+    fn copy_goes(&self, target: &CopyTarget) -> bool {
+        target.blocked.is_none()
+            && target.changes > 0
+            && self
+                .state
+                .channel_settings
+                .as_ref()
+                .and_then(|screen| screen.permissions.copying.as_ref())
+                .is_some_and(|copying| copying.picked.contains(&target.room))
+    }
+
     /// The channels ticked that would change, searched for or not.
-    pub fn copy_going(&self) -> Vec<String> {
-        let Some(copying) = self
-            .state
-            .channel_settings
-            .as_ref()
-            .and_then(|screen| screen.permissions.copying.as_ref())
-        else {
-            return vec![];
-        };
-        self.copy_groups_named(false)
+    fn copy_going(&self) -> Vec<String> {
+        self.copy_targets()
             .into_iter()
-            .flat_map(|group| group.targets)
-            .filter(|target| {
-                target.blocked.is_none()
-                    && target.changes > 0
-                    && copying.picked.contains(&target.room)
-            })
-            .map(|target| target.room)
+            .flat_map(|(_, targets)| targets)
+            .filter(|(_, target)| self.copy_goes(target))
+            .map(|(_, target)| target.room)
             .collect()
     }
 

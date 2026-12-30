@@ -14,7 +14,8 @@ use std::{
 
 use backcord_core::{chat::Alert, runtime::BackgroundRuntime};
 use backcord_iced::{
-    Earlier, Heard, Leaving, Offered, Tell, TrayChoice, UpdateChoices, UpdateStatus, UpdatesShown,
+    Earlier, Heard, Leaving, Offered, PastedFiles, Tell, TrayChoice, UpdateChoices, UpdateStatus,
+    UpdatesShown,
 };
 
 use crate::{
@@ -208,6 +209,7 @@ impl backcord_iced::Desktop for Shell {
                 crate::tray::Choice::Settings => TrayChoice::Settings,
                 crate::tray::Choice::Updates => TrayChoice::Updates,
                 crate::tray::Choice::Status(status) => TrayChoice::Status(status),
+                crate::tray::Choice::Near => TrayChoice::Near,
             }));
         }))?;
         Some(Box::new(Tray(tray)))
@@ -1388,29 +1390,38 @@ fn tidy_pasted(temporary: &Path, now: std::time::SystemTime) {
 /// What a paste attaches: files copied in a file manager, or a picture
 /// saved as `image.<extension>` in a folder of its own under `pasted`, as in
 /// Discord; none for text. Blocks while the copying app sends its data.
-fn pasted_files(pasted: &Mutex<Option<Pasted>>) -> Option<Vec<PathBuf>> {
-    match paste::read() {
-        paste::Clipboard::Files(files) => Some(files),
+fn pasted_files(pasted: &Mutex<Option<Pasted>>) -> Option<PastedFiles> {
+    let (files, preview) = match paste::read() {
+        paste::Clipboard::Files(files) => (files, None),
         paste::Clipboard::Picture(bytes, extension) => {
-            let mut folder = pasted.lock().ok()?;
-            if folder.is_none() {
-                *folder = Pasted::new(&std::env::temp_dir())
-                    .inspect_err(
-                        |error| tracing::warn!(%error, "could not make a folder for pasted pictures"),
-                    )
-                    .ok();
-            }
-            let folder = tempfile::Builder::new()
-                .prefix("")
-                .tempdir_in(folder.as_ref()?.folder.path())
-                .ok()?
-                .keep();
-            let path = folder.join(format!("image.{extension}"));
-            std::fs::write(&path, bytes).ok()?;
-            Some(vec![path])
+            (vec![save_pasted(pasted, &bytes, extension)?], None)
         }
-        paste::Clipboard::Other => None,
+        paste::Clipboard::Pixels(png, preview) => {
+            (vec![save_pasted(pasted, &png, "png")?], Some(preview))
+        }
+        paste::Clipboard::Other => return None,
+    };
+    Some(PastedFiles { files, preview })
+}
+
+/// Where a pasted picture was saved, as [`pasted_files`] says.
+fn save_pasted(pasted: &Mutex<Option<Pasted>>, bytes: &[u8], extension: &str) -> Option<PathBuf> {
+    let mut folder = pasted.lock().ok()?;
+    if folder.is_none() {
+        *folder = Pasted::new(&std::env::temp_dir())
+            .inspect_err(
+                |error| tracing::warn!(%error, "could not make a folder for pasted pictures"),
+            )
+            .ok();
     }
+    let folder = tempfile::Builder::new()
+        .prefix("")
+        .tempdir_in(folder.as_ref()?.folder.path())
+        .ok()?
+        .keep();
+    let path = folder.join(format!("image.{extension}"));
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
 }
 
 #[cfg(test)]

@@ -67,7 +67,9 @@ BACKCORD follows the rules Discord documents for every client:
   one: they share their route's bucket. An answer counts only the requests
   Discord had by then, so those still on their way stay counted beside it
   (`Bucket::answered`). BACKCORD waits for an empty bucket to reset
-  before it asks again. It also waits after a global 429, marked so in the
+  before it asks again, and lets one request go to learn how much a refilled
+  bucket holds: the rest go as soon as its answer says, and only as many. It
+  also waits after a global 429, marked so in the
   headers or the body. If Discord still answers 429, BACKCORD waits the body's
   `retry_after`, or `Retry-After`, or a second when Discord names neither, and
   tries once more. A wait longer than a minute fails at once, with a message to

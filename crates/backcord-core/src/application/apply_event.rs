@@ -348,6 +348,8 @@ impl Application {
                 let awaited = self.awaited_events();
                 let session = snapshot.session.clone();
                 let mut effects = self.show_snapshot(snapshot);
+                let now = std::time::Instant::now();
+                self.state.asked_voice.said(&self.state.rooms, now);
                 effects.extend(self.resume_wipe());
                 effects.extend(self.resume_in_servers());
                 // Bot Accounts: a bot has no friends page and, until it
@@ -462,6 +464,8 @@ impl Application {
             } => self.keep_colours(&user, theme, accent),
             Event::Wishlist { id, wishlist } => self.wishlist_loaded(&id, wishlist),
             Event::Wardrobe(wardrobe) => self.wardrobe_loaded(wardrobe),
+            Event::WardrobeOwned(owned) => self.wardrobe_owned(owned),
+            Event::WardrobeShop(shop) => self.wardrobe_shop(shop),
             Event::OwnBadges(badges) => self.own_badges_loaded(badges),
             Event::RecentAvatars(avatars) => self.recent_avatars_loaded(avatars),
             Event::RecentAvatarDeleted { id, result } => self.recent_avatar_deleted(&id, result),
@@ -719,6 +723,9 @@ impl Application {
                 jobs,
             } => {
                 self.moves_joined(kind, jobs);
+                if kind == chat::PacedKind::Members {
+                    self.state.asked_voice.job_over();
+                }
                 self.paced_done(kind, done, total, &failures, stopped);
                 if !self.paced_going() {
                     self.jobs_over();
@@ -905,6 +912,9 @@ impl Application {
             Event::ChangesMade { went, failed } => {
                 self.sent_away(&went);
                 self.changes_made(&went, &failed);
+                let now = std::time::Instant::now();
+                self.state.asked_voice.answered(&went, &failed, now);
+                self.state.asked_voice.said(&self.state.rooms, now);
                 self.many_answered(&went, &failed);
             }
             Event::MembersListed {
@@ -1108,6 +1118,7 @@ impl Application {
             }
             Event::ForYou(result) => self.for_you_came(result),
             Event::Peeked { room, result } => self.peeked(&room, result),
+            Event::InboxRoom { room, messages } => self.inbox_room_came(&room, messages),
             event @ (Event::Bookmarks(_)
             | Event::Bookmarked { .. }
             | Event::SavedMessage { .. }) => {

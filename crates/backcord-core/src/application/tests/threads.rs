@@ -1313,13 +1313,16 @@ fn a_forum_opened_again_takes_no_answer_of_its_earlier_visit() {
     }));
     app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     let ideas = "discord:10:15".to_owned();
-    let asked = |effects: &[Effect]| {
-        effects.iter().find_map(|effect| match effect {
-            Effect::Backend(Command::Discord(DiscordCommand::Posts { posts, .. })) => {
-                Some(posts.clone())
-            }
-            _ => None,
-        })
+    let asked = |effects: &[Effect]| -> Vec<Vec<String>> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::Posts { posts, .. })) => {
+                    Some(posts.clone())
+                }
+                _ => None,
+            })
+            .collect()
     };
     let answer = |posts: &[String]| Event::Posts {
         room: ideas.clone(),
@@ -1329,26 +1332,155 @@ fn a_forum_opened_again_takes_no_answer_of_its_earlier_visit() {
             .map(|post| (post.clone(), Some(chat::PostStarter::default())))
             .collect()),
     };
-    let first = asked(&app.dispatch(Action::SelectRoom(ideas.clone()))).expect("the first ten");
-    assert_eq!(first.len(), 10);
-    let next = asked(&app.apply(answer(&first))).expect("the rest");
-    assert_eq!(next.len(), 5);
+    // The cards of the first page are asked for together, ten to a request.
+    let both = asked(&app.dispatch(Action::SelectRoom(ideas.clone())));
+    let [first, next] = both.as_slice() else {
+        panic!("{both:?}");
+    };
+    assert_eq!((first.len(), next.len()), (10, 5));
 
-    // Left and opened again before the rest came: the first are asked for
-    // anew, and the late answer calls none of them deleted.
+    // Left and opened again, with others active, before any came: they're
+    // asked for anew, and a late answer to another ask calls none deleted.
     app.dispatch(Action::SelectRoom("discord:10:11".into()));
     let again = asked(&app.dispatch(Action::SelectRoom(ideas.clone())));
-    assert_eq!(again.as_ref(), Some(&first));
-    app.apply(answer(&next));
+    assert_eq!(again, both);
+    app.apply(answer(&first[..4]));
     let shown = app.forum_posts().unwrap();
     assert!(shown.active.iter().all(|post| post.starter.is_none()));
     // Nor does its failure stop this visit's asking.
     app.apply(Event::Posts {
         room: ideas.clone(),
-        posts: next.clone(),
+        posts: first[..4].to_vec(),
         result: Err("busy".into()),
     });
-    assert_eq!(asked(&app.apply(answer(&first))), Some(next));
+    assert!(
+        asked(&app.apply(answer(first))).is_empty(),
+        "both were asked"
+    );
+    app.apply(answer(next));
+    let starters = |app: &Application| {
+        let shown = app.forum_posts().unwrap();
+        let known = shown.active.iter();
+        known
+            .filter(|post| matches!(post.starter, Some(Some(_))))
+            .count()
+    };
+    assert_eq!(starters(&app), 15);
+
+    // Opened again, its cards show at once and are asked for all the same;
+    // one Discord has no more says so.
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    assert_eq!(
+        asked(&app.dispatch(Action::SelectRoom(ideas.clone()))),
+        both
+    );
+    assert_eq!(starters(&app), 15);
+    app.apply(Event::Posts {
+        room: ideas.clone(),
+        posts: next.clone(),
+        result: Ok(Vec::new()),
+    });
+    assert_eq!(starters(&app), 10);
+    let shown = app.forum_posts().unwrap();
+    let gone = shown
+        .active
+        .iter()
+        .filter(|post| post.starter == Some(None));
+    assert_eq!(gone.count(), 5);
+
+    // App Lock lets go of them.
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.forget_put_aside();
+    app.dispatch(Action::SelectRoom(ideas));
+    assert_eq!(starters(&app), 0);
+}
+
+/// A forum's older posts show at once as it opens again, until Discord's
+/// first page of them takes their place.
+#[test]
+#[cfg(feature = "discord")]
+fn a_forum_opened_again_shows_its_older_posts_until_their_page_comes() {
+    use backcord_discord::{
+        ready::{self, permission},
+        service::{Snapshot, Status},
+    };
+    let server = ready::server(&serde_json::json!({
+        "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+        "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions":
+            (permission::VIEW_CHANNEL | permission::READ_MESSAGE_HISTORY).to_string()}],
+        "channels": [
+            {"id": "11", "type": 0, "name": "general", "position": 0},
+            {"id": "15", "type": 15, "name": "ideas", "position": 1},
+            {"id": "16", "type": 15, "name": "bugs", "position": 2},
+        ],
+    }))
+    .unwrap();
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        servers: vec![MarkedServer::marked(server, ServerMarks::default(), |_| {
+            ChannelMarks::default()
+        })],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let ideas = "discord:10:15";
+    let page = |ids: &[u32]| {
+        let posts = ids.iter().map(|id| chat::ListedThread {
+            room: format!("discord:10:{id}"),
+            name: format!("Post {id}"),
+            archived: true,
+            ..Default::default()
+        });
+        Event::Threads {
+            room: ideas.into(),
+            query: None,
+            offset: 0,
+            result: Ok((posts.collect(), false)),
+            starters: Vec::new(),
+        }
+    };
+    let older = |app: &Application| -> Vec<String> {
+        let shown = app.forum_posts().unwrap();
+        shown
+            .older
+            .into_iter()
+            .map(|post| post.thread.name)
+            .collect()
+    };
+    app.dispatch(Action::SelectRoom(ideas.into()));
+    assert!(older(&app).is_empty());
+    app.apply(page(&[30, 31]));
+    let listed = older(&app);
+    assert_eq!(listed.len(), 2);
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    let effects = app.dispatch(Action::SelectRoom(ideas.into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Threads { offset: 0, .. }))
+    )));
+    assert_eq!(older(&app), listed);
+    app.apply(page(&[31]));
+    assert_eq!(older(&app), ["Post 31"], "the one deleted since goes");
+    // Only the last forum's are kept.
+    app.dispatch(Action::SelectRoom("discord:10:16".into()));
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.dispatch(Action::SelectRoom(ideas.into()));
+    assert!(older(&app).is_empty());
+    // Signed out with it and pins open, both close and neither is kept for
+    // the next account.
+    let general = "discord:10:11";
+    app.apply(page(&[30, 31]));
+    app.state.pins = Some(crate::application::Pins {
+        room: general.into(),
+        messages: Some(Ok(vec![message("d:9", false)])),
+        ..Default::default()
+    });
+    app.forget_discord();
+    assert!(app.state.forum.is_none() && app.state.pins.is_none());
+    assert!(app.put_aside.forum.is_none());
+    assert!(app.put_aside.pins_of(general).is_none());
 }
 
 /// What a forum's posts are gathered from tells of each change to them,

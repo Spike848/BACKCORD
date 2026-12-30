@@ -123,10 +123,82 @@ fn world_clock_shows_the_places_written() {
     assert!(shows(&app, "PLACES"));
 }
 
+/// Held by the tests that end every export or that need theirs to go on.
+static EXPORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Voice State Export's file says who speaks as their light turns, with no
+/// view asked for; someone whose connection was lost says nothing.
+#[test]
+fn voice_state_export_follows_the_lights_without_a_view() {
+    use backcord_core::voice::{Light, Participant, turn};
+    let _alone = EXPORTS.lock().unwrap_or_else(|error| error.into_inner());
+    let (mut app, folder, _) = super::calls::in_call();
+    let (ann, bob) = (Light::from(false), Light::from(true));
+    super::change(&mut app, |state| {
+        let first = state.voice.participants[0].clone();
+        state.voice.participants = [("ann", &ann, true), ("bob", &bob, false)]
+            .map(|(name, light, connected)| Participant {
+                id: name.into(),
+                person: name.into(),
+                user: name.into(),
+                speaking: light.clone(),
+                connected,
+                ..first.clone()
+            })
+            .into();
+    });
+    let file = folder.path().join(crate::small_tools::VOICE_FILE);
+    set(&mut app, Setting::On(SmallTools::VoiceExport, true));
+    let _ = app.shell_sync();
+    let speaking = || {
+        let bytes = std::fs::read(&file).expect("the file");
+        let said: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        ["ann", "bob"].map(|name| {
+            let people = said["participants"].as_array().expect("the people");
+            let person = people.iter().find(|person| person["name"] == name);
+            person.expect("them")["speaking"].as_bool().expect("a word")
+        })
+    };
+    assert_eq!(speaking(), [false, false], "bob lost their connection");
+    let was = std::fs::read(&file).expect("the file");
+    for on in [true, false] {
+        turn([(&ann, on)]);
+        crate::small_tools::voice_turned();
+        assert_eq!(speaking(), [on, false]);
+    }
+    assert_eq!(
+        std::fs::read(&file).expect("the file"),
+        was,
+        "word for word"
+    );
+    // Nothing changed: it isn't written again.
+    std::fs::remove_file(&file).expect("removed");
+    crate::small_tools::voice_turned();
+    let _ = app.shell_sync();
+    assert!(!file.exists());
+    // Another light for the same person, as they join again, is followed.
+    let again = Light::from(false);
+    super::change(&mut app, |state| {
+        state.voice.participants[0].speaking = again.clone();
+    });
+    let _ = app.shell_sync();
+    turn([(&again, true)]);
+    crate::small_tools::voice_turned();
+    assert_eq!(speaking(), [true, false]);
+    // Turned off, a light no longer writes it.
+    set(&mut app, Setting::On(SmallTools::VoiceExport, false));
+    let _ = app.shell_sync();
+    let off = std::fs::read(&file).expect("the file");
+    turn([(&again, false)]);
+    crate::small_tools::voice_turned();
+    assert_eq!(std::fs::read(&file).expect("the file"), off);
+}
+
 /// Voice State Export writes the call to its file once on, not again
 /// while nothing changed, and leaves it saying no call is on.
 #[test]
 fn voice_state_export_writes_its_file() {
+    let _alone = EXPORTS.lock().unwrap_or_else(|error| error.into_inner());
     let (mut app, folder) = preview();
     let file = folder.path().join(crate::small_tools::VOICE_FILE);
     let _ = app.shell_sync();

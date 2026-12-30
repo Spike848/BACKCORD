@@ -14,6 +14,21 @@ named by the update information in the runtime:
 The first build compiles every dependency in the Nix sandbox; packing takes
 about 10 seconds after that.
 
+`scripts/build-appimage --keep-libraries` compiles the libraries in a Nix step
+of their own (`libraries` in `nix/package.nix`), which stays in Nix's store and
+serves the next release too while no library, feature, compiler or patched
+crate in `vendor/` changed; a change to BACKCORD's own code or version then
+compiles its own crates alone. The first such build takes no less time, and
+`nix store gc` throws the step away. It's off by default, as it hasn't made a
+release yet. To trust it, build both ways at one commit and compare the
+programs. They should be the same file; if they aren't, see [how two builds can
+differ](building.md#the-same-build-byte-by-byte) before using it:
+
+```sh
+cmp "$(nix build --no-link --print-out-paths .#appdir)/AppDir/usr/bin/BACKCORD" \
+  "$(nix build --no-link --print-out-paths .#appdir-kept)/AppDir/usr/bin/BACKCORD"
+```
+
 Nix builds the binary, `nix/package.nix`'s Discord-only release build, and
 `nix/appimage.nix` puts it in an AppDir with the desktop file, the icons and
 the AppStream metainfo, `packaging/linux/io.github.spike848.BACKCORD.metainfo.xml`.
@@ -83,7 +98,9 @@ one day in order, such as `0.2.0-nightly.20261020.5`, with the tag
 packages and `SOURCE.txt` name it. Its `SHA256SUMS.txt` is signed by the
 nightly key ([Signing releases](#signing-releases)). Every build zips the
 source snapshot with the commit's time on every file, so the Linux and Windows
-builds of one commit make the same file, and the release carries one.
+builds of one commit make the same file, and the release carries one. The
+README's pictures and films, 42 MB, stay out of it: a note at the top of its
+README and one in its `docs/images` say where they are.
 
 Publish it as a prerelease. A prerelease is never `latest`, so the AppImage's
 update information leaves stable installs on stable releases, and takes a
@@ -262,8 +279,10 @@ installs only what a person asked for: there is no automatic install.
   missing or differs, or it doesn't unpack, the ZIP is downloaded instead, with
   its own checks; the log says why. A connection that drops, a full disk, GitHub
   limiting this network and Cancel end the update instead of starting a larger
-  download. A download cut off starts again from its beginning, whichever file
-  it is. The program is the only file an update of a portable copy replaces,
+  download. A download cut off is asked for again, up to four times, after 1, 2, 4
+  and 8 seconds: from where it was, or from its beginning where the server
+  sends no parts. The signed sum is of the whole file either way. Started again
+  by hand, it starts from its beginning, whichever file it is. The program is the only file an update of a portable copy replaces,
   from either: the licenses and `README.txt` beside it stay the older ones.
 
 An update cut off halfway, by a crash or the power, is done again from About:

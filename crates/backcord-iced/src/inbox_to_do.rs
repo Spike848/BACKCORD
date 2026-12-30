@@ -7,6 +7,7 @@
 //! Proof hides the messages, the lists are hidden too.
 
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     time::{Duration, Instant},
 };
@@ -525,27 +526,36 @@ fn near<T: Copy>(inbox: &Inbox, rows: &[T]) -> impl Iterator<Item = (usize, T)> 
     rows.iter().copied().enumerate().skip(first).take(count)
 }
 
-/// What the lists are made from: the rooms by their ids, found once, and the
-/// places Password Protect locks, whose chats, and their threads, stay out.
+/// What the lists are made from: the rooms by their ids, found once something
+/// asks for one (a busy account has thousands, and the tasks written by hand
+/// name none), and the places Password Protect locks, whose chats, and their threads, stay out.
 struct See<'a> {
     app: &'a App,
-    rooms: HashMap<&'a str, &'a ChatRoom>,
+    rooms: OnceCell<HashMap<&'a str, &'a ChatRoom>>,
     locked: Vec<&'a str>,
 }
 
 impl<'a> See<'a> {
     fn of(app: &'a App) -> Self {
         let prefs = &app.layout.prefs;
-        let rooms = app.client.state().rooms.iter();
         Self {
             app,
-            rooms: rooms.map(|room| (room.id.as_str(), &**room)).collect(),
+            rooms: OnceCell::new(),
             locked: if prefs.app_lock_password_hash.is_some() {
                 locked_places(prefs)
             } else {
                 Vec::new()
             },
         }
+    }
+
+    /// The room `id`, if it's listed.
+    fn room(&self, id: &str) -> Option<&'a ChatRoom> {
+        let rooms = self.rooms.get_or_init(|| {
+            let rooms = self.app.client.state().rooms.iter();
+            rooms.map(|room| (room.id.as_str(), &**room)).collect()
+        });
+        rooms.get(id).copied()
     }
 
     /// Whether Password Protect locks the chat `id` now, or a thread's
@@ -558,7 +568,7 @@ impl<'a> See<'a> {
             crate::look_more::unlocked(self.app) != Some(id)
                 && crate::look_more::locks(&self.locked, id, person)
         };
-        let room = self.rooms.get(id);
+        let room = self.room(id);
         locks(id, room.and_then(|room| room.person.as_deref()))
             || room
                 .and_then(|room| room.parent.as_deref())
@@ -603,7 +613,7 @@ impl<'a> See<'a> {
     }
 
     fn place(&self, id: &str) -> Place {
-        Place::of(self.app, id, self.rooms.get(id).copied())
+        Place::of(self.app, id, self.room(id))
     }
 }
 

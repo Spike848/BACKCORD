@@ -429,6 +429,9 @@ impl Voice {
     /// Tells the core how calls send and play.
     pub fn apply(&self) {
         use backcord_core::{push_to_talk, volume};
+        // All of it, not only what `play_volumes` sets.
+        #[cfg(test)]
+        let _held = tests::hold_to_play();
         self.apply_input();
         backcord_core::studio::set_bitrate(
             self.studio_bitrate
@@ -517,7 +520,7 @@ impl Voice {
         // The tests make many windows at once, and each plays its volumes
         // as it opens: one checking them holds them meanwhile.
         #[cfg(test)]
-        let _held = (!tests::HOLDING.get()).then(tests::lock);
+        let _held = tests::hold_to_play();
         let gain = |value: Option<u16>| {
             let most = backcord_core::volume::MOST as u16;
             backcord_core::volume::from_slider(f32::from(value.unwrap_or(100).min(most)))

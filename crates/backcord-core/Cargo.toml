@@ -31,11 +31,12 @@ anyhow.workspace = true
 chrono.workspace = true
 # A Go Live stream's preview goes to Discord as a data URI.
 base64 = { version = "0.22", optional = true }
-# DeepFilterNet 3, through its Rust implementation libDF on tract: Discord
-# voice's noise suppression. The repository's last commit, ported to tract
-# 0.23; see vendor/deep_filter/README.backcord.md. `default-model` builds the
-# model's weights (MIT/Apache-2.0, 8 MB) into BACKCORD.
-deep_filter = { path = "../../vendor/deep_filter", default-features = false, features = ["tract", "default-model"], optional = true }
+# DeepFilterNet 3, through its Rust implementation libDF: Discord voice's
+# noise suppression. The repository's last commit, with the networks written
+# out rather than run by tract; see vendor/deep_filter/README.backcord.md.
+# `default-model` builds the model's weights (MIT/Apache-2.0, 8 MB) into
+# BACKCORD.
+deep_filter = { path = "../../vendor/deep_filter", default-features = false, features = ["dfn3", "default-model"], optional = true }
 directories.workspace = true
 # Unicode's emoji, their names and shortcodes: what `:name` finds and the
 # names Discord's settings keep emoji by (`emoji.rs`).
@@ -195,6 +196,12 @@ windows-core = "0.62"
 # Waiting on Windows' media controls' answers (`IAsyncOperation::join`).
 windows-future = "0.3"
 
+[target.'cfg(not(target_arch = "x86_64"))'.dependencies]
+# The networks are written out for x86-64; elsewhere tract runs them.
+deep_filter = { path = "../../vendor/deep_filter", default-features = false, features = ["tract", "default-model"], optional = true }
+
 [dev-dependencies]
+# With tract, which the networks written out are compared with (`noise.rs`).
+deep_filter = { path = "../../vendor/deep_filter", default-features = false, features = ["tract", "default-model"] }
 # Animated PNGs to read frame timings from, the version the image crate uses.
 png = "0.18"

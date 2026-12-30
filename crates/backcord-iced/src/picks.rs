@@ -187,8 +187,15 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
     let all = |on: &dyn Fn(&str) -> bool| state.picked.iter().all(|pick| on(&pick.user));
     // Those in voice, wherever each is now.
     let there = core.in_voice(&state.picked);
-    let all_there = |on: &dyn Fn(&VoicePerson) -> bool| {
-        !there.is_empty() && there.iter().all(|(_, person)| on(person))
+    // One on its way ticks before Discord says it back.
+    let asked = |deafen, said: fn(&VoicePerson) -> bool| {
+        !there.is_empty()
+            && there.iter().all(|(pick, person)| {
+                state
+                    .asked_voice
+                    .of(&pick.place, &pick.user, deafen)
+                    .unwrap_or_else(|| said(person))
+            })
     };
     let mut rows = vec![MenuRow {
         disabled: true,
@@ -203,8 +210,8 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
             MenuChoice::LocalMute => Some(all(&backcord_core::volume::muted)),
             MenuChoice::SoundboardMute => Some(all(&backcord_core::volume::soundboard_muted)),
             MenuChoice::BypassEffects => Some(all(&backcord_core::volume::effects_bypassed)),
-            MenuChoice::ServerMute => Some(all_there(&|person| person.server_muted)),
-            MenuChoice::ServerDeafen => Some(all_there(&|person| person.server_deafened)),
+            MenuChoice::ServerMute => Some(asked(false, |person| person.server_muted)),
+            MenuChoice::ServerDeafen => Some(asked(true, |person| person.server_deafened)),
             _ => None,
         };
         let starts = crate::place_menus::group_of(choice);

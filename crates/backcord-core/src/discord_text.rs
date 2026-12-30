@@ -81,6 +81,7 @@ mod membership;
 mod open_channel;
 mod overwrites;
 mod own_people;
+mod own_pictures;
 mod own_profile;
 mod ownership;
 mod paced;
@@ -226,6 +227,15 @@ pub enum Done {
         room: String,
         url: String,
         frame: Arc<Picture>,
+    },
+    /// The picture of a file going with the message sent under `nonce`, at
+    /// its place among them, decoded from the file itself; none for one that
+    /// can't be.
+    OwnPicture {
+        room: String,
+        nonce: String,
+        at: usize,
+        picture: Option<Arc<Picture>>,
     },
     Image {
         room: String,

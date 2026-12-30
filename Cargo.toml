@@ -63,7 +63,7 @@ discord = ["backcord-core/discord", "backcord-core/default"]
 # links, starting at sign-in, updates, the icon, pasted and copied pictures
 # and keybinds. Without it the program has only the commands that need no
 # window.
-desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:zstd-safe", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:winit", "dep:wry", "dep:webview2-com", "dep:chrono"]
+desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:zstd-safe", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:tokio", "dep:winit", "dep:wry", "dep:webview2-com", "dep:chrono"]
 
 [dependencies]
 anyhow.workspace = true
@@ -100,6 +100,11 @@ raw-window-handle = { version = "0.6.2", optional = true }
 # The tray's and the window's icons drawn from their SVGs; the version
 # backcord-core already builds, without text.
 resvg = { version = "0.49", default-features = false, optional = true }
+# An update's sums and their signature asked for together, and on Linux the
+# GlobalShortcuts portal's signals as a stream. Already in the tree through iced.
+futures-util = { workspace = true, optional = true }
+# The pause before an update's download goes on after a cut. In the tree already.
+tokio = { workspace = true, optional = true }
 
 # Desktop notifications through the freedesktop service, on the session bus
 # the keyring already uses.
@@ -117,10 +122,9 @@ wayland-backend = { version = "0.3.17", features = ["client_system"], optional =
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 # The tray icon, as a StatusNotifierItem on the same bus; pure Rust, on the zbus above.
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"], optional = true }
-# Keybinds in any app: the GlobalShortcuts portal's signals as a stream and
-# XInput 2's raw key events on X11. Both are already in the tree, through
-# zbus and winit. x11rb also reads the X11 clipboard for a paste.
-futures-util = { workspace = true, optional = true }
+# Keybinds in any app: XInput 2's raw key events on X11, beside the portal's
+# signals above. Already in the tree through winit. x11rb also reads the X11
+# clipboard for a paste.
 x11rb = { version = "0.13.2", default-features = false, features = ["xinput"], optional = true }
 
 # The tray icon, giving memory back while the window is closed, the event a
@@ -204,9 +208,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# DeepFilterNet, the Discord microphone's noise suppression, runs on tract.
-# Unoptimized it can't keep up with the microphone, and tract-core's debug
-# assertions reject the model's graph ("duplicate name /convt3/Conv.bias").
+# DeepFilterNet, the Discord microphone's noise suppression: unoptimized it
+# can't keep up with the microphone. Its tests compare it with tract, whose
+# debug assertions reject the model's graph ("duplicate name
+# /convt3/Conv.bias").
 [profile.dev.package.tract-core]
 opt-level = 3
 debug-assertions = false
@@ -255,3 +260,19 @@ debug = "line-tables-only"
 inherits = "measure"
 # Tests link quicker without the lines `measure` keeps for profilers.
 debug = false
+
+# To try: `fast` with this repository's own crates optimized less, which
+# compile sooner and run slower. Nothing uses it unless asked, with
+# `--profile light`; its builds go in target/light. Never measure with it.
+[profile.light]
+inherits = "fast"
+[profile.light.package.backcord]
+opt-level = 1
+[profile.light.package.backcord-core]
+opt-level = 1
+[profile.light.package.backcord-discord]
+opt-level = 1
+[profile.light.package.backcord-iced]
+opt-level = 1
+[profile.light.package.backcord-iced-kit]
+opt-level = 1

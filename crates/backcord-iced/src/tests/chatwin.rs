@@ -470,6 +470,115 @@ fn a_chat_window_hushes_only_what_is_read_in_it_and_comes_back_to_its_own() {
     chatwin::set_child(None);
 }
 
+/// What's kept of its conversation shows before Discord answered, with none
+/// of the messages that come meanwhile: the main window tells of those.
+#[test]
+fn a_chat_window_hushes_nothing_before_its_account_is_there() {
+    let focus = || -> Vec<String> {
+        let mut said = chatwin::SAID.take();
+        said.retain(|line| line.starts_with("focus "));
+        said
+    };
+    let (mut app, _folder) = preview();
+    let [(room, _), _] = channels(&app);
+    app.client
+        .dispatch(backcord_core::application::Action::OpenChat(room.clone()));
+    chatwin::set_child(Some(&room));
+    focus();
+    chatwin::tell_main(&app);
+    assert!(focus().is_empty(), "open, but not connected");
+    // Then it's told, and what's open isn't opened again.
+    let version = app.client.state().selection_version;
+    let _ = app.update(Message::ChatWin(Event::Show));
+    assert_eq!(focus(), ["focus 1"]);
+    assert_eq!(app.client.state().selected.as_ref(), Some(&room));
+    assert_eq!(app.client.state().selection_version, version);
+    chatwin::set_child(None);
+}
+
+/// The per-game settings of a call in a chat window go by the games the main
+/// window finds: each window hears them as it opens and as they change.
+/// Only the first chat window heard of the games as it opened: a call in the
+/// next one went without its game's settings until something else changed.
+#[test]
+fn each_chat_window_hears_which_games_run_as_it_opens() {
+    use backcord_core::backcord_discord::own_activity::Running;
+    let told = || {
+        let told = chatwin::TOLD.take();
+        told.iter()
+            .filter(|line| line.starts_with("games "))
+            .count()
+    };
+    let (mut app, _folder) = preview();
+    turn_on(&mut app);
+    let [(room, _), (other, _)] = channels(&app);
+    chatwin::RUNNING.with(|running| {
+        running.send_modify(|now| {
+            *now = Running {
+                session: 1,
+                games: vec!["Chess".to_owned()].into(),
+                looked: true,
+            };
+        });
+    });
+    let _ = app.update(Message::ChatWin(Event::Open(room)));
+    assert_eq!(told(), 1, "the first");
+    let _ = app.update(Message::ChatWin(Event::Open(other)));
+    // `TOLD` has a line for each window it's written to.
+    assert_eq!(told(), 2, "the next, and the first again");
+    let _ = app.update(Message::Nothing);
+    assert_eq!(told(), 0, "nothing changed");
+}
+
+#[test]
+fn the_chat_windows_hear_which_games_run() {
+    use backcord_core::backcord_discord::own_activity::Running;
+    let running = |session, games: &[&str], looked| Running {
+        session,
+        games: games.iter().map(|game| (*game).to_owned()).collect(),
+        looked,
+    };
+    let told = || -> Vec<String> {
+        let mut told = chatwin::TOLD.take();
+        told.retain(|line| line.starts_with("games "));
+        told
+    };
+    let (mut app, _folder) = preview();
+    turn_on(&mut app);
+    let [(room, _), (other, _)] = channels(&app);
+    let chess = running(1, &["Chess", "Say \"hi\"\n"], true);
+    chatwin::tell_games(&chess);
+    assert!(told().is_empty(), "no chat window");
+    let _ = app.update(Message::ChatWin(Event::Open(room)));
+    chatwin::tell_games(&running(0, &[], false));
+    assert!(told().is_empty(), "no session yet");
+    chatwin::tell_games(&running(1, &[], false));
+    chatwin::tell_games(&chess);
+    chatwin::tell_games(&chess);
+    let lines = told();
+    assert_eq!(lines.len(), 2, "once a change: {lines:?}");
+    assert!(lines.iter().all(|line| line.lines().count() == 1));
+    let heard = |line: &str| match chatwin::heard(line) {
+        Some(Event::Games(games, looked)) => (games, looked),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(heard(&lines[0]), (vec![], false), "it hasn't looked yet");
+    assert_eq!(heard(&lines[1]), (chess.games.to_vec(), true));
+    // One opened later hears what the first did, which hears it again:
+    // `TOLD` has a line for each window it's written to.
+    let _ = app.update(Message::ChatWin(Event::Open(other)));
+    told();
+    chatwin::tell_games(&chess);
+    assert_eq!(told(), [lines[1].clone(), lines[1].clone()]);
+    // A line cut short changes nothing.
+    assert!(chatwin::heard("games [[\"Che").is_none());
+    // A chat window tells nobody.
+    chatwin::set_child(Some("riley"));
+    chatwin::tell_games(&running(2, &[], true));
+    assert!(told().is_empty());
+    chatwin::set_child(None);
+}
+
 /// An update that was ready ended BACKCORD, and with it a call in a chat
 /// window.
 #[test]
@@ -708,9 +817,49 @@ fn the_chat_windows_open_at_the_end_open_again_at_the_start_when_asked() {
     );
     let mut app = start(&folder, true);
     let _ = app.sync();
+    assert_eq!(asked(), ["riley"], "one at a time");
+    let _ = app.sync();
+    assert_eq!(asked().len(), 1);
+    let next = |app: &mut App| {
+        let _ = app.update(Message::ChatWin(Event::OpenNext));
+    };
+    next(&mut app);
     assert_eq!(asked(), ["riley", "games"]);
+    next(&mut app);
     let _ = app.sync();
     assert_eq!(asked().len(), 2, "once");
+    // Those still to open when BACKCORD ends stay in the list.
+    let open = chatwin::read_kept(folder.path()).open;
+    assert_eq!(open.len(), 2, "{open:?}");
+
+    // One opened by hand meanwhile isn't brought forward again, and none
+    // follows once the account goes.
+    SPAWNED.with_borrow_mut(Vec::clear);
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({"open": ["riley", "games", "general"]}),
+    );
+    chatwin::forget_start();
+    let mut app = start(&folder, true);
+    let _ = app.sync();
+    let _ = app.update(Message::ChatWin(Event::Open("games".into())));
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    next(&mut app);
+    assert_eq!(asked(), ["riley", "games", "general"]);
+    assert!(!chatwin::TOLD.with_borrow(|told| told.iter().any(|line| line == "front")));
+    SPAWNED.with_borrow_mut(Vec::clear);
+    chatwin::forget_start();
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({"open": ["riley", "games"]}),
+    );
+    let mut app = start(&folder, true);
+    let _ = app.sync();
+    chatwin::signed_out(folder.path());
+    next(&mut app);
+    assert_eq!(asked(), ["riley"]);
 
     // Not asked, those kept are forgotten.
     SPAWNED.with_borrow_mut(Vec::clear);

@@ -376,6 +376,7 @@ impl Discord {
         guild: &str,
         body: &Value,
     ) -> Result<server_settings::ServerProfile> {
+        let _changing = self.kept_settings.changing(guild);
         let profile = self.api.modify_server_profile(guild, body).await?;
         Ok(server_settings::parse_profile(guild, &profile))
     }
@@ -393,6 +394,7 @@ impl Discord {
         guild: &str,
         body: &Value,
     ) -> Result<server_settings::ServerTag> {
+        let _changing = self.kept_settings.changing(guild);
         let profile = self.api.modify_server_profile(guild, body).await?;
         Ok(server_settings::parse_tag(guild, &profile))
     }
@@ -672,18 +674,28 @@ impl Discord {
         }
     }
 
-    /// The collectibles this account owns, and those the shop sells now,
-    /// for the profile editor's choices. A shop that doesn't answer leaves
-    /// its list empty.
+    /// The collectibles the shop sells now, for the profile editor's choices,
+    /// after `owned` has taken those this account owns: a small answer, which
+    /// doesn't wait for the shop's catalog. Without what's owned the catalog
+    /// isn't waited for either.
     pub async fn wardrobe(
         &self,
-    ) -> Result<(Vec<crate::wardrobe::Item>, Vec<crate::wardrobe::Item>)> {
-        let (owned, shop) = tokio::join!(
-            self.api.collectibles_purchases(),
-            self.api.collectibles_categories()
-        );
-        let owned = crate::wardrobe::owned(&owned?);
-        let shop = match shop.map(|answer| serde_json::from_slice::<Value>(&answer)) {
+        owned: impl FnOnce(Vec<crate::wardrobe::Item>),
+    ) -> Result<Vec<crate::wardrobe::Item>> {
+        let mine = async {
+            let answer = self.api.collectibles_purchases().await?;
+            owned(crate::wardrobe::owned(&answer));
+            anyhow::Ok(())
+        };
+        let shop = async { anyhow::Ok(self.wardrobe_shop().await) };
+        let ((), shop) = tokio::try_join!(mine, shop)?;
+        Ok(shop)
+    }
+
+    /// The collectibles the shop sells now; none when it doesn't answer.
+    async fn wardrobe_shop(&self) -> Vec<crate::wardrobe::Item> {
+        let shop = self.api.collectibles_categories().await;
+        match shop.map(|answer| serde_json::from_slice::<Value>(&answer)) {
             Ok(Ok(answer)) => crate::wardrobe::shop(&answer, now_ms()),
             Ok(Err(error)) => {
                 tracing::warn!(%error, "could not read the shop's collectibles");
@@ -693,8 +705,7 @@ impl Discord {
                 tracing::warn!(%error, "could not fetch the shop's collectibles");
                 Vec::new()
             }
-        };
-        Ok((owned, shop))
+        }
     }
 
     /// This account's badges, every one Discord has, those owned in the

@@ -53,6 +53,8 @@ pub struct Settle<M> {
     /// Within this far of the list's start every report goes on, for what
     /// fades or moves with its first pixels.
     near: f32,
+    /// Offsets a report goes on as the list passes, whatever its step.
+    edges: Vec<f32>,
 }
 
 impl<M: Clone + 'static> Settle<M> {
@@ -71,7 +73,35 @@ impl<M: Clone + 'static> Settle<M> {
         hover: fn(&M) -> Option<Pointed>,
         near: f32,
     ) -> Wrap<'a, Self, M> {
-        Wrap::new(child, Self { pick, hover, near })
+        let edges = Vec::new();
+        Wrap::new(
+            child,
+            Self {
+                pick,
+                hover,
+                near,
+                edges,
+            },
+        )
+    }
+
+    /// As [`Settle::new`], passing on a report as soon as the list passes
+    /// one of `edges`, the offsets where something that must know (a video
+    /// made only while it's in sight) comes into sight or leaves it.
+    pub fn at_edges<'a>(
+        child: impl Into<Element<'a, M>>,
+        pick: fn(&M) -> Option<&Viewport>,
+        edges: Vec<f32>,
+    ) -> Wrap<'a, Self, M> {
+        Wrap::new(
+            child,
+            Self {
+                pick,
+                hover: |_| None,
+                near: 0.0,
+                edges,
+            },
+        )
     }
 }
 
@@ -113,6 +143,13 @@ impl Seen {
             || self.size != last.size
             || self.content != last.content
     }
+}
+
+/// Whether the list came to one of `edges`, or passed it, from `last` to
+/// `now`.
+fn passed(edges: &[f32], last: f32, now: f32) -> bool {
+    let (from, to) = (last.min(now), last.max(now));
+    from < to && edges.iter().any(|edge| (from..=to).contains(edge))
 }
 
 pub struct SettleState<M> {
@@ -268,7 +305,9 @@ impl<M: Clone + 'static> Hooks<M> for Settle<M> {
             let since = state.held.take().map_or(now, |(_, since)| since);
             if still
                 || now.duration_since(since) >= SETTLE_LONG
-                || state.last.is_none_or(|last| seen.matters(&last, self.near))
+                || state.last.is_none_or(|last| {
+                    seen.matters(&last, self.near) || passed(&self.edges, last.offset, seen.offset)
+                })
             {
                 state.last = Some(seen);
                 shell.publish(message);
@@ -423,6 +462,49 @@ mod tests {
         assert!(offsets.len() <= 3, "{offsets:?}");
         let end = *offsets.last().expect("reports");
         assert!((end - WHEEL_NOTCH).abs() < 0.5, "{offsets:?}");
+    }
+
+    #[test]
+    fn an_edge_is_passed_from_either_side_and_as_its_reached() {
+        let edges = [100.0, 250.0];
+        assert!(passed(&edges, 90.0, 110.0) && passed(&edges, 110.0, 90.0));
+        assert!(passed(&edges, 90.0, 100.0) && passed(&edges, 100.0, 101.0));
+        assert!(!passed(&edges, 101.0, 249.0));
+        assert!(!passed(&edges, 100.0, 100.0), "it didn't move");
+        assert!(!passed(&[], 0.0, 1000.0));
+    }
+
+    /// Something that comes into sight at an edge is told as it does, not
+    /// once the list stops.
+    #[test]
+    fn a_notch_over_an_edge_reports_there() {
+        let edge = WHEEL_NOTCH / 2.0;
+        let list = Settle::at_edges(
+            scroll_view(Space::new().width(300).height(2000))
+                .on_scroll(Message::Scrolled)
+                .width(300)
+                .height(400),
+            |message| match message {
+                Message::Scrolled(viewport) => Some(viewport),
+                _ => None,
+            },
+            vec![edge],
+        );
+        let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 400.0), list);
+        ui.point_at(Point::new(150.0, 207.0));
+        let start = Instant::now();
+        ui.simulate([frame(start), notch()]);
+        for at in 1..=40 {
+            ui.simulate([frame(start + Duration::from_millis(16 * at))]);
+        }
+        let (offsets, _) = heard(ui);
+        assert!(offsets.len() <= 5, "{offsets:?}");
+        let first = offsets.iter().position(|offset| *offset >= edge);
+        let first = first.expect("past the edge");
+        assert!(
+            offsets[first] < WHEEL_NOTCH - 0.5,
+            "told on its way past, not at its end: {offsets:?}"
+        );
     }
 
     #[test]

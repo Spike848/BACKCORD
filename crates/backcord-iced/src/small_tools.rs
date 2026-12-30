@@ -67,8 +67,8 @@ pub struct State {
     status_asked: bool,
     status_asking: bool,
     told: Vec<String>,
-    /// Voice State Export: the file and what it holds.
-    voice: Option<(PathBuf, String)>,
+    /// Voice State Export: the file.
+    voice: Option<PathBuf>,
 }
 
 /// Image Colour Picker in the viewer: picking, and the colour picked.
@@ -321,8 +321,10 @@ pub fn clock(prefs: &Prefs) -> Option<String> {
 
 // Voice State Export.
 
-/// The call as the file says it.
-pub fn voice_json(voice: &backcord_core::voice::State) -> String {
+/// The call as the file says it. Who speaks is read as it is now: the lights
+/// that turn are written by [`voice_turned`], with nothing told to the
+/// window.
+fn voice_said(voice: &backcord_core::voice::State) -> serde_json::Value {
     let people: Vec<serde_json::Value> = voice
         .participants
         .iter()
@@ -331,7 +333,7 @@ pub fn voice_json(voice: &backcord_core::voice::State) -> String {
                 "id": person.person,
                 "name": person.user,
                 "local": person.local,
-                "speaking": person.speaking.told() && person.connected,
+                "speaking": person.speaking.now() && person.connected,
                 "muted": person.muted,
                 "deafened": person.deafened,
                 "streaming": person.streaming,
@@ -348,7 +350,6 @@ pub fn voice_json(voice: &backcord_core::voice::State) -> String {
         "deafened": voice.deafened,
         "participants": people,
     })
-    .to_string()
 }
 
 /// Where the file goes: what's set, else the data folder's.
@@ -435,29 +436,55 @@ fn write_voice_soon(path: &Path, json: String) {
     }
 }
 
-/// The files Voice State Export has written, for [`voice_ended`].
-static EXPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// A file Voice State Export writes.
+struct Export {
+    path: PathBuf,
+    /// The call as it was last written there.
+    said: serde_json::Value,
+    written: String,
+    /// The light of each of its people, in its order, and whether they're
+    /// connected.
+    lights: Vec<(backcord_core::voice::Light, bool)>,
+}
 
-/// Leaves the file at `path` saying no call is on.
-fn no_call(path: &Path) {
-    write_voice_soon(path, voice_json(&Default::default()));
+/// The files Voice State Export writes. Whatever writes one holds it from
+/// reading the call to handing over the words, so an older one never goes
+/// last.
+static EXPORTED: Mutex<Vec<Export>> = Mutex::new(Vec::new());
+
+/// What the file says once no call is on.
+fn no_call() -> String {
+    voice_said(&Default::default()).to_string()
 }
 
 /// The file at `path` isn't written any more: it's left saying so.
 fn left(path: &Path) {
-    no_call(path);
-    EXPORTED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|exported| exported != path);
+    let mut exported = lock(&EXPORTED);
+    exported.retain(|export| export.path != path);
+    write_voice_soon(path, no_call());
+}
+
+/// Someone in the call began to speak, or stopped: the files say so, at
+/// once and whether or not the window shows, without a view built for it.
+pub fn voice_turned() {
+    for export in lock(&EXPORTED).iter_mut() {
+        let people = export.said["participants"].as_array_mut();
+        for (person, (light, connected)) in people.into_iter().flatten().zip(&export.lights) {
+            person["speaking"] = (light.now() && *connected).into();
+        }
+        let json = export.said.to_string();
+        if json != export.written {
+            write_voice_soon(&export.path, json.clone());
+            export.written = json;
+        }
+    }
 }
 
 /// BACKCORD ends, and its call with it: Voice State Export's files don't go
 /// on saying one is on.
 pub fn voice_ended() {
-    let exported = std::mem::take(&mut *EXPORTED.lock().unwrap_or_else(PoisonError::into_inner));
-    for path in exported {
-        lock(&VOICE_WAITING).insert(path, voice_json(&Default::default()));
+    for export in std::mem::take(&mut *lock(&EXPORTED)) {
+        lock(&VOICE_WAITING).insert(export.path, no_call());
     }
     // Here, as nothing waits for the thread once BACKCORD ends: with none
     // exported now too, as one just turned off may still be waiting.
@@ -471,14 +498,14 @@ pub fn voice_waits(path: &Path, json: &str) {
 }
 
 /// After each change: writes the call again when what the file says of it
-/// changed, in the main window. Turned off, or set to another file, the
-/// one before is left saying no call is on.
+/// changed, in the main window; who speaks, [`voice_turned`] writes. Turned
+/// off, or set to another file, the one before is left saying no call is on.
 pub fn voice_sync(app: &mut App) {
     if crate::chatwin::is_child() {
         return;
     }
     if !on(&app.layout.prefs, SmallTools::VoiceExport) {
-        if let Some((path, _)) = app.small_tools.voice.take() {
+        if let Some(path) = app.small_tools.voice.take() {
             left(&path);
         }
         return;
@@ -495,28 +522,38 @@ pub fn voice_sync(app: &mut App) {
             .mp6_text
             .insert(VOICE_WRITTEN.to_owned(), shown);
     }
-    let json = voice_json(&app.client.state().voice);
-    if app
-        .small_tools
-        .voice
-        .as_ref()
-        .is_some_and(|(at, written)| *at == path && *written == json)
+    if app.small_tools.voice.as_ref() != Some(&path)
+        && let Some(before) = app.small_tools.voice.replace(path.clone())
     {
-        return;
+        left(&before);
     }
-    if let Some((before, _)) = &app.small_tools.voice
-        && *before != path
-    {
-        left(before);
-    }
-    {
-        let mut exported = EXPORTED.lock().unwrap_or_else(PoisonError::into_inner);
-        if !exported.contains(&path) {
-            exported.push(path.clone());
+    let voice = &app.client.state().voice;
+    let mut exported = lock(&EXPORTED);
+    let said = voice_said(voice);
+    let written = said.to_string();
+    let lights = voice
+        .participants
+        .iter()
+        .map(|person| (person.speaking.clone(), person.connected))
+        .collect();
+    let export = Export {
+        path,
+        said,
+        written,
+        lights,
+    };
+    match exported.iter_mut().find(|one| one.path == export.path) {
+        Some(before) => {
+            if before.written != export.written {
+                write_voice_soon(&export.path, export.written.clone());
+            }
+            *before = export;
+        }
+        None => {
+            write_voice_soon(&export.path, export.written.clone());
+            exported.push(export);
         }
     }
-    write_voice_soon(&path, json.clone());
-    app.small_tools.voice = Some((path, json));
 }
 
 // Copy Spotify Song.
@@ -741,8 +778,7 @@ mod tests {
 
     #[test]
     fn the_call_is_written_as_json() {
-        let json: serde_json::Value =
-            serde_json::from_str(&voice_json(&Default::default())).expect("json");
+        let json: serde_json::Value = serde_json::from_str(&no_call()).expect("json");
         assert_eq!(json["connected"], false);
         assert_eq!(json["participants"], serde_json::json!([]));
     }

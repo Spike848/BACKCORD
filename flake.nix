@@ -34,6 +34,10 @@
         release = build { inherit pkgs commit date; release = true; };
         # The AppDir and runtime scripts/package-linux.py packs into the AppImage.
         appdir = import ./nix/appimage.nix { inherit pkgs; backcord = release; };
+        # The same two with the libraries compiled in a step Nix keeps between
+        # releases (scripts/build-appimage --keep-libraries).
+        release-kept = build { inherit pkgs commit date; release = true; keepLibraries = true; };
+        appdir-kept = import ./nix/appimage.nix { inherit pkgs; backcord = release-kept; };
         default = backcord;
       };
     };

@@ -210,6 +210,55 @@ impl Drop for LanguageHere {
 /// A template: the English's pieces around its `{}`s, and the translation.
 type Template = (Vec<&'static str>, &'static str);
 
+/// A table's templates, longest English first, so the most specific matches
+/// first.
+struct Templates {
+    all: Vec<Template>,
+    /// The places in `all` of those whose English starts with words, by its
+    /// first byte, and of those that start with a `{}`; each in order.
+    starts: HashMap<u8, Vec<u32>>,
+    open: Vec<u32>,
+}
+
+impl Templates {
+    fn new(all: Vec<Template>) -> Self {
+        let mut starts: HashMap<u8, Vec<u32>> = HashMap::new();
+        let mut open = Vec::new();
+        for (at, (pieces, _)) in (0u32..).zip(&all) {
+            match pieces.first().and_then(|first| first.bytes().next()) {
+                Some(first) => starts.entry(first).or_default().push(at),
+                None => open.push(at),
+            }
+        }
+        Self { all, starts, open }
+    }
+
+    /// Those `english` may fit, in order: the rest start with another
+    /// letter.
+    fn may_fit<'a>(&'a self, english: &str) -> impl Iterator<Item = &'a Template> + use<'a> {
+        let first = english.bytes().next();
+        let mut starts = first
+            .and_then(|first| self.starts.get(&first))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .peekable();
+        let mut open = self.open.iter().peekable();
+        std::iter::from_fn(move || {
+            let words_first = match (starts.peek(), open.peek()) {
+                (Some(start), Some(open)) => start < open,
+                (start, _) => start.is_some(),
+            };
+            let next = if words_first {
+                starts.next()
+            } else {
+                open.next()
+            };
+            next.map(|&at| &self.all[at as usize])
+        })
+    }
+}
+
 /// Parts an English label from which of its meanings it has, where another
 /// language has a word for each: `Medium##size`. It's part of the key, and
 /// never shows.
@@ -233,7 +282,7 @@ struct Words {
     language: Language,
     text: &'static str,
     table: OnceLock<HashMap<&'static str, &'static str>>,
-    templates: OnceLock<Vec<Template>>,
+    templates: OnceLock<Templates>,
     /// What [`t`] made lately.
     known: OnceLock<Mutex<Known>>,
 }
@@ -258,9 +307,7 @@ impl Words {
         self.table.get_or_init(|| self.lines().collect())
     }
 
-    /// The table's templates, longest English first, so the most specific
-    /// matches first.
-    fn templates(&self) -> &[Template] {
+    fn templates(&self) -> &Templates {
         self.templates.get_or_init(|| {
             let mut templates: Vec<Template> = self
                 .table()
@@ -271,7 +318,7 @@ impl Words {
             templates.sort_by_key(|(pieces, _)| {
                 std::cmp::Reverse(pieces.iter().map(|piece| piece.len()).sum::<usize>())
             });
-            templates
+            Templates::new(templates)
         })
     }
 }
@@ -416,7 +463,7 @@ impl Words {
         if depth > 2 {
             return english.to_owned();
         }
-        for (pieces, translated) in self.templates() {
+        for (pieces, translated) in self.templates().may_fit(english) {
             if let Some(words) = fit(pieces, english) {
                 // "{} days" in another template's place is a count, not a
                 // name that ends in the same word ("Happy days").
@@ -984,6 +1031,7 @@ mod tests {
     fn a_name_in_a_template_stays_a_name() {
         let template = italian()
             .templates()
+            .all
             .iter()
             .find(|(pieces, _)| pieces.len() == 2 && !pieces[0].is_empty())
             .expect("a template with one place");
@@ -996,6 +1044,65 @@ mod tests {
         assert!(!named.contains(&voice) || voice == "Voice", "{named}");
         let worded = translate(&english("today"), 0);
         assert!(worded.contains(&today), "{worded}");
+    }
+
+    /// The texts every line with a place makes, with a count and with a name
+    /// in it, and some no line makes.
+    fn made_texts(words: &Words) -> Vec<String> {
+        let mut texts: Vec<String> = ["", "{}", "3", "è vero", "Ann and Bo", "No such words."]
+            .map(str::to_owned)
+            .into();
+        for (english, _) in words.lines().filter(|(english, _)| english.contains("{}")) {
+            texts.extend(["3", "Ann Lee"].map(|word| english.replace("{}", word)));
+        }
+        texts
+    }
+
+    /// Those left out because they start otherwise never fit: each text of
+    /// each table fits the same templates, in the same order, as when all
+    /// were tried. A line with no place is found before any template.
+    #[test]
+    fn a_text_fits_the_same_templates_as_when_all_were_tried() {
+        let mut tables = vec![italian(), &ONES];
+        tables.extend(Language::PARTIAL.into_iter().filter_map(Language::words));
+        for words in tables {
+            let templates = words.templates();
+            let grouped: usize = templates.starts.values().map(Vec::len).sum();
+            assert_eq!(grouped + templates.open.len(), templates.all.len());
+            for text in made_texts(words) {
+                let fits = |template: &&Template| fit(&template.0, &text).is_some();
+                let every: Vec<&Template> = templates.all.iter().filter(fits).collect();
+                let tried: Vec<&Template> = templates.may_fit(&text).filter(fits).collect();
+                assert_eq!(tried, every, "{:?} {text:?}", words.language);
+            }
+        }
+    }
+
+    /// What finding a new text's template costs in Italian, each tried in
+    /// turn as it was and only those that start as the text does.
+    #[test]
+    #[ignore = "measures what a new text costs; run it by name with --ignored --nocapture"]
+    fn template_cost() {
+        let templates = italian().templates();
+        let texts = made_texts(italian());
+        let time = |find: &dyn Fn(&str) -> bool| {
+            let started = std::time::Instant::now();
+            let found = texts.iter().filter(|text| find(text)).count();
+            (found, started.elapsed() / texts.len() as u32)
+        };
+        let (found, every) = time(&|text| {
+            let mut all = templates.all.iter();
+            all.any(|(pieces, _)| fit(pieces, text).is_some())
+        });
+        let (same, grouped) = time(&|text| {
+            let mut some = templates.may_fit(text);
+            some.any(|(pieces, _)| fit(pieces, text).is_some())
+        });
+        assert_eq!(found, same);
+        let count = templates.all.len();
+        eprintln!(
+            "a new text, {count} templates: all tried {every:?}, by first letter {grouped:?}"
+        );
     }
 
     /// A game's or a server's name with "of", "and" or "or" in it isn't

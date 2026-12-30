@@ -244,6 +244,61 @@ fn the_lists_of_roles_ask_discord_nothing() {
     assert_eq!(roles(&app).report, None, "a role opened puts it away");
 }
 
+/// A list kept is the one worked out anew, and is made again once the roles
+/// or a channel changed.
+#[test]
+fn a_kept_list_of_roles_follows_what_it_was_made_from() {
+    let mut app = helpers();
+    let mut kept = KeptReport::default();
+    let first = app.role_report_kept(RoleReport::Unused, &mut kept);
+    assert_eq!(*first, app.role_report(RoleReport::Unused));
+    let again = app.role_report_kept(RoleReport::Unused, &mut kept);
+    assert!(Arc::ptr_eq(&first, &again), "not worked out twice");
+    let other = app.role_report_kept(RoleReport::Powerful, &mut kept);
+    assert_eq!(*other, app.role_report(RoleReport::Powerful));
+
+    // A channel's permissions name Helpers now.
+    app.role_report_kept(RoleReport::Unused, &mut kept);
+    change_server(&mut app, |server| {
+        server.put_channel(&json!({
+            "id": "11", "type": 0, "name": "general", "position": 0,
+            "permission_overwrites": [{"id": "30", "type": 0, "allow": "1024", "deny": "0"}],
+        }));
+    });
+    let now = app.role_report_kept(RoleReport::Unused, &mut kept);
+    assert_eq!(*now, app.role_report(RoleReport::Unused));
+    assert_ne!(now, first);
+
+    // Helpers is held.
+    app.apply(Event::RoleHolders {
+        server: SERVER.into(),
+        role: "30".into(),
+        result: Ok(vec![]),
+        count: Some(4),
+    });
+    let held = app.role_report_kept(RoleReport::Unused, &mut kept);
+    assert_eq!(*held, app.role_report(RoleReport::Unused));
+    assert_ne!(held, now);
+}
+
+#[test]
+fn the_servers_roles_kept_follow_the_server() {
+    let mut app = granting(permission::MANAGE_ROLES);
+    let mut kept = KeptRoles::default();
+    let first = app.server_roles_kept(SERVER, &mut kept);
+    assert_eq!(*first, *app.server_roles(SERVER));
+    assert!(Arc::ptr_eq(
+        &first,
+        &app.server_roles_kept(SERVER, &mut kept)
+    ));
+    change_server(&mut app, |server| {
+        server.put_role(&json!({"id": "60", "name": "New", "position": 5, "permissions": "0"}));
+    });
+    let now = app.server_roles_kept(SERVER, &mut kept);
+    assert_eq!(*now, *app.server_roles(SERVER));
+    assert_eq!(now[0].name, "New");
+}
+
 fn make(app: &mut Application, text: &str) -> Vec<Effect> {
     app.dispatch(Action::RoomTemplate(RoomTemplateInput::Make {
         server: SERVER.into(),

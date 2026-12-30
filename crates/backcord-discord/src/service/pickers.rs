@@ -85,7 +85,7 @@ impl Discord {
     pub async fn favorite_gifs_and_emojis(
         &self,
     ) -> Result<(Vec<crate::gifs::Favorite>, crate::frecency::Emojis)> {
-        let settings = self.api.frecency_settings().await?;
+        let settings = self.used_settings().await?;
         let favorites = crate::gifs::read_favorites(&settings).unwrap_or_default();
         keep_favorite_gifs(favorites.clone()).await;
         Ok((
@@ -94,17 +94,34 @@ impl Discord {
         ))
     }
 
+    /// The account's second settings, read whole, with the places and
+    /// commands used kept for those who ask for them next.
+    async fn used_settings(&self) -> Result<String> {
+        let asked = self.used.asking();
+        let settings = self.api.frecency_settings().await?;
+        self.used.keep(&settings, &asked);
+        Ok(settings)
+    }
+
     /// The servers and channels this account used, by id, as Discord's
     /// clients counted them; see [`crate::frecency`].
     pub async fn places_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
-        let settings = self.api.frecency_settings().await?;
+        if let Some(kept) = self.used.take_places() {
+            return Ok(kept);
+        }
+        let settings = self.used_settings().await?;
+        self.used.take_places();
         Ok(crate::frecency::read_places(&settings).unwrap_or_default())
     }
 
     /// The app commands this account used, and when, as Discord's clients
     /// count them.
     pub async fn commands_used(&self) -> Result<Vec<(String, crate::frecency::Uses)>> {
-        let settings = self.api.frecency_settings().await?;
+        if let Some(kept) = self.used.take_commands() {
+            return Ok(kept);
+        }
+        let settings = self.used_settings().await?;
+        self.used.take_commands();
         Ok(crate::frecency::read_commands(&settings).unwrap_or_default())
     }
 

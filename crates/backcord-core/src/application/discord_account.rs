@@ -1254,13 +1254,20 @@ impl Application {
             effects.extend(self.cache_emoji_pictures());
         }
         effects.extend(self.prefetch_gifs());
-        effects.extend(self.prefetch_server_icons());
+        // The main window fetches them into the disk cache that a chat window
+        // reads too, and keeps the Shop's catalog there.
+        let ahead = !scheduled::chat_window();
+        if ahead {
+            effects.extend(self.prefetch_server_icons());
+        }
         // The sticker picker's default packs, their pictures fetched ahead,
         // so it opens at once.
         effects.extend(self.load_sticker_packs());
         // The Shop's catalog and its first pictures, read ahead in the
         // background, so the Shop opens at once.
-        effects.extend(self.precache_shop());
+        if ahead {
+            effects.extend(self.precache_shop());
+        }
         // The profile frames and effects, kept and the shop's, so each card
         // wears its own at once.
         effects.extend(self.remember_account());
@@ -1523,6 +1530,8 @@ impl Application {
         self.state.accepting_agreements = false;
         self.forget_discord_work();
         effects.extend(self.show_lists());
+        // Its forum and pins, closed with its rooms, were just kept again.
+        self.forget_put_aside();
         effects
     }
 
@@ -1536,6 +1545,9 @@ impl Application {
         self.forget_bring_backs();
         self.scheduled_hold = Default::default();
         self.forget_unfinished();
+        // Nor what's kept to show at once.
+        self.forget_put_aside();
+        self.inbox_wait = None;
         let state = &mut self.state;
         state.drafts.retain(|room, _| other(room));
         state.compose.retain(|room, _| other(room));
@@ -1549,6 +1561,7 @@ impl Application {
         state.scheduled = Default::default();
         state.unsent = Arc::default();
         state.pending_server_voice.clear();
+        state.asked_voice.clear();
         state.slash = Default::default();
         state.app_commands = Default::default();
         state.places_used = PlacesUsed {

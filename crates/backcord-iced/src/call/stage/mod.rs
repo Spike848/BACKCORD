@@ -46,7 +46,7 @@ pub use layout::{
     CORNER, Focus, Pip, Slot, Stage, fake_muted, light, on_stage, problem, share_status, shown_at,
     tiles,
 };
-pub use pad::Pen;
+pub use pad::{Pen, Straight, Tells};
 
 /// The room a voice channel's stage leaves for the line over it and the
 /// controls under it.
@@ -1218,13 +1218,27 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
     // The glows of those speaking, above every tile, so the tiles beside
     // them don't cut them off where they begin: they fade out over them.
     let mut glows = tile::Glows::default();
+    // A large call's grid scrolls: only the tiles near its viewport are
+    // built, as a list's rows are, each of the others an empty place that
+    // glides, comes and goes the same. All while the keys are on something,
+    // which go from tile to tile, and over a stage's audience, whose page
+    // scrolls apart.
+    let all = full
+        || all_tiles()
+        || content <= size.height + 0.5
+        || crate::widgets::press::held().is_some()
+        || crate::call::stage_channel::crowd(app);
+    let scrolled = app.call.scrolled;
+    let near = |drawn: Rectangle| {
+        all || (drawn.y < scrolled + size.height + crate::sync::MARGIN
+            && drawn.y + drawn.height > scrolled - crate::sync::MARGIN)
+    };
     for (place, (slot, bounds)) in slots.iter().zip(&tiles).enumerate() {
         if bounds.width <= 0.0 || (full && focused != Some(place)) {
             continue;
         }
         let large = focused == Some(place);
         let tall = if large { bounds.height } else { least };
-        let tile = stage_tile(app, place, *slot, *bounds, tall, large, full);
         let key = keys[place].clone();
         let to = *bounds;
         let (from, since) = match glides.at.get(&key) {
@@ -1245,6 +1259,12 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
         if !full && let Some(ring) = ring(app, *slot) {
             glows.push(*bounds, tile::RADIUS, ring, from, since);
         }
+        // On its way from one place to another, it's built wherever it is.
+        let tile = if near(to) || tile_motion::glided(from, since, now) != Way::HOME {
+            stage_tile(app, place, *slot, to, tall, large, full)
+        } else {
+            Space::new().width(to.width).height(to.height).into()
+        };
         let tile = tile_motion::leaves(tile, leaving, key);
         let tile = tile_motion::join(tile, joined);
         let tile = tile_motion::glide(tile, from, since);
@@ -1261,9 +1281,9 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
     let mut room = size;
     room.height -= stage_foot(app, slots.len());
     // There always, so the stage keeps its shape as they speak and stop.
-    let tiles = layers.push(glows).width(size.width).height(content);
+    let drawn = layers.push(glows).width(size.width).height(content);
     // The bars apart, always second: a drag goes on as tiles come and go.
-    let grid = stack![tiles, side::bars(app, &slots, room)]
+    let grid = stack![drawn, side::bars(app, &slots, room)]
         .width(size.width)
         .height(content);
     // Over a stage's audience they scroll with it, in its page.
@@ -1277,11 +1297,47 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
             .clip(true)
             .into();
     }
-    scroll_view(grid)
-        .width(size.width)
-        .height(size.height)
-        .on_scroll(|viewport| Message::Call(Event::Scrolled(viewport.absolute_offset().y)))
-        .into()
+    // Told as a tile comes into sight or leaves it, whose camera starts or
+    // stops being made, and at the list's own steps, not at each frame.
+    crate::widgets::Settle::at_edges(
+        scroll_view(grid)
+            .width(size.width)
+            .height(size.height)
+            .on_scroll(|viewport| Message::Call(Event::StageScrolled(viewport))),
+        |message| match message {
+            Message::Call(Event::StageScrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+        sight_edges(&tiles, size.height),
+    )
+    .into()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Every tile built, as before only those near were: what it's measured
+    /// against.
+    pub static ALL_TILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn all_tiles() -> bool {
+    ALL_TILES.get()
+}
+
+#[cfg(not(test))]
+const fn all_tiles() -> bool {
+    false
+}
+
+/// Where a stage `height` high is scrolled to as each of its tiles comes
+/// into sight, or leaves it, as [`shown_at`] tells.
+pub fn sight_edges(tiles: &[Rectangle], height: f32) -> Vec<f32> {
+    tiles
+        .iter()
+        .filter(|tile| tile.width > 0.0)
+        .flat_map(|tile| [tile.y - height, tile.y + tile.height])
+        .collect()
 }
 
 /// The tiles from which the call's moving pictures play thriftily
@@ -1321,6 +1377,14 @@ fn slot_key(voice: &voice::State, slot: Slot) -> String {
         Slot::Stream(index) => format!("stream:{}", on_stage(voice)[index].id),
         Slot::Person(index) => on_stage(voice)[index].id.clone(),
     }
+}
+
+/// What the tile under the pointer shows, if one is.
+pub fn pointed_key(app: &App) -> Option<String> {
+    let place = app.call.pointed?;
+    let (slots, ..) = stage(app);
+    let slot = *slots.get(place)?;
+    Some(slot_key(&app.client.state().voice, slot))
 }
 
 /// The speaking ring of the tile at `slot`, top and foot, and its lamp, lit
@@ -1420,7 +1484,8 @@ fn stage_tile(
                         picture,
                         |stroke| Message::Call(Event::Board(Drawn::Begin(stroke))),
                         |spots| Message::Call(Event::Board(Drawn::More(spots))),
-                    );
+                    )
+                    .straight(&app.call.board.straight);
                     stack![framed, pad].into()
                 });
             }
@@ -2017,11 +2082,17 @@ pub fn person_marks(
     video_off: bool,
 ) -> Vec<(Icon, Color, Option<&'static str>)> {
     let danger = app.theme.danger;
+    // One this account just gave shows at once.
+    let state = app.client.state();
+    let server = |deafen, said| {
+        let room = state.voice.room.as_deref().unwrap_or_default();
+        state.asked_voice.marked(room, &person.person, deafen, said)
+    };
     let mut marks: Vec<_> = super::voice_marks(
         person.muted,
-        person.server_muted,
+        server(false, person.server_muted),
         person.deafened,
-        person.server_deafened,
+        server(true, person.server_deafened),
     )
     .map(|(icon, server, label)| (icon, if server { danger } else { tile::MARK }, Some(label)))
     .collect();
@@ -2260,8 +2331,9 @@ pub fn controls_away(app: &App) -> bool {
 }
 
 /// They show and may go, the pointer on none of them and no popup of theirs
-/// open: since when it's still. The window looks every [`REST_BEAT`], and
-/// acts once it's [`rested`].
+/// open: since when they show. The window looks every [`REST_BEAT`], and
+/// acts once the pointer, still since then or since its last move, has
+/// [`rested`].
 pub fn controls_resting(app: &App) -> Option<std::time::Instant> {
     app.call
         .stirred
@@ -2282,7 +2354,7 @@ pub fn wake_controls(app: &mut App) {
 }
 
 /// The pointer moved over the call full screen: its controls show, and
-/// stay while it keeps moving.
+/// stay while it keeps moving, as [`Moves`](super::awake::Moves) notes.
 pub fn stir_controls(app: &mut App) {
     if full_screen(app) {
         app.call.stirred = Some(std::time::Instant::now());
@@ -2293,7 +2365,10 @@ pub fn stir_controls(app: &mut App) {
 /// [`CONTROLS_STILL`], unless it's on them, one of their popups is open or
 /// the keys are on one.
 pub fn rest_controls(app: &mut App) {
-    let still = app.call.stirred.is_some_and(rested);
+    let still = app
+        .call
+        .stirred
+        .is_some_and(|stirred| rested(app.call.moves.since(stirred)));
     let keyed = crate::widgets::press::held().is_some();
     if still && !keyed && !app.call.on_controls && app.call.popup.is_none() {
         app.call.stirred = None;
@@ -2373,7 +2448,12 @@ pub fn full_screen_controls(app: &App, exit: Control) -> Element<'_, Message> {
                 .on_exit(Message::Call(Event::OnControls(false))),
         ));
     }
-    Stirs::new(layer.height(Length::Fill), !controls_awake(app)).into()
+    Stirs::new(
+        layer.height(Length::Fill),
+        app.call.stirred,
+        app.call.moves.clone(),
+    )
+    .into()
 }
 
 /// The frames of the screen this account shares, by their key.

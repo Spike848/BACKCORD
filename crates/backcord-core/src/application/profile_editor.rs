@@ -9,8 +9,8 @@
 use super::*;
 use crate::chat::typing_style::TypingStyle;
 use crate::chat::{
-    CollectibleKind, OwnProfile, Permission, PickedPicture, ProfileChange, ProfilePicture,
-    Wardrobe, Wishlist,
+    Collectible, CollectibleKind, OwnProfile, Permission, PickedPicture, ProfileChange,
+    ProfilePicture, Wardrobe, Wishlist,
 };
 
 /// The longest name, pronouns and bio Discord takes, in characters: a
@@ -101,6 +101,8 @@ pub struct ProfileEditor {
     /// The collectibles to choose from, asked for when their choice first
     /// opens.
     pub wardrobe: crate::chat::Wardrobe,
+    /// What the account owns of them came, and the shop's are on their way.
+    pub shop_coming: bool,
     /// The kind of collectible being worn or taken off, while Discord saves it.
     pub wearing: Option<crate::chat::CollectibleKind>,
     /// Why the last collectible didn't go on.
@@ -228,8 +230,10 @@ impl ProfileEditor {
         if self.wishlist == Wishlist::Loading {
             self.wishlist = Wishlist::Failed;
         }
-        if matches!(self.wardrobe, Wardrobe::Loading) {
+        // Without the shop's, it's asked for whole again as it next opens.
+        if matches!(self.wardrobe, Wardrobe::Loading) || self.shop_coming {
             self.wardrobe = Wardrobe::Failed(STOPPED.into());
+            self.shop_coming = false;
         }
         if matches!(self.badges, crate::chat::OwnBadges::Loading) {
             self.badges = crate::chat::OwnBadges::Failed(STOPPED.into());
@@ -674,6 +678,35 @@ impl Application {
     pub(super) fn wardrobe_loaded(&mut self, wardrobe: Wardrobe) {
         if let Some(editor) = self.state.edited_profile() {
             editor.wardrobe = wardrobe;
+            editor.shop_coming = false;
+        }
+    }
+
+    /// What the account owns came: it's there to choose from while the
+    /// shop's is on its way. The shop's already there, from an answer to an
+    /// editor closed since, stays.
+    pub(super) fn wardrobe_owned(&mut self, mine: Vec<Collectible>) {
+        let Some(editor) = self.state.edited_profile() else {
+            return;
+        };
+        if let Wardrobe::Loaded { owned, .. } = &mut editor.wardrobe {
+            *owned = mine;
+        } else {
+            editor.wardrobe = Wardrobe::Loaded {
+                owned: mine,
+                shop: Vec::new(),
+            };
+            editor.shop_coming = true;
+        }
+    }
+
+    /// What the shop sells came, after what the account owns.
+    pub(super) fn wardrobe_shop(&mut self, sold: Vec<Collectible>) {
+        if let Some(editor) = self.state.edited_profile()
+            && let Wardrobe::Loaded { shop, .. } = &mut editor.wardrobe
+        {
+            *shop = sold;
+            editor.shop_coming = false;
         }
     }
 

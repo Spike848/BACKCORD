@@ -450,6 +450,53 @@ fn typing_a_mention_searches_the_same_names_and_works_them_out_once() {
     assert!(app.take_mentions_found().is_none());
 }
 
+/// The search box names the same people, in the same order, as with every
+/// person and group copied to be matched.
+#[test]
+#[cfg(feature = "discord")]
+fn the_search_box_names_the_same_people_as_everyone_copied_would() {
+    let app = crowd("discord:10:21", 60);
+    let copied: Vec<Candidate> = app
+        .state
+        .mention_candidates()
+        .into_iter()
+        .filter(|candidate| !candidate.group && candidate.username.is_some())
+        .collect();
+    let other = |username: &str| Candidate {
+        name: "Sam".into(),
+        username: Some(username.into()),
+        mention: String::new(),
+        avatar: None,
+        color: None,
+        group: false,
+        channel: false,
+        voice: false,
+    };
+    assert!(copied.len() > 5);
+    let known = copied[2].username.clone().expect("a username");
+    let mut found = 0;
+    for word in ["", "s", "sa", "SAM", "sammy1", "zoe", "🎉", "x", "nobody"] {
+        for other in [None, Some(other("newcomer")), Some(other(&known))] {
+            let mut all = copied.clone();
+            if let Some(other) = &other
+                && !all.iter().any(|one| one.username == other.username)
+            {
+                all.push(other.clone());
+            }
+            for most in [1, 3, 100] {
+                let was: Vec<Candidate> = mention::matching(&all, word, most)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                found += was.len();
+                let now = app.state.people_named(word, most, other.clone());
+                assert_eq!(now, was, "{word:?}, at most {most}");
+            }
+        }
+    }
+    assert!(found > 0);
+}
+
 /// What a letter after an `@` costs with 1,000 members and 200 messages:
 /// everyone copied, twice, as it was, and as it is.
 #[test]

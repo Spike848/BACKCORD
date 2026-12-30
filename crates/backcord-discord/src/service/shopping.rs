@@ -53,31 +53,52 @@ impl Discord {
     /// this account owns, its Orbs and its saved payment methods. Only the
     /// catalog must come; the rest are empty when Discord doesn't send them.
     pub async fn shop(&self) -> Result<crate::shop::Shop> {
-        let (catalog, owned, orbs, sources) = tokio::join!(
-            self.api.shop_catalog(),
+        let (catalog, (account, _)) = tokio::join!(self.api.shop_catalog(), self.shop_own());
+        Ok(crate::shop::Shop {
+            categories: Self::keep_shop_catalog(&catalog?).await?,
+            ..account
+        })
+    }
+
+    /// What of the Shop is this account's alone, with no categories: for a
+    /// catalog just read ahead ([`Self::shop_catalog`]). Each part Discord
+    /// doesn't send is empty, as in [`Self::shop`]; only when none came does
+    /// it fail.
+    pub async fn shop_account(&self) -> Result<crate::shop::Shop> {
+        match self.shop_own().await {
+            (_, Some(error)) => Err(error),
+            (account, None) => Ok(account),
+        }
+    }
+
+    /// The SKUs this account owns, its Orbs and its saved payment methods,
+    /// and why they didn't come when none did.
+    async fn shop_own(&self) -> (crate::shop::Shop, Option<anyhow::Error>) {
+        let (owned, orbs, sources) = tokio::join!(
             self.api.collectibles_purchases(),
             self.api.orbs_balance(),
             self.api.payment_sources(),
         );
-        let categories = Self::keep_shop_catalog(&catalog?).await?;
-        let warn = |what: &str, error: &anyhow::Error| {
-            tracing::warn!(error = format!("{error:#}"), "could not fetch {what}");
-        };
-        Ok(crate::shop::Shop {
-            categories,
-            owned: owned
-                .inspect_err(|error| warn("the collectibles owned", error))
-                .map(|answer| crate::shop::owned(&answer))
-                .unwrap_or_default(),
-            orbs: orbs
-                .inspect_err(|error| warn("the Orbs balance", error))
-                .ok()
-                .and_then(|answer| crate::shop::balance(&answer)),
+        for (what, error) in [
+            ("the collectibles owned", owned.as_ref().err()),
+            ("the Orbs balance", orbs.as_ref().err()),
+            ("the payment methods", sources.as_ref().err()),
+        ] {
+            if let Some(error) = error {
+                tracing::warn!(error = format!("{error:#}"), "could not fetch {what}");
+            }
+        }
+        let none = owned.is_err() && orbs.is_err() && sources.is_err();
+        let account = crate::shop::Shop {
+            categories: Vec::new(),
+            owned: owned.as_ref().map(crate::shop::owned).unwrap_or_default(),
+            orbs: orbs.as_ref().ok().and_then(crate::shop::balance),
             sources: sources
-                .inspect_err(|error| warn("the payment methods", error))
-                .map(|answer| crate::shop::payment_sources(&answer))
+                .as_ref()
+                .map(crate::shop::payment_sources)
                 .unwrap_or_default(),
-        })
+        };
+        (account, owned.err().filter(|_| none))
     }
 
     /// The categories in the Shop's catalog Discord answered with, kept on

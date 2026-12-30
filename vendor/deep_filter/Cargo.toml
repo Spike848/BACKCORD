@@ -11,7 +11,7 @@ rust-version = "1.70"
 [lib]
 name = "df"
 path = "src/lib.rs"
-crate-type = ["cdylib", "rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "sample-hdf5"
@@ -64,18 +64,23 @@ bin = [
 ]
 wav-utils = ["dep:ndarray", "dep:hound"]
 use-jemalloc = ["dep:jemallocator"]
+# BACKCORD: DeepFilterNet 3 without tract.
+dfn3 = [
+  "dep:log",
+  "dep:rust-ini",
+  "dep:ndarray",
+  "dep:anyhow",
+  "dep:flate2",
+  "dep:tar",
+]
 tract = [
+  "dfn3",
   "transforms",
   "logging",
   "dep:tract-core",
   "dep:tract-onnx",
   "dep:tract-pulse",
   "dep:tract-hir",
-  "dep:rust-ini",
-  "dep:ndarray",
-  "dep:anyhow",
-  "dep:flate2",
-  "dep:tar",
 ]
 default-model = [] # Include default DFN3 model
 default-model-ll = [] # Include default DFN3 low latency model

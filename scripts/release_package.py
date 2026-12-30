@@ -12,6 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "README.md", "LICENSE", "THIRD_PARTY.md",
                 "flake.nix", "flake.lock", ".gitignore")
 SOURCE_DIRECTORIES = (".cargo", "src", "ui", "packaging", "crates", "scripts", "nix", "vendor", "testing", "docs")
+# The README's pictures and films, 42 MB that compress no further and nothing
+# builds with, stay out of the snapshot, which says where they are instead. The
+# small ones other docs are made of or link to go along.
+PICTURES = "docs/images/"
+SMALL_PICTURES = ("docs/images/funzioni/", "docs/images/readme/schema.png")
 OWN_NOTICES = {
     "THIRD_PARTY.md": "THIRD_PARTY.md",
     "crates/backcord-core/src/facefinder.LICENSE": "LICENSE-facefinder.txt",
@@ -91,9 +96,33 @@ def names_home(contents):
     return any(str(Path.home()).encode(encoding) in contents for encoding in ("utf-8", "utf-16-le"))
 
 
+def in_snapshot(name):
+    """Whether the tracked file `name` goes in the source snapshot."""
+    return not name.startswith(PICTURES) or name.startswith(SMALL_PICTURES)
+
+
+def say_where_pictures_are(source, commit):
+    """Tells, in the snapshot's README and in the pictures' folder, where the
+    pictures left out of it are."""
+    url = f"https://github.com/Spike848/BACKCORD/tree/{commit}/{PICTURES.rstrip('/')}"
+    readme = source / "README.md"
+    readme.write_text(
+        "> **Le immagini di questa pagina non sono in questo archivio**, per non raddoppiarne il peso: sono su\n"
+        f"> <{url}>.\n>\n"
+        "> This page's pictures aren't in this archive, which they would double in size. They are at the link above.\n\n"
+        + readme.read_text(encoding="utf-8"),
+        encoding="utf-8", newline="\n")
+    folder = source / PICTURES
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "README.md").write_text(
+        "# Pictures\n\nThe README's pictures and films aren't in this source archive: building BACKCORD\n"
+        f"doesn't need them, and they would double its size. They are at\n<{url}>.\n",
+        encoding="utf-8", newline="\n")
+
+
 def source_snapshot(metadata, base, temporary, destination):
-    """Zips the repository's tracked source to destination, with the exact
-    upstream RTC source the AGPL dependencies came from when the build has
+    """Zips the repository's tracked source to destination, without the
+    README's pictures (in_snapshot), and with the exact upstream RTC source the AGPL dependencies came from when the build has
     them. Returns whether it does."""
     source = temporary / f"{base}-source"
     source.mkdir()
@@ -101,9 +130,11 @@ def source_snapshot(metadata, base, temporary, destination):
     # ignored material.
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *SOURCE_FILES, *SOURCE_DIRECTORIES],
                                       cwd=ROOT, timeout=30).decode().split("\0")
-    for name in filter(None, tracked):
+    for name in filter(in_snapshot, filter(None, tracked)):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, source / name)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, timeout=30).decode().strip()
+    say_where_pictures_are(source, commit)
     # Only the Matrix flavour builds the AGPL RTC dependencies.
     rtc = next((package for package in metadata["packages"] if package["name"] == "matrix-rtc-core"), None)
     if rtc:

@@ -162,13 +162,93 @@ struct Inner {
     height: f32,
     /// The text has styled runs, which a layout without them undoes.
     styled: bool,
+    reading: Reading,
     /// The misspelled words' byte ranges, and the spellcheck's generation
-    /// and the text's hash they were found for.
+    /// and the text's ([`Reading::version`]) they were found for.
     misspelled: Vec<Range<usize>>,
     spelled: Option<(u64, u64)>,
     /// How far a one-line field's text is scrolled left, to keep the caret
     /// in view.
     scroll_x: f32,
+}
+
+/// The styled runs of a field's text, by byte offsets in it.
+type Styled = Arc<Vec<(Range<usize>, Mark)>>;
+
+/// The editor's text as a layout last read it, and what was read in it: a
+/// layout comes with every view, and most find the text as it was.
+#[derive(Default)]
+struct Reading {
+    text: String,
+    /// Goes up as `text` changes.
+    version: u64,
+    /// The styled runs, with whether Markdown was read and the bold pills
+    /// they're for.
+    runs: Option<(bool, Vec<Range<usize>>, Styled)>,
+}
+
+impl Reading {
+    /// Reads `editor`'s text again if it changed.
+    fn follow(&mut self, editor: &Editor) {
+        if self.holds(editor) {
+            return;
+        }
+        self.text = whole(editor);
+        self.version += 1;
+        self.runs = None;
+    }
+
+    /// Whether `editor`'s text is the one read, as [`whole`] gives it.
+    fn holds(&self, editor: &Editor) -> bool {
+        let mut left = self.text.as_str();
+        for (index, line) in editor.buffer().lines.iter().enumerate() {
+            let rest = if index > 0 {
+                left.strip_prefix('\n')
+            } else {
+                Some(left)
+            };
+            let Some(rest) = rest.and_then(|rest| rest.strip_prefix(line.text())) else {
+                return false;
+            };
+            left = rest;
+        }
+        left.is_empty()
+    }
+
+    /// The runs of the text read that `pills` and, with `markdown`, its
+    /// Markdown style.
+    fn runs(&mut self, pills: &[Pill], markdown: bool) -> Styled {
+        let bold: Vec<Range<usize>> = pills
+            .iter()
+            .filter(|pill| pill.bold)
+            .map(|pill| pill.range.clone())
+            .collect();
+        if let Some((read, had, runs)) = &self.runs
+            && *read == markdown
+            && *had == bold
+        {
+            return runs.clone();
+        }
+        let mut runs: Vec<_> = bold
+            .iter()
+            .map(|range| held_range(&self.text, range))
+            .filter(|range| fits(&self.text, range))
+            .map(|range| (range, Mark::Key))
+            .collect();
+        if markdown {
+            runs.extend(crate::field_markdown::runs(&self.text));
+        }
+        let runs = Arc::new(runs);
+        self.runs = Some((markdown, bold, runs.clone()));
+        runs
+    }
+
+    /// Lets go of the text, as the field takes another room's.
+    fn forget(&mut self) {
+        self.text = String::new();
+        self.version += 1;
+        self.runs = None;
+    }
 }
 
 /// The composer's text and its history, which the app keeps per channel
@@ -188,6 +268,7 @@ impl Default for Draft {
             preedit: None,
             height: 48.0,
             styled: false,
+            reading: Reading::default(),
             misspelled: Vec::new(),
             spelled: None,
             scroll_x: 0.0,
@@ -330,6 +411,7 @@ impl Draft {
         inner.redo.clear();
         inner.last = None;
         inner.preedit = None;
+        inner.reading.forget();
         inner.editor = Editor::with_text(&field_emoji::collapse(text));
         inner.editor.perform(Action::Move(Motion::DocumentEnd));
     }
@@ -1242,27 +1324,21 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         // Keys in semibold and Markdown styled, or back to regular once
         // there are none; not while an input method composes, which moves
         // the text. A line whose looks didn't change isn't shaped again.
-        let runs: Vec<(Range<usize>, Mark)> = if inner.preedit.is_none()
-            && (self.markdown || self.pills.iter().any(|pill| pill.bold))
-        {
-            let text = whole(&inner.editor);
-            let mut runs: Vec<_> = self
-                .pills
-                .iter()
-                .filter(|pill| pill.bold)
-                .map(|pill| held_range(&text, &pill.range))
-                .filter(|range| fits(&text, range))
-                .map(|range| (range, Mark::Key))
-                .collect();
-            if self.markdown {
-                runs.extend(crate::field_markdown::runs(&text));
+        let styles = self.markdown || self.pills.iter().any(|pill| pill.bold);
+        let mut runs = None;
+        if inner.preedit.is_none() && (styles || self.spelling.is_some()) {
+            let Inner {
+                editor, reading, ..
+            } = &mut *inner;
+            reading.follow(editor);
+            if styles {
+                runs = Some(reading.runs(&self.pills, self.markdown));
             }
-            runs
-        } else {
-            Vec::new()
-        };
-        if !runs.is_empty() || inner.styled {
-            inner.styled = !runs.is_empty();
+        }
+        let runs = runs.filter(|runs| !runs.is_empty());
+        if runs.is_some() || inner.styled {
+            inner.styled = runs.is_some();
+            let runs = runs.unwrap_or_default();
             let (font, syntax) = (self.font, self.colors.placeholder);
             inner
                 .editor
@@ -1301,10 +1377,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         // spellcheck changes.
         match self.spelling {
             Some((spelling, _)) if inner.preedit.is_none() => {
-                let text = whole(&inner.editor);
-                let key = (spelling.generation(), hash(&text));
+                let key = (spelling.generation(), inner.reading.version);
                 if inner.spelled != Some(key) {
-                    inner.misspelled = spelling.misspelled(&text);
+                    let found = spelling.misspelled(&inner.reading.text);
+                    inner.misspelled = found;
                     inner.spelled = Some(key);
                 }
             }
@@ -2055,44 +2131,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 .focus
                 .is_some()
                 .then(|| offset(&inner.editor, inner.editor.cursor().position));
-            let text = whole(&inner.editor);
-            for range in inner
-                .misspelled
-                .iter()
-                .filter(|range| fits(&text, range) && typing != Some(range.end))
-            {
-                let (start, end) = (position(&text, range.start), position(&text, range.end));
-                let from = cosmic_text::Cursor::new(start.line, start.column);
-                let to = cosmic_text::Cursor::new(end.line, end.column);
-                for run in inner
-                    .editor
-                    .buffer()
-                    .layout_runs()
-                    .filter(|run| (start.line..=end.line).contains(&run.line_i))
-                {
-                    for (x, width) in bidi::marked(&run, from, to) {
-                        let left = origin.x + x;
-                        let base = origin.y + run.line_y + 2.0;
-                        // A zigzag a pixel at a time, two pixels high.
-                        for step in 0..width.max(0.0) as u32 {
-                            let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
-                            let dot = Rectangle::new(
-                                Point::new(left + step as f32, base + rise),
-                                Size::new(1.0, 1.0),
-                            );
-                            if let Some(dot) = text_bounds.expand(4.0).intersection(&dot) {
-                                renderer.fill_quad(
-                                    renderer::Quad {
-                                        bounds: dot,
-                                        ..Default::default()
-                                    },
-                                    ink,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
+            waves(&inner, typing, origin, text_bounds.expand(4.0), |dot| {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: dot,
+                        ..Default::default()
+                    },
+                    ink,
+                );
+            });
         }
         // The preedit, underlined where it sits in the text.
         if let Some((start, end)) = inner.preedit {
@@ -2184,15 +2231,65 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
     }
 }
 
-/// Whether `range` is a run of `text`, on its characters' edges.
-/// A text's hash, to tell whether it changed.
-fn hash(text: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
+/// The wavy lines under the misspelled words, but the one that ends at
+/// `typing`: a zigzag a pixel at a time, two pixels high, each dot of it that
+/// shows in `room`. The text's corner is at `origin`.
+fn waves(
+    inner: &Inner,
+    typing: Option<usize>,
+    origin: Point,
+    room: Rectangle,
+    mut dot: impl FnMut(Rectangle),
+) {
+    let text = whole(&inner.editor);
+    let words: Vec<&Range<usize>> = inner
+        .misspelled
+        .iter()
+        .filter(|range| fits(&text, range) && typing != Some(range.end))
+        .collect();
+    let buffer = inner.editor.buffer();
+    // A line's number, and where it starts in the whole text.
+    let (mut line, mut start) = (0, 0);
+    for run in buffer.layout_runs() {
+        while line < run.line_i {
+            start += buffer.lines[line].text().len() + 1;
+            line += 1;
+        }
+        let end = start + run.text.len();
+        let base = origin.y + run.line_y + 2.0;
+        if base > room.y + room.height || base + 4.0 < room.y {
+            continue;
+        }
+        for word in words
+            .iter()
+            .filter(|word| word.start < end && word.end > start)
+        {
+            let last = if word.end > end {
+                usize::MAX
+            } else {
+                word.end - start
+            };
+            let from = cosmic_text::Cursor::new(run.line_i, word.start.saturating_sub(start));
+            let to = cosmic_text::Cursor::new(run.line_i, last);
+            for (x, width) in bidi::marked(&run, from, to) {
+                let left = origin.x + x;
+                // Those out of the room at its sides are passed over.
+                let first = (room.x - left - 2.0).max(0.0) as u32;
+                let past = (room.x + room.width - left + 2.0).max(0.0) as u32;
+                for step in first..past.min(width.max(0.0) as u32) {
+                    let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
+                    let at = Point::new(left + step as f32, base + rise);
+                    if let Some(shown) = room.intersection(&Rectangle::new(at, Size::new(1.0, 1.0)))
+                    {
+                        dot(shown);
+                    }
+                }
+            }
+        }
+    }
 }
 
+/// Whether `range` is a run of `text`, on its characters' edges.
 fn fits(text: &str, range: &Range<usize>) -> bool {
     range.start < range.end
         && range.end <= text.len()
@@ -2203,14 +2300,14 @@ fn fits(text: &str, range: &Range<usize>) -> bool {
 /// Marks the pills' keys and Markdown for the editor, from the first line
 /// on: runs by byte offsets in the whole text, cut to each line.
 struct Runs {
-    runs: Vec<(Range<usize>, Mark)>,
+    runs: Styled,
     line: usize,
     /// Where the next line starts in the whole text.
     start: usize,
 }
 
 impl Highlighter for Runs {
-    type Settings = Vec<(Range<usize>, Mark)>;
+    type Settings = Styled;
     type Highlight = Mark;
     type Iterator<'a> = std::vec::IntoIter<(Range<usize>, Mark)>;
 
@@ -2297,6 +2394,289 @@ mod paste_tests {
     fn a_one_line_field_takes_a_paste_on_one_line() {
         assert_eq!(pasted_into("foo\nbar\r\nbaz".into(), true), "foo bar baz");
         assert_eq!(pasted_into("foo\nbar".into(), false), "foo\nbar");
+    }
+}
+
+/// What a layout keeps of the text, and the wavy lines, each beside the way
+/// it was worked out before.
+#[cfg(test)]
+mod reading_tests {
+    use std::cell::Cell;
+
+    use iced::{
+        Color, Font, Pixels, Point, Rectangle, Size,
+        advanced::{
+            graphics::text::cosmic_text,
+            renderer::Headless as _,
+            text::{editor::Action, editor::Editor as _},
+            widget::Id,
+        },
+        widget::container,
+    };
+    use iced_test::runtime::{UserInterface, user_interface::Cache};
+
+    use super::{
+        Colors, Draft, Field, Inner, Mark, Pill, PillInks, Range, Spelling, bidi, fits, position,
+        waves, whole,
+    };
+    use crate::testing::{Message, install_fonts};
+
+    const SIZE: Size = Size::new(400.0, 300.0);
+
+    fn field(draft: &Draft) -> Field<'_, Message> {
+        let colors = Colors {
+            ground: Color::BLACK,
+            text: Color::WHITE,
+            placeholder: Color::WHITE,
+            selection: Color::WHITE,
+        };
+        let on = |_| Message::Nothing;
+        Field::new(draft, Id::new("field"), String::new(), on, colors)
+    }
+
+    /// Lays each field out in turn, as a view after another does.
+    fn lay<'a>(fields: impl IntoIterator<Item = Field<'a, Message>>) {
+        install_fonts();
+        let made = iced::Renderer::new(Font::DEFAULT, Pixels(16.0), None);
+        let mut renderer =
+            iced_test::futures::futures::executor::block_on(made).expect("a headless renderer");
+        for field in fields {
+            let view = container(field).width(SIZE.width).height(SIZE.height);
+            let ui: UserInterface<'_, Message, iced::Theme, iced::Renderer> =
+                UserInterface::build(view, SIZE, Cache::default(), &mut renderer);
+            drop(ui);
+        }
+    }
+
+    /// A spellcheck that knows no word, and how often it was asked.
+    #[derive(Default)]
+    struct Unknown(Cell<u32>);
+
+    impl Spelling for Unknown {
+        fn misspelled(&self, text: &str) -> Vec<Range<usize>> {
+            self.0.set(self.0.get() + 1);
+            let mut at = 0;
+            let words = text.split([' ', '\n']).map(|word| {
+                let range = at..at + word.len();
+                at = range.end + 1;
+                range
+            });
+            words.filter(|range| !range.is_empty()).collect()
+        }
+
+        fn generation(&self) -> u64 {
+            1
+        }
+    }
+
+    /// The runs kept are the text's own after each change, and the same ones
+    /// while nothing changed.
+    #[test]
+    fn a_layout_reads_the_text_again_only_as_it_changes() {
+        let draft = Draft::default();
+        let unknown = Unknown::default();
+        let kept = || {
+            let markdown = field(&draft).markdown().spelling(&unknown, Color::WHITE);
+            lay([markdown]);
+            let inner = draft.0.borrow();
+            let text = whole(&inner.editor);
+            assert_eq!(inner.reading.text, text);
+            assert_eq!(inner.misspelled, Unknown::default().misspelled(&text));
+            let (_, _, runs) = inner.reading.runs.as_ref().expect("read");
+            assert_eq!(**runs, crate::field_markdown::runs(&text), "{text:?}");
+            assert_eq!(inner.styled, !runs.is_empty());
+            runs.clone()
+        };
+        draft.reset("a **bold** wrod");
+        let (first, asked) = (kept(), unknown.0.get());
+        assert!(!first.is_empty());
+        assert!(std::sync::Arc::ptr_eq(&first, &kept()), "the same text");
+        assert_eq!(unknown.0.get(), asked, "nor spelled again");
+        for text in [
+            "a **bold** wrod\n",
+            "a **bold**\nwrod",
+            "\n",
+            "",
+            "*a*",
+            "*a* ",
+        ] {
+            draft.replace(text, 0);
+            kept();
+        }
+        draft.reset("*a* ");
+        kept();
+        draft.act(super::MenuEdit::Paste, Some("`x` ".into()));
+        kept();
+    }
+
+    /// Another pill, or Markdown shown or not, is another reading.
+    #[test]
+    fn the_runs_kept_are_the_pills_own() {
+        let draft = Draft::default();
+        draft.reset("from: *me*");
+        let runs = |bold: Option<Range<usize>>, markdown: bool| {
+            let pills = bold.into_iter().map(|range| Pill { range, bold: true });
+            let inks = PillInks {
+                ground: Color::BLACK,
+                line: Color::WHITE,
+            };
+            let made = field(&draft).pills(pills.collect(), inks);
+            lay([if markdown { made.markdown() } else { made }]);
+            let inner = draft.0.borrow();
+            inner
+                .reading
+                .runs
+                .as_ref()
+                .map(|(_, _, runs)| runs.to_vec())
+        };
+        let key = |range: Range<usize>| Some(vec![(range, Mark::Key)]);
+        assert_eq!(runs(Some(0..5), false), key(0..5));
+        assert_eq!(runs(Some(0..4), false), key(0..4));
+        let both = runs(Some(0..4), true).expect("read");
+        assert_eq!(both.len(), 4, "the key, the stars and what's in them");
+        assert_eq!(runs(Some(0..4), false), key(0..4));
+        // A field with neither takes the styles off.
+        assert!(draft.0.borrow().styled);
+        lay([field(&draft)]);
+        assert!(!draft.0.borrow().styled);
+    }
+
+    /// The wavy lines as they were drawn: each word looked for from the
+    /// text's top, in every line.
+    fn waves_before(
+        inner: &Inner,
+        typing: Option<usize>,
+        origin: Point,
+        room: Rectangle,
+    ) -> Vec<Rectangle> {
+        let mut dots = Vec::new();
+        let text = whole(&inner.editor);
+        for range in inner
+            .misspelled
+            .iter()
+            .filter(|range| fits(&text, range) && typing != Some(range.end))
+        {
+            let (start, end) = (position(&text, range.start), position(&text, range.end));
+            let from = cosmic_text::Cursor::new(start.line, start.column);
+            let to = cosmic_text::Cursor::new(end.line, end.column);
+            let runs = inner.editor.buffer().layout_runs();
+            for run in runs.filter(|run| (start.line..=end.line).contains(&run.line_i)) {
+                for (x, width) in bidi::marked(&run, from, to) {
+                    let left = origin.x + x;
+                    let base = origin.y + run.line_y + 2.0;
+                    for step in 0..width.max(0.0) as u32 {
+                        let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
+                        let at = Point::new(left + step as f32, base + rise);
+                        let dot = Rectangle::new(at, Size::new(1.0, 1.0));
+                        dots.extend(room.intersection(&dot));
+                    }
+                }
+            }
+        }
+        dots
+    }
+
+    /// Dots in an order of their own, to the bit: the same ones paint the
+    /// same pixels at any scale.
+    fn exact(dots: &[Rectangle]) -> Vec<[u32; 4]> {
+        let mut exact: Vec<[u32; 4]> = dots
+            .iter()
+            .map(|dot| [dot.y, dot.x, dot.width, dot.height].map(f32::to_bits))
+            .collect();
+        exact.sort_unstable();
+        exact
+    }
+
+    #[test]
+    fn the_wavy_lines_are_the_ones_drawn_before() {
+        let long = "wrod annd anothr lnog lin of mny wrds that wrps ".repeat(12);
+        let lines = ["frist lin", "", "secnd", "thrid of thm al"]
+            .join("\n")
+            .repeat(8);
+        let mut drawn = 0;
+        for (text, single) in [
+            ("wrod", false),
+            (long.as_str(), false),
+            (long.as_str(), true),
+            (lines.as_str(), false),
+            ("שלום wrod עולם annd", false),
+            ("שלום עולם", true),
+        ] {
+            let draft = Draft::default();
+            let unknown = Unknown::default();
+            let made = || {
+                let made = field(&draft).lines(4.0).spelling(&unknown, Color::WHITE);
+                if single { made.single() } else { made }
+            };
+            draft.replace(text, 0);
+            lay([made()]);
+            for down in [0, 1, 3] {
+                draft
+                    .0
+                    .borrow_mut()
+                    .editor
+                    .perform(Action::Scroll { lines: down });
+                let inner = draft.0.borrow();
+                let ends = [None, Some(4), Some(text.len())];
+                for (typing, sideways) in ends.into_iter().zip([0.0, 37.25, 900.5]) {
+                    let origin = Point::new(12.4 - sideways, 8.6);
+                    // As tall as the field's room, and cut through a line.
+                    for height in [88.0, 30.5] {
+                        let corner = Point::new(8.4, 4.6);
+                        let room = Rectangle::new(corner, Size::new(200.0, height));
+                        let mut now = Vec::new();
+                        waves(&inner, typing, origin, room, |dot| now.push(dot));
+                        let before = waves_before(&inner, typing, origin, room);
+                        assert_eq!(exact(&now), exact(&before), "{text:?} {down} {typing:?}");
+                        drawn += now.len();
+                    }
+                }
+            }
+        }
+        assert!(drawn > 1000, "{drawn} dots");
+    }
+
+    /// What the wavy lines of 100 words cost at each draw, as they were and
+    /// as they are, and what a layout reads again of a draft of 4,000
+    /// letters that didn't change.
+    #[test]
+    #[ignore = "measures what a draft costs; run it by name with --ignored --nocapture"]
+    fn draft_cost() {
+        const ROUNDS: u32 = 500;
+        let time = |work: &dyn Fn()| {
+            let started = std::time::Instant::now();
+            for _ in 0..ROUNDS {
+                work();
+            }
+            started.elapsed() / ROUNDS
+        };
+        let draft = Draft::default();
+        let unknown = Unknown::default();
+        draft.replace(&"misspeled ".repeat(100), 0);
+        lay([field(&draft).spelling(&unknown, Color::WHITE)]);
+        let inner = draft.0.borrow();
+        let (origin, room) = (Point::ORIGIN, Rectangle::with_size(SIZE));
+        let before = time(&|| {
+            std::hint::black_box(waves_before(&inner, None, origin, room));
+        });
+        let now = time(&|| {
+            waves(&inner, None, origin, room, |dot| {
+                std::hint::black_box(dot);
+            });
+        });
+        eprintln!("the waves of 100 words: {before:?} as they were, {now:?} now");
+
+        let draft = Draft::default();
+        draft.replace(&"some **bold** and _more_ words, ".repeat(125), 0);
+        lay([field(&draft).markdown()]);
+        let inner = draft.0.borrow();
+        let before = time(&|| {
+            let text = whole(&inner.editor);
+            std::hint::black_box(crate::field_markdown::runs(&text));
+            std::hint::black_box(whole(&inner.editor));
+        });
+        let now = time(&|| assert!(inner.reading.holds(&inner.editor)));
+        eprintln!("4,000 letters read at a layout: {before:?} as it was, {now:?} now");
     }
 }
 

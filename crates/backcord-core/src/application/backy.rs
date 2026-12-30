@@ -29,7 +29,7 @@ impl Application {
     /// any case: friends first, then DMs, then anyone the cache names (a
     /// member list, a message, a voice channel); at most `most`, this
     /// account and `skip` left out. An empty `query` offers friends and
-    /// DMs alone.
+    /// DMs alone. It looks no further once it has `most`.
     #[cfg(feature = "discord")]
     pub fn known_people(
         &self,
@@ -41,11 +41,11 @@ impl Application {
         let query = query.trim().to_lowercase();
         let me = self.state.discord_user.as_deref();
         let fits = |id: &str, name: &str| {
+            if query.is_empty() || id.starts_with(&query) {
+                return true;
+            }
             let name = name.to_lowercase();
-            query.is_empty()
-                || id.starts_with(&query)
-                || name.starts_with(&query)
-                || name.split_whitespace().any(|word| word.starts_with(&query))
+            name.starts_with(&query) || name.split_whitespace().any(|word| word.starts_with(&query))
         };
         let mut found: Vec<Known> = Vec::new();
         let offer = |found: &mut Vec<Known>, known: Known| {
@@ -59,6 +59,9 @@ impl Application {
             }
         };
         for friend in &self.state.friends {
+            if found.len() >= most {
+                return found;
+            }
             if fits(&friend.id, &friend.name) {
                 offer(
                     &mut found,
@@ -77,6 +80,9 @@ impl Application {
             .iter()
             .filter(|room| room.direct && room.network == Network::Discord)
         {
+            if found.len() >= most {
+                return found;
+            }
             if let Some(person) = room.person.as_deref()
                 && fits(person, &room.name)
             {
@@ -119,6 +125,16 @@ impl Application {
             }
         }
         found
+    }
+
+    /// What [`Self::known_people`] searches the names of: their version and
+    /// how many people they hold. A username changed alone doesn't show in
+    /// it, nor does someone learned in the place of one forgotten.
+    #[cfg(feature = "discord")]
+    pub fn names_known(&self) -> (u64, usize) {
+        self.discord
+            .as_ref()
+            .map_or((0, 0), |snapshot| snapshot.names.read().state_in(""))
     }
 
     /// Presence Lab: where the people followed are in voice now, as the
@@ -377,6 +393,14 @@ mod tests {
         assert_eq!(ids("al", &[]), Vec::<String>::new(), "not this account");
         assert_eq!(ids("dave", &["4".to_owned()]), Vec::<String>::new());
         assert_eq!(ids("99", &[]), ["99"], "by id");
+        // Stopping once it has enough offers the first of them all.
+        for query in ["", "d", "ca", "a", "4"] {
+            let all = app.known_people(query, &[], usize::MAX);
+            for most in 0..=all.len() {
+                let some = app.known_people(query, &[], most);
+                assert_eq!(some, all[..most], "{query:?}, {most}");
+            }
+        }
         let dave = &app.known_people("d", &[], 8)[0];
         assert_eq!(
             (dave.name.as_str(), dave.from),

@@ -163,6 +163,38 @@ fn something_else_shared_starts_with_an_empty_sheet_and_the_pen_out() {
     assert!(inks(&mut app).is_empty());
 }
 
+/// A stroke that went on without a message is whole when it's drawn again,
+/// and no way is left open to a sheet that's gone.
+#[test]
+fn what_went_straight_to_the_stream_is_on_the_sheet() {
+    let (mut app, _folder) = live();
+    told(&mut app, Draw::Open(true));
+    told(&mut app, Draw::Begin(stroke()));
+    let straight = app.call.drawing.straight.clone();
+    let goes = |spot| {
+        straight.open(Some(Box::new(|_| true)));
+        assert!(straight.goes(&[spot]));
+    };
+    goes((7, 7));
+    let undone = told(&mut app, Draw::Press(Press::Undo));
+    assert_eq!(undone, [Ink::Draw(Edit::Undo)]);
+    let mut whole = stroke();
+    whole.spots.push((7, 7));
+    let redone = told(&mut app, Draw::Press(Press::Redo));
+    assert_eq!(redone, [Ink::Draw(Edit::Add(whole))]);
+    // Something else is shared, then nothing.
+    goes((8, 8));
+    change(&mut app, |state| {
+        state.voice.sharing.as_mut().unwrap().showing.changes += 1;
+    });
+    assert!(!straight.goes(&[(1, 1)]));
+    assert_eq!(inks(&mut app), [Ink::Draw(Edit::Show(vec![]))]);
+    told(&mut app, Draw::Begin(stroke()));
+    goes((9, 9));
+    change(&mut app, |state| state.voice.sharing = None);
+    assert!(!straight.goes(&[(1, 1)]) && !app.call.drawing.on);
+}
+
 #[test]
 fn ctrl_z_takes_the_last_stroke_off_the_stream() {
     use iced::keyboard::{Key, Modifiers, key};

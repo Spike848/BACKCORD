@@ -145,6 +145,49 @@ fn what_is_drawn_undone_and_turned_is_told_as_it_happens() {
     assert!(told(&mut app).is_empty());
 }
 
+/// What the hand drew without a message is on the page before anything else
+/// happens to it, and isn't told of twice.
+#[test]
+fn what_went_straight_to_the_stream_is_on_the_page() {
+    let (mut app, _folder) = in_real_call();
+    sharing(&mut app, true);
+    let straight = app.call.board.straight.clone();
+    let mut whole = stroke(Tool::Pen);
+    does(&mut app, board::Event::Begin(whole.clone()));
+    // The hand goes on with the window none the wiser.
+    let goes = |spot| {
+        straight.open(Some(Box::new(|_| true)));
+        assert!(straight.goes(&[spot]));
+    };
+    goes((7, 7));
+    whole.spots.push((7, 7));
+    does(&mut app, board::Event::Press(Press::Undo));
+    does(&mut app, board::Event::Press(Press::Redo));
+    let drawn = [
+        Edit::Add(stroke(Tool::Pen)),
+        Edit::Undo,
+        Edit::Add(whole.clone()),
+    ];
+    assert_eq!(told(&mut app), drawn);
+    // Then the page turns, and is shown again.
+    does(&mut app, board::Event::Begin(stroke(Tool::Pen)));
+    goes((8, 8));
+    does(&mut app, board::Event::Page(true));
+    does(&mut app, board::Event::Page(false));
+    let mut second = stroke(Tool::Pen);
+    second.spots.push((8, 8));
+    let last = told(&mut app).pop();
+    assert_eq!(last, Some(Edit::Show(vec![whole.clone(), second.clone()])));
+    // The stream ends mid-stroke: the page keeps all that was drawn.
+    does(&mut app, board::Event::Begin(stroke(Tool::Pen)));
+    goes((9, 9));
+    change(&mut app, |state| state.voice.sharing = None);
+    assert!(!straight.goes(&[(1, 1)]), "no way is left open");
+    let mut third = stroke(Tool::Pen);
+    third.spots.push((9, 9));
+    assert_eq!(app.call.board.sheet().strokes(), [whole, second, third]);
+}
+
 #[test]
 fn the_pen_is_as_chosen_and_the_eraser_wider() {
     let (mut app, _folder, _) = in_call();

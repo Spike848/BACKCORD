@@ -75,8 +75,9 @@ core. On a machine with 8 GB of memory, set `CARGO_BUILD_JOBS=2` so the Matrix
 SDK and the C++ media bindings do not exhaust it.
 
 Development builds omit debug symbols for dependencies; the app keeps line
-tables. They optimize DeepFilterNet's crates and turn off tract-core's debug
-assertions, which reject its model; see Cargo.toml. Release builds strip
+tables. They optimize DeepFilterNet's crates and turn off the debug assertions
+of tract-core, which only tests build and which reject its model; see
+Cargo.toml. Release builds strip
 symbols and use no LTO, which made both platforms' binaries bigger for no
 measured speed. Use them for builds people run. A struct of hundreds of fields
 that derives `Deserialize` can take megabytes on Windows, as `layout::Prefs`
@@ -87,6 +88,20 @@ measure`. The `fast` profile has the same settings in a target folder of its
 own, `target/fast/`. Use it for tests, local runs and checks: `cargo build
 --profile fast` or `cargo test --profile fast`. Builds to measure then stay
 apart from the ones everyday work replaces.
+
+The `light` profile is one to try: `fast`, in `target/light/`, with this
+repository's own crates optimized at level 1 instead of 3. They compile
+sooner and their tests run slower, and nothing uses it unless asked. Its first
+build compiles every library again. Compare the two after the same edit of one
+crate, compiling and running together:
+
+```sh
+touch crates/backcord-core/src/lib.rs; time cargo test --locked --profile fast --workspace
+touch crates/backcord-core/src/lib.rs; time cargo test --locked --profile light --workspace
+```
+
+Never measure with `light`: the `_cost` tests, `scripts/bench-discord` and
+`scripts/practice-call` stay on `fast` or `measure`.
 
 A plain `cargo build`, `cargo build --workspace` (`scripts/check`'s) and
 `scripts/ui-session`'s build give `backcord-core`, the window and the binary
@@ -158,9 +173,9 @@ dependency in Cargo.toml:
   stretching the letters it has while what holds them grows or shrinks.
 - `deep_filter`: libDF, DeepFilterNet's Rust implementation, from its
   repository at `d375b2d` (crates.io has only its 0.2.5), with the model it
-  builds in, ported from tract 0.21 to tract 0.23, with that model's networks
-  also written out for AVX2 and FMA, at half of tract's time, and taking a
-  stereo sound's two ears by one decision.
+  builds in, that model's networks written out rather than run by tract, which
+  only the tests build, to compare the two, and taking a stereo sound's two
+  ears by one decision.
 - `nnnoiseless`: nnnoiseless 0.5.2, RNNoise in Rust, its library alone, also
   taking two ears by one decision.
 
@@ -235,7 +250,8 @@ builds with the `fast` profile, as local work does. It runs, in order:
 formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
 missing file or heading; the tests of the packages' font notices, of the
 [WinGet manifest](packaging.md#winget-manifest) and of the release's smaller
-[update file](packaging.md#updating-itself); the tests of `testing/usage_report.py`, which reads
+[update file](packaging.md#updating-itself) and source snapshot, of
+`scripts/copy-checkout` and of `testing/with-fake-discord`; the tests of `testing/usage_report.py`, which reads
 what BACKCORD and another client used; `scripts/check-libraries`, which has `cargo audit` look `Cargo.lock`'s crates up
 in the RustSec advisories, only where [cargo-audit](https://crates.io/crates/cargo-audit)
 is installed (it fetches the advisories; `.cargo/audit.toml` lists those let
@@ -250,7 +266,10 @@ Then, without `--fast`, it runs the Discord service tests,
 `fake-discord`; where Bun, curl or Python isn't installed it says so and leaves
 them out. `--fast` leaves them out too, unless `--fake` is given:
 `scripts/check --fast --fake` always runs them, and fails where it can't. They
-build with the `fast` profile either way.
+build with the `fast` profile either way: with `--fast` they are the test
+step's own programs, with nothing to compile again, and without it the call
+cut [a hundred times in a row](client/tests.md#a-call-cut-a-hundred-times)
+runs too.
 
 Clippy checks more than its defaults: the root `Cargo.toml`'s
 `[workspace.lints]` adds lints against clones, copies and collections the
@@ -279,6 +298,11 @@ before the first build, copies the main checkout's `target/fast/` and
 originals, and cleans the crates whose sources are in the repository, so those
 build from the worktree's own files. The first check then takes about 3.5
 minutes. Reflinks need a filesystem such as btrfs.
+
+`scripts/copy-checkout FOLDER` copies the checkout to build it elsewhere, such
+as from Windows' disk into WSL's. It needs `rsync`, compares files by content,
+and gives the time of the copy only to those that changed, so Cargo compiles
+the crates that changed and no others. Don't `touch` the sources after it.
 
 After a change under `vendor/ffmpeg-src` or `vendor/x264-src`, each check
 step compiles it again; Clippy alone takes about 4 minutes. Run Clippy on the
@@ -387,12 +411,14 @@ a test token instead of the linked account, so the real token never reaches it.
 `crates/backcord-discord/tests/fake_server/` with the `fast` profile, or those
 a filter names, such as `forum` or `calls_in_dms`, a second or so apiece. Each starts a
 fake of its own, so none depends on another and a filter runs any alone. `cargo
-nextest`, in the development shell, runs them side by side, eight at a time
-(`.config/nextest.toml`), and the whole file takes about 15 seconds; without
-it, `cargo test` runs them one after another in about a minute. The script then
-runs backcord-core's Discord tests against one fake, and
-`crates/backcord-discord/tests/fake_env.rs` against a fake that runs the example
-environment. `scripts/practice-call [MINUTES]` repeats a call through all that
+nextest`, in the development shell, runs them side by side, eight at a time.
+With them go backcord-core's Discord tests, and
+`crates/backcord-discord/tests/fake_env.rs` on a fake that runs the example
+environment: `testing/with-fake-discord`, the runner the script gives nextest,
+starts a fake for each of those, with temporary and data folders of its own.
+Without nextest, `cargo test` runs them all one after another, the core's
+against one fake. `--long` adds the call cut
+[a hundred times in a row](client/tests.md#a-call-cut-a-hundred-times). `scripts/practice-call [MINUTES]` repeats a call through all that
 can happen to it, and writes a report
 ([the practice call](client/tests.md#the-practice-call)).
 

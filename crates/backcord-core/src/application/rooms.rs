@@ -749,25 +749,63 @@ impl Application {
         effects
     }
 
+    /// Where a conversation is listed: in the Favorites, one of them opens
+    /// there.
+    fn listed_under(&self, room: &ChatRoom) -> Option<Navigation> {
+        if self.state.navigation == Navigation::Favorites && self.state.is_favorite(&room.id) {
+            Some(Navigation::Favorites)
+        } else if room.direct {
+            Some(Navigation::DirectMessages)
+        } else {
+            self.state
+                .servers
+                .iter()
+                .find(|server| server.channels.contains(&room.id))
+                .map(|server| Navigation::Server(server.id.clone()))
+        }
+    }
+
+    /// A chat window (`chatwin` in backcord-iced) opens on its own
+    /// conversation as soon as it's listed, the list kept on this computer
+    /// too. Until then nothing is open in it: the first DM, which another
+    /// window opens on, would be loaded here, and even marked read, though
+    /// nobody asked to see it. None once it showed something, and in any
+    /// other window.
+    fn open_window_room(&mut self) -> Option<Vec<Effect>> {
+        if self.window_room_shown || self.state.preview {
+            return None;
+        }
+        let id = scheduled::window_room()?;
+        let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
+            return Some(vec![]);
+        };
+        // No other conversation of its server is restored on the way.
+        if let Some(navigation) = self.listed_under(room) {
+            self.state.navigation = navigation;
+        }
+        // A thread asked for that has listed opens here, once.
+        self.pending_open
+            .take_if(|pending| *pending == id && self.pending_jump.is_none());
+        Some(self.select_showing(id, true))
+    }
+
     /// Goes to wherever a conversation is listed and shows it; with `chat`,
     /// a voice channel's chat rather than its call.
     pub(super) fn open(&mut self, id: String, chat: bool) -> Vec<Effect> {
         let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
-            return self.open_thread(id, false);
+            // The one conversation of a chat window: nothing shows in its
+            // place, so it says why.
+            let own = scheduled::window_room().as_ref() == Some(&id);
+            let effects = self.open_thread(id, false);
+            if own && effects.is_empty() && self.state.discord_online && !self.state.preview {
+                self.state.notice = Some(
+                    "BACKCORD can't open that conversation. It may be closed, or in a server you left."
+                        .into(),
+                );
+            }
+            return effects;
         };
-        // In the Favorites, one of them opens there.
-        let navigation =
-            if self.state.navigation == Navigation::Favorites && self.state.is_favorite(&id) {
-                Some(Navigation::Favorites)
-            } else if room.direct {
-                Some(Navigation::DirectMessages)
-            } else {
-                self.state
-                    .servers
-                    .iter()
-                    .find(|server| server.channels.contains(&id))
-                    .map(|server| Navigation::Server(server.id.clone()))
-            };
+        let navigation = self.listed_under(room);
         // Crossing to another server or the direct messages restores a
         // conversation there first, which is no stop of its own: the history
         // notes the one that gives way to this conversation instead.
@@ -1464,6 +1502,7 @@ impl Application {
             self.state.places_used.visit(&id, crate::clock::now_ms());
         }
         self.state.selected = Some(id.clone());
+        self.window_room_shown = true;
         self.state.voice_chat = chat;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
@@ -1520,7 +1559,7 @@ impl Application {
         self.state.found_members.clear();
         self.state.role = None;
         self.state.permissions = None;
-        self.state.pins = None;
+        self.close_pins();
         self.state.reply_chain = None;
         // A server's search stays open in its channels.
         if self.state.search.is_some() && self.state.search_shown().is_none() {
@@ -1653,6 +1692,9 @@ impl Application {
     }
 
     pub(super) fn restore_selection(&mut self) -> Vec<Effect> {
+        if let Some(effects) = self.open_window_room() {
+            return effects;
+        }
         let remembered = self.last_selected.get(&self.state.navigation);
         let next = self
             .state
@@ -1742,7 +1784,7 @@ impl Application {
         self.state.found_members.clear();
         self.state.role = None;
         self.state.permissions = None;
-        self.state.pins = None;
+        self.close_pins();
         self.state.reply_chain = None;
         self.state.add_people = None;
         self.state.selection_version = self.state.selection_version.wrapping_add(1);
@@ -1793,6 +1835,9 @@ impl Application {
             && !self.state.servers.iter().any(|server| &server.id == id)
         {
             self.state.navigation = Navigation::DirectMessages;
+        }
+        if let Some(effects) = self.open_window_room() {
+            return effects;
         }
         // An account switched back to shows where it was left.
         if let Some(effects) = self.return_to_place() {

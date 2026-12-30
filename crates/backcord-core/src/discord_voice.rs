@@ -1489,13 +1489,21 @@ pub(crate) async fn call(
     {
         let (discord, events) = (discord.clone(), sound_events.clone());
         let server = (guild != PRIVATE).then(|| guild.to_owned());
+        // Asked for together, each told as it comes, whichever is first.
         tokio::spawn(async move {
-            let _ = events.send(SoundEvent::Defaults(discord.default_sounds().await));
-            let _ = events.send(SoundEvent::Favorites(discord.sound_frecency().await));
+            let defaults = async {
+                let _ = events.send(SoundEvent::Defaults(discord.default_sounds().await));
+            };
+            let favorites = async {
+                let _ = events.send(SoundEvent::Favorites(discord.sound_frecency().await));
+            };
             // A server's call lists its most played sounds, as Discord's.
-            if let Some(server) = server {
-                let _ = events.send(SoundEvent::Top(discord.top_sounds(&server).await));
-            }
+            let top = async {
+                if let Some(server) = &server {
+                    let _ = events.send(SoundEvent::Top(discord.top_sounds(server).await));
+                }
+            };
+            tokio::join!(defaults, favorites, top);
         });
     }
     // The join sound plays once its sound has come, as the call connects,
@@ -2469,6 +2477,13 @@ pub(crate) async fn call(
                                         tracing::warn!(error = format!("{error:#}"), "could not count a sound played");
                                     }
                                 });
+                            }
+                            continue;
+                        }
+                        Some(Command::LoadSound(id)) => {
+                            let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
+                            if let Some(sound) = found.filter(|_| plays_sounds(state)) {
+                                soundboard.fetch(discord, &sound.id);
                             }
                             continue;
                         }

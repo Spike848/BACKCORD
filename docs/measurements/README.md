@@ -491,12 +491,34 @@ moving pictures, a speaker's glow) redraw their own widgets with
 `request_redraw_at` and build nothing; the tree is built again only after
 a message. Friends' page of 1,000 friends, under WSL, is built and laid out in
 1.24 ms anew, 0.75 ms from what's kept.
-
 `switch_cost`, in the same file and run the same way, times going from one
 room to another: `App::sync` alone, between two rooms of 200 mixed messages and
 of one message each, then what of it grows with the messages, by itself: the
 rows, their looks, and the text laid out in them (`body_of`), of all 200 and of
 the last 30.
+
+Settings and DevTools have theirs, each run the same way by its name, in the
+crate it's in:
+
+- `settings_pages_cost` (`tests/settings_search.rs`): Settings' heavier pages
+  beside a light one, built, and laid out over the view before. Plugins' layout
+  is the most that laying out only the cards in view could save: under 2 ms it
+  isn't worth it.
+- `search_pages_cost` (the same file): each page laid out for the search.
+- `plugin_search_cost` (`settings/pages/extras.rs`): Plugins' search over every
+  card, folded for each card as it was, beside once.
+- `crop_cost` (`crop_step.rs`): what's made of a picture to crop, which the
+  window's thread did before.
+- `devtools_list_cost` (`backcord-discord`, `devtools.rs`): a list of 300 out of
+  the 2,000 kept, the whole ring copied as it was, beside those alone.
+
+In a call:
+
+- `large_call_view_cost` (`tests/calls_tiles.rs`): the window's view in a call
+  of 50, every tile built, as it was, beside those near the viewport.
+- `soundboard_search_cost` (`tests/calls_soundboard.rs`): the soundboard's
+  search over thousands of sounds, their words folded each time, as they were,
+  beside kept.
 
 What typing asks of the core is timed in `backcord-core`, each as it was once
 worked out beside as it is, in one run:
@@ -508,6 +530,14 @@ cargo test -p backcord-core --profile fast --lib typing_cost -- --ignored --noca
 `emoji_typing_cost` has 100 servers of 100 emoji: a letter of a `:name`, a colon
 that closes none (`note:`), and the hover bar's three custom quick reactions.
 `mention_typing_cost` has a letter after an `@` among 1,000 members.
+
+The window's share of a key is timed the same way, by `draft_cost` (`-p
+backcord-iced-kit`: the wavy lines under 100 words, and what a layout reads of
+a draft that didn't change), `template_cost` (the same crate: a new text's
+template in Italian), `suggestions_cost` (`-p backcord-iced`: Word
+Suggestions in a view) and `spelling_cost` (`-p backcord-core`: one more word
+in a draft of 20 and of 300). `spelling_cost` says which dictionaries it asked:
+only on Windows are they the system's.
 
 With nothing happening, `wakes_at_rest` (`tests/plugin_audit.rs`) prints what
 the window's timers and widgets still ask for. Under WSL, with every plug-in on
@@ -591,6 +621,35 @@ the log at a change costs, copied and shared. `stalking_page_cost`
 (`backy/stalking.rs`), run the same way, prints the same of Stalking's viewer,
 and what reading its logs took on the window's thread beside what asking for
 them takes. Its logs are plain ones: sealed ones take longer to read.
+
+## What noise suppression costs without tract
+
+`cargo test -p backcord-core --profile fast --lib without_tract_cost -- --ignored
+--nocapture` (`noise.rs`) prints what a pair of 10 ms blocks costs
+DeepFilterNet by tract and by the networks written out, and how far apart the
+sound is, for each kind of processor this one can stand in for: AVX2 and FMA,
+AVX and FMA, AVX, and neither. Each runs in a process of its own, where
+`TRACT_CPU_ISA` has tract do without what an older processor hasn't. It fails
+where tract is faster. Not measured yet.
+
+## What looking for games costs
+
+`cargo test -p backcord-discord --profile fast --lib process_list_cost --
+--ignored --nocapture` (`game_detection.rs`, on Windows alone) prints what
+listing the processes takes with each asked for its path and user, as every scan
+did, and with none asked, as when no process is new. `steam_look_cost`
+(`game_detection/steam.rs`), run the same way on any system, prints a minute's
+look at the manifests of 100 games with every one read and with none. Whole
+scans: `backcord-game-detection-probe`
+([Game detection](../discord/people.md#game-detection)). Not measured yet.
+
+## What Presence Lab's page costs
+
+`cargo test -p backcord-iced --profile fast --lib presence_lab_cost -- --ignored
+--nocapture` (`backy/lab.rs`) prints what a view of 20,000 sessions of 20 people
+costs, its days, cadences and history worked out anew as they were and from
+what's kept, and what working that out at a change of the log costs. Not
+measured yet.
 
 ## What each screen draws
 

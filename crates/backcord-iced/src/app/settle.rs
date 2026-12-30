@@ -141,7 +141,7 @@ impl App {
             return self.open_settings(self.win.settings_section);
         }
         if let Event::Gather = event {
-            return self.gather_search();
+            return self.gather_search(crate::settings::SEARCH_TOGETHER);
         }
         if let Event::Pref(pref) = &event {
             // The preference's name, not what it was set to.
@@ -211,20 +211,27 @@ impl App {
         Task::batch([task, gathers, self.settle()])
     }
 
-    /// Lays out the next page Settings' search looks among, one a message,
-    /// and has the one after it come a moment later: only here is there a
-    /// [`Ctx`] to lay it out with.
-    fn gather_search(&mut self) -> Task<Message> {
-        let Some(settings) = self.win.settings.get() else {
-            return Task::none();
-        };
-        let brought = settings.next_gathered(self.ctx());
-        let state = self.client.state();
-        let Some(settings) = self.win.settings.get_mut() else {
-            return Task::none();
-        };
-        settings.gather(brought, state);
-        settings.gathers(state)
+    /// Lays out the next pages Settings' search looks among, as many as go in
+    /// `budget` and one at least, and has those after them come a moment
+    /// later: only here is there a [`Ctx`] to lay them out with.
+    pub(crate) fn gather_search(&mut self, budget: std::time::Duration) -> Task<Message> {
+        let began = std::time::Instant::now();
+        loop {
+            let Some(settings) = self.win.settings.get() else {
+                return Task::none();
+            };
+            let brought = settings.next_gathered(self.ctx());
+            let more = brought.is_some();
+            let state = self.client.state();
+            let Some(settings) = self.win.settings.get_mut() else {
+                return Task::none();
+            };
+            settings.gather(brought, state);
+            if !more || began.elapsed() >= budget {
+                settings.gathered(state);
+                return settings.gathers(state);
+            }
+        }
     }
 
     pub fn settings_escape(&mut self) -> Task<Message> {
@@ -332,6 +339,8 @@ impl App {
         crate::account_lock::tell_asks(self);
         // How the account was left muted, for a call begun in one of them.
         crate::chatwin::tell_hushed(self);
+        // And the games running, for the per-game settings of such a call.
+        crate::chatwin::tell_running();
         // Side by Side: the conversation beside folds away or comes back.
         tasks.push(crate::split::settle(self));
         // An update that waited for the call to end finishes now.

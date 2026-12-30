@@ -50,6 +50,10 @@ const CAPTION_GLYPH: u32 = 10;
 /// The inbox popout's width and tallest height, as Discord's.
 const INBOX_WIDTH: f32 = 600.0;
 pub(crate) const INBOX_MOST: f32 = 720.0;
+/// A bookmark's card with the room under it, until it's measured, and that
+/// room, which is also round the list.
+const SAVED_CARD: f32 = 120.0;
+const SAVED_GAP: f32 = 12.0;
 /// The most channels the inbox shows at once.
 const INBOX_CARDS: usize = 30;
 /// The widest and tallest a message's picture shows in the inbox.
@@ -142,6 +146,10 @@ pub enum Event {
     /// Discord's mark the top item read, for a keybind: the Unreads' first
     /// channel, or the Mentions' newest message, off the list.
     InboxMarkTopRead,
+    /// The Bookmarks or Reminders scrolled; and their cards' heights, as
+    /// they were drawn.
+    InboxScrolled(iced::widget::scrollable::Viewport),
+    InboxMeasured(Vec<(u64, f32)>),
     CloseInbox,
     Help,
     /// LarpCord's pencil, by the Inbox: its panel opens or closes.
@@ -226,6 +234,12 @@ pub struct Inbox {
     /// one's text, by its id.
     pub messages: Vec<backcord_core::chat::InboxMessage>,
     pub bodies: std::collections::HashMap<String, crate::markdown::Body>,
+    /// The colour of the links in them, a theme's own.
+    laid_in: Option<iced::Color>,
+    /// How far down the Bookmarks or Reminders are scrolled, and how tall
+    /// each of their cards was drawn, by its key.
+    pub saved_offset: f32,
+    pub saved_heights: std::collections::HashMap<u64, f32>,
     /// Discord's "Mark all as read?" asked over it.
     pub asking_read: bool,
     /// The Mentions' filters' list is open.
@@ -524,6 +538,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if let Some(inbox) = &mut app.inbox {
                 inbox.tab = tab;
                 inbox.to_do.offset = 0.0;
+                inbox.saved_offset = 0.0;
             }
             inbox_sync(app);
             load_inbox(app);
@@ -638,7 +653,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CloseInbox => {
             app.inbox = None;
+            unreads_left(app);
             Task::none()
+        }
+        Event::InboxScrolled(viewport) => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.saved_offset = viewport.absolute_offset().y;
+            }
+            // The pictures of the cards that came near.
+            app.sync()
+        }
+        Event::InboxMeasured(heights) => {
+            if let Some(inbox) = &mut app.inbox {
+                inbox.saved_heights.extend(heights);
+            }
+            app.sync()
         }
         Event::Help => {
             crate::browser::open(HELP);
@@ -860,16 +889,26 @@ pub fn inbox_pictures(app: &App) -> Vec<String> {
     let Some(inbox) = &app.inbox else {
         return Vec::new();
     };
+    let of = |message: &backcord_core::chat::InboxMessage| {
+        let picture = message.picture.as_ref().map(|(url, _, _)| url.clone());
+        message.avatar.clone().into_iter().chain(picture)
+    };
+    if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
+        // Their cards have no picture of their own.
+        let saved = Saved::of(app, inbox);
+        return saved.cards[saved.near(inbox.saved_offset)]
+            .iter()
+            .filter_map(|(_, bookmark)| bookmark.message.as_ref())
+            .flat_map(of)
+            .collect();
+    }
     let mut urls: Vec<String> = inbox
         .rows
         .iter()
         .take(INBOX_CARDS)
         .filter_map(|row| row.picture.clone())
         .collect();
-    for message in &inbox.messages {
-        urls.extend(message.avatar.clone());
-        urls.extend(message.picture.as_ref().map(|(url, _, _)| url.clone()));
-    }
+    urls.extend(inbox.messages.iter().flat_map(of));
     if inbox.tab == Tab::FriendAlerts {
         let alerts = &app.client.state().relationship_alerts;
         urls.extend(alerts.iter().filter_map(|alert| alert.avatar.clone()));
@@ -896,23 +935,182 @@ pub fn inbox_sync(app: &mut App) {
     let Some(inbox) = &mut app.inbox else {
         return;
     };
-    let state = app.client.state();
-    let mentions_only = inbox.tab == Tab::Mentions;
-    // Each channel's server, found once.
-    let servers: std::collections::HashMap<&str, &backcord_core::chat::ChatServer> = state
-        .servers
+    let (rows, messages) = inbox_shown(&app.client, inbox.tab);
+    if rows != inbox.rows {
+        inbox.rows = rows;
+    }
+    if messages.iter().copied().ne(&inbox.messages) {
+        // Those that read as before stay laid out: as each chat answers,
+        // only its own are laid out.
+        let ink = app.theme.mention;
+        let mut laid = if inbox.laid_in.replace(ink) == Some(ink) {
+            std::mem::take(&mut inbox.bodies)
+        } else {
+            std::collections::HashMap::new()
+        };
+        let now: std::collections::HashMap<&str, &backcord_core::chat::InboxMessage> = messages
+            .iter()
+            .map(|message| (message.id.as_str(), *message))
+            .collect();
+        for message in &inbox.messages {
+            if now.get(message.id.as_str()) != Some(&message) {
+                laid.remove(&message.id);
+            }
+        }
+        let link = crate::theme::rgb(ink);
+        inbox.bodies = messages
+            .iter()
+            .map(|message| {
+                let body = laid.remove(&message.id).unwrap_or_else(|| {
+                    crate::markdown::parse(
+                        &message.text,
+                        &message.mentions,
+                        link,
+                        &message.id,
+                        |_| false,
+                    )
+                });
+                (message.id.clone(), body)
+            })
+            .collect();
+        inbox.messages = messages.into_iter().cloned().collect();
+    }
+}
+
+/// What a tab of the inbox lists: its rows, and the messages they show.
+fn inbox_shown(
+    client: &crate::client::Client,
+    tab: Tab,
+) -> (Vec<InboxRow>, Vec<&backcord_core::chat::InboxMessage>) {
+    use backcord_core::chat::{ChatRoom, ChatServer, InboxMessage};
+    use std::collections::{HashMap, HashSet};
+    let state = client.state();
+    // A row, before its server is found: its id, and its room if it's
+    // listed, else what shows without one.
+    let mut picked: Vec<Result<(&str, &ChatRoom), Box<InboxRow>>> = Vec::new();
+    let mut messages: Vec<&InboxMessage> = Vec::new();
+    // Each of the rooms wanted, found in one walk through them all.
+    let listed = |wanted: &HashSet<&str>| -> HashMap<&str, &ChatRoom> {
+        let mut found = HashMap::new();
+        for room in &state.rooms {
+            if wanted.contains(room.id.as_str()) {
+                found.entry(room.id.as_str()).or_insert(&**room);
+            }
+        }
+        found
+    };
+    match tab {
+        // From the core's own, they list no channels.
+        Tab::ForYou | Tab::FriendAlerts | Tab::Keywords | Tab::History | Tab::ToDo => {}
+        Tab::Bookmarks | Tab::Reminders => {
+            // One for each bookmark, the newest first, or each reminder,
+            // the soonest due first, which its card shows.
+            let saved = state.saved_messages(tab == Tab::Reminders);
+            let rooms = listed(
+                &saved
+                    .iter()
+                    .map(|bookmark| bookmark.room.as_str())
+                    .collect(),
+            );
+            messages.extend(
+                saved
+                    .iter()
+                    .filter_map(|bookmark| bookmark.message.as_ref()),
+            );
+            picked.extend(saved.iter().map(|bookmark| {
+                let room = rooms.get(bookmark.room.as_str());
+                room.map(|room| (bookmark.item.as_str(), *room))
+                    .ok_or_else(|| {
+                        Box::new(InboxRow {
+                            id: bookmark.item.clone(),
+                            name: String::new(),
+                            avatar_name: String::new(),
+                            place: String::new(),
+                            picture: None,
+                            mentions: 0,
+                            direct: false,
+                        })
+                    })
+            }));
+        }
+        Tab::Mentions => {
+            if state.inbox.mentions {
+                messages.extend(&state.inbox.messages);
+            }
+            // The conversations the mentions are in, newest first. A
+            // thread this account isn't in, or an archived one, isn't among
+            // the rooms; its card says the server's, and its name when
+            // Discord told it.
+            let unlisted = |id: &str| {
+                let (guild, _) = backcord_core::discord::parse_room(id)?;
+                let server = backcord_core::discord::server_id(guild);
+                let server = state.servers.iter().find(|listed| listed.id == server)?;
+                Some(InboxRow {
+                    id: id.to_owned(),
+                    name: client.app.channel_name(id).map_or_else(
+                        || backcord_iced_kit::i18n::tr("Thread").to_owned(),
+                        |name| format!("#{name}"),
+                    ),
+                    avatar_name: server.name.clone(),
+                    place: server.name.clone(),
+                    picture: server.icon.clone(),
+                    mentions: 0,
+                    direct: false,
+                })
+            };
+            let rooms = listed(
+                &messages
+                    .iter()
+                    .map(|message| message.room.as_str())
+                    .collect(),
+            );
+            let mut seen = HashSet::new();
+            picked.extend(
+                messages
+                    .iter()
+                    .map(|message| message.room.as_str())
+                    .filter(|room| seen.insert(*room))
+                    .filter_map(|id| match rooms.get(id) {
+                        Some(room) => Some(Ok((id, *room))),
+                        None => unlisted(id).map(|row| Err(Box::new(row))),
+                    }),
+            );
+        }
+        Tab::Unreads => {
+            if !state.inbox.mentions {
+                messages.extend(&state.inbox.messages);
+            }
+            // As many as the core asks about, picked as it picks them.
+            picked.extend(
+                state
+                    .rooms
+                    .iter()
+                    .filter(|room| !room.request && !room.unlisted)
+                    .filter(|room| room.mentions > 0 || (room.unread > 0 && !room.muted))
+                    .take(backcord_core::chat::INBOX_ROOMS)
+                    .map(|room| Ok((room.id.as_str(), &**room))),
+            );
+        }
+    }
+    // The servers of those channels alone: a busy account has thousands.
+    let wanted: HashSet<&str> = picked
         .iter()
-        .flat_map(|server| {
-            server
-                .channels
-                .iter()
-                .map(move |channel| (channel.as_str(), &**server))
-        })
+        .filter_map(|row| Some(row.as_ref().ok()?.1.id.as_str()))
         .collect();
-    let row = |room: &backcord_core::chat::ChatRoom| {
+    let mut servers: HashMap<&str, &ChatServer> = HashMap::new();
+    if !wanted.is_empty() {
+        for server in &state.servers {
+            for channel in &server.channels {
+                if wanted.contains(channel.as_str()) {
+                    servers.insert(channel, server);
+                }
+            }
+        }
+    }
+    let row = |(id, room): (&str, &ChatRoom)| {
         let server = servers.get(room.id.as_str());
         InboxRow {
-            id: room.id.clone(),
+            id: id.to_owned(),
             name: if room.direct {
                 room.name.clone()
             } else {
@@ -929,117 +1127,101 @@ pub fn inbox_sync(app: &mut App) {
             direct: room.direct,
         }
     };
-    let feed = &state.inbox;
-    // For You, Friend Alerts, Keywords, History and To do list no channels,
-    // from the core's own.
-    let alerts = matches!(
-        inbox.tab,
-        Tab::ForYou | Tab::FriendAlerts | Tab::Keywords | Tab::History | Tab::ToDo
-    );
-    let saved = matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders);
-    let messages: Vec<backcord_core::chat::InboxMessage> = if saved {
-        state
-            .saved_messages(inbox.tab == Tab::Reminders)
-            .into_iter()
-            .filter_map(|bookmark| bookmark.message.clone())
-            .collect()
-    } else if feed.mentions == mentions_only && !alerts {
-        feed.messages.clone()
-    } else {
-        Vec::new()
-    };
-    let rows: Vec<InboxRow> = if alerts {
-        // Friend Alerts list no channels.
-        Vec::new()
-    } else if saved {
-        // One for each bookmark, the newest first, or each reminder, the
-        // soonest due first, which its card shows.
-        state
-            .saved_messages(inbox.tab == Tab::Reminders)
-            .into_iter()
-            .map(
-                |bookmark| match state.rooms.iter().find(|room| room.id == bookmark.room) {
-                    Some(room) => InboxRow {
-                        id: bookmark.item.clone(),
-                        ..row(room)
-                    },
-                    None => InboxRow {
-                        id: bookmark.item.clone(),
-                        name: String::new(),
-                        avatar_name: String::new(),
-                        place: String::new(),
-                        picture: None,
-                        mentions: 0,
-                        direct: false,
-                    },
-                },
-            )
-            .collect()
-    } else if mentions_only {
-        // The conversations the mentions are in, newest first. A thread
-        // this account isn't in, or an archived one, isn't among the rooms;
-        // its card says the server's, and its name when Discord told it.
-        let unlisted = |id: &str| {
-            let (guild, _) = backcord_core::discord::parse_room(id)?;
-            let server = backcord_core::discord::server_id(guild);
-            let server = state.servers.iter().find(|listed| listed.id == server)?;
-            Some(InboxRow {
-                id: id.to_owned(),
-                name: app.client.app.channel_name(id).map_or_else(
-                    || backcord_iced_kit::i18n::tr("Thread").to_owned(),
-                    |name| format!("#{name}"),
-                ),
-                avatar_name: server.name.clone(),
-                place: server.name.clone(),
-                picture: server.icon.clone(),
-                mentions: 0,
-                direct: false,
-            })
-        };
-        let mut seen = std::collections::HashSet::new();
-        messages
-            .iter()
-            .filter(|message| seen.insert(message.room.as_str()))
-            .filter_map(
-                |message| match state.rooms.iter().find(|room| room.id == message.room) {
-                    Some(room) => Some(row(room)),
-                    None => unlisted(&message.room),
-                },
-            )
-            .collect()
-    } else {
-        // As many as the core asks about, picked as it picks them.
-        state
-            .rooms
-            .iter()
-            .filter(|room| !room.request && !room.unlisted)
-            .filter(|room| room.mentions > 0 || (room.unread > 0 && !room.muted))
-            .take(backcord_core::chat::INBOX_ROOMS)
-            .map(|room| row(room))
-            .collect()
-    };
-    if rows != inbox.rows {
-        inbox.rows = rows;
+    let rows = picked
+        .into_iter()
+        .map(|picked| picked.map_or_else(|made| *made, row))
+        .collect();
+    (rows, messages)
+}
+
+/// The Unreads closed, or another tab shows, while their chats are still
+/// asked about: the rest aren't.
+pub fn unreads_left(app: &mut App) {
+    let shown = app
+        .inbox
+        .as_ref()
+        .is_some_and(|inbox| inbox.tab == Tab::Unreads);
+    let feed = &app.client.state().inbox;
+    if !shown && feed.loading && !feed.mentions {
+        app.client
+            .dispatch(backcord_core::application::Action::LeaveUnreads);
     }
-    if messages != inbox.messages {
-        let link = crate::theme::rgb(app.theme.mention);
-        inbox.bodies = messages
+}
+
+/// The Bookmarks or Reminders the inbox lists, each with its row, those of
+/// the folder shown; and where each starts, then where the last ends.
+struct Saved<'a> {
+    cards: Vec<(&'a InboxRow, &'a backcord_core::chat::Bookmark)>,
+    tops: Vec<f32>,
+}
+
+impl<'a> Saved<'a> {
+    fn of(app: &'a App, inbox: &'a Inbox) -> Self {
+        let state = app.client.state();
+        let cards: Vec<_> = inbox
+            .rows
             .iter()
-            .map(|message| {
-                (
-                    message.id.clone(),
-                    crate::markdown::parse(
-                        &message.text,
-                        &message.mentions,
-                        link,
-                        &message.id,
-                        |_| false,
-                    ),
-                )
-            })
+            .zip(state.saved_messages(inbox.tab == Tab::Reminders))
+            .filter(|(_, bookmark)| crate::bookmark_shelf::shows(state, inbox, &bookmark.item))
             .collect();
-        inbox.messages = messages;
+        let mut next = 0.0;
+        let mut tops = vec![next];
+        for (row, _) in &cards {
+            let height = inbox.saved_heights.get(&crate::app::key(&row.id));
+            next += height.copied().unwrap_or(SAVED_CARD);
+            tops.push(next);
+        }
+        Self { cards, tops }
     }
+
+    /// Those near the view, by their places: the others aren't built, nor
+    /// are their pictures loaded.
+    fn near(&self, offset: f32) -> std::ops::Range<usize> {
+        let total = self.tops[self.cards.len()];
+        // A list that grew shorter shows its end, whatever it was scrolled
+        // to.
+        let offset = offset.min((total - INBOX_MOST).max(0.0));
+        let first = self.tops[1..].partition_point(|end| *end < offset - crate::sync::MARGIN);
+        let last = self.tops[..self.cards.len()]
+            .partition_point(|top| *top <= offset + INBOX_MOST + crate::sync::MARGIN);
+        first.min(last)..last
+    }
+}
+
+/// The Bookmarks or Reminders, scrolled: only those near the view are built,
+/// each at the height it was measured at.
+fn saved_list<'a>(app: &'a App, inbox: &'a Inbox, saved: &Saved<'a>) -> Element<'a, Message> {
+    // Read from the top: a card measured taller moves those after it.
+    let mut list = crate::widgets::Rows::new(saved.tops[saved.cards.len()]).measured(
+        |heights| Message::Bar(Event::InboxMeasured(heights)),
+        Default::default(),
+        Some(0),
+    );
+    for at in saved.near(inbox.saved_offset) {
+        let (row, bookmark) = saved.cards[at];
+        let card = container(bookmark_card(app, inbox, row, bookmark)).padding(iced::Padding {
+            bottom: SAVED_GAP,
+            ..iced::Padding::ZERO
+        });
+        let (top, end) = (saved.tops[at], saved.tops[at + 1]);
+        list.push(crate::app::key(&row.id), top, end - top, card);
+    }
+    // The last card's own room is the list's at its foot.
+    let list = container(list).width(Length::Fill).padding(iced::Padding {
+        bottom: 0.0,
+        ..iced::Padding::new(SAVED_GAP)
+    });
+    crate::widgets::Settle::new(
+        scroll_view(list)
+            .id(INBOX_LIST)
+            .on_scroll(|viewport| Message::Bar(Event::InboxScrolled(viewport)))
+            .height(Length::Fill),
+        |message| match message {
+            Message::Bar(Event::InboxScrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+    )
+    .into()
 }
 
 /// The bar across the window's top, when BACKCORD draws it.
@@ -1812,16 +1994,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         let bookmarks = &state.bookmarks;
         let reminders = inbox.tab == Tab::Reminders;
         if !inbox.rows.is_empty() {
-            let mut cards = column![].spacing(12).padding(12);
-            let mut empty = true;
-            for (entry, bookmark) in inbox.rows.iter().zip(state.saved_messages(reminders)) {
-                if !crate::bookmark_shelf::shows(state, inbox, &bookmark.item) {
-                    continue;
-                }
-                empty = false;
-                cards = cards.push(bookmark_card(app, inbox, entry, bookmark));
-            }
-            if empty {
+            let saved = Saved::of(app, inbox);
+            if saved.cards.is_empty() {
                 note(
                     backcord_iced_kit::i18n::tr(
                         "No bookmarks in this folder yet. Put one here with the folder button on its card.",
@@ -1829,7 +2003,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
                     .to_owned(),
                 )
             } else {
-                scrolled(cards)
+                saved_list(app, inbox, &saved)
             }
         } else if bookmarks.loading {
             coming()

@@ -872,6 +872,68 @@ fn the_catalog_read_ahead_shows_at_once_and_warms_the_first_pictures() {
     assert_eq!(asked(&effects), None);
 }
 
+/// The Shop asked Discord for its catalog again as it opened, though it had
+/// just been read ahead: now only for what's the account's, until that
+/// catalog is as old as one the Shop read itself may get.
+#[test]
+fn a_catalog_just_read_ahead_isnt_asked_for_again_as_the_shop_opens() {
+    let open = |app: &mut Application| {
+        let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+        asked(&effects).cloned()
+    };
+    let account = || {
+        Event::Shop(ShopAnswer::Account(Ok(ShopCatalog {
+            categories: Vec::new(),
+            ..catalog()
+        })))
+    };
+    let mut app = connected();
+    app.apply(Event::Shop(ShopAnswer::Ahead(kept_catalog(0))));
+    assert_eq!(open(&mut app), Some(ShopAsk::Account));
+    assert!(app.state.shop.catalog.loading, "said as the whole read is");
+    app.apply(account());
+    let shop = &app.state.shop;
+    let shown = shop.catalog.value.as_ref().unwrap();
+    assert_eq!(shown.categories, kept_catalog(0).categories, "they stay");
+    assert!(shown.owns(shown.product("22").unwrap().1));
+    assert_eq!(shown.orbs, Some(1000));
+    assert_eq!(shown.sources, catalog().sources);
+    assert!(!shop.catalog.loading && shop.catalog.error.is_none());
+    // Fresh as the catalog is, from when that came.
+    assert_eq!(shop.loaded_at, shop.ahead_at);
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    assert_eq!(open(&mut app), None);
+    // Its Refresh reads everything.
+    assert_eq!(
+        asked(&input(&mut app, ShopInput::Reload)),
+        Some(&ShopAsk::Load)
+    );
+
+    // Older than the Shop's own may get.
+    let mut app = connected();
+    app.apply(Event::Shop(ShopAnswer::Ahead(kept_catalog(0))));
+    app.state.shop.ahead_at -= 5 * 60 * 1000 + 1;
+    assert_eq!(open(&mut app), Some(ShopAsk::Load));
+
+    // What the disk has may be another account's, whatever came before it.
+    let mut app = connected();
+    app.apply(Event::Shop(ShopAnswer::Ahead(kept_catalog(0))));
+    app.apply(Event::Shop(ShopAnswer::Kept(kept_catalog(0))));
+    assert_eq!(open(&mut app), Some(ShopAsk::Load));
+
+    // Discord doesn't answer: the cards stay, it's said, and it's asked for
+    // again the next time.
+    let mut app = connected();
+    app.apply(Event::Shop(ShopAnswer::Ahead(kept_catalog(0))));
+    open(&mut app);
+    app.apply(Event::Shop(ShopAnswer::Account(Err("offline".into()))));
+    let shop = &app.state.shop;
+    assert_eq!(shop.catalog.error.as_deref(), Some("offline"));
+    assert!(!shop.catalog.loading && !shop.sections(false).is_empty());
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    assert_eq!(open(&mut app), Some(ShopAsk::Account));
+}
+
 #[test]
 fn nothing_is_read_ahead_once_the_shop_has_its_catalog_nor_in_the_preview() {
     let mut app = shop();

@@ -20,6 +20,8 @@ TARGET = "x86_64-unknown-linux-gnu"
 # flake's AppDir.
 FEATURES = FLAVOUR_FEATURES["discord"]
 APPDIR = ".#appdir"
+# The same, from libraries compiled in a step of their own (nix/package.nix).
+APPDIR_KEPT = ".#appdir-kept"
 
 
 def nix_build(installable):
@@ -30,9 +32,12 @@ def nix_build(installable):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="default: target/dist/linux")
+    parser.add_argument("--keep-libraries", action="store_true",
+                        help="compile the libraries in a step of their own, which Nix keeps for the next release")
     args = parser.parse_args()
+    installable = APPDIR_KEPT if args.keep_libraries else APPDIR
     # The flake sees only files Git tracks; a new one must be added first.
-    parts = nix_build(APPDIR)
+    parts = nix_build(installable)
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET,
          *FEATURES],
@@ -79,7 +84,7 @@ def main():
         build = {
             "version": version, "flavour": "discord", "target": TARGET,
             "cargo_features": " ".join(FEATURES),
-            "built_by": f"nix build {APPDIR}",
+            "built_by": f"nix build {installable}",
             "nixpkgs_revision": lock["rev"],
             **RENDERING,
             "cargo_lock_sha256": digest(ROOT / "Cargo.lock"),

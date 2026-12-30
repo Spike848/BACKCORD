@@ -20,7 +20,10 @@ The call's views and what they do are in `call/`.
   click beside it the grid again. Watch Stream shows its stream large
   once it's watched (`Call::watch_large`); one watched with the eye stays
   in its tile until it's clicked. The tiles scroll when they'd be under 160 px wide, in as
-  many columns as fit. With two streams or more watched, Streams Side by Side
+  many columns as fit; those beyond `sync::MARGIN` of what's in view aren't
+  built then, but while they glide or the keys are on a button, and the scroll
+  is told only every so far and as a tile comes into sight or leaves it
+  (`stage::sight_edges`, `Settle::at_edges`). With two streams or more watched, Streams Side by Side
   in a stream's menu (`stage/side.rs`) has them fill the stage in a row, or a
   column where it's narrower than tall, with everyone else in rows beneath.
   Each is at least 160 px wide, and a row 160 px tall however many are
@@ -299,7 +302,9 @@ The call's views and what they do are in `call/`.
   `Command::StreamInk`; the keybind Toggle Drawing on the Stream), makes this
   account's tile large and has a drag over it draw: everyone who watches sees
   it, on any client, as it's in the picture. Its tools are the whiteboard's
-  (`board::tools`, `stage/pad.rs`), with a clock, lit while what's drawn fades
+  (`board::tools`, `stage/pad.rs`: the stroke under way goes to the stream
+  with no message, `Straight`, and the window takes it in before anything else
+  is done to the sheet), with a clock, lit while what's drawn fades
   5 seconds after the last stroke, and an X that puts the pen away and takes
   all of it off. The tool but the eraser, the colour, the width and the fade
   are kept (`stream_ink_tool`, `stream_ink_colour`, `stream_ink_width`,
@@ -358,8 +363,8 @@ The call's views and what they do are in `call/`.
   Dynamic Island hides, so nothing covers the stream's top.
   The controls rise in as the pointer moves, or Tab is pressed, and go three
   seconds after it stops, unless the keys are on one, the pointer and the tile's own buttons with them
-  (`call/awake.rs`, `stage::controls_away`), told of its moves at most
-  four times a second while they show (`Stirs`); the large tile's buttons stay
+  (`call/awake.rs`, `stage::controls_away`); while they show, a move only
+  notes when it was (`Stirs`, `Moves`), and builds no view; the large tile's buttons stay
   away under the controls, which offer the same.
   At their right, in a voice channel or a DM, Full screen call (`Event::Theatre`)
   puts the call over the whole screen (`theatre_view`, a layer of
@@ -439,13 +444,15 @@ The call's views and what they do are in `call/`.
   in a server's call "Top Sounds in {server}" (`voice::TOP_SOUNDS`, on
   the rail a rising line), the call's server's sounds, other servers' and
   the defaults, two to a
-  row, each played on a click, previewed from its speaker under the
+  row, each played on a click (its file had as the button is pressed,
+  `Event::PlayPressed`), previewed from its speaker under the
   pointer and starred as a favourite; its rail shows one group alone. Its
   search, the expression picker's field ("Find the perfect sound", as
   Discord's), has the keys as it opens, and opens empty. Typing lists, in
   every group, the sounds whose name or emoji's name or short code holds
   what's typed, whatever its case or accents (`voice::search_fold`); a
-  group with none goes, from the rail too, and with no match the board
+  group with none goes, from the rail too (each sound's words are folded once,
+  while the popup is open: `matching_kept`), and with no match the board
   says `No sounds match "…".` The magnifier at the field's end turns
   into Clear once something's typed. Enter plays the first sound listed,
   the soundboard staying open; Escape empties the search first, then
@@ -1111,7 +1118,8 @@ turned off meanwhile.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
 lists who is in the call, a ring round whoever speaks (read as it's drawn;
-only Only While Speaking has the view built again as they start and stop), mute and deafen
+with Only While Speaking the window is laid out again as they start and stop,
+`overlay/lit.rs`, and the view built only at someone's first word), mute and deafen
 marks, and new messages' notifications for eight seconds, three at most.
 Toggle Overlay hides it and shows it again; Toggle Overlay Lock lets the
 pointer onto it (Overlay unlocked, with Lock, and a drag moves it) and

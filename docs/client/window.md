@@ -47,7 +47,11 @@ for the adapters, which starts the graphics driver, on a thread of its own
 (`iced_wgpu::start_ahead`) beside what the start reads from disk, and makes
 the likely card's device and pipelines there too, and the fonts are read on
 another; one in the
-tray leaves the driver alone until a window opens. The tests draw with tiny-skia, as
+tray leaves the driver alone until a window is about to open. On Windows that's
+when the pointer rests on the tray's icon for a moment or presses it
+(`TrayChoice::Near`), with no window of BACKCORD's open: the card is made ready
+the same way (`App::make_ready`), so the click finds it done, and let go of
+again (`iced_wgpu::let_go_ahead`) if no window opened within ten seconds. The tests draw with tiny-skia, as
 wgpu is off until chosen.
 
 A graphics driver that resets or is updated while BACKCORD runs takes
@@ -390,7 +394,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   Closing the window goes to the tray when Close to tray is on and a tray
   shows the icon, and quits otherwise; with the tray gone, a closed window
   opens again. The window's memory is given back half a second after it
-  closes. A window closed while earlier messages were read opens on them
+  closes, unless it's open again by then (`App::releases`), and once more as
+  the last video or panel in a window of its own closes after it. A window closed while earlier messages were read opens on them
   again: the row at the view's top is kept (`Timeline::left_at`), and the
   new window's list goes back to it as it first says where it is, before
   its end could count as read. `--background` starts in the tray with a saved session, as
@@ -594,7 +599,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (Unreads and Mentions
   of the rooms the core knows, a click going there, in a panel 600 px wide or
   as wide as a narrower window allows, Bookmarks, with their folders while
-  Bookmark Folders is on (`bookmark_shelf.rs`), Reminders,
+  Bookmark Folders is on (`bookmark_shelf.rs`), Reminders (of both only the
+  cards near the view are built, at the heights they were drawn),
   Relationship
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
   Notify is on its Keywords, which Clear keywords empties, and while Alert

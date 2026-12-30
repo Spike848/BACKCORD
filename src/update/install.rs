@@ -40,6 +40,7 @@ use std::{
         Arc,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use backcord_core::runtime::BackgroundRuntime;
@@ -442,8 +443,74 @@ impl Failed {
     }
 }
 
+/// How long a download that was cut off waits before it's asked for again,
+/// each time; after the last it fails.
+#[cfg(not(test))]
+const AGAIN: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+#[cfg(test)]
+const AGAIN: [Duration; 4] = [Duration::from_millis(10); 4];
+
+/// What a server answered to a file cut off, asked for from there on.
+enum Rest {
+    /// What's missing.
+    Follows(reqwest::Response),
+    /// The file from its beginning: it doesn't send parts.
+    Whole(reqwest::Response),
+    /// Another part, which is no use: it's asked for whole.
+    Other,
+}
+
+/// Asks for `url`, `length` bytes long, from its `written`th byte on.
+async fn rest(
+    client: &reqwest::Client,
+    url: &str,
+    written: u64,
+    length: u64,
+) -> Result<Rest, reqwest::Error> {
+    use reqwest::{StatusCode, header};
+    let mut request = client.get(url);
+    if written > 0 {
+        request = request.header(header::RANGE, format!("bytes={written}-"));
+    }
+    let response = request.send().await?.error_for_status()?;
+    if response.status() != StatusCode::PARTIAL_CONTENT {
+        return Ok(Rest::Whole(response));
+    }
+    let follows = response
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|range| range.to_str().ok())
+        .is_some_and(|range| follows(range, written, length));
+    Ok(if follows {
+        Rest::Follows(response)
+    } else {
+        Rest::Other
+    })
+}
+
+/// Whether a `Content-Range`, as `bytes 90-99/100`, starts at `written` in a
+/// file of `length` bytes.
+fn follows(range: &str, written: u64, length: u64) -> bool {
+    range
+        .strip_prefix("bytes ")
+        .and_then(|range| range.split_once('/'))
+        .is_some_and(|(part, whole)| {
+            part.split_once('-')
+                .is_some_and(|(start, _)| start.parse::<u64>().is_ok_and(|at| at == written))
+                && (whole == "*" || whole.parse::<u64>().is_ok_and(|all| all == length))
+        })
+}
+
 /// Downloads `url` to `to` a chunk at a time, hashing as it goes; returns the
-/// SHA-256 as lower-case hex, and the file, at its start.
+/// SHA-256 as lower-case hex, and the file, at its start. Cut off, it goes on
+/// from where it was, or from its beginning where the server sends no parts,
+/// a few times: the sum, over all that was written, still decides whether
+/// it's the release's.
 async fn download(
     client: &reqwest::Client,
     url: &str,
@@ -457,10 +524,11 @@ async fn download(
         .await
         .and_then(|response| response.error_for_status())
         .map_err(Failed::asked)?;
-    progress.total.store(
-        response.content_length().unwrap_or(expected_size),
-        Ordering::Relaxed,
-    );
+    // Without it, one cut off can't be told from one that ended.
+    let length = response.content_length();
+    progress
+        .total
+        .store(length.unwrap_or(expected_size), Ordering::Relaxed);
     progress.done.store(0, Ordering::Relaxed);
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).map_err(Failed::disk)?;
@@ -471,7 +539,45 @@ async fn download(
     // stopped rather than filling the disk.
     const MOST: u64 = 512 << 20;
     let mut written = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(Failed::asked)? {
+    let mut again = AGAIN.iter();
+    loop {
+        let read = response.chunk().await;
+        let chunk = match (read, length) {
+            (Ok(Some(chunk)), _) => chunk,
+            (Ok(None), _) => break,
+            (Err(error), None) => return Err(Failed::asked(error)),
+            (Err(mut cut), Some(length)) => {
+                response = loop {
+                    let Some(pause) = again.next() else {
+                        return Err(Failed::asked(cut));
+                    };
+                    tracing::info!(written, length, error = %cut, "the download was cut off");
+                    tokio::time::sleep(*pause).await;
+                    let whole = match rest(client, url, written, length).await {
+                        Ok(Rest::Follows(response)) => break response,
+                        Ok(Rest::Whole(response)) => Some(response),
+                        Ok(Rest::Other) => None,
+                        // It won't have it a moment later either.
+                        Err(error) if error.status().is_some_and(|s| s.is_client_error()) => {
+                            return Err(Failed::asked(error));
+                        }
+                        Err(error) => {
+                            cut = error;
+                            continue;
+                        }
+                    };
+                    file.set_len(0).map_err(Failed::disk)?;
+                    file.seek(SeekFrom::Start(0)).map_err(Failed::disk)?;
+                    hasher = Sha256::new();
+                    written = 0;
+                    progress.done.store(0, Ordering::Relaxed);
+                    if let Some(whole) = whole {
+                        break whole;
+                    }
+                };
+                continue;
+            }
+        };
         written += chunk.len() as u64;
         if written > MOST {
             return Err(Failed::File(
@@ -642,8 +748,13 @@ impl Attempt<'_> {
         self.progress.stage(Stage::Starting)?;
         let sums = sums_of(self.release).ok_or("This release doesn't publish SHA256SUMS.txt.")?;
         let signed = signature_of(self.release).ok_or(UNSIGNED)?;
-        let sums = fetch_small(self.client, &sums.url, 1 << 20).await?;
-        let signed = fetch_small(self.client, &signed.url, signature::LIMIT).await?;
+        // Together, as neither needs the other to be asked for. Nothing is
+        // read of the sums before the signature says they're the release's.
+        let (sums, signed) = futures_util::future::try_join(
+            fetch_small(self.client, &sums.url, 1 << 20),
+            fetch_small(self.client, &signed.url, signature::LIMIT),
+        )
+        .await?;
         signature::verify(&signature::KEYS, sums.as_bytes(), &signed, self.release)?;
         self.bring(target, &parse_sums(&sums)).await
     }
@@ -2353,15 +2464,163 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/x", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _asked = stream.read(&mut [0u8; 2048]).unwrap_or(0);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
+            while let Ok((mut stream, _)) = listener.accept() {
+                let _asked = stream.read(&mut [0u8; 2048]).unwrap_or(0);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
+            }
         });
         let folder = tempfile::tempdir().unwrap();
         let runtime = BackgroundRuntime::new().unwrap();
         let (client, to) = (client(), folder.path().join("part"));
         let cut = runtime.block_on(download(&client, &url, &to, 100, &Progress::default()));
         assert!(matches!(cut, Err(Failed::Update(_))), "{cut:?}");
+    }
+
+    /// How a server that cuts files off goes on after the first cut.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Goes {
+        /// With the part asked for.
+        On,
+        /// With the whole file: it knows no parts.
+        Whole,
+        /// With another part than the one asked for, then whole.
+        Astray,
+        /// It doesn't have the file any more.
+        Gone,
+    }
+
+    /// Serves `body`, cut off at `cut` the first time: its address, and the
+    /// bytes of it sent so far.
+    fn cuts_off(body: Vec<u8>, cut: usize, goes: Goes) -> (String, Arc<AtomicU64>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let sent = Arc::new(AtomicU64::new(0));
+        let counted = sent.clone();
+        std::thread::spawn(move || {
+            let mut asked = 0;
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 2048];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).to_lowercase();
+                let from: Option<usize> = request
+                    .split_once("range: bytes=")
+                    .and_then(|(_, range)| range.split_once('-'))
+                    .and_then(|(from, _)| from.parse().ok());
+                asked += 1;
+                let all = body.len();
+                let (head, part) = match (asked, goes, from) {
+                    (1, ..) => (format!("200 OK\r\nContent-Length: {all}"), &body[..cut]),
+                    (_, Goes::Gone, _) => ("404 Not Found\r\nContent-Length: 0".into(), &body[..0]),
+                    (_, Goes::On, Some(from)) => (
+                        format!(
+                            "206 Partial Content\r\nContent-Range: bytes {from}-{}/{all}\r\nContent-Length: {}",
+                            all - 1,
+                            all - from
+                        ),
+                        &body[from..],
+                    ),
+                    (_, Goes::Astray, Some(_)) => (
+                        format!(
+                            "206 Partial Content\r\nContent-Range: bytes 0-9/{all}\r\nContent-Length: 10"
+                        ),
+                        &body[..10],
+                    ),
+                    _ => (format!("200 OK\r\nContent-Length: {all}"), &body[..]),
+                };
+                let _ = write!(stream, "HTTP/1.1 {head}\r\nConnection: close\r\n\r\n");
+                let _ = stream.write_all(part);
+                counted.fetch_add(part.len() as u64, Ordering::Relaxed);
+            }
+        });
+        (url, sent)
+    }
+
+    /// A download cut off started from its beginning, by hand: it goes on by
+    /// itself, and is the same file however the server goes on.
+    #[test]
+    fn a_download_cut_off_goes_on_to_the_same_file() {
+        let runtime = BackgroundRuntime::new().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let body: Vec<u8> = (0..200_000u32).map(|at| (at % 251) as u8).collect();
+        let (all, cut) = (body.len() as u64, 180_000);
+        for (goes, most) in [
+            (Goes::On, all),
+            (Goes::Whole, all + cut),
+            (Goes::Astray, all + cut + 10),
+        ] {
+            let (url, sent) = cuts_off(body.clone(), cut as usize, goes);
+            let to = folder.path().join("part");
+            let progress = Progress::default();
+            let (sum, mut file) = runtime
+                .block_on(download(&client(), &url, &to, 1, &progress))
+                .unwrap();
+            assert_eq!(sum, sha(&body), "{goes:?}");
+            let mut written = Vec::new();
+            std::io::copy(&mut file, &mut written).unwrap();
+            assert!(written == body, "{goes:?}");
+            assert_eq!(progress.done.load(Ordering::Relaxed), all, "{goes:?}");
+            assert_eq!(progress.total.load(Ordering::Relaxed), all);
+            // What it was before is sent once more only where it must be. The
+            // server may not have sent all of a part left unread.
+            let sent = sent.load(Ordering::Relaxed);
+            assert!(sent <= most, "{goes:?}: {sent} bytes");
+        }
+        // One that's gone meanwhile isn't asked for again and again.
+        let (url, _) = cuts_off(body, 10, Goes::Gone);
+        let to = folder.path().join("gone");
+        let gone = runtime.block_on(download(&client(), &url, &to, 1, &Progress::default()));
+        assert!(matches!(gone, Err(Failed::File(_))), "{gone:?}");
+    }
+
+    #[test]
+    fn only_the_part_asked_for_goes_on_a_download() {
+        assert!(follows("bytes 90-99/100", 90, 100));
+        assert!(follows("bytes 90-99/*", 90, 100));
+        for other in [
+            "bytes 0-99/100",
+            "bytes 91-99/100",
+            "bytes 90-99/101",
+            "bytes */100",
+            "90-99/100",
+            "",
+        ] {
+            assert!(!follows(other, 90, 100), "{other}");
+        }
+    }
+
+    /// The sums and their signature are asked for together: this server
+    /// answers neither before it was asked for both.
+    #[test]
+    fn the_sums_and_their_signature_are_fetched_together() {
+        let _turn = INSTALLER_FOLDER.lock().unwrap_or_else(|e| e.into_inner());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut asked: Vec<_> = (0..2).map(|_| listener.accept().unwrap().0).collect();
+            for stream in &mut asked {
+                let _request = stream.read(&mut [0u8; 2048]).unwrap_or(0);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",
+                );
+            }
+        });
+        let runtime = BackgroundRuntime::new().unwrap();
+        let release = served_release(&base);
+        let folder = tempfile::tempdir().unwrap();
+        let target = Target::Installer {
+            asset: release.assets[0].clone(),
+            program: folder.path().join("backcord.exe"),
+        };
+        let client = client();
+        let error = runtime
+            .block_on(async {
+                let prepared = prepare(&runtime, &client, &release, &target, Arc::default());
+                tokio::time::timeout(Duration::from_secs(20), prepared).await
+            })
+            .expect("both asked for before either is answered")
+            .unwrap_err();
+        assert!(error.contains("doesn't check out"), "{error}");
+        server.join().unwrap();
     }
 
     #[cfg(unix)]

@@ -879,6 +879,57 @@ fn who_speaks_draws_only_their_ring_on_the_overlay() {
     }
 }
 
+/// Only While Speaking, on the game overlay: who speaks is there, or their
+/// name is, and goes with their light; who never spoke isn't built.
+#[test]
+fn the_overlay_shows_who_speaks_only_while_they_do() {
+    use crate::overlay::Display;
+
+    let (mut app, _folder, _) = in_call();
+    let light = voice::Light::from(false);
+    let own = light.clone();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.muted = true;
+        bob.speaking = own;
+        state.voice.participants = [bob].into();
+    });
+    let size = Size::new(300.0, 460.0);
+    let there = |app: &App| {
+        let mut ui = super::Simulator::with_size(
+            super::Settings::default(),
+            size,
+            crate::overlay::view(app),
+        );
+        ui.find("Bob").is_ok()
+    };
+    for (users, names, always) in [
+        (Display::Always, Display::Always, true),
+        (Display::OnlyWhileSpeaking, Display::Always, false),
+        (Display::Always, Display::OnlyWhileSpeaking, false),
+        (
+            Display::OnlyWhileSpeaking,
+            Display::OnlyWhileSpeaking,
+            false,
+        ),
+    ] {
+        app.layout.overlay.users = users;
+        app.layout.overlay.names = names;
+        assert_eq!(there(&app), always, "silent: {users:?}, {names:?}");
+        voice::turn([(&light, true)]);
+        assert!(there(&app), "speaking: {users:?}, {names:?}");
+        voice::turn([(&light, false)]);
+        assert_eq!(there(&app), always, "silent again: {users:?}, {names:?}");
+    }
+    app.layout.overlay.names = Display::Never;
+    voice::turn([(&light, true)]);
+    assert!(!there(&app));
+}
+
 #[test]
 fn the_call_this_account_is_in_lists_it_first_under_its_channel() {
     let (mut app, _folder, room) = in_call();

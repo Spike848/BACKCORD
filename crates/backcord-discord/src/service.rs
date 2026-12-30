@@ -50,6 +50,7 @@ mod community;
 mod downloads;
 mod invites;
 mod keep_nick;
+mod kept_settings;
 mod live;
 mod marks;
 mod member_harvest;
@@ -1366,9 +1367,14 @@ pub struct Discord {
     default_sounds: Arc<tokio::sync::Mutex<Option<Arc<[soundboard::Sound]>>>>,
     /// Held while a sound's play is counted in the settings.
     sound_plays: Arc<tokio::sync::Mutex<()>>,
+    /// The places and commands used, until they're asked for.
+    used: crate::frecency::Kept,
     /// The command indexes fetched, until Discord says they changed; see
     /// [`Self::command_index`].
     commands: commands::Kept,
+    /// The servers' settings lately asked for; see
+    /// [`Self::guild_settings_lately`].
+    kept_settings: kept_settings::KeptSettings,
     /// The newest autocomplete, the only one whose answer is wanted.
     autocompletes: interactions::Autocompletes,
     /// Changes to the status settings on their way; see
@@ -1557,6 +1563,8 @@ impl Discord {
             early,
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
+        let used = crate::frecency::Kept::watching(live.subscribe());
+        let kept_settings = kept_settings::KeptSettings::watching(live.subscribe());
         let (server_lists, lists) = watch::channel(None);
         tokio::spawn(write_settings(
             api.clone(),
@@ -1596,7 +1604,9 @@ impl Discord {
             mfa: Arc::default(),
             default_sounds: Arc::default(),
             sound_plays: Arc::default(),
+            used,
             commands: kept_commands,
+            kept_settings,
             autocompletes: interactions::Autocompletes::default(),
             status_writes: Arc::default(),
             spotify_controls,

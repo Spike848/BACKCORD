@@ -121,16 +121,27 @@ pub enum Shown {
     Failed(Failure),
 }
 
+/// A message's translation, as it was asked for.
+struct Asked {
+    /// The [`digest`] of the text it's of: an edited message keeps its
+    /// item, and its old text's translation isn't the new one's.
+    of: u64,
+    /// The [`way`] it was asked for, when that's known.
+    by: Option<u64>,
+    shown: Shown,
+    /// Taken away with Revert Translation: kept, so that Translate has it
+    /// back without asking the service again.
+    reverted: bool,
+}
+
 /// The messages translated, by item, while BACKCORD runs; with Auto Translate,
 /// the last [`KEPT`] or so of those no longer loaded.
 #[derive(Default)]
 pub struct Translations {
-    /// Each with the [`digest`] of the text it's of: an edited message
-    /// keeps its item, and its old text's translation isn't the new one's.
-    shown: HashMap<String, (u64, Shown)>,
+    shown: HashMap<String, Asked>,
     /// Auto Translate: the messages already asked for, shown or not, each
-    /// with the [`digest`] of the text asked for.
-    auto_asked: HashMap<String, u64>,
+    /// with the [`digest`] of the text asked for and the [`way`] it was.
+    auto_asked: HashMap<String, (u64, u64)>,
     /// How often each that failed was tried, and how many are asked for
     /// now.
     auto_tries: HashMap<String, u8>,
@@ -142,14 +153,48 @@ impl Translations {
     pub fn get(&self, item: &str, body: &str) -> Option<&Shown> {
         self.shown
             .get(item)
-            .filter(|(of, _)| *of == digest(body))
-            .map(|(_, shown)| shown)
+            .filter(|asked| !asked.reverted && asked.of == digest(body))
+            .map(|asked| &asked.shown)
+    }
+
+    /// Takes away what shows of `item`, whose text is `body`, when that's
+    /// known: whether anything did, of that text. A translation that came is
+    /// kept for [`Self::back`].
+    fn revert(&mut self, item: &str, body: Option<&str>) -> bool {
+        let Some(asked) = self.shown.get_mut(item).filter(|asked| !asked.reverted) else {
+            return false;
+        };
+        let current = body.is_none_or(|body| digest(body) == asked.of);
+        if current && asked.by.is_some() && matches!(asked.shown, Shown::Done(_)) {
+            asked.reverted = true;
+        } else {
+            self.shown.remove(item);
+        }
+        current
+    }
+
+    /// Shows again the translation of `item` that was reverted, if it's of
+    /// the text `body` and what would be asked for now, `by`.
+    fn back(&mut self, item: &str, body: &str, by: u64) -> bool {
+        match self.shown.get_mut(item) {
+            Some(asked) if asked.reverted && asked.by == Some(by) && asked.of == digest(body) => {
+                asked.reverted = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Lets go of the translations reverted, which show nowhere: as the
+    /// account is left and as App Lock shuts.
+    pub fn forget_reverted(&mut self) {
+        self.shown.retain(|_, asked| !asked.reverted);
     }
 
     /// The text of `item` that `of` is the digest of may be asked for
     /// again; a newer text asked for since stays asked for.
     fn ask_again(&mut self, item: &str, of: u64) {
-        if self.auto_asked.get(item) == Some(&of) {
+        if self.auto_asked.get(item).is_some_and(|asked| asked.0 == of) {
             self.auto_asked.remove(item);
         }
     }
@@ -164,7 +209,7 @@ impl Translations {
             return;
         }
         self.shown
-            .retain(|item, (_, shown)| matches!(shown, Shown::Translating) || loaded(item));
+            .retain(|item, asked| matches!(asked.shown, Shown::Translating) || loaded(item));
         self.auto_asked.retain(|item, _| loaded(item));
         self.auto_tries.retain(|item, _| loaded(item));
     }
@@ -183,6 +228,21 @@ fn digest(body: &str) -> u64 {
     hasher.finish()
 }
 
+/// The way a translation is asked for, as a digest: the service, with its
+/// address and key, and the language.
+fn way(service: &Service, target: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (service, target).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The [`way`] a message would be asked for now, for the answers tests give.
+#[cfg(test)]
+pub fn way_now(prefs: &Prefs) -> u64 {
+    way(&service(prefs).expect("a service"), target(prefs))
+}
+
 /// The composer's draft being translated before it's sent: its room, the
 /// text it was of, how it is, and whether Send original was chosen.
 pub struct Outgoing {
@@ -198,8 +258,9 @@ pub enum Event {
     Toggle(String),
     /// Revert Translation, or a failure dismissed, under a message.
     Revert(String),
-    /// A message's translation came: the message and the text it was of.
-    Translated(String, String, Result<Translated, Failure>),
+    /// A message's translation came: the message, the text it was of and
+    /// the [`way`] it was asked for.
+    Translated(String, String, u64, Result<Translated, Failure>),
     /// Auto Translate's translation came: shown unless it was already in
     /// the language wanted.
     AutoTranslated(String, String, Result<Translated, Failure>),
@@ -223,12 +284,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .state()
                 .message(&item)
                 .map(|message| message.body.clone());
-            let translations = &mut app.timeline.translations.shown;
+            let translations = &mut app.timeline.translations;
             // One of the text before an edit doesn't show: there's nothing
             // to revert, and the new text is asked for.
-            if let Some((of, _)) = translations.remove(&item)
-                && body.as_deref().is_none_or(|body| digest(body) == of)
-            {
+            if translations.revert(&item, body.as_deref()) {
                 return Task::none();
             }
             let Some(service) = service(&app.layout.prefs) else {
@@ -237,26 +296,40 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(body) = body.filter(|body| !body.trim().is_empty()) else {
                 return Task::none();
             };
-            translations.insert(item.clone(), (digest(&body), Shown::Translating));
             let target = target(&app.layout.prefs);
+            let by = way(&service, target);
+            // Reverted and wanted again: it's here.
+            if translations.back(&item, &body, by) {
+                return Task::none();
+            }
+            let asked = Asked {
+                of: digest(&body),
+                by: Some(by),
+                shown: Shown::Translating,
+                reverted: false,
+            };
+            translations.shown.insert(item.clone(), asked);
             Task::perform(
                 {
                     let body = body.clone();
                     async move { service::translate(&service, &body, target).await }
                 },
-                move |result| Message::Translate(Event::Translated(item, body, result)),
+                move |result| Message::Translate(Event::Translated(item, body, by, result)),
             )
         }
         Event::Revert(item) => {
-            app.timeline.translations.shown.remove(&item);
+            app.timeline.translations.revert(&item, None);
             Task::none()
         }
-        Event::Translated(item, body, result) => {
-            if let Some((of, shown)) = app.timeline.translations.shown.get_mut(&item)
-                && *of == digest(&body)
-                && matches!(shown, Shown::Translating)
+        Event::Translated(item, body, by, result) => {
+            // One reverted on its way and asked for again another way since
+            // comes late: the present ask waits for its own answer.
+            if let Some(asked) = app.timeline.translations.shown.get_mut(&item)
+                && asked.of == digest(&body)
+                && asked.by == Some(by)
+                && matches!(asked.shown, Shown::Translating)
             {
-                *shown = match result {
+                asked.shown = match result {
                     Ok(translated) => Shown::Done(translated),
                     Err(failure) => Shown::Failed(failure),
                 };
@@ -280,11 +353,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 let same = translated.from.as_deref() == Some(target)
                     || translated.text.trim() == body.trim();
                 if !same && current && translations.get(&item, &body).is_none() {
-                    translations
-                        .shown
-                        .insert(item, (of, Shown::Done(translated)));
+                    let asked = translations.auto_asked.get(&item);
+                    let asked = Asked {
+                        of,
+                        by: asked.filter(|asked| asked.0 == of).map(|asked| asked.1),
+                        shown: Shown::Done(translated),
+                        reverted: false,
+                    };
+                    translations.shown.insert(item, asked);
                 }
-            } else if current && translations.auto_asked.get(&item) == Some(&of) {
+            } else if current
+                && translations
+                    .auto_asked
+                    .get(&item)
+                    .is_some_and(|asked| asked.0 == of)
+            {
                 let tries = translations.auto_tries.entry(item.clone()).or_default();
                 *tries += 1;
                 if *tries < AUTO_TRIES {
@@ -360,6 +443,7 @@ pub fn auto(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     let target = target(prefs);
+    let by = way(&service, target);
     app.timeline
         .translations
         .let_go(state.messages.len(), |item| state.message(item).is_some());
@@ -375,7 +459,7 @@ pub fn auto(app: &mut App) -> Task<Message> {
             continue;
         }
         let of = digest(&message.body);
-        if asked.get(&message.item) == Some(&of) {
+        if asked.get(&message.item).is_some_and(|asked| asked.0 == of) {
             continue;
         }
         // The next ones go as these come.
@@ -383,7 +467,7 @@ pub fn auto(app: &mut App) -> Task<Message> {
             break;
         }
         *waiting += 1;
-        asked.insert(message.item.clone(), of);
+        asked.insert(message.item.clone(), (of, by));
         let (item, body, service) = (message.item.clone(), message.body.clone(), service.clone());
         tasks.push(Task::perform(
             {
@@ -597,23 +681,43 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
 mod tests {
     use super::*;
 
+    fn asked(shown: Shown) -> Asked {
+        Asked {
+            of: 1,
+            by: Some(2),
+            shown,
+            reverted: false,
+        }
+    }
+
+    /// Another service, key or language is another translation.
+    #[test]
+    fn each_way_of_asking_is_its_own() {
+        let deepl = |key: &str| Service::DeepL { key: key.into() };
+        let google = Service::Google { key: "k".into() };
+        assert_eq!(way(&deepl("k"), "it"), way(&deepl("k"), "it"));
+        assert_ne!(way(&deepl("k"), "it"), way(&deepl("k"), "en"));
+        assert_ne!(way(&deepl("k"), "it"), way(&deepl("other"), "it"));
+        assert_ne!(way(&deepl("k"), "it"), way(&google, "it"));
+    }
+
     #[test]
     fn a_room_open_for_days_keeps_the_translations_of_what_is_loaded() {
         let mut translations = Translations::default();
         let loaded = |item: &str| item.parse::<usize>().is_ok_and(|item| item >= KEPT);
         for item in 0..KEPT + 10 {
-            translations.auto_asked.insert(item.to_string(), 1);
+            translations.auto_asked.insert(item.to_string(), (1, 2));
             translations.auto_tries.insert(item.to_string(), 1);
-            let failed = Shown::Failed(Failure::Busy);
-            translations.shown.insert(item.to_string(), (1, failed));
+            let failed = asked(Shown::Failed(Failure::Busy));
+            translations.shown.insert(item.to_string(), failed);
         }
         translations
             .shown
-            .insert("0".into(), (1, Shown::Translating));
+            .insert("0".into(), asked(Shown::Translating));
         translations.let_go(10, loaded);
         assert_eq!(translations.shown.len(), KEPT + 10, "not too many yet");
 
-        translations.auto_asked.insert("more".into(), 1);
+        translations.auto_asked.insert("more".into(), (1, 2));
         translations.let_go(10, loaded);
         assert_eq!(translations.auto_asked.len(), 10);
         assert_eq!(translations.auto_tries.len(), 10);
@@ -626,11 +730,11 @@ mod tests {
         let mut translations = Translations::default();
         translations
             .auto_asked
-            .insert("item".into(), digest("the new text"));
+            .insert("item".into(), (digest("the new text"), 1));
         translations.ask_again("item", digest("the old text"));
         assert_eq!(
             translations.auto_asked.get("item"),
-            Some(&digest("the new text")),
+            Some(&(digest("the new text"), 1)),
             "still asked for"
         );
         translations.ask_again("item", digest("the new text"));

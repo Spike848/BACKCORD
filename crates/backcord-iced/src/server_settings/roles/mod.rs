@@ -6,13 +6,15 @@
 //! highest is locked, with Discord's words why, as is a permission it
 //! doesn't hold or would lose.
 
+use std::cell::{Cell, RefCell};
+
 use iced::{
     Alignment, Color, Element, Length, Padding, Task,
     widget::{Space, button, column, container, row, text},
 };
 
 use backcord_core::application::{
-    Action, DEFAULT_ROLE_COLOR, RoleConfirm, RoleInput, RoleLock, RoleTab, RolesPage,
+    Action, DEFAULT_ROLE_COLOR, KeptReport, RoleConfirm, RoleInput, RoleLock, RoleTab, RolesPage,
     ServerSettings, SettingsPage,
 };
 use backcord_core::chat::RoleCheckAsk;
@@ -29,6 +31,7 @@ use crate::{
     look::Look,
     pictures::Icon,
     style::{hex, rounded},
+    sync::Scroll,
     widgets::{Hsv, hsv_rgb},
 };
 
@@ -112,6 +115,14 @@ pub struct Local {
     /// The custom colour's pad, while it's open: its point and the role
     /// it's for.
     pad: Option<(String, Hsv)>,
+    /// The part of the list, and of the roles beside the editor, their rows
+    /// were last built for. One that isn't shown starts at its top again.
+    list: Cell<Option<Scroll>>,
+    side: Cell<Option<Scroll>>,
+    /// The role being dragged in the list, by its id.
+    lifted: Option<String>,
+    /// What the open list of powerful or unused roles came to.
+    report: RefCell<KeptReport>,
 }
 
 /// Where a role's More menu opens: under its row's button, under its row
@@ -124,6 +135,13 @@ pub enum Spot {
 }
 
 impl Local {
+    /// Roles left for another page: its lists start at their top again.
+    pub fn leave(&mut self) {
+        self.list.set(None);
+        self.side.set(None);
+        self.lifted = None;
+    }
+
     /// Closes the More menu of the role whose id was copied, once it has
     /// said so.
     pub fn copied(&mut self, id: &str) {
@@ -141,6 +159,16 @@ impl Local {
         self.more
             .as_ref()
             .is_some_and(|(open, at)| open == role && *at == spot)
+    }
+
+    /// The roles whose rows at `spot` are built wherever they are: the one
+    /// whose More menu is open there, and in the list the one dragged.
+    fn wanted(&self, spot: Spot) -> impl Iterator<Item = &str> {
+        let more = self.more.as_ref().filter(|(_, at)| *at == spot);
+        let lifted = self.lifted.as_ref().filter(|_| spot == Spot::Row);
+        more.map(|(role, _)| role.as_str())
+            .into_iter()
+            .chain(lifted.map(String::as_str))
     }
 
     /// The custom colour typed goes, once the colour changed otherwise
@@ -179,6 +207,12 @@ pub enum Event {
     RemoveMember(String),
     /// A role dragged, or moved from its menu, to another place.
     Moved(String, usize),
+    /// A role is being dragged, or was let go.
+    Lifted(Option<String>),
+    /// The list, or the roles beside the editor, were scrolled near the end
+    /// of their rows built.
+    ListSeen(Scroll),
+    SideSeen(Scroll),
 }
 
 /// The emoji picked for the open role's icon, by the picker's key.
@@ -519,6 +553,18 @@ impl super::Screen {
                 }
                 RoleInput::Confirm
             }
+            Event::Lifted(role) => {
+                local.lifted = role;
+                return Task::none();
+            }
+            Event::ListSeen(part) => {
+                local.list.set(Some(part));
+                return Task::none();
+            }
+            Event::SideSeen(part) => {
+                local.side.set(Some(part));
+                return Task::none();
+            }
             Event::Moved(role, to) => {
                 local.more = None;
                 RoleInput::Move { role, to }
@@ -538,6 +584,12 @@ impl<'a> View<'a> {
         screen: &'a Screen,
     ) -> (Element<'a, Message>, bool) {
         let rules = self.cx.app.role_rules(&core.server);
+        // Whichever isn't built now is built anew, from its top.
+        if page.open.is_some() {
+            screen.roles.list.set(None);
+        } else {
+            screen.roles.side.set(None);
+        }
         match (&page.open, page.open_role()) {
             // No room for the roles beside the open one: it alone, under
             // the way back to them.
@@ -578,10 +630,15 @@ impl<'a> View<'a> {
         self,
         core: &'a ServerSettings,
         page: &'a RolesPage,
+        screen: &'a Screen,
     ) -> Vec<Element<'a, Message>> {
         let mut dialogs = Vec::new();
         if let Some(report) = page.report {
-            dialogs.push(self.role_report(core, report));
+            let found = self
+                .cx
+                .app
+                .role_report_kept(report, &mut screen.roles.report.borrow_mut());
+            dialogs.push(self.role_report(core, report, &found));
         }
         if let Some(many) = page.many.as_ref().filter(|many| !many.hidden) {
             dialogs.push(self.many_members(page, many));

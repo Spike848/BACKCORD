@@ -1,23 +1,111 @@
 //! Installed Steam games supply native Linux/macOS names even when Discord's
-//! catalogue only has a Windows executable. Manifests are read at most once a
-//! minute, never by walking installed game files.
+//! catalogue only has a Windows executable. Manifests are looked at at most
+//! once a minute, and only those that changed are read ([`Manifests`]); no
+//! installed game files are walked.
 
 use super::catalog::{Catalog, GameInfo, normalize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, SystemTime},
 };
 
 /// Steamworks Common Redistributables, which Steam installs beside games.
 const REDISTRIBUTABLES: u64 = 228980;
 
+/// How many looks at the manifests until each is read again, changed or not:
+/// ten minutes' worth, for a game's folder moved without its manifest.
+const ALL_AGAIN: u8 = 10;
+/// A manifest changed this lately may change again without its date telling:
+/// it's read at the next look too.
+const SETTLED: Duration = Duration::from_secs(3);
+
+/// A game a manifest lists: its Steam id, where it's installed and its
+/// manifest's name.
+type Listed = (u64, String, Box<str>);
+
+/// A manifest file's size and when it was last written.
+type Stamp = (u64, SystemTime);
+
+/// What the manifests said when last read, by file, so that a look reads
+/// only those written since.
+#[derive(Default)]
+pub(super) struct Manifests {
+    /// None for one that lists no game: a tool's, or one that isn't whole.
+    files: HashMap<PathBuf, (Stamp, Option<Arc<Listed>>)>,
+    looks: u8,
+    /// How many files were opened.
+    #[cfg(test)]
+    opened: usize,
+}
+
+impl Manifests {
+    /// Whether this look reads every manifest.
+    fn all_again(&mut self) -> bool {
+        let again = self.looks == 0;
+        self.looks = (self.looks + 1) % ALL_AGAIN;
+        again
+    }
+}
+
+/// The size and date of a manifest as its folder lists them, without
+/// opening it; none where they can't tell whether it changed: a symbolic
+/// link, whose own they are, or one written a moment ago.
+fn stamp(file: &fs::DirEntry) -> Option<Stamp> {
+    let about = file.metadata().ok().filter(fs::Metadata::is_file)?;
+    let written = about.modified().ok()?;
+    (written.elapsed().ok()? >= SETTLED).then_some((about.len(), written))
+}
+
+/// What the manifest of the game `id` in `library` lists, and whether that
+/// stands until it's written again: a game whose folder isn't there yet is
+/// looked for again. None when it couldn't be read.
+fn read_manifest(id: u64, library: &Path, file: &Path) -> Option<(Option<Arc<Listed>>, bool)> {
+    const NO_GAME: (Option<Arc<Listed>>, bool) = (None, true);
+    let pairs = pairs(&read_small(file)?);
+    let Some((_, directory)) = pairs.iter().find(|(key, _)| key == "installdir") else {
+        return Some(NO_GAME);
+    };
+    // A manifest must not turn an arbitrary parent directory into
+    // a game match. Install directories are single path components.
+    if directory.is_empty()
+        || directory == "."
+        || directory == ".."
+        || directory.contains(['/', '\\'])
+    {
+        return Some(NO_GAME);
+    }
+    let Some((_, name)) = pairs.iter().find(|(key, _)| key == "name") else {
+        return Some(NO_GAME);
+    };
+    if name.trim().is_empty() || name.chars().count() > 128 {
+        return Some(NO_GAME);
+    }
+    let path = library.join("steamapps/common").join(directory);
+    // Proton and the Steam Linux Runtime install as apps too, and
+    // their processes outlive a game's launch. Each has a
+    // toolmanifest.vdf, which no game has.
+    if path.join("toolmanifest.vdf").exists() {
+        return Some(NO_GAME);
+    }
+    let (path, there) = match path.canonicalize() {
+        Ok(path) => (path, true),
+        Err(_) => (path, false),
+    };
+    let listed = (
+        id,
+        normalize(&path.to_string_lossy(), cfg!(target_os = "windows")),
+        name.as_str().into(),
+    );
+    Some((Some(Arc::new(listed)), there))
+}
+
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Steam {
-    /// The games the manifests list: their Steam id, where each is
-    /// installed and its manifest's name.
-    manifests: Vec<(u64, String, Box<str>)>,
+    /// The games the manifests list.
+    manifests: Vec<Arc<Listed>>,
     /// Where each is installed and the game it is, the most specific first.
     installed: Vec<(String, Arc<GameInfo>)>,
 }
@@ -109,8 +197,15 @@ pub(super) fn roots() -> Vec<PathBuf> {
 
 impl Steam {
     /// The games installed now, unless they're those of `earlier`. Only a
-    /// change has the catalogue read, for the games Discord knows by id.
-    pub(super) fn load(roots: &[PathBuf], catalog: &Catalog, earlier: &Self) -> Option<Self> {
+    /// change has the catalogue read, for the games Discord knows by id, and
+    /// only the manifests written since `known` are read.
+    pub(super) fn load(
+        roots: &[PathBuf],
+        catalog: &Catalog,
+        earlier: &Self,
+        known: &mut Manifests,
+    ) -> Option<Self> {
+        let all_again = known.all_again();
         let mut libraries = Vec::new();
         for root in roots {
             libraries.push(root.clone());
@@ -128,12 +223,14 @@ impl Steam {
             .collect();
         libraries.sort();
         libraries.dedup();
-        let mut manifests = Vec::new();
+        let mut manifests: Vec<Arc<Listed>> = Vec::new();
+        // Those of files gone since are left behind.
+        let mut files = HashMap::with_capacity(known.files.len());
         for library in libraries {
-            let Ok(files) = fs::read_dir(library.join("steamapps")) else {
+            let Ok(entries) = fs::read_dir(library.join("steamapps")) else {
                 continue;
             };
-            for file in files.flatten().take(10_000) {
+            for file in entries.flatten().take(10_000) {
                 let name = file.file_name();
                 let name = name.to_string_lossy();
                 let Some(id) = name
@@ -145,54 +242,44 @@ impl Steam {
                 let Some(id) = id.parse::<u64>().ok().filter(|&id| id != REDISTRIBUTABLES) else {
                     continue;
                 };
-                let Some(content) = read_small(&file.path()) else {
-                    continue;
+                let path = file.path();
+                // Taken before it's read: written meanwhile, it's read again.
+                let stamp = stamp(&file);
+                let kept = known
+                    .files
+                    .remove(&path)
+                    .filter(|(at, _)| !all_again && Some(*at) == stamp);
+                let (listed, lasts) = if let Some((_, listed)) = kept {
+                    (listed, true)
+                } else {
+                    #[cfg(test)]
+                    {
+                        known.opened += 1;
+                    }
+                    let Some(read) = read_manifest(id, &library, &path) else {
+                        continue;
+                    };
+                    read
                 };
-                let pairs = pairs(&content);
-                let Some((_, directory)) = pairs.iter().find(|(key, _)| key == "installdir") else {
-                    continue;
-                };
-                // A manifest must not turn an arbitrary parent directory into
-                // a game match. Install directories are single path components.
-                if directory.is_empty()
-                    || directory == "."
-                    || directory == ".."
-                    || directory.contains(['/', '\\'])
-                {
-                    continue;
+                manifests.extend(listed.clone());
+                if let Some(stamp) = stamp.filter(|_| lasts) {
+                    files.insert(path, (stamp, listed));
                 }
-                let Some((_, name)) = pairs.iter().find(|(key, _)| key == "name") else {
-                    continue;
-                };
-                if name.trim().is_empty() || name.chars().count() > 128 {
-                    continue;
-                }
-                let path = library.join("steamapps/common").join(directory);
-                // Proton and the Steam Linux Runtime install as apps too, and
-                // their processes outlive a game's launch. Each has a
-                // toolmanifest.vdf, which no game has.
-                if path.join("toolmanifest.vdf").exists() {
-                    continue;
-                }
-                let path = path.canonicalize().unwrap_or(path);
-                manifests.push((
-                    id,
-                    normalize(&path.to_string_lossy(), cfg!(target_os = "windows")),
-                    name.as_str().into(),
-                ));
             }
         }
+        known.files = files;
         // If a library has nested installation directories, the most specific
         // matching installation wins; directories are still few and bounded.
-        manifests.sort_by(|(_, a, _), (_, b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        manifests.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.1.cmp(&b.1)));
         if manifests == earlier.manifests {
             return None;
         }
-        let known =
-            catalog.steam_games(&manifests.iter().map(|(id, ..)| *id).collect::<HashSet<_>>());
+        let ids: HashSet<u64> = manifests.iter().map(|listed| listed.0).collect();
+        let known = catalog.steam_games(&ids);
         let installed = manifests
             .iter()
-            .map(|(id, path, name)| {
+            .map(|listed| {
+                let (id, path, name) = &**listed;
                 let game = known.get(id).cloned().unwrap_or_else(|| {
                     Arc::new(GameInfo {
                         id: None,
@@ -278,10 +365,18 @@ mod tests {
             r#""AppState" { "name" "Steamworks Common Redistributables" "installdir" "Steamworks Shared" }"#,
         )
         .unwrap();
-        let steam =
-            Steam::load(&[dir.path().into()], &Catalog::default(), &Steam::default()).unwrap();
+        let mut known = Manifests::default();
+        let mut load = |earlier: &Steam| {
+            Steam::load(
+                &[dir.path().into()],
+                &Catalog::default(),
+                earlier,
+                &mut known,
+            )
+        };
+        let steam = load(&Steam::default()).unwrap();
         assert!(
-            Steam::load(&[dir.path().into()], &Catalog::default(), &steam).is_none(),
+            load(&steam).is_none(),
             "nothing to do while the same games are installed"
         );
         assert_eq!(
@@ -319,5 +414,128 @@ mod tests {
                 )
                 .is_none()
         );
+    }
+
+    /// Writes the manifest of game `id`, last changed `ago` seconds ago.
+    fn manifest(library: &Path, id: u64, name: &str, directory: &str, ago: u64) {
+        let path = library.join(format!("steamapps/appmanifest_{id}.acf"));
+        fs::write(
+            &path,
+            format!(r#""AppState" {{ "name" "{name}" "installdir" "{directory}" }}"#),
+        )
+        .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(ago))
+            .unwrap();
+    }
+
+    /// A Steam folder of `games` games, each installed.
+    fn library(games: u64) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for id in 1..=games {
+            let folder = format!("Game{id}");
+            fs::create_dir_all(dir.path().join("steamapps/common").join(&folder)).unwrap();
+            manifest(dir.path(), id, &format!("Game {id}"), &folder, 60 + id);
+        }
+        dir
+    }
+
+    fn names(steam: &Steam) -> Vec<String> {
+        let games = steam.manifests.iter().map(|listed| listed.2.to_string());
+        let mut names: Vec<String> = games.collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn only_manifests_written_since_are_read_again() {
+        let dir = library(3);
+        let mut known = Manifests::default();
+        let mut steam = Steam::default();
+        // How many files a look opens. What it finds is what reading every
+        // manifest anew finds.
+        let mut look = |steam: &mut Steam| {
+            let roots = [dir.path().to_owned()];
+            let before = known.opened;
+            if let Some(found) = Steam::load(&roots, &Catalog::default(), steam, &mut known) {
+                *steam = found;
+            }
+            let anew = Steam::load(
+                &roots,
+                &Catalog::default(),
+                &Steam::default(),
+                &mut Manifests::default(),
+            );
+            assert!(*steam == anew.unwrap_or_default());
+            known.opened - before
+        };
+        assert_eq!(look(&mut steam), 3);
+        assert_eq!(look(&mut steam), 0);
+        assert_eq!(names(&steam), ["Game 1", "Game 2", "Game 3"]);
+        // Renamed: it alone is read.
+        manifest(dir.path(), 2, "Second", "Game2", 30);
+        assert_eq!(look(&mut steam), 1);
+        assert_eq!(names(&steam), ["Game 1", "Game 3", "Second"]);
+        // Same size, only its date tells.
+        manifest(dir.path(), 2, "2econd", "Game2", 20);
+        assert_eq!(look(&mut steam), 1);
+        assert_eq!(names(&steam), ["2econd", "Game 1", "Game 3"]);
+        // Uninstalled.
+        fs::remove_file(dir.path().join("steamapps/appmanifest_1.acf")).unwrap();
+        assert_eq!(look(&mut steam), 0);
+        assert_eq!(names(&steam), ["2econd", "Game 3"]);
+        // One written just now, and one whose folder isn't there yet, are
+        // read at each look.
+        manifest(dir.path(), 1, "Game 1", "Game1", 0);
+        manifest(dir.path(), 4, "Game 4", "Game4", 60);
+        assert_eq!(look(&mut steam), 2);
+        assert_eq!(look(&mut steam), 2);
+        assert_eq!(names(&steam), ["2econd", "Game 1", "Game 3", "Game 4"]);
+    }
+
+    #[test]
+    fn every_manifest_is_read_again_now_and_then() {
+        let dir = library(2);
+        let mut known = Manifests::default();
+        for _ in 0..=ALL_AGAIN {
+            Steam::load(
+                &[dir.path().to_owned()],
+                &Catalog::default(),
+                &Steam::default(),
+                &mut known,
+            );
+        }
+        assert_eq!(known.opened, 4, "at the first look, and ten later");
+    }
+
+    /// A minute's look at the manifests of 100 games: every one read, as it
+    /// was, and none, as nothing changed.
+    #[test]
+    #[ignore = "measures what a look at Steam's manifests costs; run it by name with --ignored --nocapture"]
+    fn steam_look_cost() {
+        let dir = library(100);
+        let roots = [dir.path().to_owned()];
+        let catalog = Catalog::default();
+        let mut kept = Manifests::default();
+        let steam = Steam::load(&roots, &catalog, &Steam::default(), &mut kept).unwrap();
+        let mut times = [Vec::new(), Vec::new()];
+        for _ in 0..50 {
+            let started = std::time::Instant::now();
+            assert!(Steam::load(&roots, &catalog, &steam, &mut Manifests::default()).is_none());
+            times[0].push(started.elapsed());
+            // Not the look that reads them all.
+            kept.looks = 1;
+            let started = std::time::Instant::now();
+            assert!(Steam::load(&roots, &catalog, &steam, &mut kept).is_none());
+            times[1].push(started.elapsed());
+        }
+        let [before, now] = times.map(|mut times| {
+            times.sort();
+            times[times.len() / 2]
+        });
+        eprintln!("a look at 100 Steam manifests (median): {before:?} before, {now:?} now");
     }
 }

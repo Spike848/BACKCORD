@@ -23,7 +23,7 @@ use iced::{
     widget::{container, stack},
 };
 
-use super::{BOARD_BAR, Focus, OWN_SCREEN, pad::Pad, pad::Pen};
+use super::{BOARD_BAR, Focus, OWN_SCREEN, Straight, pad::Pad, pad::Pen};
 use crate::{
     app::{App, Message},
     call::board::{self, Press},
@@ -64,9 +64,21 @@ pub struct Drawing {
     ///
     /// [`StreamShowing::changes`]: backcord_core::voice::StreamShowing::changes
     source: u32,
+    /// How the stroke under way goes to the stream.
+    pub straight: Straight,
 }
 
 impl Drawing {
+    /// Takes in what the hand drew since the window last heard of it, which
+    /// the stream has.
+    fn catch_up(&mut self) {
+        if let Some((spots, at)) = self.straight.shut()
+            && self.sheet.more(spots).is_some()
+        {
+            self.at = Some(at);
+        }
+    }
+
     /// All of it faded by `now`, as the worker's did.
     fn faded(&self, stays: bool, now: Instant) -> bool {
         !stays
@@ -117,6 +129,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let now = Instant::now();
     let stays = app.layout.voice.stream_ink_stays;
     let begins = matches!(event, Event::Open(true) | Event::Begin(_));
+    let draws = matches!(event, Event::Begin(_) | Event::More(_));
+    app.call.drawing.catch_up();
     let inks = match event {
         Event::Open(true) => {
             if !offered(app) {
@@ -205,6 +219,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     for ink in inks {
         app.client.dispatch(Action::Voice(Command::StreamInk(ink)));
     }
+    if draws {
+        // The rest of the stroke needs no message.
+        let tells = app
+            .client
+            .tells_ink(|spots| Command::StreamInk(Ink::Draw(Edit::More(spots))));
+        app.call.drawing.straight.open(tells);
+    }
     let synced = app.sync();
     if begins {
         // Out of the composer: the keys undo here from now on.
@@ -245,6 +266,10 @@ pub fn follow(app: &mut App) {
     let showing = same.map(|sharing| sharing.showing);
     let large = app.call.focus == Some(Focus::OwnScreen);
     let drawing = &mut app.call.drawing;
+    if showing.is_none_or(|now| now.board || !large || now.changes != drawing.source) {
+        // The pad's hold on it outlives the sheet it was for.
+        drawing.catch_up();
+    }
     let ink = match showing {
         // Its worker went with it.
         None => {
@@ -284,13 +309,16 @@ pub(super) fn over<'a>(
     if !app.video.zoomed(OWN_SCREEN)
         && let Some((_, picture)) = app.video.frame(OWN_SCREEN)
     {
-        layers = layers.push(Pad::new(
-            board::held(pen(voice, drawing.erases)),
-            sharing.and_then(|sharing| sharing.showing.view),
-            picture,
-            move |stroke| told(Event::Begin(stroke)),
-            move |spots| told(Event::More(spots)),
-        ));
+        layers = layers.push(
+            Pad::new(
+                board::held(pen(voice, drawing.erases)),
+                sharing.and_then(|sharing| sharing.showing.view),
+                picture,
+                move |stroke| told(Event::Begin(stroke)),
+                move |spots| told(Event::More(spots)),
+            )
+            .straight(&drawing.straight),
+        );
     }
     if away {
         return layers.into();

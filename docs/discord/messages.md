@@ -475,8 +475,14 @@ BACKCORD is back, rather than showing an error.
   attachments. Up to ten files go with a message, uploaded to Discord's
   storage first and then named in the message. As in Discord's client,
   each file asks `POST /channels/{id}/attachments` for its upload URL and
-  then `PUT`s itself there, all files at once; if one fails, the others
-  are deleted. The `PUT`s go as bodies counted in 64 KiB pieces
+  then `PUT`s itself there, all files at once. One refused for good stops
+  the others; after a passing failure the others finish, and stay for the
+  message's next try by itself, which sends only what's missing
+  (`api::Kept`): a file or a setting changed between them goes again, and so
+  do all of them once if Discord no longer has them. When the message isn't
+  sent after all, it says so at once, and those that went are deleted
+  meanwhile. Two files at a time are read and made ready, in their order
+  (`two_at_a_time`). The `PUT`s go as bodies counted in 64 KiB pieces
   (`backcord_discord::upload_progress`), a file over 4 MiB read from the
   disk 1 MiB at a time as it goes (`Contents`) unless Image Metadata or Auto
   ZIP changes it, so the message says how far its files went: "Processing (n/total)..." until each has its upload URL,
@@ -1356,7 +1362,8 @@ composer offers the slash commands:
   `FrecencyUserSettings.application_command_frecency` (field 7 of the
   second settings protobuf, keyed by the command's id, which a subcommand's
   name or a server's id may follow; a command's keys count together),
-  fetched the first time the picker opens and followed in
+  fetched the first time the picker opens, unless the start's read of the
+  same settings has them (`frecency::Kept`), and followed in
   USER_SETTINGS_PROTO_UPDATE, ranked as places are. A command sent here
   counts at once, and the last 200 are kept on this device by account
   (`command_uses` in `layout.json`); BACKCORD doesn't write the counts back.
@@ -1883,6 +1890,13 @@ takes the newest mention shown off the list at once and sends `DELETE
 RECENT_MENTION_DELETE; a failure is only logged, and the next load shows
 the list as Discord has it. So does the X on each mention, for that one.
 
+The Unreads tab asks for the newest messages of each chat it lists, four
+chats at once, and each shows as it answers (`Event::InboxRoom`). Closing the
+inbox or choosing another tab asks about no more of them
+(`Action::LeaveUnreads`): the command carries a `Wanted`, true as long as the
+core holds its `Wait`. Each of the two tabs shows its last list at once, less
+what was read since, until Discord's answer takes its place.
+
 ## For You
 
 The inbox's For You tab lists Discord's notification center: `GET
@@ -2120,7 +2134,11 @@ Discord's frecency: `guild_and_channel_frecency`, field 12 of the
 `FrecencyUserSettings` that GET `/users/@me/settings-proto/2` returns,
 fetched when a Discord message is first forwarded or the quick switcher
 first opens ([chat UI](../chat-ui.md#implemented-behavior)), and kept up
-to date by USER_SETTINGS_PROTO_UPDATE. It maps each channel's id to how
+to date by USER_SETTINGS_PROTO_UPDATE. The start reads the same settings for
+the favourite GIFs and emoji: what they say of places and commands is kept
+until first asked for (`frecency::Kept`), following the updates, and dropped in
+a new session or when one may have been missed. What's written back whole, such
+as the favourites, is always read afresh. It maps each channel's id to how
 often it was used and the times of the last ten uses. A use counts 100 on
 its day, 70 a day later, 50 at two or three days, 30 up to a week, then 10; a
 place's frecency is its uses in all times that sum, over the number of

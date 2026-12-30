@@ -4,6 +4,7 @@
 use super::*;
 
 /// A file uploaded to Discord's storage, ready to attach to a message.
+#[derive(Clone, Debug)]
 pub struct Upload {
     pub filename: String,
     pub uploaded_filename: String,
@@ -21,6 +22,131 @@ pub struct NewFile {
     pub name: String,
     pub data: crate::upload_progress::Contents,
     pub description: Option<String>,
+}
+
+/// A file that went to the storage, and how many bytes it has.
+pub(crate) type Went = (Upload, u64);
+
+/// The files of one message that went already, kept between its tries: a try
+/// that fails, on one file or on the message itself, doesn't send the others
+/// again. Whatever no message took is deleted once this is let go of.
+pub struct Kept {
+    api: std::sync::Arc<Api>,
+    files: std::sync::Mutex<Vec<KeptFile>>,
+}
+
+/// One of a message's files, by its place among them.
+#[derive(Default)]
+struct KeptFile {
+    /// What it was made from: see [`Kept::has`].
+    made: String,
+    went: Option<Went>,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept").finish_non_exhaustive()
+    }
+}
+
+impl Kept {
+    pub(crate) fn new(api: std::sync::Arc<Api>) -> Self {
+        Self {
+            api,
+            files: std::sync::Mutex::default(),
+        }
+    }
+
+    fn files(&self) -> std::sync::MutexGuard<'_, Vec<KeptFile>> {
+        self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the message's file `at` went already as `made` says it is
+    /// now: the file as it stands and the settings that change what goes.
+    /// One that went otherwise is deleted, to go again.
+    pub fn has(&self, at: usize, made: &str) -> bool {
+        let stale = {
+            let mut files = self.files();
+            if files.len() <= at {
+                files.resize_with(at + 1, KeptFile::default);
+            }
+            let file = &mut files[at];
+            if file.made == made {
+                return file.went.is_some();
+            }
+            made.clone_into(&mut file.made);
+            file.went.take()
+        };
+        discard_apart(
+            &self.api,
+            stale.into_iter().map(|(upload, _)| upload).collect(),
+        );
+        false
+    }
+
+    /// Whether any file went already.
+    pub fn any(&self) -> bool {
+        self.files().iter().any(|file| file.went.is_some())
+    }
+
+    /// The files that went, each at its place.
+    pub(crate) fn went(&self) -> Vec<Option<Went>> {
+        self.files().iter().map(|file| file.went.clone()).collect()
+    }
+
+    /// Keeps what a try that failed left, each at its place.
+    pub(crate) fn keep(&self, went: Vec<Option<Went>>) {
+        let mut files = self.files();
+        if files.len() < went.len() {
+            files.resize_with(went.len(), KeptFile::default);
+        }
+        for (file, went) in files.iter_mut().zip(went) {
+            file.went = went;
+        }
+    }
+
+    /// The message took them: they're no longer this one's to delete.
+    pub(crate) fn taken(&self) {
+        for file in self.files().iter_mut() {
+            file.went = None;
+        }
+    }
+
+    /// Deletes them, for the message to go with fresh ones or not at all.
+    pub fn let_go(&self) {
+        let went = self
+            .files()
+            .iter_mut()
+            .filter_map(|file| file.went.take())
+            .map(|(upload, _)| upload)
+            .collect();
+        discard_apart(&self.api, went);
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.let_go();
+    }
+}
+
+/// Deletes uploads no message took, on their own: why a message didn't go is
+/// told without waiting for it, which on a dead line took as long as each
+/// deletion took to fail.
+pub(crate) fn discard_apart(api: &std::sync::Arc<Api>, uploads: Vec<Upload>) {
+    if uploads.is_empty() {
+        return;
+    }
+    // None as BACKCORD ends: Discord deletes what no message took by itself.
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let api = std::sync::Arc::clone(api);
+    runtime.spawn(async move {
+        futures_util::future::join_all(uploads.iter().map(|upload| api.discard(upload))).await;
+    });
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -188,6 +314,63 @@ impl Api {
             description: None,
             voice: None,
         })
+    }
+
+    /// Uploads a message's files all at once, as Discord's client does,
+    /// counted into `progress`: those that `went` before, by their place,
+    /// don't go again. The uploads, in the files' order, or why one didn't
+    /// go with those that did.
+    ///
+    /// One refused for good stops the others where they are, as the message
+    /// won't go. After a passing failure the others go on to their end when
+    /// `keeps`: the next try then has them.
+    pub(crate) async fn upload_all(
+        &self,
+        channel: &str,
+        files: Vec<(String, crate::upload_progress::Contents)>,
+        mut went: Vec<Option<Went>>,
+        keeps: bool,
+        progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
+    ) -> Result<Vec<Went>, (anyhow::Error, Vec<Option<Went>>)> {
+        use futures_util::StreamExt as _;
+        went.resize_with(files.len(), || None);
+        if let Some(progress) = progress {
+            progress.restart();
+            for (_, bytes) in went.iter().flatten() {
+                progress.kept(*bytes);
+            }
+        }
+        let mut going = futures_util::stream::FuturesUnordered::new();
+        for (at, (name, contents)) in files.into_iter().enumerate() {
+            if went[at].is_some() {
+                continue;
+            }
+            going.push(async move {
+                let bytes = contents.length();
+                let sent = self.upload(channel, &name, contents, progress).await;
+                (at, bytes, sent)
+            });
+        }
+        // The first file's, in their order, of the failures that may pass.
+        let mut failed: Option<(usize, anyhow::Error)> = None;
+        while let Some((at, bytes, sent)) = going.next().await {
+            match sent {
+                Ok(upload) => went[at] = Some((upload, bytes)),
+                Err(error) => {
+                    let passes = may_work_later(&error) || slow_down(&error).is_some();
+                    if !keeps || !passes {
+                        return Err((error, went));
+                    }
+                    if failed.as_ref().is_none_or(|(first, _)| at < *first) {
+                        failed = Some((at, error));
+                    }
+                }
+            }
+        }
+        match failed {
+            Some((_, error)) => Err((error, went)),
+            None => Ok(went.into_iter().flatten().collect()),
+        }
     }
 
     /// Removes an uploaded file that no message used.
@@ -659,6 +842,233 @@ mod tests {
             let message = super::refusal(super::StatusCode::BAD_GATEWAY, &super::Value::Null);
             assert_eq!(super::lost(&message), None);
         }
+    }
+
+    /// What the storage below does with a file: how long it takes, and its
+    /// answer, or none ever.
+    type Takes = (u64, Option<&'static str>);
+
+    /// A Discord and its storage on this computer, which takes each file as
+    /// `takes` says for its name and how often it came before: an [`Api`]
+    /// that asks it, and what went, as "PUT a.txt" and "DELETE a.txt".
+    ///
+    /// [`Api`]: super::Api
+    async fn storage(
+        takes: impl Fn(&str, usize) -> Takes + Send + Sync + 'static,
+    ) -> (
+        std::sync::Arc<super::Api>,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = base.clone();
+        let went = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (heard, takes) = (went.clone(), std::sync::Arc::new(takes));
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let (heard, takes, base) = (heard.clone(), takes.clone(), base.clone());
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let (head, body) = loop {
+                        // One given up on closes, or breaks off.
+                        if socket.read_buf(&mut request).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let length = head
+                            .to_lowercase()
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length: ")?.parse().ok())
+                            .unwrap_or(0);
+                        if body.len() >= length {
+                            break (head.to_owned(), body.to_owned());
+                        }
+                    };
+                    let asked = head.split_whitespace().take(2).collect::<Vec<_>>();
+                    let name = asked[1].rsplit('/').next().unwrap().to_owned();
+                    let (answer, body) = if asked[0] == "POST" {
+                        let body: super::Value = serde_json::from_str(&body).unwrap();
+                        let name = body["files"][0]["filename"].as_str().unwrap();
+                        let target = super::json!({"attachments": [{
+                            "upload_url": format!("{base}/up/{name}"),
+                            "upload_filename": format!("up/{name}"),
+                        }]});
+                        ("200 OK", target.to_string())
+                    } else {
+                        let line = format!("{} {name}", asked[0]);
+                        let before = {
+                            let mut heard = heard.lock().unwrap();
+                            let before = heard.iter().filter(|other| **other == line).count();
+                            heard.push(line);
+                            before
+                        };
+                        if asked[0] == "DELETE" {
+                            ("204 No Content", String::new())
+                        } else {
+                            let (wait, answer) = takes(&name, before);
+                            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                            match answer {
+                                Some(answer) => (answer, String::new()),
+                                None => return std::future::pending().await,
+                            }
+                        }
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {answer}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    // Whoever asked may have gone.
+                    drop(socket.write_all(answer.as_bytes()).await);
+                    drop(socket.shutdown().await);
+                });
+            }
+        });
+        (std::sync::Arc::new(api), went)
+    }
+
+    fn three() -> Vec<(String, crate::upload_progress::Contents)> {
+        ["a.txt", "b.txt", "c.txt"]
+            .map(|name| (name.to_owned(), b"hello".to_vec().into()))
+            .into()
+    }
+
+    /// What came to the storage that starts with `verb`, once `count` did.
+    async fn came(went: &std::sync::Mutex<Vec<String>>, verb: &str, count: usize) -> Vec<String> {
+        for _ in 0..500 {
+            let mut came = went.lock().unwrap().clone();
+            came.retain(|line| line.starts_with(verb));
+            if came.len() >= count {
+                came.sort();
+                return came;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("fewer than {count} of {verb}: {:?}", went.lock().unwrap());
+    }
+
+    /// One file lost on its way had every other go again with it. Now it
+    /// alone does, and all go with the message in their order.
+    #[tokio::test]
+    async fn only_the_file_that_was_lost_goes_again() {
+        let (api, went) = storage(|name, before| match name {
+            "b.txt" if before == 0 => (0, Some("503 Service Unavailable")),
+            // It ends after the failure, and is kept all the same.
+            "c.txt" => (200, Some("200 OK")),
+            _ => (0, Some("200 OK")),
+        })
+        .await;
+        let kept = super::Kept::new(api.clone());
+        let progress = std::sync::Arc::new(crate::upload_progress::Progress::new(3));
+        let (error, left) = api
+            .upload_all("1", three(), kept.went(), true, Some(&progress))
+            .await
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(
+            super::lost(&super::unposted(error)),
+            Some(super::Lost::Upload)
+        );
+        kept.keep(left);
+        assert!(kept.any());
+        let uploads = api
+            .upload_all("1", three(), kept.went(), true, Some(&progress))
+            .await
+            .map_err(|(error, _)| error)
+            .unwrap();
+        let names: Vec<_> = uploads
+            .iter()
+            .map(|(upload, bytes)| (upload.uploaded_filename.as_str(), *bytes))
+            .collect();
+        assert_eq!(names, [("up/a.txt", 5), ("up/b.txt", 5), ("up/c.txt", 5)]);
+        assert_eq!(
+            progress.stage(),
+            crate::upload_progress::Stage::Uploading { percent: 100 }
+        );
+        assert_eq!(
+            came(&went, "PUT", 4).await,
+            ["PUT a.txt", "PUT b.txt", "PUT b.txt", "PUT c.txt"]
+        );
+        // The message didn't take them in the end: they're deleted.
+        kept.keep(uploads.into_iter().map(Some).collect());
+        drop(kept);
+        assert_eq!(
+            came(&went, "DELETE", 3).await,
+            ["DELETE a.txt", "DELETE b.txt", "DELETE c.txt"]
+        );
+    }
+
+    /// A file refused for good fails the message at once: it waited for the
+    /// others, however large.
+    #[tokio::test]
+    async fn a_file_refused_for_good_stops_the_others() {
+        let (api, _) = storage(|name, _| match name {
+            "a.txt" => (0, None),
+            "b.txt" => (0, Some("403 Forbidden")),
+            _ => (0, Some("200 OK")),
+        })
+        .await;
+        for keeps in [true, false] {
+            let uploading = api.upload_all("1", three(), Vec::new(), keeps, None);
+            let (error, _) = tokio::time::timeout(std::time::Duration::from_secs(20), uploading)
+                .await
+                .expect("it waits for the file that never ends")
+                .map(drop)
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Discord's file storage answered 403 Forbidden."
+            );
+        }
+    }
+
+    /// A file changed since it went, or that a setting would send otherwise
+    /// now, goes again; one its message took isn't deleted.
+    #[tokio::test]
+    async fn a_kept_file_counts_only_as_it_was() {
+        let (api, went) = storage(|_, _| (0, Some("200 OK"))).await;
+        let kept = super::Kept::new(api.clone());
+        let upload = |name: &str| {
+            let upload = super::Upload {
+                filename: name.to_owned(),
+                uploaded_filename: format!("up/{name}"),
+                description: None,
+                voice: None,
+            };
+            Some((upload, 5))
+        };
+        assert!(!kept.has(0, "as it is") && !kept.has(1, "as it is"));
+        kept.keep(vec![upload("a.txt"), upload("b.txt")]);
+        assert!(kept.has(0, "as it is"));
+        assert!(!kept.has(1, "changed"));
+        assert_eq!(came(&went, "DELETE", 1).await, ["DELETE b.txt"]);
+        assert!(kept.any());
+        kept.taken();
+        assert!(!kept.any());
+        drop(kept);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(went.lock().unwrap().len(), 1);
+    }
+
+    /// Fresh uploads help only where the message was refused for those it
+    /// named, not for what it says, nor where a file itself was refused.
+    #[test]
+    fn a_message_refused_for_its_uploads_is_told_apart() {
+        let refused = |code: u64| {
+            let body = super::json!({"code": code, "message": "no"});
+            super::refusal(super::StatusCode::BAD_REQUEST, &body)
+        };
+        assert!(super::files_refused(&refused(50146)));
+        assert!(super::files_refused(&refused(50035)));
+        assert!(!super::files_refused(&refused(200_000)), "AutoMod");
+        assert!(!super::files_refused(&super::unposted(refused(50035))));
+        let failed = super::refusal(super::StatusCode::BAD_GATEWAY, &super::Value::Null);
+        assert!(!super::files_refused(&failed));
     }
 
     #[test]

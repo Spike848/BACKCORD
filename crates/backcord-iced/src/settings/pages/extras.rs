@@ -690,42 +690,80 @@ fn fake_nitro_size(prefs: &crate::layout::Prefs) -> u16 {
 /// The plugins' search field's id.
 pub const PLUGIN_SEARCH: &str = "plugin-search";
 
-/// Whether Plugins' search `query` finds a plugin, by its name or what it
-/// does, as shown; every plugin for an empty one.
-pub fn plugin_found(query: &str, name: &str, description: &str) -> bool {
-    query.trim().is_empty()
-        || plugin_named(query, name)
-        || within(&description.to_lowercase(), &query.trim().to_lowercase())
-        || within(
-            &backcord_core::name_search::fold(description),
-            &backcord_core::name_search::fold(query),
-        )
+/// Plugins' search as each card is held against it: made ready once for all
+/// of them.
+struct Sought {
+    typed: String,
+    /// In small letters, without the spaces around it.
+    lower: String,
+    /// Its words without accents, and those without the spaces between.
+    words: String,
+    key: String,
 }
 
-/// Whether `query` finds a plugin by its name: every word of it there, in
-/// any order, whatever the case and the accents.
-fn plugin_named(query: &str, name: &str) -> bool {
-    let words = backcord_core::name_search::fold(query);
-    let folded = backcord_core::name_search::fold(name);
-    within(&name.to_lowercase(), &query.trim().to_lowercase())
-        || (!words.is_empty() && words.split(' ').all(|word| folded.contains(word)))
+thread_local! {
+    /// The search as last typed, for the cards of the views that follow.
+    static SOUGHT: std::cell::RefCell<Option<std::rc::Rc<Sought>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl Sought {
+    fn new(typed: &str) -> Self {
+        let words = backcord_core::name_search::fold(typed);
+        Self {
+            typed: typed.to_owned(),
+            lower: typed.trim().to_lowercase(),
+            key: words.replace(' ', ""),
+            words,
+        }
+    }
+
+    /// `typed` made ready, or as it was for the card before.
+    fn of(typed: &str) -> std::rc::Rc<Self> {
+        SOUGHT.with_borrow_mut(|last| match last {
+            Some(last) if last.typed == typed => last.clone(),
+            _ => last.insert(std::rc::Rc::new(Self::new(typed))).clone(),
+        })
+    }
+
+    /// Whether it finds a plugin, by its name or what it does, as shown;
+    /// every plugin for an empty one.
+    fn finds(&self, name: &str, description: &str) -> bool {
+        self.lower.is_empty() || self.names(name) || self.tells(description)
+    }
+
+    /// Whether it finds a plugin by its name: every word of it there, in any
+    /// order, whatever the case and the accents.
+    fn names(&self, name: &str) -> bool {
+        within(&name.to_lowercase(), &self.lower)
+            || (!self.words.is_empty() && {
+                let name = backcord_core::name_search::fold(name);
+                self.words.split(' ').all(|word| name.contains(word))
+            })
+    }
+
+    /// Whether it's in what a plugin does.
+    fn tells(&self, description: &str) -> bool {
+        within(&description.to_lowercase(), &self.lower)
+            || within(&backcord_core::name_search::fold(description), &self.words)
+    }
+
+    /// Whether it's a plugin's English name, as its switch `flip` is called
+    /// in the code (`FakeNitro` for "fake nitro"): someone who read of it in
+    /// English finds it in any language.
+    fn keys(&self, flip: &Pref) -> bool {
+        self.key.len() > 3
+            && format!("{flip:?}")
+                .to_lowercase()
+                .split(|letter: char| !letter.is_alphanumeric())
+                .any(|part| {
+                    !matches!(part, "true" | "false" | "setting") && part.contains(&self.key)
+                })
+    }
 }
 
 fn within(text: &str, words: &str) -> bool {
     !words.is_empty() && text.contains(words)
-}
-
-/// Whether `query` is a plugin's English name, as its switch `flip` is
-/// called in the code (`FakeNitro` for "fake nitro"): someone who read of
-/// it in English finds it in any language.
-fn plugin_keyed(query: &str, flip: &Pref) -> bool {
-    let mut words = backcord_core::name_search::fold(query);
-    words.retain(|letter| letter != ' ');
-    words.len() > 3
-        && format!("{flip:?}")
-            .to_lowercase()
-            .split(|letter: char| !letter.is_alphanumeric())
-            .any(|part| !matches!(part, "true" | "false" | "setting") && part.contains(&words))
 }
 
 fn show(extra: Option<Extra>) -> Message {
@@ -1038,8 +1076,121 @@ pub fn list_plugins(lay_out: impl FnOnce()) -> Vec<PluginSwitch> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pref, plugin_found, plugin_keyed, plugin_named};
+    use backcord_core::name_search::fold;
+
+    use super::{PluginSwitch, Pref, Sought, within};
     use crate::settings::PluginFilter;
+
+    fn plugin_found(query: &str, name: &str, description: &str) -> bool {
+        Sought::of(query).finds(name, description)
+    }
+
+    fn plugin_named(query: &str, name: &str) -> bool {
+        Sought::of(query).names(name)
+    }
+
+    fn plugin_keyed(query: &str, flip: &Pref) -> bool {
+        Sought::of(query).keys(flip)
+    }
+
+    /// Whether the search found `card` by its name, and at all, as it was
+    /// worked out when each card folded the search again.
+    fn once(query: &str, card: &PluginSwitch) -> (bool, bool) {
+        let named = |name: &str| {
+            let words = fold(query);
+            let folded = fold(name);
+            within(&name.to_lowercase(), &query.trim().to_lowercase())
+                || (!words.is_empty() && words.split(' ').all(|word| folded.contains(word)))
+        };
+        let keyed = || {
+            let mut words = fold(query);
+            words.retain(|letter| letter != ' ');
+            words.len() > 3
+                && format!("{:?}", card.flip)
+                    .to_lowercase()
+                    .split(|letter: char| !letter.is_alphanumeric())
+                    .any(|part| {
+                        !matches!(part, "true" | "false" | "setting") && part.contains(&words)
+                    })
+        };
+        let by_name = named(&card.name) || keyed();
+        let found = by_name
+            || query.trim().is_empty()
+            || named(&card.name)
+            || within(&card.about.to_lowercase(), &query.trim().to_lowercase())
+            || within(&fold(&card.about), &fold(query));
+        (by_name, found)
+    }
+
+    /// The same as a card works it out now.
+    fn now(query: &str, card: &PluginSwitch) -> (bool, bool) {
+        let sought = Sought::of(query);
+        let by_name = sought.names(&card.name) || sought.keys(&card.flip);
+        let found = by_name || sought.lower.is_empty() || sought.tells(&card.about);
+        (by_name, found)
+    }
+
+    /// The search made ready once finds every card it found folded again for
+    /// each, by its name or by what it does.
+    #[test]
+    fn the_search_made_ready_once_finds_the_same_cards() {
+        let (app, _folder) = crate::tests::preview();
+        let cards = crate::settings::plugin_switches(app.ctx());
+        assert!(cards.len() > 100);
+        for query in [
+            "nitro",
+            "  FAKE  nitro ",
+            "messages",
+            "città però",
+            "voice call",
+            "a",
+            "true",
+            "setting",
+            "zzzz",
+            "\0",
+            "'",
+            "è",
+        ] {
+            for card in &cards {
+                assert_eq!(
+                    now(query, card),
+                    once(query, card),
+                    "{query:?}: {}",
+                    card.name
+                );
+            }
+        }
+    }
+
+    /// What a search costs over every card at each view, folded for each card
+    /// as it was and once as it is.
+    #[test]
+    #[ignore = "measures what Plugins' search costs; run it by name with --ignored --nocapture"]
+    fn plugin_search_cost() {
+        let (app, _folder) = crate::tests::preview();
+        let cards = crate::settings::plugin_switches(app.ctx());
+        for query in ["zzzz", "voice call", "nitro"] {
+            let median = |held: fn(&str, &PluginSwitch) -> (bool, bool)| {
+                let mut times: Vec<_> = (0..60)
+                    .map(|_| {
+                        let started = std::time::Instant::now();
+                        for card in &cards {
+                            std::hint::black_box(held(query, card));
+                        }
+                        started.elapsed()
+                    })
+                    .collect();
+                times.sort();
+                times[times.len() / 2]
+            };
+            println!(
+                "{query:?} over {} cards (median): each {:?}, once {:?}",
+                cards.len(),
+                median(once),
+                median(now)
+            );
+        }
+    }
 
     #[test]
     fn plugins_are_found_by_name_or_what_they_do_whatever_the_case() {

@@ -315,9 +315,13 @@ impl Application {
         self.gif_provider_changed();
         // The home's answer first: it is one small request, and its terms' pictures
         // are what the home draws. The favourites' list is the larger call, and
-        // the GIFs it leads to take the longest to fetch, so it follows.
+        // the GIFs it leads to take the longest to fetch, so it follows. A chat
+        // window's picker, seldom opened, asks as it opens instead: the home the
+        // main window kept on disk shows at once, but for a provider's, which
+        // isn't kept.
+        let kept = scheduled::chat_window() && crate::image_extras::gif_provider().is_none();
         let mut effects = vec![];
-        if self.state.gifs.categories.is_empty() && !self.state.gifs.home_loading {
+        if !kept && self.state.gifs.categories.is_empty() && !self.state.gifs.home_loading {
             self.state.gifs.home_loading = true;
             effects.push(Effect::Backend(Command::Discord(
                 DiscordCommand::GifCategories,

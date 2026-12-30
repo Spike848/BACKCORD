@@ -281,6 +281,11 @@ pub struct Search {
     pub total: u32,
     pub page: u32,
     pub results: Vec<chat::SearchHit>,
+    /// The page those are of, once one came: another's stay on screen until
+    /// the page asked for comes. And the pages seen before, without their
+    /// pictures, which show at once when gone back to.
+    pub results_of: Option<u32>,
+    pub seen: Vec<(u32, Vec<chat::SearchHit>)>,
     /// A page of results is on its way.
     pub loading: bool,
     /// Discord is indexing what's searched, before it finds anything.

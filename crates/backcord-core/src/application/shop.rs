@@ -206,6 +206,10 @@ pub struct Shop {
     pub catalog: Loaded<ShopCatalog>,
     /// When the catalog came, in Unix milliseconds.
     pub loaded_at: u64,
+    /// When the catalog shown was read ahead from Discord by this login
+    /// ([`ShopAnswer::Ahead`]), in Unix milliseconds; 0 for one kept on
+    /// disk, which may be another login's, or older.
+    pub(super) ahead_at: u64,
     pub search: String,
     pub filter: ShopFilter,
     pub sort: ShopSort,
@@ -707,10 +711,20 @@ impl Application {
                     catalog.value.get_or_insert_with(preview_catalog);
                     return vec![];
                 }
-                if !self.state.shop.catalog.start() {
+                let shop = &mut self.state.shop;
+                if !shop.catalog.start() {
                     return vec![];
                 }
-                ask(ShopAsk::Load)
+                // Read ahead a moment ago, the catalog isn't asked for
+                // again: only what's this account's.
+                let ahead = matches!(input, ShopInput::Load)
+                    && shop.catalog.value.is_some()
+                    && crate::clock::now_ms().saturating_sub(shop.ahead_at) < FRESH_MS;
+                ask(if ahead {
+                    ShopAsk::Account
+                } else {
+                    ShopAsk::Load
+                })
             }
             ShopInput::Search(words) => {
                 self.state.shop.search = words;
@@ -1048,11 +1062,12 @@ impl Application {
         ask(ShopAsk::Precache)
     }
 
-    /// The catalog read ahead came: it shows until the Shop's own read
-    /// does, and replaces none that came from that. While the Shop isn't
+    /// The catalog kept on disk came, or the one read ahead, just now from
+    /// Discord when `ahead`: it shows until the Shop's own read does, and
+    /// replaces none that came from that. While the Shop isn't
     /// shown, the first of its pictures are fetched to the disk cache, not
     /// into memory, so its first screen shows at once when it opens.
-    fn shop_kept(&mut self, catalog: ShopCatalog) -> Vec<Effect> {
+    fn shop_kept(&mut self, catalog: ShopCatalog, ahead: bool) -> Vec<Effect> {
         let shop = &mut self.state.shop;
         if catalog.categories.is_empty() || shop.loaded_at != 0 {
             return vec![];
@@ -1063,6 +1078,7 @@ impl Application {
             .map(str::to_owned)
             .collect();
         shop.catalog.value = Some(catalog);
+        shop.ahead_at = if ahead { crate::clock::now_ms() } else { 0 };
         if self.state.shop_shown() || urls.is_empty() || self.line_is_busy() {
             return vec![];
         }
@@ -1085,9 +1101,33 @@ impl Application {
     pub(super) fn shop_answered(&mut self, answer: ShopAnswer) -> Vec<Effect> {
         match answer {
             ShopAnswer::Kept(catalog) => {
-                let mut effects = self.shop_kept(catalog);
+                let mut effects = self.shop_kept(catalog, false);
                 effects.extend(self.shop_moved());
                 effects
+            }
+            ShopAnswer::Ahead(catalog) => {
+                let mut effects = self.shop_kept(catalog, true);
+                effects.extend(self.shop_moved());
+                effects
+            }
+            ShopAnswer::Account(result) => {
+                let shop = &mut self.state.shop;
+                match result {
+                    Ok(account) => {
+                        shop.catalog.loading = false;
+                        shop.catalog.error = None;
+                        if let Some(catalog) = &mut shop.catalog.value {
+                            catalog.owned = account.owned;
+                            catalog.orbs = account.orbs;
+                            catalog.sources = account.sources;
+                            // As old as its catalog, which is asked for again
+                            // once that's no longer fresh.
+                            shop.loaded_at = shop.ahead_at;
+                        }
+                    }
+                    Err(why) => shop.catalog.finish(Err(why)),
+                }
+                self.shop_moved()
             }
             ShopAnswer::Loaded(result) => {
                 let ok = result.is_ok();

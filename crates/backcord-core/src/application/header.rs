@@ -53,9 +53,44 @@ impl Pins {
     }
 }
 
+/// How many pages of a search's results are kept as they were seen.
+const SEEN_PAGES: usize = 5;
+
+impl Search {
+    /// Keeps the results on screen as their page's, without their pictures,
+    /// and shows `page` as it was seen, if it was.
+    fn show_seen(&mut self, page: u32) {
+        if let Some(of) = self.results_of {
+            let left = self.results.iter().map(|hit| chat::SearchHit {
+                room: hit.room.clone(),
+                message: put_aside::without_pictures(hit.message.clone()),
+                thread: hit.thread.clone(),
+            });
+            let left = (of, left.collect());
+            self.seen.retain(|(known, _)| *known != of);
+            self.seen.push(left);
+        }
+        if let Some(at) = self.seen.iter().position(|(known, _)| *known == page) {
+            self.results = self.seen.remove(at).1;
+            self.results_of = Some(page);
+        }
+        if self.seen.len() > SEEN_PAGES {
+            self.seen.remove(0);
+        }
+    }
+
+    /// Lets go of the pages seen: they're of another order, or may not stay.
+    pub(super) fn forget_seen(&mut self) {
+        self.seen = Vec::new();
+        self.results_of = None;
+    }
+}
+
 impl Application {
+    /// Shows the open conversation's pins, or closes them. Those it had
+    /// when they last closed show at once, until Discord's come.
     pub(super) fn show_pins(&mut self, shown: bool) -> Vec<Effect> {
-        self.state.pins = None;
+        self.close_pins();
         let Some(room) = self
             .state
             .conversation_that(|can| can.pins)
@@ -67,9 +102,11 @@ impl Application {
         };
         self.state.add_people = None;
         let mut effects = self.close_threads();
+        let kept = self.put_aside.pins_of(&room);
+        self.put_aside.pins_waiting = kept.is_some().then(|| room.clone());
         self.state.pins = Some(Pins {
             room: room.clone(),
-            messages: None,
+            messages: kept.map(Ok),
             unpinned: Vec::new(),
             removed: Vec::new(),
         });
@@ -81,6 +118,10 @@ impl Application {
 
     pub(super) fn pins_came(&mut self, room: String, result: Result<Vec<ChatMessage>, String>) {
         if let Some(pins) = self.state.pins.as_mut().filter(|pins| pins.room == room) {
+            self.put_aside.pins_waiting = None;
+            if result.is_err() {
+                self.put_aside.forget_pins(&room);
+            }
             pins.messages = Some(result.map(|pinned| {
                 let mut kept = Vec::with_capacity(pinned.len());
                 for (place, message) in pinned.into_iter().enumerate() {
@@ -156,7 +197,8 @@ impl Application {
     }
 
     /// Shows `page` of the results, unless a page is on its way, as the
-    /// client's pages wait for the one asked for.
+    /// client's pages wait for the one asked for. One seen a moment ago
+    /// shows at once as it was, until Discord's answer.
     pub(super) fn search_page(&mut self, page: u32) -> Vec<Effect> {
         let Some(search) = self
             .state
@@ -166,6 +208,7 @@ impl Application {
         else {
             return vec![];
         };
+        search.show_seen(page);
         search.page = page;
         search.loading = true;
         search.error = None;
@@ -183,6 +226,7 @@ impl Application {
         else {
             return vec![];
         };
+        search.forget_seen();
         search.sort = sort;
         search.page = 0;
         search.loading = true;
@@ -346,6 +390,7 @@ impl Application {
                 search.total = total;
                 search.words = words;
                 search.results = hits;
+                search.results_of = Some(search.page);
                 // This computer's give way to them, and aren't held, but
                 // for what's in files, which may be still on its way.
                 let kept = std::mem::take(&mut search.kept);
@@ -368,7 +413,7 @@ impl Application {
             .filter(|_| self.state.discord_online)
             .map(|room| room.id.clone());
         if let Some(room) = room {
-            self.state.pins = None;
+            self.close_pins();
             self.state.add_people = Some(AddPeople {
                 room,
                 ..AddPeople::default()

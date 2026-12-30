@@ -13,13 +13,16 @@ description = "Stand-ins scripts/ui-session runs beside BACKCORD: a tray and a r
 # and the binary a second time, beside the ones cargo build makes. Their
 # dependencies use no features backcord doesn't, so building them beside
 # backcord changes none of its units.
+# They hold no tests, so no test program is linked for them.
 [[bin]]
 name = "tray_host"
 path = "../tray_host.rs"
+test = false
 
 [[bin]]
 name = "record_host"
 path = "../record_host.rs"
+test = false
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # tray_host: a StatusNotifierWatcher on the session's bus.

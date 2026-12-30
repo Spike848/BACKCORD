@@ -86,6 +86,9 @@ pub struct ThreadList {
     pub next: u32,
     /// A page is on its way.
     pub loading: bool,
+    /// Those loaded are from when a forum last showed, until its first page
+    /// answers.
+    pub kept: bool,
     pub error: Option<String>,
     /// A search of the threads' names, while it shows.
     pub search: Option<ThreadSearch>,
@@ -218,7 +221,7 @@ impl ThreadList {
         let before = self.archived.len();
         self.archived.retain(|thread| thread.room != room);
         // A page on its way is known by where it was asked to start.
-        if self.archived.len() < before && !self.loading {
+        if self.archived.len() < before && !self.loading && !self.kept {
             self.next = self.next.saturating_sub(1).max(1);
         }
         if let Some(ThreadSearch {
@@ -249,7 +252,7 @@ impl ThreadList {
         self.archived
             .retain(|thread| !open.contains(thread.room.as_str()));
         let gone = (before - self.archived.len()) as u32;
-        if gone > 0 {
+        if gone > 0 && !self.kept {
             self.next = self.next.saturating_sub(gone).max(1);
         }
     }
@@ -315,6 +318,9 @@ impl ThreadList {
                 self.loading = false;
                 match result {
                     Ok((threads, more)) => {
+                        if std::mem::take(&mut self.kept) {
+                            self.archived.clear();
+                        }
                         for thread in threads {
                             if !self.archived.iter().any(|known| known.room == thread.room) {
                                 self.archived.push(thread);
@@ -435,7 +441,7 @@ impl Application {
         else {
             return effects;
         };
-        self.state.pins = None;
+        self.close_pins();
         self.state.add_people = None;
         // Without its history, Discord's client lists only the active ones.
         let archived = self.may(&room, chat::Permission::ReadHistory);
@@ -511,6 +517,10 @@ impl Application {
             forum.list.forget(room);
             forum.starters.remove(room);
         }
+        if let Some(forum) = &mut self.put_aside.forum {
+            forum.list.forget(room);
+            forum.starters.remove(room);
+        }
     }
 
     /// What a search found, in the open list of threads or forum, takes the
@@ -557,8 +567,8 @@ impl Application {
         // knows were archived after it join them. Until the first page
         // answers, none do, so they don't show and vanish again.
         let reach = match (list.next, list.more) {
-            (0, _) => None,
-            (_, true) => list.archived.iter().map(|thread| thread.last).min(),
+            (0, _) if !list.kept => None,
+            (0, _) | (_, true) => list.archived.iter().map(|thread| thread.last).min(),
             (_, false) => Some(0),
         };
         for thread in &known {

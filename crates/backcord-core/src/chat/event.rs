@@ -175,8 +175,12 @@ pub enum Event {
         id: String,
         wishlist: Wishlist,
     },
-    /// What [`DiscordCommand::Wardrobe`] found.
+    /// How [`DiscordCommand::Wardrobe`] went, when nothing came of it.
     Wardrobe(Wardrobe),
+    /// What [`DiscordCommand::Wardrobe`] found: what the account owns, then,
+    /// once its far larger answer comes, what the shop sells.
+    WardrobeOwned(Vec<Collectible>),
+    WardrobeShop(Vec<Collectible>),
     /// What [`DiscordCommand::OwnBadges`] found.
     OwnBadges(OwnBadges),
     /// What [`DiscordCommand::RecentAvatars`] found.
@@ -371,6 +375,12 @@ pub enum Event {
         mentions: bool,
         filter: MentionFilter,
         result: Result<Vec<InboxMessage>, String>,
+    },
+    /// One of [`DiscordCommand::Inbox`]'s rooms answered, before the rest: its
+    /// newest unread messages, the oldest first.
+    InboxRoom {
+        room: String,
+        messages: Vec<InboxMessage>,
     },
     /// [`DiscordCommand::Peek`]'s messages, the oldest first, or why they
     /// didn't come.

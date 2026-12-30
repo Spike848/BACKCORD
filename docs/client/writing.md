@@ -104,7 +104,8 @@ window (winit's drops on X11 and Windows, the root crate's `drop.rs` on
 Wayland, whose data device winit doesn't take). The dialog's files wait in
 the room it was opened in, though another shows by the time it closes: a
 notice then says where. Those pasted do too, as a large picture takes a
-moment to be read; a text goes nowhere once another room shows. Files over the thread
+moment to be read; one copied as pixels alone comes with its preview, made
+from them (`Event::Previewed`); a text goes nowhere once another room shows. Files over the thread
 beside below its head go to the thread instead (`uploads.rs`'s
 `over_aside`): on Wayland the desktop says where the drag is; on X11 and
 Windows, where winit says nothing of where, the root crate's
@@ -545,7 +546,10 @@ little after the one before, and their word in the line ("Sam is yapping...",
 Discord's "Processing (2/5)..." while Discord gives its files their
 places, then "Uploading 3 Files" with a bar and how many percent went
 (`ChatMessage::upload`, told four times a second while it changes; the bar
-runs from one to the next, `message/upload_bar.rs`), with
+runs from one to the next, `message/upload_bar.rs`), its pictures shown
+from the person's own files at the size they'll have, as they still are once
+Discord has them (core's `discord_text/own_pictures.rs`: its copy is
+downloaded only once they left the view, or where it has another size), with
 Cancel, which stops the upload (another channel opened doesn't); "Sending..." before either is known; "Not sent yet" while
 the connection is down, "Goes after the message before it" behind one whose
 files are going, "Not sent" with Send again and Delete (Retry and Cancel for
@@ -571,7 +575,12 @@ typed. Code, links, mentions, channels, custom emoji, timestamps,
 `:emoji:`, words with digits and words written in capitals are never
 checked; after an apostrophe (`dell'anno`, `c'è`) the word is checked
 alone. The field finds the misspelled words again only as its text or the
-speller changes (`field::Spelling`'s generation and a hash of the text).
+speller changes (`field::Spelling`'s generation and the text's version,
+`field::Reading`, which keeps its Markdown's runs too), and the speller asks
+the dictionaries about a word once in 30 seconds, so a key has them asked about
+the word it wrote and not the whole draft; a word added to Windows' dictionary
+in another app counts from the next one. The answers are kept by a digest of
+the word. Only the lines in view have their wavy lines worked out.
 
 A right click puts the caret where it was (unless it's in the selection),
 and the field's menu starts, for a misspelled word under the caret, with up

@@ -353,9 +353,18 @@ fn voice_ticks(
             .and_then(|place| core.pending_voice_change(place, user, deafen))
             .unwrap_or(false)
     };
-    let (server_muted, server_deafened) = listed
-        .map_or((waiting(false), waiting(true)), |person| {
-            (person.server_muted, person.server_deafened)
+    // One on its way ticks before Discord says it back.
+    let asked = |deafen, said| {
+        place
+            .and_then(|place| core.state.asked_voice.of(place, user, deafen))
+            .unwrap_or(said)
+    };
+    let (server_muted, server_deafened) =
+        listed.map_or((waiting(false), waiting(true)), |person| {
+            (
+                asked(false, person.server_muted),
+                asked(true, person.server_deafened),
+            )
         });
     let (muted, deafened) = (voice.muted, voice.deafened);
     let followed = core.state.following.as_deref() == Some(user);

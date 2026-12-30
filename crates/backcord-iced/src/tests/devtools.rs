@@ -16,8 +16,17 @@ use serde_json::json;
 use super::preview;
 use crate::{
     app::App,
-    devtools::{Event, PANEL, Tab, WIDTH, toggles, update},
+    devtools::{Event, PANEL, Tab, WIDTH, is_new, toggles, update},
 };
+
+/// The window is drawn again for something new once, and not while nothing
+/// comes.
+#[test]
+fn the_panels_clock_says_only_whats_new() {
+    let seen = std::sync::atomic::AtomicU64::new(0);
+    let told = [0, 1, 1, 5, 5, 5, 6].map(|changes| is_new(&seen, changes));
+    assert_eq!(told, [false, true, false, true, false, false, true]);
+}
 
 /// The texts the panel draws, and its bounds.
 fn panel_texts(app: &App) -> (Rectangle, Vec<(String, Rectangle)>) {

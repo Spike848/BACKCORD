@@ -8,6 +8,11 @@
 //! of their sessions per day over the last two weeks; and a session
 //! written in by hand.
 
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
 use backcord_core::presence_lab::{self, DAYS, Known, KnownFrom, Manual, Person, Session, Source};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
@@ -53,6 +58,9 @@ const WEEK: u64 = 7 * DAY;
 const CEILING: u64 = 4 * 60;
 /// The choices' width inside a panel.
 const CHOICES_WIDTH: f32 = 560.0;
+/// How old the picker's offer for a name typed may grow before it's made
+/// again though nothing it's known to come from changed.
+const OFFER_STANDS: Duration = Duration::from_secs(10);
 
 /// Presence Lab as the page shows it: the lab as last read, the person
 /// being added and the picker's offer, the search, and the session being
@@ -61,13 +69,21 @@ const CHOICES_WIDTH: f32 = 560.0;
 pub struct Lab {
     people: Vec<Person>,
     sessions: Vec<Session>,
+    /// The day each session started on, in their order, and how far from UTC
+    /// this computer's clock was when they were worked out, in seconds.
+    days: Vec<Option<chrono::NaiveDate>>,
+    zone: i32,
+    /// The places of the sessions [`Lab::query`] finds, the newest first.
+    hits: Vec<usize>,
     /// The lab's version it was read at; none before it was.
     version: Option<u64>,
     /// The name or user id typed to add.
     pub adding: String,
     /// The people BACKCORD knows the picker offers for what's typed.
     pub picker: Vec<Known>,
-    pub query: String,
+    /// What the picker's offer was made from, and when.
+    offered: Option<(Offered, Instant)>,
+    query: String,
     /// Whom the session written in is for, by their place among the people.
     pub manual_for: usize,
     pub server: String,
@@ -82,12 +98,50 @@ pub struct Lab {
     clearing: bool,
 }
 
+/// What the picker's offer comes from: the words typed, the lab's version
+/// (those followed are left out), the counts of the changes to the people and
+/// the rooms, this account, and the names known.
+#[derive(Debug, PartialEq, Eq)]
+struct Offered {
+    typed: String,
+    lab: Option<u64>,
+    changes: (u64, u64),
+    me: Option<String>,
+    names: (u64, usize),
+}
+
+/// How far from UTC this computer's clock is now, in seconds.
+fn zone_now() -> i32 {
+    chrono::Local::now().offset().local_minus_utc()
+}
+
 impl Lab {
     /// Reads the lab again.
     pub fn read(&mut self) {
         self.version = Some(presence_lab::version());
         self.people = presence_lab::people();
         self.sessions = presence_lab::sessions();
+        self.date();
+        self.search();
+    }
+
+    /// Works out the day of each session, once rather than at each view.
+    fn date(&mut self) {
+        self.zone = zone_now();
+        self.days = self
+            .sessions
+            .iter()
+            .map(|session| presence_lab::day_of(session.start))
+            .collect();
+    }
+
+    /// Finds the sessions the search asks for, once rather than at each view.
+    fn search(&mut self) {
+        self.hits = presence_lab::found_at(
+            &self.sessions,
+            &self.people,
+            &self.query.trim().to_lowercase(),
+        );
     }
 
     /// Whom the session written in is for, by their place among the
@@ -101,6 +155,8 @@ impl Lab {
     pub fn fresh(&mut self) {
         if self.version != Some(presence_lab::version()) {
             self.read();
+        } else if self.zone != zone_now() {
+            self.date();
         }
     }
 
@@ -111,16 +167,26 @@ impl Lab {
 
     /// The sessions the search finds, the newest first.
     pub fn found(&self) -> Vec<&Session> {
-        presence_lab::found(
-            &self.sessions,
-            &self.people,
-            &self.query.trim().to_lowercase(),
-        )
+        self.hits.iter().map(|at| &self.sessions[*at]).collect()
     }
 
-    /// Each day's sessions of `user` over the last two weeks.
-    pub fn cadence(&self, user: &str) -> [u32; DAYS] {
-        presence_lab::cadence(&self.sessions, user, backcord_core::clock::now_ms())
+    /// Each day's sessions of each person followed over the last two weeks,
+    /// by user id, as [`presence_lab::cadence`] counts one's.
+    fn cadences(&self, now: u64) -> HashMap<&str, [u32; DAYS]> {
+        let mut cadences: HashMap<&str, [u32; DAYS]> = self
+            .people
+            .iter()
+            .map(|person| (person.id.as_str(), [0; DAYS]))
+            .collect();
+        let today = presence_lab::day_of(now);
+        for (session, day) in self.sessions.iter().zip(&self.days) {
+            if let Some(back) = days_ago(today, *day)
+                && let Some(days) = cadences.get_mut(session.user.as_str())
+            {
+                days[DAYS - 1 - back] += 1;
+            }
+        }
+        cadences
     }
 
     /// The pictures the lab shows: the people's, and the picker's.
@@ -138,8 +204,38 @@ impl Lab {
     /// Offers the people BACKCORD knows for what's typed, those followed
     /// left out.
     fn offer(&mut self, app: &backcord_core::application::Application) {
+        self.offered = Some((self.offered_from(app), Instant::now()));
         let followed: Vec<String> = self.people.iter().map(|person| person.id.clone()).collect();
         self.picker = app.known_people(&self.adding, &followed, PICKS);
+    }
+
+    /// What an offer made now would come from.
+    fn offered_from(&self, app: &backcord_core::application::Application) -> Offered {
+        let state = &app.state;
+        Offered {
+            typed: self.adding.clone(),
+            lab: self.version,
+            changes: (state.people_changes, state.list_changes),
+            me: state.discord_user.clone(),
+            // With nothing typed, no name is searched.
+            names: if self.adding.trim().is_empty() {
+                (0, 0)
+            } else {
+                app.names_known()
+            },
+        }
+    }
+
+    /// Whether the offer made last would come out the same: nothing it
+    /// comes from changed, and one that searched the names is recent, as
+    /// [`names_known`] doesn't tell of every change to them.
+    ///
+    /// [`names_known`]: backcord_core::application::Application::names_known
+    fn offer_stands(&self, app: &backcord_core::application::Application) -> bool {
+        self.offered.as_ref().is_some_and(|(from, at)| {
+            (from.typed.trim().is_empty() || at.elapsed() < OFFER_STANDS)
+                && *from == self.offered_from(app)
+        })
     }
 }
 
@@ -260,7 +356,10 @@ pub fn update(lab: &mut Lab, event: Event, cx: &Cx<'_>) -> Task<Message> {
         Event::Notes(user, notes) => {
             presence_lab::change(|kept| kept.set_notes(&user, &notes));
         }
-        Event::Query(query) => lab.query = query,
+        Event::Query(query) => {
+            lab.query = query;
+            lab.search();
+        }
         Event::ManualFor(index) => lab.manual_for = index,
         Event::Server(typed) => lab.server = typed,
         Event::Channel(typed) => lab.channel = typed,
@@ -290,11 +389,13 @@ pub fn update(lab: &mut Lab, event: Event, cx: &Cx<'_>) -> Task<Message> {
     Task::none()
 }
 
-/// The page's look for changes: the lab read again, the picker's offer
-/// made again.
+/// The page's look for changes: the lab read again, and the picker's offer
+/// made again, each if it may differ.
 pub fn tick(lab: &mut Lab, cx: &Cx<'_>) {
     lab.fresh();
-    lab.offer(&cx.client.app);
+    if !lab.offer_stands(&cx.client.app) {
+        lab.offer(&cx.client.app);
+    }
 }
 
 /// Adds the session written in, for the person chosen: what it did.
@@ -437,29 +538,30 @@ struct Overview {
     top: Vec<(String, usize, u64)>,
 }
 
+/// How many days before `today` `day` was, within the last two weeks.
+fn days_ago(today: Option<chrono::NaiveDate>, day: Option<chrono::NaiveDate>) -> Option<usize> {
+    let back = (today? - day?).num_days();
+    usize::try_from(back).ok().filter(|back| *back < DAYS)
+}
+
 fn overview(lab: &Lab, now: u64) -> Overview {
-    // The fortnight's dates, worked out once rather than for each session.
-    let dates: [Option<chrono::NaiveDate>; DAYS] =
-        std::array::from_fn(|back| day_back(now, back as u64));
+    let today = presence_lab::day_of(now);
     let mut days = [0u64; 7];
     let mut fortnight = [0u64; DAYS];
     let (mut total, mut week, mut week_sessions, mut counted, mut lasted) = (0, 0, 0, 0, 0);
     let mut seen: Vec<&str> = Vec::new();
-    let mut top: Vec<(String, usize, u64)> = Vec::new();
-    for session in &lab.sessions {
+    let mut top: Vec<(&str, usize, u64)> = Vec::new();
+    for (session, day) in lab.sessions.iter().zip(&lab.days) {
         let spent = minutes(session, now);
         total += spent;
         if session.source != Source::Presence {
             counted += 1;
             lasted += spent;
         }
-        let day = presence_lab::day_of(session.start);
-        for (back, date) in dates.iter().enumerate() {
-            if day.is_some() && day == *date {
-                fortnight[DAYS - 1 - back] += spent;
-                if back < 7 {
-                    days[6 - back] += spent;
-                }
+        if let Some(back) = days_ago(today, *day) {
+            fortnight[DAYS - 1 - back] += spent;
+            if back < 7 {
+                days[6 - back] += spent;
             }
         }
         if session.start + WEEK >= now {
@@ -472,7 +574,7 @@ fn overview(lab: &Lab, now: u64) -> Overview {
                 .people
                 .iter()
                 .find(|person| person.id == session.user)
-                .map_or_else(|| session.user.clone(), |person| person.name.clone());
+                .map_or(session.user.as_str(), |person| person.name.as_str());
             match top.iter_mut().find(|each| each.0 == name) {
                 Some(each) => {
                     each.1 += 1;
@@ -495,7 +597,10 @@ fn overview(lab: &Lab, now: u64) -> Overview {
         today: fortnight[DAYS - 1],
         busiest: fortnight.iter().copied().max().unwrap_or(0),
         days,
-        top,
+        top: top
+            .into_iter()
+            .map(|(name, sessions, minutes)| (name.to_owned(), sessions, minutes))
+            .collect(),
     }
 }
 
@@ -1016,8 +1121,10 @@ fn people<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
             kit::off(cx.look, Icon::Clock)
         });
     }
+    let cadences = lab.cadences(backcord_core::clock::now_ms());
     for person in &lab.people {
-        body = body.push(person_card(person, lab.cadence(&person.id), cx));
+        let days = cadences.get(person.id.as_str()).copied();
+        body = body.push(person_card(person, days.unwrap_or_default(), cx));
     }
     kit::panel(theme, body)
 }
@@ -1233,6 +1340,147 @@ pub fn menu_act(app: &mut App, user: &str, focus: Task<Message>) -> Task<Message
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The days of a week, two sums, and who was on most.
+    type Overview = ([u64; 7], u64, u64, Vec<(String, usize, u64)>);
+
+    /// The overview as it was: each session's date worked out at each view.
+    fn overview_anew(lab: &Lab, now: u64) -> Overview {
+        let dates: [Option<chrono::NaiveDate>; DAYS] =
+            std::array::from_fn(|back| day_back(now, back as u64));
+        let mut days = [0u64; 7];
+        let mut fortnight = [0u64; DAYS];
+        let mut top: Vec<(String, usize, u64)> = Vec::new();
+        for session in &lab.sessions {
+            let spent = minutes(session, now);
+            let day = presence_lab::day_of(session.start);
+            for (back, date) in dates.iter().enumerate() {
+                if day.is_some() && day == *date {
+                    fortnight[DAYS - 1 - back] += spent;
+                    if back < 7 {
+                        days[6 - back] += spent;
+                    }
+                }
+            }
+            if session.start + WEEK >= now {
+                let name = lab
+                    .people
+                    .iter()
+                    .find(|person| person.id == session.user)
+                    .map_or_else(|| session.user.clone(), |person| person.name.clone());
+                match top.iter_mut().find(|each| each.0 == name) {
+                    Some(each) => {
+                        each.1 += 1;
+                        each.2 += spent;
+                    }
+                    None => top.push((name, 1, spent)),
+                }
+            }
+        }
+        top.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
+        top.truncate(5);
+        let busiest = fortnight.iter().copied().max().unwrap_or(0);
+        (days, fortnight[DAYS - 1], busiest, top)
+    }
+
+    /// A lab of `people` people and `count` sessions of theirs and of one
+    /// followed no more, over the last thirty days and tomorrow.
+    fn busy(people: usize, count: usize, now: u64) -> Lab {
+        let mut lab = Lab {
+            people: (0..people)
+                .map(|at| Person {
+                    id: at.to_string(),
+                    // Two of the same name count as one among those seen most.
+                    name: format!("Person {}", at / 2),
+                    ..Person::default()
+                })
+                .collect(),
+            sessions: (0..count)
+                .map(|at| {
+                    let source = [Source::Voice, Source::Presence, Source::Manual][at % 3];
+                    Session {
+                        id: at as u64,
+                        user: (at % (people + 1)).to_string(),
+                        source,
+                        start: now + DAY - (at as u64 * 7_919_993) % (31 * DAY),
+                        duration: (!at.is_multiple_of(5)).then_some(at as u64 % 90 * 60_000),
+                        channel: format!("room {}", at % 11),
+                        ..Session::default()
+                    }
+                })
+                .collect(),
+            ..Lab::default()
+        };
+        lab.date();
+        lab.search();
+        lab
+    }
+
+    #[test]
+    fn the_dashboard_kept_is_the_one_worked_out_anew() {
+        // Around the clock, and over a change of the clocks in Europe.
+        let start: u64 = 1_774_656_000_000;
+        for now in (0..48).map(|at| start + at * (DAY / 4 + 1)) {
+            let mut lab = busy(7, 400, now);
+            let sum = overview(&lab, now);
+            assert_eq!(
+                (sum.days, sum.today, sum.busiest, sum.top),
+                overview_anew(&lab, now)
+            );
+            let cadences = lab.cadences(now);
+            assert_eq!(cadences.len(), 7);
+            for person in &lab.people {
+                let anew = presence_lab::cadence(&lab.sessions, &person.id, now);
+                assert_eq!(cadences[person.id.as_str()], anew);
+            }
+            for query in ["", "Room 3", "person 2", "nowhere"] {
+                query.clone_into(&mut lab.query);
+                lab.search();
+                let words = query.to_lowercase();
+                let anew = presence_lab::found(&lab.sessions, &lab.people, &words);
+                assert_eq!(lab.found(), anew, "{query:?}");
+            }
+        }
+    }
+
+    /// What a view of a full log costs, worked out anew as it was and from
+    /// what's kept: the overview, 20 people's cadences and the history.
+    #[test]
+    #[ignore = "measures what Presence Lab's page costs; run it by name with --ignored --nocapture"]
+    fn presence_lab_cost() {
+        let median = |work: &mut dyn FnMut()| {
+            let mut times: Vec<Duration> = (0..30)
+                .map(|_| {
+                    let started = Instant::now();
+                    work();
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[times.len() / 2]
+        };
+        let now = backcord_core::clock::now_ms();
+        let mut lab = busy(20, presence_lab::MOST, now);
+        let before = median(&mut || {
+            std::hint::black_box(overview_anew(&lab, now));
+            for person in &lab.people {
+                std::hint::black_box(presence_lab::cadence(&lab.sessions, &person.id, now));
+            }
+            std::hint::black_box(presence_lab::found(&lab.sessions, &lab.people, "").len());
+        });
+        let after = median(&mut || {
+            std::hint::black_box(overview(&lab, now).total);
+            std::hint::black_box(lab.cadences(now).len());
+            std::hint::black_box(lab.found().len());
+        });
+        let read = median(&mut || {
+            lab.date();
+            lab.search();
+        });
+        eprintln!("Presence Lab, 20,000 sessions of 20 people (median):");
+        eprintln!("  a view: {before:?} before, {after:?} now");
+        eprintln!("  worked out at a change of the log: {read:?}");
+    }
 
     #[test]
     fn days_back_go_by_the_calendar() {

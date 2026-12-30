@@ -77,14 +77,66 @@ impl Still {
 
     /// Whether it's turned by a quarter, which swaps its sides.
     fn on_its_side(&self) -> bool {
-        matches!(
-            self.turn,
-            Orientation::Rotate90
-                | Orientation::Rotate270
-                | Orientation::Rotate90FlipH
-                | Orientation::Rotate270FlipH
-        )
+        on_its_side(&self.turn)
     }
+}
+
+/// Whether `turn` is by a quarter, which swaps a picture's sides.
+fn on_its_side(turn: &Orientation) -> bool {
+    matches!(
+        turn,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
+/// The width and height of the picture in `file`, upright, from its head:
+/// none for a file that isn't a PNG, JPEG, GIF or WebP, or too large a
+/// picture to decode.
+#[cfg(feature = "discord")]
+pub(crate) fn size_of(file: &std::path::Path) -> Option<(u32, u32)> {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+    use std::io::Read as _;
+    let mut reader = image::ImageReader::open(file)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    match reader.format()? {
+        // Its decoder reads the whole file, and its size and its EXIF are at
+        // the start.
+        Jpeg => {
+            let mut head = Vec::new();
+            let opened_file = std::fs::File::open(file).ok()?;
+            opened_file.take(JPEG_HEAD).read_to_end(&mut head).ok()?;
+            if let Ok((decoder, turn)) = opened(&head, decode_limits::sent()) {
+                return upright_size(decoder.dimensions(), &turn);
+            }
+        }
+        Png | Gif | WebP => {}
+        _ => return None,
+    }
+    reader.limits(decode_limits::sent());
+    let mut decoder = reader.into_decoder().ok()?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    upright_size(decoder.dimensions(), &turn)
+}
+
+/// How much of a JPEG is read for its size, past the thumbnail and the
+/// colour profile its head may hold.
+#[cfg(feature = "discord")]
+const JPEG_HEAD: u64 = 256 * 1024;
+
+/// A picture's sides once turned; none for an empty one.
+#[cfg(feature = "discord")]
+fn upright_size((width, height): (u32, u32), turn: &Orientation) -> Option<(u32, u32)> {
+    let turned = if on_its_side(turn) {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    (width > 0 && height > 0).then_some(turned)
 }
 
 /// The decoder of the picture in `data`, held to `limits`, and how the
@@ -255,6 +307,35 @@ pub(crate) mod tests {
         drop(others);
         assert_eq!(decoded.recv_timeout(long), Ok(true));
         thread.join().expect("ended");
+    }
+
+    /// A JPEG's size comes from its head alone, and from the whole file when
+    /// what's before it is longer.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn a_files_size_is_the_one_it_decodes_at() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("a.jpg");
+        let size = |data: &[u8]| {
+            std::fs::write(&path, data).expect("written");
+            size_of(&path)
+        };
+        let mut photo = phone_photo();
+        assert_eq!(size(&photo), Some((32, 64)));
+        photo.resize(JPEG_HEAD as usize * 2, 0);
+        assert_eq!(size(&photo), Some((32, 64)));
+        // Five comments of 64 KB before the picture.
+        let mut comment = vec![0xFF, 0xFE, 0xFF, 0xFF];
+        comment.resize(2 + 0xFFFF, b' ');
+        let late = jpeg(&sideways(), &comment.repeat(5));
+        assert!(late.len() > JPEG_HEAD as usize);
+        assert_eq!(size(&late), Some((64, 32)));
+        assert_eq!(size(b"not a picture"), None);
+        let mut bitmap = std::io::Cursor::new(Vec::new());
+        sideways()
+            .write_to(&mut bitmap, image::ImageFormat::Bmp)
+            .expect("a bitmap");
+        assert_eq!(size(bitmap.get_ref()), None, "Discord shows it as a file");
     }
 
     #[test]

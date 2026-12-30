@@ -1,51 +1,30 @@
+use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Cursor, Read};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "tract")]
+use std::io::Cursor;
+use std::io::Read;
+use std::path::PathBuf;
 #[cfg(feature = "timings")]
 use std::time::Instant;
 
 use anyhow::{bail, ensure, Context, Result};
 use flate2::read::GzDecoder;
 use ini::Ini;
+use itertools::izip;
 use ndarray::{prelude::*, Axis};
 use tar::Archive;
-use tract_core::internal::tract_itertools::izip;
-use tract_core::internal::tract_smallvec::alloc::collections::VecDeque;
-use tract_core::ops;
-use tract_core::prelude::*;
-use tract_onnx::{prelude::*, tract_hir::shapefactoid};
-use tract_pulse::{internal::ToDim, model::*};
+// BACKCORD: tract 0.23 no longer exports SimpleState in its prelude.
+#[cfg(feature = "tract")]
+use tract_core::{plan::SimpleState, prelude::*};
+#[cfg(feature = "tract")]
+#[allow(unused_imports)] // tract splits its traits between the two
+use tract_onnx::prelude::*;
 
 use crate::*;
-// BACKCORD: tract 0.23 no longer exports SimpleState in its prelude.
-use tract_core::plan::SimpleState;
 
-// BACKCORD: tract 0.23 dropped `with_output_names`; this puts it back over
-// `select_outputs_by_name`, which takes `&mut self`.
-trait WithOutputNames: Sized {
-    fn with_output_names(
-        self,
-        names: impl IntoIterator<Item = impl AsRef<str>>,
-    ) -> TractResult<Self>;
-}
-impl WithOutputNames for InferenceModel {
-    fn with_output_names(
-        mut self,
-        names: impl IntoIterator<Item = impl AsRef<str>>,
-    ) -> TractResult<Self> {
-        self.select_outputs_by_name(names)?;
-        Ok(self)
-    }
-}
-impl WithOutputNames for TypedModel {
-    fn with_output_names(
-        mut self,
-        names: impl IntoIterator<Item = impl AsRef<str>>,
-    ) -> TractResult<Self> {
-        self.select_outputs_by_name(names)?;
-        Ok(self)
-    }
-}
+// BACKCORD: tract and what builds the networks for it, only with its feature.
+#[cfg(feature = "tract")]
+mod graphs;
 
 #[derive(Clone)]
 pub struct DfParams {
@@ -56,6 +35,16 @@ pub struct DfParams {
 }
 
 impl DfParams {
+    /// BACKCORD: how many weights and nodes the networks have, an error if
+    /// [`crate::dfn3`] reads any of them otherwise than tract: for the tests.
+    #[cfg(all(feature = "tract", target_arch = "x86_64"))]
+    pub fn read_as_tract_does(&self) -> Result<usize> {
+        [&self.enc, &self.erb_dec, &self.df_dec]
+            .into_iter()
+            .map(|network| crate::dfn3::read_as_tract_does(network))
+            .sum()
+    }
+
     pub fn new(tar_file: PathBuf) -> Result<Self> {
         let file = File::open(tar_file).context("Could not open model tar file.")?;
         Self::from_targz(file)
@@ -158,9 +147,13 @@ pub struct RuntimeParams {
     /// [`DfTract::process_frames`].
     pub frames: usize,
     /// BACKCORD: whether the networks run as written out in [`crate::dfn3`],
-    /// for DeepFilterNet 3 in one channel where the processor can, rather
-    /// than by tract.
+    /// for DeepFilterNet 3 in one channel, rather than by tract; without the
+    /// feature `tract` they always do.
     pub written_out: bool,
+    /// BACKCORD: what of the processor those use, for the tests; its fastest
+    /// unless given.
+    #[cfg(target_arch = "x86_64")]
+    pub kind: Option<crate::dfn3::Kind>,
 }
 impl RuntimeParams {
     pub fn new(
@@ -184,6 +177,8 @@ impl RuntimeParams {
             reduce_mask,
             frames: 1,
             written_out: false,
+            #[cfg(target_arch = "x86_64")]
+            kind: None,
         }
     }
     pub fn with_post_filter(mut self, beta: f32) -> Self {
@@ -225,6 +220,8 @@ impl RuntimeParams {
             reduce_mask: ReduceMask::MEAN,
             frames: 1,
             written_out: false,
+            #[cfg(target_arch = "x86_64")]
+            kind: None,
         }
     }
     /// BACKCORD: the networks take `frames` hops per call.
@@ -239,6 +236,14 @@ impl RuntimeParams {
         self.written_out = true;
         self
     }
+    /// BACKCORD: written out for `kind`, though the processor may have a
+    /// faster one.
+    #[cfg(target_arch = "x86_64")]
+    pub fn with_kind(mut self, kind: crate::dfn3::Kind) -> Self {
+        self.written_out = true;
+        self.kind = Some(kind);
+        self
+    }
 }
 impl Default for RuntimeParams {
     fn default() -> Self {
@@ -246,6 +251,7 @@ impl Default for RuntimeParams {
     }
 }
 
+#[cfg(feature = "tract")]
 pub type TractModel = TypedSimpleState;
 
 /// BACKCORD: the three networks of a model, planned for a number of channels
@@ -263,6 +269,7 @@ pub struct Networks {
 /// BACKCORD: how the networks run: by tract, or as written out in
 /// [`crate::dfn3`].
 enum Plans {
+    #[cfg(feature = "tract")]
     Tract {
         enc: Arc<TypedSimplePlan>,
         erb_dec: Arc<TypedSimplePlan>,
@@ -275,6 +282,7 @@ enum Plans {
 /// BACKCORD: what one [`DfTract`] keeps of running them.
 #[derive(Clone)]
 enum States {
+    #[cfg(feature = "tract")]
     Tract {
         enc: Box<TractModel>,
         erb_dec: Box<TractModel>,
@@ -287,19 +295,33 @@ enum States {
 impl Networks {
     /// BACKCORD: whether they run as written out in [`crate::dfn3`].
     pub fn written_out(&self) -> bool {
-        !matches!(self.plans, Plans::Tract { .. })
+        match &self.plans {
+            #[cfg(feature = "tract")]
+            Plans::Tract { .. } => false,
+            #[cfg(target_arch = "x86_64")]
+            Plans::WrittenOut(_) => true,
+        }
+    }
+
+    /// BACKCORD: what of the processor they use, written out.
+    #[cfg(target_arch = "x86_64")]
+    pub fn kind(&self) -> Option<crate::dfn3::Kind> {
+        match &self.plans {
+            #[cfg(feature = "tract")]
+            Plans::Tract { .. } => None,
+            Plans::WrittenOut(weights) => Some(weights.kind()),
+        }
     }
 
     /// Reads and plans `dfp`'s networks for the channels, hops and mask
     /// reduction of `rp`; the rest of `rp` is each [`DfTract`]'s own.
     pub fn new(dfp: DfParams, rp: &RuntimeParams) -> Result<Self> {
         let config = dfp.config;
-        let model_cfg = config.section(Some("deepfilternet")).unwrap();
-        let df_cfg = config.section(Some("df")).unwrap();
         let (ch, frames) = (rp.n_ch, rp.frames);
         #[cfg(target_arch = "x86_64")]
-        if rp.written_out && ch == 1 && crate::dfn3::supported() {
-            let weights = crate::dfn3::Weights::read(dfp.enc, dfp.erb_dec, dfp.df_dec)?;
+        if (rp.written_out || cfg!(not(feature = "tract"))) && ch == 1 {
+            let kind = rp.kind.unwrap_or_else(crate::dfn3::Kind::best);
+            let weights = crate::dfn3::Weights::read(kind, dfp.enc, dfp.erb_dec, dfp.df_dec)?;
             return Ok(Self {
                 config,
                 ch,
@@ -308,29 +330,42 @@ impl Networks {
                 plans: Plans::WrittenOut(Box::new(weights)),
             });
         }
-        let enc = init_encoder_from_read(&mut Cursor::new(dfp.enc), df_cfg, ch, frames)?;
-        let erb_dec = init_erb_decoder_from_read(
-            &mut Cursor::new(dfp.erb_dec),
-            model_cfg,
-            df_cfg,
-            ch,
-            Some(rp.reduce_mask.clone()),
-            frames,
-        )?;
-        let df_dec =
-            init_df_decoder_from_read(&mut Cursor::new(dfp.df_dec), model_cfg, df_cfg, ch, frames)?;
-        let plans = Plans::Tract {
-            enc: enc.into_runnable()?,
-            erb_dec: erb_dec.into_runnable()?,
-            df_dec: df_dec.into_runnable()?,
-        };
-        Ok(Self {
-            config,
-            ch,
-            frames,
-            reduce_mask: rp.reduce_mask.clone(),
-            plans,
-        })
+        #[cfg(not(feature = "tract"))]
+        bail!("without tract only one channel runs, not {ch}");
+        #[cfg(feature = "tract")]
+        {
+            let model_cfg = config.section(Some("deepfilternet")).unwrap();
+            let df_cfg = config.section(Some("df")).unwrap();
+            let enc =
+                graphs::init_encoder_from_read(&mut Cursor::new(dfp.enc), df_cfg, ch, frames)?;
+            let erb_dec = graphs::init_erb_decoder_from_read(
+                &mut Cursor::new(dfp.erb_dec),
+                model_cfg,
+                df_cfg,
+                ch,
+                Some(rp.reduce_mask.clone()),
+                frames,
+            )?;
+            let df_dec = graphs::init_df_decoder_from_read(
+                &mut Cursor::new(dfp.df_dec),
+                model_cfg,
+                df_cfg,
+                ch,
+                frames,
+            )?;
+            let plans = Plans::Tract {
+                enc: enc.into_runnable()?,
+                erb_dec: erb_dec.into_runnable()?,
+                df_dec: df_dec.into_runnable()?,
+            };
+            Ok(Self {
+                config,
+                ch,
+                frames,
+                reduce_mask: rp.reduce_mask.clone(),
+                plans,
+            })
+        }
     }
 }
 
@@ -360,17 +395,18 @@ pub struct DfTract {
     pub reduce_mask: ReduceMask,
     pub atten_lim: Option<f32>,
     pub df_states: Vec<DFState>,
-    pub spec_buf: Tensor, // Real-valued spectrogram buffer of shape [n_ch, 1, 1, n_freqs, 2]
-    erb_buf: TValue,      // Real-valued ERB feature buffer of shape [n_ch, 1, 1, n_erb]
-    cplx_buf: TValue,     // Real-valued complex epectrum shape for DF of shape [n_ch, 1, nb_df, 2]
-    m_zeros: Vec<f32>,    // Preallocated buffer for applying a zero mask
-    rolling_spec_buf_y: VecDeque<Tensor>, // Enhanced stage 1 spec buf
-    rolling_spec_buf_x: VecDeque<Tensor>, // Noisy spec buf
-    skip_counter: usize,  // Increment when wanting to skip processing due to low RMS
+    // BACKCORD: the buffers are ndarray's, not tract's.
+    pub spec_buf: ArrayD<f32>, // Real-valued spectrogram buffer of shape [n_ch, 1, 1, n_freqs, 2]
+    erb_buf: Array4<f32>,      // Real-valued ERB feature buffer of shape [n_ch, 1, 1, n_erb]
+    cplx_buf: Array4<f32>, // Real-valued complex epectrum shape for DF of shape [n_ch, 1, nb_df, 2]
+    m_zeros: Vec<f32>,     // Preallocated buffer for applying a zero mask
+    rolling_spec_buf_y: VecDeque<ArrayD<f32>>, // Enhanced stage 1 spec buf
+    rolling_spec_buf_x: VecDeque<ArrayD<f32>>, // Noisy spec buf
+    skip_counter: usize,   // Increment when wanting to skip processing due to low RMS
     /// BACKCORD: hops the networks take per call, and each one's noisy
     /// spectrum, kept from its analysis until it joins the rolling buffers.
     pub frames: usize,
-    specs: Vec<Tensor>,
+    specs: Vec<ArrayD<f32>>,
     /// BACKCORD: the spectrum synthesis takes as scratch.
     synthesis_buf: Vec<Complex32>,
     /// BACKCORD: a stereo sound's two ears, while it processes one through
@@ -487,6 +523,7 @@ impl DfTract {
         let model_cfg = config.section(Some("deepfilternet")).unwrap();
         let df_cfg = config.section(Some("df")).unwrap();
         let states = match &networks.plans {
+            #[cfg(feature = "tract")]
             Plans::Tract {
                 enc,
                 erb_dec,
@@ -534,14 +571,10 @@ impl DfTract {
             log::info!("Running with an attenuation limit of {:.0} dB", atten_lim);
             Some(10f32.powf(-atten_lim / 20.))
         };
-        let spec_shape = [1, 1, 1, n_freqs, 2];
-        let spec_buf = unsafe { Tensor::uninitialized_dt(f32::datum_type(), &spec_shape)? };
-        let erb_buf = TValue::from(unsafe {
-            Tensor::uninitialized_dt(f32::datum_type(), &[1, 1, frames, nb_erb])?
-        });
-        let cplx_buf = TValue::from(unsafe {
-            Tensor::uninitialized_dt(f32::datum_type(), &[1, frames, nb_df, 2])?
-        });
+        // BACKCORD: `init` makes these for the channels there are.
+        let spec_buf = ArrayD::zeros(&[0usize][..]);
+        let erb_buf = Array4::zeros((0, 0, 0, 0));
+        let cplx_buf = Array4::zeros((0, 0, 0, 0));
         let m_zeros = vec![0.; nb_erb];
 
         let model_type = config.section(Some("train")).unwrap().get("model").unwrap();
@@ -650,20 +683,17 @@ impl DfTract {
         if self.ears.is_some() {
             return Ok(());
         }
-        let spectra = |buffer: &VecDeque<Tensor>| -> Result<VecDeque<Vec<Complex32>>> {
+        let spectra = |buffer: &VecDeque<ArrayD<f32>>| -> VecDeque<Vec<Complex32>> {
             buffer
                 .iter()
-                .map(|spec| -> Result<Vec<Complex32>> {
-                    let spec = spec.to_plain_array_view::<f32>()?;
-                    Ok(as_slice_complex(spec.as_slice().unwrap()).to_vec())
-                })
+                .map(|spec| as_slice_complex(spec.as_slice().unwrap()).to_vec())
                 .collect()
         };
         let ear = Ear {
             state: self.df_states[0].clone(),
             specs: vec![vec![Complex32::default(); self.n_freqs]; self.frames],
-            noisy: spectra(&self.rolling_spec_buf_x)?,
-            enhanced: spectra(&self.rolling_spec_buf_y)?,
+            noisy: spectra(&self.rolling_spec_buf_x),
+            enhanced: spectra(&self.rolling_spec_buf_y),
             out: vec![Complex32::default(); self.n_freqs],
         };
         self.ears = Some(Box::new(Ears {
@@ -687,7 +717,6 @@ impl DfTract {
             (&mut self.rolling_spec_buf_y, left.enhanced),
         ] {
             for (spec, ear) in buffer.iter_mut().zip(ear) {
-                let mut spec = spec.to_plain_array_view_mut::<f32>()?;
                 as_slice_mut_complex(spec.as_slice_mut().unwrap()).copy_from_slice(&ear);
             }
         }
@@ -701,11 +730,11 @@ impl DfTract {
         self.rolling_spec_buf_y.clear();
         for _ in 0..(self.df_order + self.conv_lookahead) {
             self.rolling_spec_buf_y
-                .push_back(tensor0(0f32).broadcast_scalar_to_shape(&spec_shape)?);
+                .push_back(ArrayD::zeros(&spec_shape[..]));
         }
         for _ in 0..self.df_order.max(self.lookahead) {
             self.rolling_spec_buf_x
-                .push_back(tensor0(0f32).broadcast_scalar_to_shape(&spec_shape)?);
+                .push_back(ArrayD::zeros(&spec_shape[..]));
         }
         if ch > self.df_states.len() {
             for _ in self.df_states.len()..ch {
@@ -720,12 +749,10 @@ impl DfTract {
                 self.df_states.push(state)
             }
         }
-        self.spec_buf = Tensor::zero::<f32>(&spec_shape)?;
-        self.erb_buf = TValue::from(Tensor::zero::<f32>(&[ch, 1, self.frames, self.nb_erb])?);
-        self.cplx_buf = TValue::from(Tensor::zero::<f32>(&[ch, self.frames, self.nb_df, 2])?);
-        self.specs = (0..self.frames)
-            .map(|_| Tensor::zero::<f32>(&spec_shape))
-            .collect::<TractResult<_>>()?;
+        self.spec_buf = ArrayD::zeros(&spec_shape[..]);
+        self.erb_buf = Array4::zeros((ch, 1, self.frames, self.nb_erb));
+        self.cplx_buf = Array4::zeros((ch, self.frames, self.nb_df, 2));
+        self.specs = vec![ArrayD::zeros(&spec_shape[..]); self.frames];
 
         Ok(())
     }
@@ -740,7 +767,8 @@ impl DfTract {
     ///     - gains: Gain estimates of shape `[n_ch, 1, 1, n_erb]`.
     ///     - coefs: Real-valued DF coefficients estimates of shape `[n_ch, 1, 1, n_erb, 2]`.
     ///
-    /// BACKCORD: only for networks built for one hop.
+    /// BACKCORD: only for networks built for one hop and run by tract.
+    #[cfg(feature = "tract")]
     pub fn process_raw(&mut self) -> Result<(f32, Option<Tensor>, Option<Tensor>)> {
         ensure!(self.frames == 1, "process_raw takes one hop");
         let limits = self.limits();
@@ -753,13 +781,13 @@ impl DfTract {
         else {
             bail!("process_raw runs by tract");
         };
-        let spec = self.spec_buf.to_plain_array_view()?;
+        let spec = &self.spec_buf;
         let ch = spec.len_of(Axis(0));
 
         for (nsy_ch, mut erb_ch, mut cplx_ch, state) in izip!(
             spec.axis_iter(Axis(0)),
-            tvalue_to_array_view_mut(&mut self.erb_buf).axis_iter_mut(Axis(0)),
-            tvalue_to_array_view_mut(&mut self.cplx_buf).axis_iter_mut(Axis(0)),
+            self.erb_buf.axis_iter_mut(Axis(0)),
+            self.cplx_buf.axis_iter_mut(Axis(0)),
             self.df_states.iter_mut()
         ) {
             let nsy_ch = as_slice_complex(nsy_ch.as_slice().unwrap());
@@ -772,13 +800,8 @@ impl DfTract {
         }
         // Run encoder
         let mut enc_emb = enc.run(tvec!(
-            self.erb_buf.clone(),
-            TValue::from(
-                self.cplx_buf
-                    .clone()
-                    .into_tensor()
-                    .permute_axes(&[0, 3, 1, 2])?
-            )
+            TValue::from(tensor(&self.erb_buf)?),
+            TValue::from(tensor(&self.cplx_buf)?.permute_axes(&[0, 3, 1, 2])?)
         ))?;
 
         let &lsnr = enc_emb
@@ -901,12 +924,11 @@ impl DfTract {
                     ear.state
                         .analysis(noisy.as_slice().unwrap(), &mut ear.specs[f]);
                 }
-                let mut one = self.specs[f].to_plain_array_view_mut::<f32>()?;
                 one_of_both(
                     &ears.each[0].specs[f],
                     &ears.each[1].specs[f],
                     &mut ears.lean,
-                    as_slice_mut_complex(one.as_slice_mut().unwrap()),
+                    as_slice_mut_complex(self.specs[f].as_slice_mut().unwrap()),
                 );
                 continue;
             }
@@ -914,9 +936,7 @@ impl DfTract {
                 noisy
                     .slice(s![.., f * hop..(f + 1) * hop])
                     .axis_iter(Axis(0)),
-                self.specs[f]
-                    .to_plain_array_view_mut::<f32>()?
-                    .axis_iter_mut(Axis(0)),
+                self.specs[f].axis_iter_mut(Axis(0)),
                 self.df_states.iter_mut(),
             ) {
                 let spec = as_slice_mut_complex(rbuf.as_slice_mut().unwrap());
@@ -938,47 +958,39 @@ impl DfTract {
             return Ok(());
         }
 
-        {
-            let mut erb = tvalue_to_array_view_mut(&mut self.erb_buf);
-            let mut cplx = tvalue_to_array_view_mut(&mut self.cplx_buf);
-            for (f, spec) in self.specs.iter().enumerate() {
-                let spec = spec.to_plain_array_view::<f32>()?;
-                for (c, (nsy_ch, state)) in spec
-                    .axis_iter(Axis(0))
-                    .zip(self.df_states.iter_mut())
-                    .enumerate()
-                {
-                    let nsy_ch = as_slice_complex(nsy_ch.as_slice().unwrap());
-                    let mut erb_f = erb.slice_mut(s![c, 0, f, ..]);
-                    state.feat_erb(nsy_ch, self.alpha, erb_f.as_slice_mut().unwrap());
-                    let mut cplx_f = cplx.slice_mut(s![c, f, .., ..]);
-                    state.feat_cplx(
-                        &nsy_ch[..self.nb_df],
-                        self.alpha,
-                        as_slice_mut_complex(cplx_f.as_slice_mut().unwrap()),
-                    );
-                }
+        for (f, spec) in self.specs.iter().enumerate() {
+            for (c, (nsy_ch, state)) in spec
+                .axis_iter(Axis(0))
+                .zip(self.df_states.iter_mut())
+                .enumerate()
+            {
+                let nsy_ch = as_slice_complex(nsy_ch.as_slice().unwrap());
+                let mut erb_f = self.erb_buf.slice_mut(s![c, 0, f, ..]);
+                state.feat_erb(nsy_ch, self.alpha, erb_f.as_slice_mut().unwrap());
+                let mut cplx_f = self.cplx_buf.slice_mut(s![c, f, .., ..]);
+                state.feat_cplx(
+                    &nsy_ch[..self.nb_df],
+                    self.alpha,
+                    as_slice_mut_complex(cplx_f.as_slice_mut().unwrap()),
+                );
             }
         }
         let limits = self.limits();
+        #[cfg(feature = "tract")]
         let (made_gains, made_coefs);
         // Gains of shape [n_ch or 1, 1, frames, nb_erb], and coefficients of
         // shape [n_ch, frames, nb_df, df_order, 2], each made when any hop
         // needs them.
-        let (stages, gains, coefs): (TVec<_>, &[f32], &[f32]) = match &mut self.states {
+        let (gains, coefs): (&[f32], &[f32]) = match &mut self.states {
+            #[cfg(feature = "tract")]
             States::Tract {
                 enc,
                 erb_dec,
                 df_dec,
             } => {
                 let mut enc_emb = enc.run(tvec!(
-                    self.erb_buf.clone(),
-                    TValue::from(
-                        self.cplx_buf
-                            .clone()
-                            .into_tensor()
-                            .permute_axes(&[0, 3, 1, 2])?
-                    )
+                    TValue::from(tensor(&self.erb_buf)?),
+                    TValue::from(tensor(&self.cplx_buf)?.permute_axes(&[0, 3, 1, 2])?)
                 ))?;
                 let estimates = enc_emb.pop().unwrap();
                 let estimates = estimates.try_as_plain_ram()?.as_slice::<f32>()?;
@@ -990,8 +1002,7 @@ impl DfTract {
                 lsnr.copy_from_slice(estimates);
                 let c0 = enc_emb.pop().unwrap();
                 let emb = enc_emb.pop().unwrap();
-                let stages: TVec<_> = lsnr.iter().map(|&lsnr| stages(lsnr, limits)).collect();
-                let gains = if stages.iter().any(|stage| stage.0) {
+                let gains = if lsnr.iter().any(|&lsnr| stages(lsnr, limits).0) {
                     let dec_input = tvec!(
                         emb.clone(),
                         enc_emb.pop().unwrap(), // e3
@@ -1004,38 +1015,40 @@ impl DfTract {
                 } else {
                     &[]
                 };
-                let coefs = if stages.iter().any(|stage| stage.2) {
+                let coefs = if lsnr.iter().any(|&lsnr| stages(lsnr, limits).2) {
                     made_coefs = df_dec.run(tvec!(emb, c0))?.pop().unwrap();
                     made_coefs.try_as_plain_ram()?.as_slice::<f32>()?
                 } else {
                     &[]
                 };
-                (stages, gains, coefs)
+                (gains, coefs)
             }
             #[cfg(target_arch = "x86_64")]
             States::WrittenOut(state) => {
-                let Plans::WrittenOut(weights) = &self.networks.plans else {
+                #[allow(irrefutable_let_patterns)] // the only kind without tract
+                let Plans::WrittenOut(weights) = &self.networks.plans
+                else {
                     bail!("the networks written out have no weights");
                 };
                 state.encode(
                     weights,
-                    self.erb_buf.try_as_plain_ram()?.as_slice::<f32>()?,
-                    self.cplx_buf.try_as_plain_ram()?.as_slice::<f32>()?,
+                    self.erb_buf.as_slice().unwrap(),
+                    self.cplx_buf.as_slice().unwrap(),
                     lsnr,
                 );
-                let stages: TVec<_> = lsnr.iter().map(|&lsnr| stages(lsnr, limits)).collect();
-                if stages.iter().any(|stage| stage.0) {
+                if lsnr.iter().any(|&lsnr| stages(lsnr, limits).0) {
                     state.make_gains(weights);
                 }
-                if stages.iter().any(|stage| stage.2) {
+                if lsnr.iter().any(|&lsnr| stages(lsnr, limits).2) {
                     state.make_coefs(weights);
                 }
-                (stages, state.gains(), state.coefs())
+                (state.gains(), state.coefs())
             }
         };
-        log::trace!("Enhancing frames with lsnr {lsnr:?}: stages {stages:?}.");
+        log::trace!("Enhancing frames with lsnr {lsnr:?}.");
 
-        for (f, &(apply_erb, apply_zeros, apply_df)) in stages.iter().enumerate() {
+        for (f, &lsnr) in lsnr.iter().enumerate() {
+            let (apply_erb, apply_zeros, apply_df) = stages(lsnr, limits);
             // Signal model: y = f(s + n) = f(x)
             roll(
                 &self.specs[f],
@@ -1069,11 +1082,7 @@ impl DfTract {
                 }
             }
             if apply_erb || apply_zeros {
-                let mut spec = self
-                    .rolling_spec_buf_y
-                    .get_mut(self.df_order - 1)
-                    .unwrap()
-                    .to_plain_array_view_mut::<f32>()?;
+                let spec = &mut self.rolling_spec_buf_y[self.df_order - 1];
                 for (c, mut spec_ch) in spec.axis_iter_mut(Axis(0)).enumerate() {
                     let gains_ch = if apply_erb {
                         // A mask reduced to one channel applies to all.
@@ -1096,9 +1105,7 @@ impl DfTract {
 
             // This spectrum will only be used for the upper frequecies
             let spec = self.rolling_spec_buf_y.get(self.df_order - 1).unwrap();
-            self.spec_buf
-                .to_plain_array_view_mut::<f32>()?
-                .assign(&spec.to_plain_array_view::<f32>()?);
+            self.spec_buf.assign(spec);
             if apply_df {
                 let coefs = ArrayView4::from_shape(
                     (self.ch, frames, self.nb_df, self.df_order),
@@ -1117,18 +1124,15 @@ impl DfTract {
                 self.rolling_spec_buf_x
                     .get(self.lookahead.max(self.df_order) - self.lookahead - 1)
                     .unwrap()
-                    .to_plain_array_view::<f32>()
-                    .unwrap(),
+                    .view(),
                 &[self.ch, self.n_freqs],
             )
             .into_dimensionality::<Ix2>()
             .unwrap();
-            let mut spec_enh = as_arrayview_mut_complex(
-                self.spec_buf.to_plain_array_view_mut::<f32>().unwrap(),
-                &[self.ch, self.n_freqs],
-            )
-            .into_dimensionality::<Ix2>()
-            .unwrap();
+            let mut spec_enh =
+                as_arrayview_mut_complex(self.spec_buf.view_mut(), &[self.ch, self.n_freqs])
+                    .into_dimensionality::<Ix2>()
+                    .unwrap();
 
             // Run post filter
             if apply_erb && self.post_filter {
@@ -1220,7 +1224,7 @@ impl DfTract {
         debug_assert_eq!(self.spec_buf.shape(), spec.shape());
         let mut buf = self
             .spec_buf
-            .to_plain_array_view_mut()?
+            .view_mut()
             .into_shape([self.ch, self.n_freqs])?;
         for (i_ch, mut b_ch) in spec.outer_iter().zip(buf.outer_iter_mut()) {
             for (&i, b) in i_ch.iter().zip(b_ch.iter_mut()) {
@@ -1235,38 +1239,30 @@ impl DfTract {
             self.rolling_spec_buf_x
                 .get(self.lookahead.max(self.df_order) - self.lookahead - 1)
                 .unwrap()
-                .to_plain_array_view::<f32>()
-                .unwrap(),
+                .view(),
             &[self.ch, self.n_freqs],
         )
         .into_dimensionality::<Ix2>()
         .unwrap()
     }
     pub fn get_spec_enh(&self) -> ArrayView2<Complex32> {
-        as_arrayview_complex(
-            self.spec_buf.to_plain_array_view::<f32>().unwrap(),
-            &[self.ch, self.n_freqs],
-        )
-        .into_dimensionality::<Ix2>()
-        .unwrap()
+        as_arrayview_complex(self.spec_buf.view(), &[self.ch, self.n_freqs])
+            .into_dimensionality::<Ix2>()
+            .unwrap()
     }
     pub fn get_mut_spec_enh(&mut self) -> ArrayViewMut2<Complex32> {
-        as_arrayview_mut_complex(
-            self.spec_buf.to_plain_array_view_mut::<f32>().unwrap(),
-            &[self.ch, self.n_freqs],
-        )
-        .into_dimensionality::<Ix2>()
-        .unwrap()
+        as_arrayview_mut_complex(self.spec_buf.view_mut(), &[self.ch, self.n_freqs])
+            .into_dimensionality::<Ix2>()
+            .unwrap()
     }
 }
 
 /// BACKCORD: moves a hop's noisy spectrum into both rolling buffers, in the
-/// tensors leaving them rather than new ones.
-fn roll(spec: &Tensor, buffers: [&mut VecDeque<Tensor>; 2]) -> Result<()> {
-    let spec = spec.to_plain_array_view::<f32>()?;
+/// arrays leaving them rather than new ones.
+fn roll(spec: &ArrayD<f32>, buffers: [&mut VecDeque<ArrayD<f32>>; 2]) -> Result<()> {
     for rolling in buffers {
         let mut oldest = rolling.pop_front().unwrap();
-        oldest.to_plain_array_view_mut::<f32>()?.assign(&spec);
+        oldest.assign(spec);
         rolling.push_back(oldest);
     }
     Ok(())
@@ -1301,11 +1297,11 @@ fn stages(lsnr: f32, (noise, gains, coefs): (f32, f32, f32)) -> (bool, bool, boo
 ///
 /// BACKCORD: `coefs` is one hop's, `[C, F', N]`, from [`DfTract::process_frames`].
 fn df(
-    spec: &VecDeque<Tensor>,
+    spec: &VecDeque<ArrayD<f32>>,
     coefs_arr: ArrayView3<Complex32>,
     nb_df: usize,
     n_freqs: usize,
-    spec_out: &mut Tensor,
+    spec_out: &mut ArrayD<f32>,
 ) -> Result<()> {
     let ch = spec.back().unwrap().shape()[0];
     let df_order = coefs_arr.shape()[2];
@@ -1316,13 +1312,12 @@ fn df(
     debug_assert_eq!(ch, spec_out.shape()[0]);
     debug_assert!(spec.len() >= df_order);
     let mut o_f: ArrayViewMut2<Complex32> =
-        as_arrayview_mut_complex(spec_out.to_plain_array_view_mut::<f32>()?, &[ch, n_freqs])
-            .into_dimensionality()?;
+        as_arrayview_mut_complex(spec_out.view_mut(), &[ch, n_freqs]).into_dimensionality()?;
     // Zero relevant frequency bins of output
     o_f.slice_mut(s![.., ..nb_df]).fill(Complex32::default());
     // Transform spec to an complex array and iterate over time frames of spec and coefs
     let spec_iter = spec.iter().map(|s| {
-        as_arrayview_complex(s.to_plain_array_view::<f32>().unwrap(), &[ch, n_freqs])
+        as_arrayview_complex(s.view(), &[ch, n_freqs])
             .into_dimensionality::<Ix2>()
             .unwrap()
     });
@@ -1339,251 +1334,6 @@ fn df(
         }
     }
     Ok(())
-}
-
-fn init_encoder_impl(
-    mut m: InferenceModel,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    log::debug!("Start init encoder.");
-    let s = m.symbols.sym("S");
-
-    let nb_erb = df_cfg.get("nb_erb").unwrap().parse::<usize>()?;
-    let nb_df = df_cfg.get("nb_df").unwrap().parse::<usize>()?;
-    let feat_erb = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, 1, s, nb_erb));
-    let feat_spec = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, 2, s, nb_df));
-
-    log::debug!(
-        "Encoder input: \n feat_erb  [{:?}]\n feat_spec [{:?}]",
-        feat_erb.shape,
-        feat_spec.shape,
-    );
-    m = m
-        .with_input_fact(0, feat_erb)?
-        .with_input_fact(1, feat_spec)?
-        .with_input_names(["feat_erb", "feat_spec"])?
-        .with_output_names(["e0", "e1", "e2", "e3", "emb", "c0", "lsnr"])?;
-
-    m.analyse(true)?;
-    let mut m = m.into_typed()?;
-
-    m.declutter()?;
-    let pulsed = PulsedModel::new(&m, s, &frames.to_dim())?;
-    log::info!("Init encoder");
-    let m = pulsed.into_typed()?.into_optimized()?;
-    Ok(m)
-}
-fn init_encoder(
-    m: &Path,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_path(m)?;
-    init_encoder_impl(m, df_cfg, n_ch, frames)
-}
-
-fn init_encoder_from_read(
-    m: &mut dyn Read,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_read(m)?;
-    init_encoder_impl(m, df_cfg, n_ch, frames)
-}
-
-fn init_erb_decoder_impl(
-    mut m: InferenceModel,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    mask_reduction: Option<ReduceMask>,
-    frames: usize,
-) -> Result<TypedModel> {
-    log::debug!("Start init ERB decoder.");
-    let s = m.symbols.sym("S");
-
-    let nb_erb = df_cfg.get("nb_erb").unwrap().parse::<usize>()?;
-    let layer_width = net_cfg.get("conv_ch").unwrap().parse::<usize>()?;
-    let n_hidden = layer_width * nb_erb / 4;
-
-    let emb = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, s, n_hidden));
-    let e3f = nb_erb / 4;
-    let e3 = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, layer_width, s, e3f));
-    let e2 = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, layer_width, s, e3f));
-    let e1f = nb_erb / 2;
-    let e1 = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, layer_width, s, e1f));
-    let e0 = InferenceFact::dt_shape(
-        f32::datum_type(),
-        shapefactoid!(n_ch, layer_width, s, nb_erb),
-    );
-    log::debug!(
-        "ERB decoder input: \n emb [{:?}]\n e3  [{:?}]\n e2  [{:?}]\n e1  [{:?}]\n e0  [{:?}]",
-        emb.shape,
-        e3.shape,
-        e2.shape,
-        e1.shape,
-        e0.shape
-    );
-    let mut output_name = "m".to_string();
-
-    m = m
-        .with_input_fact(0, emb)?
-        .with_input_fact(1, e3)?
-        .with_input_fact(2, e2)?
-        .with_input_fact(3, e1)?
-        .with_input_fact(4, e0)?
-        .with_input_names(["emb", "e3", "e2", "e1", "e0"])?;
-    // .with_output_names([output_name])?;
-
-    m.analyse(true)?;
-
-    let mut m = m.into_typed()?;
-
-    m.declutter()?;
-    let pulsed = PulsedModel::new(&m, s, &frames.to_dim())?;
-    let mut m = pulsed.into_typed()?;
-    log::info!("Init ERB decoder");
-
-    if let Some(r) = mask_reduction {
-        let outlets = m.output_outlets()?;
-        let mask_outlet = outlets[0];
-        let ch_axis = 0;
-        match r {
-            ReduceMask::MAX => {
-                output_name = "reduce_mask_max".to_string();
-                m.wire_node(
-                    "reduce_mask_max",
-                    ops::nn::Reduce::new(tvec!(ch_axis), ops::nn::Reducer::Max),
-                    &[mask_outlet],
-                )?;
-            }
-            ReduceMask::MEAN => {
-                let sum = m.wire_node(
-                    "reduce_mask_sum".to_string(),
-                    ops::nn::Reduce::new(tvec!(ch_axis), ops::nn::Reducer::Sum),
-                    &[mask_outlet],
-                )?[0];
-                let ch_i = m
-                    .add_const(
-                        "ch".to_string(),
-                        Tensor::from_shape(&[1, 1, 1, 1], &[1. / n_ch as f32])?,
-                    )
-                    .unwrap();
-                output_name = "reduce_mask_div_ch".to_string();
-                m.wire_node(
-                    "reduce_mask_div_ch",
-                    tract_core::ops::math::mul(),
-                    &[sum, ch_i],
-                )?;
-            }
-            _ => (),
-        }
-    }
-    m = m.with_output_names(&[output_name])?;
-
-    let m = m.into_optimized()?;
-
-    Ok(m)
-}
-fn init_erb_decoder(
-    m: &Path,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    mask_reduction: Option<ReduceMask>,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_path(m)?;
-    init_erb_decoder_impl(m, net_cfg, df_cfg, n_ch, mask_reduction, frames)
-}
-fn init_erb_decoder_from_read(
-    m: &mut dyn Read,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    mask_reduction: Option<ReduceMask>,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_read(m)?;
-    init_erb_decoder_impl(m, net_cfg, df_cfg, n_ch, mask_reduction, frames)
-}
-
-fn init_df_decoder_impl(
-    mut m: InferenceModel,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    log::debug!("Start init DF decoder.");
-    let s = m.symbols.sym("S");
-
-    let nb_erb = df_cfg.get("nb_erb").unwrap().parse::<usize>()?;
-    let nb_df = df_cfg.get("nb_df").unwrap().parse::<usize>()?;
-    let layer_width = net_cfg.get("conv_ch").unwrap().parse::<usize>()?;
-    let n_hidden = layer_width * nb_erb / 4;
-
-    let emb = InferenceFact::dt_shape(f32::datum_type(), shapefactoid!(n_ch, s, n_hidden));
-    let c0 = InferenceFact::dt_shape(
-        f32::datum_type(),
-        shapefactoid!(n_ch, layer_width, s, nb_df),
-    );
-
-    log::debug!(
-        "ERB decoder input: \n emb [{:?}]\n c0  [{:?}]",
-        emb.shape,
-        c0.shape,
-    );
-    m = m
-        .with_input_fact(0, emb)?
-        .with_input_fact(1, c0)?
-        .with_input_names(["emb", "c0"])?
-        .with_output_names(["coefs"])?;
-
-    m.analyse(true)?;
-    let mut m = m.into_typed()?;
-
-    m.declutter()?;
-    let pulsed = PulsedModel::new(&m, s, &frames.to_dim())?;
-    log::info!("Init DF decoder");
-    let m = pulsed.into_typed()?.into_optimized()?;
-    Ok(m)
-}
-fn init_df_decoder(
-    m: &Path,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_path(m)?;
-    init_df_decoder_impl(m, net_cfg, df_cfg, n_ch, frames)
-}
-fn init_df_decoder_from_read(
-    m: &mut dyn Read,
-    net_cfg: &ini::Properties,
-    df_cfg: &ini::Properties,
-    n_ch: usize,
-    frames: usize,
-) -> Result<TypedModel> {
-    let m = tract_onnx::onnx()
-        .with_ignore_output_shapes(true)
-        .model_for_read(m)?;
-    init_df_decoder_impl(m, net_cfg, df_cfg, n_ch, frames)
 }
 
 fn calc_norm_alpha(sr: usize, hop_size: usize, tau: f32) -> f32 {
@@ -1666,11 +1416,8 @@ pub fn as_arrayview_mut_complex<'a>(
         ArrayViewMutD::from_shape_ptr(shape, ptr)
     }
 }
-// BACKCORD: tract 0.23's TValue is a plain Arc<Tensor>, no longer an enum.
-pub fn tvalue_to_array_view_mut(x: &mut TValue) -> ArrayViewMutD<'_, f32> {
-    unsafe {
-        let shape = x.shape().to_vec();
-        let ptr = x.try_as_plain_ram().unwrap().as_ptr_unchecked::<f32>() as *mut f32;
-        ArrayViewMutD::from_shape_ptr(shape, ptr)
-    }
+/// BACKCORD: `array` as tract takes it.
+#[cfg(feature = "tract")]
+fn tensor(array: &Array4<f32>) -> TractResult<Tensor> {
+    Tensor::from_shape(array.shape(), array.as_slice().unwrap())
 }

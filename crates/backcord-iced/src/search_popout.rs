@@ -200,6 +200,22 @@ fn mode(text: &str, caret: usize, query: &search::Query) -> Mode {
 /// What the popout shows for the box's text and caret, in `state`'s
 /// place, with the place's `history`.
 pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Option<Shown> {
+    shown_with(searching, state, history, true)
+}
+
+/// [`shown`] as the box and the row lit need it, at each letter and each
+/// frame: without the people and channels a word may mean, whose groups come
+/// after the first and don't say whether there are rows.
+pub fn outline(searching: &Searching, state: &AppState) -> Option<Shown> {
+    shown_with(searching, state, &[], false)
+}
+
+fn shown_with(
+    searching: &Searching,
+    state: &AppState,
+    history: &[String],
+    suggests: bool,
+) -> Option<Shown> {
     let text = searching.text.as_str();
     let place = state.search_place()?;
     let jumps = state
@@ -257,7 +273,7 @@ pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Opt
             }];
             let word = text[at.clone()].trim_start_matches(['@', '#']);
             let mut suggested = Vec::new();
-            if !word.is_empty() {
+            if suggests && !word.is_empty() {
                 let people = people(state, word, SUGGESTED);
                 let turn = |filter: Filter, (value, face): &(String, Face)| Row::Turn {
                     at: at.clone(),
@@ -420,16 +436,11 @@ fn answers(
 /// them: the place's members and authors, and those the member search
 /// found.
 pub(crate) fn people(state: &AppState, word: &str, most: usize) -> Vec<(String, Face)> {
-    let mut candidates: Vec<mention::Candidate> = state
-        .mention_candidates()
-        .into_iter()
-        .filter(|candidate| !candidate.group && candidate.username.is_some())
-        .collect();
     // A one-to-one DM's other person, by the username their profile gives,
     // else by id, which Discord takes as well.
-    if let Some(room) = state.selected_room().filter(|room| room.direct)
-        && let Some(person) = &room.person
-    {
+    let other = state.selected_room().filter(|room| room.direct);
+    let other = other.and_then(|room| {
+        let person = room.person.as_ref()?;
         let username = [&state.panel_profile, &state.profile]
             .into_iter()
             .flatten()
@@ -438,32 +449,28 @@ pub(crate) fn people(state: &AppState, word: &str, most: usize) -> Vec<(String, 
                 || discord::sender_user(person).unwrap_or(person).to_owned(),
                 |view| view.profile.handle.clone(),
             );
-        if !candidates
-            .iter()
-            .any(|candidate| candidate.username.as_deref() == Some(username.as_str()))
-        {
-            candidates.push(mention::Candidate {
-                name: room.name.clone(),
-                username: Some(username),
-                mention: String::new(),
-                avatar: room.avatar.clone(),
-                color: None,
-                group: false,
-                channel: false,
-                voice: false,
-            });
-        }
-    }
-    mention::matching(&candidates, word, most)
+        Some(mention::Candidate {
+            name: room.name.clone(),
+            username: Some(username),
+            mention: String::new(),
+            avatar: room.avatar.clone(),
+            color: None,
+            group: false,
+            channel: false,
+            voice: false,
+        })
+    });
+    state
+        .people_named(word, most, other)
         .into_iter()
         .filter_map(|candidate| {
-            let username = candidate.username.clone()?;
+            let username = candidate.username?;
             Some((
                 username.clone(),
                 Face::Person {
-                    name: candidate.name.clone(),
+                    name: candidate.name,
                     username,
-                    avatar: candidate.avatar.clone(),
+                    avatar: candidate.avatar,
                 },
             ))
         })
@@ -547,7 +554,7 @@ pub fn history<'a>(app: &'a App, state: &AppState) -> &'a [String] {
 
 /// Whether the popout has rows for the keys to step through.
 pub fn has_rows(searching: &Searching, state: &AppState) -> bool {
-    matches!(shown(searching, state, &[]), Some(Shown::Rows(_)))
+    matches!(outline(searching, state), Some(Shown::Rows(_)))
 }
 
 /// The name typed after `from:` or `mentions:`, or the word typed alone,

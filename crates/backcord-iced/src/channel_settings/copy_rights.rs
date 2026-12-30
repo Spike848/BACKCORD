@@ -141,7 +141,7 @@ impl<'a> View<'a> {
                 ));
             }
         }
-        let groups = app.copy_groups();
+        let (groups, going) = app.copy_lists();
         if groups.is_empty() {
             list = list.push(form::note(theme, tr("No channel found")));
         }
@@ -180,7 +180,6 @@ impl<'a> View<'a> {
                 list = list.push(self.copy_row(target.name, ticked, Some(icon), Some(does), press));
             }
         }
-        let going = app.copy_going().len();
         let close = copy(CopyRightsInput::Close);
         let answers = row![
             action(theme, tr("Cancel"), Kind::Ghost, Some(close.clone())),

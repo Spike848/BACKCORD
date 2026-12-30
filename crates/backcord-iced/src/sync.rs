@@ -591,6 +591,7 @@ impl App {
             // bookmarks), which the lists' key doesn't count.
             crate::window_bar::inbox_sync(self);
         }
+        crate::window_bar::unreads_left(self);
         crate::ways_around::sync(self);
         let state = self.client.state();
         // In the Favorites, a server's channel open is in its server.

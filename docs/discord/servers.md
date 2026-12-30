@@ -130,7 +130,12 @@ of the server, with what Discord's client adds there, in its order:
 
 The tracker keeps a voice state's own `self_mute` and `self_deaf` apart from
 the server's `mute` and `deaf`, so the channel list and the call show a
-server mute or deafen in red, as Discord's client does. Discord's Disable
+server mute or deafen in red, as Discord's client does. One this account
+asks for shows before Discord says it back (`application/server_voice.rs`):
+the box and the red mark at once, and once undone the box at once and the
+mark as the voice state comes, which alone tells whether they muted
+themselves too. It's kept beside what Discord says, so a refusal, which says
+why as before, only drops it. Discord's Disable
 Video and Apps aren't offered yet. In a DM's call or a
 Matrix room's, the right click still sets only the volume.
 
@@ -1308,9 +1313,13 @@ search brings its posts' `first_messages`; the active posts' come from
 `POST /channels/{id}/post-data` with `{"thread_ids": [...]}`, at most ten at
 a time, which answers with each post's `first_message`, `most_recent_message`
 and `owner`. BACKCORD asks for the first 25 cards' when the forum opens and
-for 25 more each time the list scrolls near its end, one request at a time,
-as Discord's client asks for the cards it shows. The cards, pages and first
-messages are kept only while the forum shows. Opening the forum marks it
+for 25 more each time the list scrolls near its end, the up to three requests
+of those 25 together (without Read Message History one alone, which Discord
+may refuse). Of the forum closed last, and of it alone, the active posts'
+first messages and the first 25 older posts are kept: opened again it shows
+them at once and asks for all of it as ever, each answer taking the place of
+what was kept. Another forum, signing out, another account and App Lock let
+go of them. Opening the forum marks it
 read, which acknowledges its newest message, as Discord's client does; a
 forum's newest message is its newest post, so a post made since makes it
 unread (THREAD_CREATE with `newly_created`).

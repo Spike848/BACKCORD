@@ -1149,6 +1149,124 @@ fn a_dms_pins_load_when_shown_and_close_with_the_conversation() {
     );
 }
 
+/// Pins opened again show at once as they were, then as Discord says; a
+/// refusal takes them away, and App Lock lets go of them.
+#[test]
+#[cfg(feature = "discord")]
+fn pins_opened_again_show_at_once_until_discord_answers() {
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    app.dispatch(Action::SelectRoom(dm.clone()));
+    let came = |result: Result<Vec<ChatMessage>, String>| Event::Pins {
+        room: "discord:@me:30".into(),
+        result,
+    };
+    let listed = |app: &Application| {
+        let pins = app.state.pins.as_ref().expect("open");
+        pins.messages.clone().map(|pinned| {
+            pinned.map(|pinned| {
+                let items = pinned.into_iter().map(|message| message.item);
+                items.collect::<Vec<String>>()
+            })
+        })
+    };
+    let items = |items: &[&str]| Some(Ok(items.iter().map(|&item| item.to_owned()).collect()));
+    let again = |app: &mut Application| {
+        app.dispatch(Action::ShowPins(false));
+        let effects = app.dispatch(Action::ShowPins(true));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::Pins { .. }
+            ))]
+        ));
+    };
+    app.dispatch(Action::ShowPins(true));
+    assert_eq!(listed(&app), None);
+    app.apply(came(Ok(vec![message("d:9", false), message("d:8", false)])));
+    again(&mut app);
+    assert_eq!(listed(&app), items(&["d:9", "d:8"]));
+    app.apply(came(Ok(vec![message("d:8", false)])));
+    assert_eq!(listed(&app), items(&["d:8"]));
+    // Another conversation's never show here.
+    app.dispatch(Action::SelectRoom("discord:@me:31".into()));
+    app.dispatch(Action::ShowPins(true));
+    assert_eq!(listed(&app), None);
+    app.dispatch(Action::SelectRoom(dm));
+    app.dispatch(Action::ShowPins(true));
+    assert_eq!(listed(&app), items(&["d:8"]));
+    app.apply(came(Err("busy".into())));
+    assert_eq!(listed(&app), Some(Err("busy".into())));
+    again(&mut app);
+    assert_eq!(listed(&app), None, "refused, they aren't kept");
+    app.apply(came(Ok(vec![message("d:8", false)])));
+    app.dispatch(Action::ShowPins(false));
+    app.forget_put_aside();
+    app.dispatch(Action::ShowPins(true));
+    assert_eq!(listed(&app), None);
+    // No answer can come: they say so, as those on their way do.
+    app.apply(came(Ok(vec![message("d:8", false)])));
+    again(&mut app);
+    app.stopped();
+    assert_eq!(listed(&app), Some(Err(STOPPED.into())));
+}
+
+/// A page of results seen a moment ago shows at once, then as Discord has
+/// it now; another order starts anew.
+#[test]
+#[cfg(feature = "discord")]
+fn a_page_of_results_seen_shows_again_at_once() {
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    app.dispatch(Action::SelectRoom(dm.clone()));
+    app.dispatch(Action::Search("trip".into()));
+    let found = |page: u32, from: u32| Event::Found {
+        place: dm.clone(),
+        query: "trip".into(),
+        sort: chat::SearchSort::Newest,
+        offset: page * 25,
+        result: Ok(chat::Searched::Page {
+            total: 75,
+            hits: (from..from + 25)
+                .map(|n| chat::SearchHit {
+                    room: dm.clone(),
+                    message: message(&format!("d:{n}"), false),
+                    thread: None,
+                })
+                .collect(),
+            words: "trip".into(),
+            indexing_older: false,
+        }),
+    };
+    let first = |app: &Application| {
+        let search = app.state.search.as_ref().expect("a search");
+        (search.results[0].message.item.clone(), search.loading)
+    };
+    app.apply(found(0, 100));
+    app.dispatch(Action::SearchPage(1));
+    assert_eq!(
+        first(&app),
+        ("d:100".into(), true),
+        "till the new one comes"
+    );
+    app.apply(found(1, 200));
+    assert_eq!(app.dispatch(Action::SearchPage(0)).len(), 1, "asked again");
+    assert_eq!(first(&app), ("d:100".into(), true), "as it was seen");
+    app.apply(found(0, 101));
+    assert_eq!(first(&app), ("d:101".into(), false), "as it is now");
+    app.dispatch(Action::SearchPage(1));
+    assert_eq!(first(&app), ("d:200".into(), true));
+    app.apply(found(1, 200));
+    // Another order, or App Lock: none of those seen are its pages.
+    app.forget_put_aside();
+    app.dispatch(Action::SearchPage(0));
+    assert_eq!(first(&app), ("d:200".into(), true));
+    app.apply(found(0, 101));
+    app.dispatch(Action::SearchSort(chat::SearchSort::Oldest));
+    let search = app.state.search.as_ref().expect("a search");
+    assert!(search.seen.is_empty() && search.results_of.is_none());
+}
+
 /// Search on This PC: what this computer has shows until Discord's page
 /// comes, and stays when it doesn't; an older search's never does.
 #[test]

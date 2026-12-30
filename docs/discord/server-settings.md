@@ -127,6 +127,22 @@ refusal leaves the page as it was. The entries of kicks, bans, timeouts
 and AutoMod pass on whole (`Live::ServerModerated`), for an open
 [Moderator Board](#moderator-board).
 
+Several pages show a part of the same `GET /guilds/{id}`: Boost Perks,
+Engagement, Community, Official Messages, Server Tag, Emoji and Stickers.
+The answer one of them got serves the next for up to five minutes, while
+connected (`backcord-discord/src/service/kept_settings.rs`). It goes as
+soon as GUILD_UPDATE says the server changed, as this account changes it,
+and in a new session, and an answer asked for before any of these isn't
+kept. The other pages, a page asked for again because it changed and what's
+read after a save ask Discord each time.
+
+Invites, Integrations, AutoMod, the Welcome Screen and Onboarding, once
+seen, show at once when they're opened again while the settings stay open,
+with nothing open on them, and are asked for as they always were. Until the
+answer takes the kept page's place nothing on it can be changed or sent; a
+refusal takes the page away and says why, with Try Again. What's kept goes
+with the settings, and as App Lock shuts.
+
 Server Profile reads `GET /guilds/{id}/profile` and saves with `PATCH
 /guilds/{id}/profile`, as Discord's page does, with `name`,
 `description`, `icon`, a data URI or `null` to remove it,
@@ -172,7 +188,8 @@ Invite Link, which empties the field. A server without `VANITY_URL`, which
 Discord gives at boost level 3 or to a partnered or verified server, has
 "Level 3" and Unlock with Boosting there. A space typed becomes a dash,
 and the code stops at 25 characters. With it, the page reads `GET
-/guilds/{id}/vanity-url` (`code` and `uses`) after the guild, and the
+/guilds/{id}/vanity-url` (`code` and `uses`), with the guild when the
+gateway gave its `vanity_url_code`, else after it, and the
 bar's Save Changes sends a changed code after the rest with `PATCH
 /guilds/{id}/vanity-url`, `{"code": "..."}` or `{"code": null}` to take
 it off, confirming with two-factor authentication when Discord asks. A
@@ -304,7 +321,9 @@ asks the gateway for. It saves with:
   a data URI or `null`, only when it changed.
 - `POST /guilds/{id}/roles`, `{name: "new role", color: 0, colors,
   permissions: "0"}`; a copy then saves its fields with the PATCH above,
-  and moves.
+  and moves. A new role opens as soon as Discord made it; the roles are then
+  listed again as before, which Save Changes and making, copying or deleting
+  another wait for, and what was written or heard since stays over that list.
 - `DELETE /guilds/{id}/roles/{role}`.
 - `GET /guilds/{id}/roles/{role}/member-ids`, up to 100, then the members
   by id over the gateway.
@@ -542,7 +561,8 @@ search box, 300 ms after typing stops, splits its text at commas into ids,
 `and_query.usernames`; one character searches nothing. Sort chooses
 Discord's four orders, by when members joined the server or Discord,
 newest or oldest first. Discord sends chunks of 250, or 500 with 100 to a
-page; the page sorts what came and shows 12, 25, 50 or 100 a page, with
+page; the page sorts what came (with all that match there, come within the
+last minute, another order is only sorted, and nothing is asked) and shows 12, 25, 50 or 100 a page, with
 "Showing … members of N", and a page past those fetched asks for the next
 chunk, `after` the last member's join time and id. While Discord indexes
 the server it answers 202; BACKCORD says "Before searching, we need to
@@ -604,7 +624,9 @@ Last Seen, 1, 7 or 30 days (7 at first), and "Also include members with
 these roles", the roles this account may give. Each change asks `GET
 /guilds/{id}/prune?days=&include_roles=` how many would go, shown as "4
 members will be kicked." once the answer is for what the dialog still
-shows; Prune, while some would, sends `POST /guilds/{id}/prune` with
+shows (a change within 300 ms of another waits that long for more, so
+several roles ticked in a row ask twice, not once each); Prune, while
+some would, sends `POST /guilds/{id}/prune` with
 `{days, compute_prune_count: true, include_roles}` and the page says
 "Pruned 4 members" and searches again. A ticked role this account may no
 longer give leaves the list and its tick with it, and Prune waits for a new
@@ -1206,8 +1228,8 @@ gives it a page. Preview Template isn't offered.
 
 Server Backup (`backcord-discord/src/server_backup.rs`,
 `discord_text/server_backup.rs`) is BACKCORD's own, and only reads. Save a
-Backup asks `GET /guilds/{id}` and `GET /guilds/{id}/channels`, one after
-the other, and writes to the file chosen, as JSON: the server's settings,
+Backup asks `GET /guilds/{id}` and `GET /guilds/{id}/channels`, both at
+once, and writes to the file chosen, as JSON: the server's settings,
 its roles with their permissions, and its categories and channels with
 their order, settings and overrides. Messages, members, invites and
 pictures aren't in it (a picture is only its hash), and a channel this

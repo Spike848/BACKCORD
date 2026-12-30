@@ -36,6 +36,8 @@ pub enum TrayChoice {
     Updates,
     /// Set the account's status.
     Status(TrayStatus),
+    /// The pointer rests on the icon or presses it: Open may come next.
+    Near,
 }
 
 /// A status the tray's menu sets, as Discord's own tray offers them.
@@ -827,7 +829,16 @@ pub struct ScreenPlace {
 }
 
 /// See [`Desktop::paste_reader`].
-pub type PasteReader = Box<dyn FnOnce() -> Option<Vec<PathBuf>> + Send>;
+pub type PasteReader = Box<dyn FnOnce() -> Option<PastedFiles> + Send>;
+
+/// The files a paste attaches.
+#[derive(Default)]
+pub struct PastedFiles {
+    pub files: Vec<PathBuf>,
+    /// The preview of a picture that came as pixels, made from them: its
+    /// file isn't read again for it.
+    pub preview: Option<Arc<backcord_core::chat::Picture>>,
+}
 
 /// Hears a toggling keybind's press, and a holding one the window runs (the
 /// soundboard's) going down and up, from any thread.

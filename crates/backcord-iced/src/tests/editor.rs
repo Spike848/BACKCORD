@@ -333,6 +333,28 @@ fn the_choice_of_a_decoration_plays_what_is_pointed_at_and_what_it_previews() {
         assert!(shows(&app, words), "{words}");
     }
     assert!(!shows(&app, "Decoration 7") && !shows(&app, "Go to Shop"));
+    // While the shop's is on its way, what's owned is there, and no search
+    // says there's nothing before it comes.
+    let coming = |app: &mut App, sold: Vec<Collectible>, query: &str| {
+        change(app, |state| {
+            let editor = state.profile_editor.as_mut().expect("open");
+            editor.shop_coming = sold.is_empty();
+            editor.wardrobe = Wardrobe::Loaded {
+                owned: vec![item("7")],
+                shop: sold,
+            };
+        });
+        let _ = app.update(edit(EditorEvent::WardrobeFind(query.into())));
+    };
+    coming(&mut app, Vec::new(), "");
+    for words in ["None", "See What's in Shop", "Loading..."] {
+        assert!(shows(&app, words), "{words}");
+    }
+    coming(&mut app, Vec::new(), "nothing like it");
+    assert!(shows(&app, "See What's in Shop") && !shows(&app, "No results found"));
+    coming(&mut app, vec![item("8")], "nothing like it");
+    assert!(!shows(&app, "See What's in Shop") && shows(&app, "No results found"));
+    coming(&mut app, vec![item("8")], "");
     let moves = |app: &App, sku: &str| {
         crate::profile::profile_pictures(app.ctx())
             .contains(&format!("https://cdn/collectibles-shop/{sku}/animated"))
@@ -1288,7 +1310,10 @@ fn a_moving_picture_plays_before_its_saved() {
     let round = editor.cropping().expect("the cropper is open");
     let _ = app.update(edit(EditorEvent::Crop(crate::crop_step::Event::Loaded(
         round,
-        Some(framed.clone()),
+        Some(Box::new(crate::crop_step::Ready::new(
+            ProfilePicture::Avatar,
+            framed.clone(),
+        ))),
     ))));
     assert!(plays(&app, &framed), "in the cropper");
 }
@@ -1310,7 +1335,10 @@ fn the_croppers_words_stay_inside_its_card() {
     let round = editor.cropping().expect("the cropper is open");
     let _ = app.update(edit(EditorEvent::Crop(crate::crop_step::Event::Loaded(
         round,
-        Some(super::animated_emoji()),
+        Some(Box::new(crate::crop_step::Ready::new(
+            ProfilePicture::Banner,
+            super::animated_emoji(),
+        ))),
     ))));
     for (width, height) in [(1000.0, 600.0), (560.0, 480.0), (320.0, 640.0)] {
         app.shell.frame = iced::Size::new(width, height);

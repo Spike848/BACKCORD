@@ -131,6 +131,21 @@ thread_local! {
     /// Makes this test's thread a chat window.
     pub(super) static AS_CHAT_WINDOW: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    /// Makes it the chat window of this conversation.
+    pub(super) static AS_WINDOW_OF: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The conversation this BACKCORD is the chat window of; none in the main
+/// window.
+pub(super) fn window_room() -> Option<String> {
+    #[cfg(test)]
+    if let Some(room) = AS_WINDOW_OF.with_borrow(Clone::clone) {
+        return Some(room);
+    }
+    std::env::var(CHAT_WINDOW)
+        .ok()
+        .filter(|room| !room.is_empty())
 }
 
 /// Whether this BACKCORD is a chat window. Scheduled Messages are the main
@@ -138,7 +153,7 @@ thread_local! {
 /// ones, and signing out.
 pub(super) fn chat_window() -> bool {
     #[cfg(test)]
-    if AS_CHAT_WINDOW.get() {
+    if AS_CHAT_WINDOW.get() || AS_WINDOW_OF.with_borrow(Option::is_some) {
         return true;
     }
     std::env::var_os(CHAT_WINDOW).is_some_and(|room| !room.is_empty())

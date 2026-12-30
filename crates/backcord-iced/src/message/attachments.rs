@@ -500,10 +500,10 @@ pub fn cover(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> Opti
     filtered
         .or_else(|| covered.then_some(media::Cover::Spoiler))
         .filter(|_| {
-            !ctx.lanes
-                .timeline
-                .revealed
-                .contains(&reveal_key(&message.item, at))
+            let revealed = &ctx.lanes.timeline.revealed;
+            // One uncovered while it was sending stays so as it arrives.
+            !revealed.contains(&reveal_key(&message.item, at))
+                && (message.id == message.item || !revealed.contains(&reveal_key(&message.id, at)))
         })
 }
 
@@ -539,7 +539,7 @@ pub fn pressed<'a>(
             )))
             .interaction(iced::mouse::Interaction::Pointer)
             .by_keys(backcord_iced_kit::i18n::tr("Show"), ctx.look.theme.text)
-    } else if message.attachments[at].image {
+    } else if message.attachments[at].image && message.opens_pictures() {
         let opened = mouse_area(shot)
             .on_press(Message::Image(crate::image_viewer::Event::Open(
                 message.item.clone(),

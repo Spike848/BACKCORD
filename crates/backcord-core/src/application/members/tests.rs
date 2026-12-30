@@ -999,6 +999,177 @@ fn a_server_mute_out_of_voice_waits_for_them_to_join() {
     assert_eq!(app.state.pending_server_voice.len(), 1);
 }
 
+/// What Discord says of Dave, in the Lounge, as its voice states come.
+fn dave_is(app: &mut Application, muted: bool, deafened: bool) {
+    app.state.discord_online = true;
+    let lounge = app
+        .state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|room| room.id == LOUNGE)
+        .unwrap();
+    let dave = lounge
+        .people
+        .iter_mut()
+        .find(|person| person.id == "4")
+        .unwrap();
+    (dave.server_muted, dave.server_deafened) = (muted, deafened);
+    let now = std::time::Instant::now();
+    app.state.asked_voice.said(&app.state.rooms, now);
+}
+
+/// Asks for a change to Dave in the Lounge; the step it goes to Discord as.
+fn ask_dave(app: &mut Application, change: MemberChange) -> crate::chat::PacedStep {
+    let effects = app.change_member(LOUNGE.into(), "4".into(), change.clone());
+    assert_eq!(effects.len(), 1, "sent to Discord once");
+    crate::chat::PacedStep::Member {
+        server: SERVER.into(),
+        user: "4".into(),
+        change,
+    }
+}
+
+/// How Dave shows: deafened in the lists, and his menu's two boxes.
+fn dave_shows(app: &Application) -> (bool, Option<bool>, Option<bool>) {
+    let said = app.voice_person(LOUNGE, "4").unwrap().server_deafened;
+    let asked = &app.state.asked_voice;
+    (
+        asked.marked(LOUNGE, "4", true, said),
+        asked.of(LOUNGE, "4", false),
+        asked.of(LOUNGE, "4", true),
+    )
+}
+
+/// A server deafen shows at once, without touching what Discord says, and
+/// a refusal puts back what Discord says.
+#[test]
+fn a_server_deafen_shows_at_once_and_goes_when_discord_refuses() {
+    let mut app = staff();
+    dave_is(&mut app, false, false);
+    let step = ask_dave(&mut app, MemberChange::ServerDeafen(true));
+    assert_eq!(dave_shows(&app), (true, None, Some(true)));
+    let said = app.voice_person(LOUNGE, "4").unwrap();
+    assert!(!said.server_deafened, "Discord's own word is left alone");
+    // Out of the other channels, servers and people.
+    let asked = &app.state.asked_voice;
+    assert_eq!(asked.of(GENERAL, "4", true), Some(true), "server-wide");
+    assert_eq!(asked.of("discord:99:12", "4", true), None);
+    assert_eq!(asked.of(LOUNGE, "1", true), None);
+    // A snapshot from before Discord heard doesn't put it back.
+    dave_is(&mut app, false, false);
+    assert_eq!(dave_shows(&app), (true, None, Some(true)));
+    app.apply(Event::ChangesMade {
+        went: vec![],
+        failed: vec![step],
+    });
+    assert_eq!(dave_shows(&app), (false, None, None));
+}
+
+/// Taken, it stays until the voice state says it, and what another
+/// moderator does then shows.
+#[test]
+fn a_server_deafen_taken_is_let_go_as_discord_says_it() {
+    let mut app = staff();
+    dave_is(&mut app, false, false);
+    let step = ask_dave(&mut app, MemberChange::ServerDeafen(true));
+    app.apply(Event::ChangesMade {
+        went: vec![step.clone()],
+        failed: vec![],
+    });
+    assert_eq!(dave_shows(&app), (true, None, Some(true)), "no flash back");
+    dave_is(&mut app, false, true);
+    assert_eq!(dave_shows(&app), (true, None, None), "Discord's word now");
+    dave_is(&mut app, false, false);
+    assert_eq!(dave_shows(&app), (false, None, None));
+    // The voice state can come before the answer.
+    ask_dave(&mut app, MemberChange::ServerDeafen(true));
+    dave_is(&mut app, false, true);
+    app.apply(Event::ChangesMade {
+        went: vec![step],
+        failed: vec![],
+    });
+    assert_eq!(dave_shows(&app), (true, None, None));
+}
+
+/// Undone, the box unticks at once; the red mark waits for Discord, which
+/// alone knows whether they muted themselves too.
+#[test]
+fn a_server_mute_taken_away_unticks_at_once() {
+    let mut app = staff();
+    dave_is(&mut app, true, false);
+    let step = ask_dave(&mut app, MemberChange::ServerMute(false));
+    let asked = &app.state.asked_voice;
+    assert_eq!(asked.of(LOUNGE, "4", false), Some(false));
+    assert!(asked.marked(LOUNGE, "4", false, true));
+    app.apply(Event::ChangesMade {
+        went: vec![],
+        failed: vec![step],
+    });
+    assert_eq!(app.state.asked_voice.of(LOUNGE, "4", false), None);
+}
+
+/// An answer to the first of two opposite changes leaves the second.
+#[test]
+fn only_the_latest_server_mute_shows() {
+    let mut app = staff();
+    dave_is(&mut app, false, false);
+    let mute = ask_dave(&mut app, MemberChange::ServerMute(true));
+    let unmute = ask_dave(&mut app, MemberChange::ServerMute(false));
+    app.apply(Event::ChangesMade {
+        went: vec![],
+        failed: vec![mute],
+    });
+    assert_eq!(
+        app.state.asked_voice.of(LOUNGE, "4", false),
+        Some(false),
+        "the first one's refusal isn't the second's"
+    );
+    app.apply(Event::ChangesMade {
+        went: vec![unmute],
+        failed: vec![],
+    });
+    assert_eq!(app.state.asked_voice.of(LOUNGE, "4", false), None);
+}
+
+/// With no backend, a job stopped, the connection lost, or voice left, none
+/// stays on screen.
+#[test]
+fn a_server_mute_on_its_way_never_outlives_what_would_answer_it() {
+    let asked = |app: &Application| app.state.asked_voice.of(LOUNGE, "4", true);
+    let mut app = staff();
+    dave_is(&mut app, false, false);
+    let deafen = MemberChange::ServerDeafen(true);
+    ask_dave(&mut app, deafen.clone());
+    app.backend_failed(&Command::Discord(DiscordCommand::Member {
+        server: SERVER.into(),
+        user: "4".into(),
+        change: deafen.clone(),
+    }));
+    assert_eq!(asked(&app), None, "it never went");
+    ask_dave(&mut app, deafen.clone());
+    app.apply(Event::PacedDone {
+        kind: crate::chat::PacedKind::Members,
+        done: 0,
+        total: 2,
+        failures: vec![],
+        stopped: true,
+        jobs: 1,
+    });
+    assert_eq!(asked(&app), None, "stopped before its turn");
+    ask_dave(&mut app, deafen.clone());
+    app.stopped();
+    assert_eq!(asked(&app), None, "the connection went");
+    app.state.discord_online = true;
+    ask_dave(&mut app, deafen);
+    for room in app.state.rooms.iter_mut().map(Arc::make_mut) {
+        room.people.clear();
+    }
+    let now = std::time::Instant::now();
+    app.state.asked_voice.said(&app.state.rooms, now);
+    assert_eq!(asked(&app), None, "he left voice");
+}
+
 /// An open profile follows the roles its person has now: given or taken
 /// by anyone (GUILD_MEMBER_UPDATE), it shows at once, highest first, not
 /// the roles it came with until it's opened again.

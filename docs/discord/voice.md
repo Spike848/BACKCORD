@@ -1157,7 +1157,10 @@ microphone goes nowhere while this account is muted, as the others would
 hear it. libwebrtc's FFmpeg demuxes and decodes
 the file (`Video::open_sound`), resampled to 48 kHz stereo and cut at
 6 s, Discord's limit being 5.2 s. A call keeps the files it downloaded,
-up to 2 MiB, to play them again, and lets them go when it ends.
+up to 2 MiB, to play them again, and lets them go when it ends. This
+account's own is asked for as its button is pressed (`Command::LoadSound`),
+and the click that follows waits for that download rather than make another
+(`soundboard::file`).
 
 As a call connects, BACKCORD asks for Discord's own sounds with
 `GET /soundboard-default-sounds`, once a session, and for the server's with
@@ -1319,17 +1322,21 @@ neither: what's sent starts and ends with a whole pair, as the call's frames
 do, and a key pressed during a pair sends its first block, up to 10 ms from
 before the press.
 
-The suppressor is DeepFilterNet 3, through libDF, its Rust implementation on
-tract (crate `deep_filter`; the code and the model's weights are MIT or
+The suppressor is DeepFilterNet 3, through libDF, its Rust implementation
+(crate `deep_filter`; the code and the model's weights are MIT or
 Apache-2.0). crates.io has only libDF 0.2.5, from before DeepFilterNet 3, so
 BACKCORD takes the repository's last commit, `d375b2d`, in `vendor/deep_filter`,
-ported to tract 0.23 and taking several hops per call, and its `default-model`
-feature builds the 8 MB model into BACKCORD. Where the processor has AVX2 and
-FMA, its networks run as written out in `dfn3.rs` there rather than by tract:
-at a call's pace, where each pair finds the weights gone from the processor's
-nearer caches, a voice took 0.30 ms per 10 ms rather than 0.58 ms, and each
-of three 0.21 ms rather than 0.43 ms (i9-14900KS), within a tenth of a 16-bit
-step of the same sound. It runs both of its stages on every
+taking several hops per call, and its `default-model` feature builds the 8 MB
+model into BACKCORD. libDF runs the networks on tract, a general engine;
+BACKCORD runs them as written out in `dfn3.rs` there and ships no tract: at a
+call's pace, where each pair finds the weights gone from the processor's
+nearer caches, a voice took 0.30 ms per 10 ms rather than tract's 0.58 ms, and
+each of three 0.21 ms rather than 0.43 ms (i9-14900KS), within a tenth of a
+16-bit step of the same sound. The same sums are compiled for processors with
+AVX2 and FMA, with AVX and FMA, with AVX alone and with neither, and the
+fastest the processor has runs. tract stays for the tests, which compare each
+of them with it (`noise.rs`; its cost beside theirs:
+[measurements](../measurements/README.md#what-noise-suppression-costs-without-tract)). It runs both of its stages on every
 block but in a pause or while push to talk sends nothing, as libDF's command
 line does on every block. The library's defaults skip deep filtering above
 20 dB SNR, which dulled clean speech and took up to 5 dB off speech over a

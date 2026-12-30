@@ -588,6 +588,11 @@ pub enum Made {
     Sound(ServerSound),
     Webhook(Webhook),
     Role(RoleDetail),
+    /// A new role, told as soon as it's made: the roles' list follows, or
+    /// [`Made::RoleUnlisted`] when Discord doesn't send one.
+    RoleFirst(RoleDetail),
+    /// The list that was to follow a new role, by its id, won't come.
+    RoleUnlisted(String),
 }
 
 /// What Soundboard asks of Discord.

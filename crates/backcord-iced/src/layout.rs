@@ -1979,7 +1979,7 @@ pub(crate) mod tests {
         pub static HOLDING: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub fn lock() -> MutexGuard<'static, ()> {
+    fn lock() -> MutexGuard<'static, ()> {
         VOLUMES.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -1997,5 +1997,10 @@ pub(crate) mod tests {
         let held = Held(lock());
         HOLDING.set(true);
         held
+    }
+
+    /// Held by a window as it plays its own, unless its test holds them.
+    pub fn hold_to_play() -> Option<Held> {
+        (!HOLDING.get()).then(hold_volumes)
     }
 }

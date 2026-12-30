@@ -323,10 +323,13 @@ pub enum ShopOutcome {
 pub enum ShopAsk {
     /// The catalog, what's owned, the Orbs and the payment methods.
     Load,
+    /// What's owned, the Orbs and the payment methods, without the catalog,
+    /// which was just read ahead.
+    Account,
     /// The catalog alone, read ahead in the background a little after the
-    /// start: as kept on disk, then from Discord unless what's kept is
-    /// recent. Each comes as [`ShopAnswer::Kept`]; nothing comes when
-    /// neither can be had.
+    /// start: as kept on disk ([`ShopAnswer::Kept`]), then from Discord
+    /// unless what's kept is recent ([`ShopAnswer::Ahead`]); nothing comes
+    /// when neither can be had.
     Precache,
     /// What buying `sku` through `source` would charge, as the checkout
     /// `load_id`.
@@ -361,9 +364,14 @@ pub struct ShopPurchase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShopAnswer {
     Loaded(Result<ShopCatalog, String>),
-    /// The catalog read ahead ([`ShopAsk::Precache`]): its categories,
-    /// without what's owned, the Orbs or the payment methods.
+    /// The catalog kept on disk: its categories, without what's owned, the
+    /// Orbs or the payment methods.
     Kept(ShopCatalog),
+    /// As [`Self::Kept`], but as Discord just gave it to this login
+    /// ([`ShopAsk::Precache`]).
+    Ahead(ShopCatalog),
+    /// What [`ShopAsk::Account`] found, with no categories.
+    Account(Result<ShopCatalog, String>),
     Previewed {
         load_id: String,
         source: String,

@@ -227,6 +227,39 @@ fn search_and_filters_narrow_the_history() {
     assert!(shows(&app, "Destination: Sam"));
     backy(&mut app, Event::Destination(None));
     assert_eq!(found(&app).len(), 3);
+    // What was found isn't kept past the records it was found in.
+    backy(&mut app, Event::Query("note".into()));
+    assert_eq!(found(&app).len(), 3);
+    pin(&mut app, vec![sent("7", 60_000, false)]);
+    assert_eq!(found(&app), ["7"]);
+}
+
+/// The lab's picker is made again at a tick once someone else is known, and
+/// not before.
+#[test]
+fn the_labs_picker_follows_the_friends_at_a_tick() {
+    use crate::backy::LabEvent as Lab;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app, Section::BackyPresenceLab);
+    lab(&mut app, Lab::Adding("zoe".into()));
+    let picker = |app: &App| -> Vec<String> {
+        let settings = app.win.settings.get().expect("Settings open");
+        let picker = settings.backy.lab.picker.iter();
+        picker.map(|known| known.name.clone()).collect()
+    };
+    assert!(picker(&app).is_empty());
+    backy(&mut app, Event::Tick);
+    assert!(picker(&app).is_empty());
+    change(&mut app, |state| {
+        let mut zoe = state.friends.first().expect("a friend").clone();
+        zoe.id = "990071".into();
+        zoe.name = "Zoe".into();
+        state.friends.push(zoe);
+    });
+    backy(&mut app, Event::Tick);
+    assert_eq!(picker(&app), ["Zoe"]);
 }
 
 #[test]
@@ -545,10 +578,15 @@ fn presence_lab_off_adds_nobody_and_says_so() {
     assert!(!shows(&app, "Follow someone first."));
 }
 
+/// Held by the tests that read Mutual Scanner's runs and matches, which the
+/// process has once: a run of another's would come among them.
+static SCANNER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     use crate::backy::MutualEvent as Mutual;
 
+    let _alone = SCANNER.lock().unwrap_or_else(|error| error.into_inner());
     let (mut app, _folder) = preview();
     linked(&mut app);
     open(&mut app, Section::BackyScanner);
@@ -818,6 +856,7 @@ fn backy_scanner_reads_member_exports_in() {
     use backcord_core::member_profiles::Profile;
     use std::collections::HashMap;
 
+    let _alone = SCANNER.lock().unwrap_or_else(|error| error.into_inner());
     let (mut app, _folder) = preview();
     linked(&mut app);
     open(&mut app, Section::BackyScanner);
@@ -949,6 +988,7 @@ fn backy_scanner_reads_member_exports_in() {
 fn an_export_done_with_settings_closed_is_still_read_in() {
     use crate::backy::MutualEvent as Mutual;
 
+    let _alone = SCANNER.lock().unwrap_or_else(|error| error.into_inner());
     let (mut app, _folder) = preview();
     linked(&mut app);
     open(&mut app, Section::BackyScanner);
@@ -984,6 +1024,7 @@ fn an_export_of_the_account_left_isnt_read_in() {
     use crate::backy::MutualEvent as Mutual;
     use backcord_core::member_profiles::Profile;
 
+    let _alone = SCANNER.lock().unwrap_or_else(|error| error.into_inner());
     let (mut app, _folder) = preview();
     linked(&mut app);
     open(&mut app, Section::BackyScanner);

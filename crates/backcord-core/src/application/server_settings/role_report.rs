@@ -54,6 +54,22 @@ pub struct RoleFindings {
 
 const ADMINISTRATOR: u32 = 3;
 
+/// A list worked out and what it was worked out from, for a view to keep
+/// while it's open: made again only once one of those changed.
+#[derive(Clone, Debug, Default)]
+pub struct KeptReport(Option<Reported>);
+
+#[derive(Clone, Debug)]
+struct Reported {
+    report: RoleReport,
+    roles: Vec<RoleDetail>,
+    /// The server its channels were read from, which another takes the place
+    /// of with any change.
+    #[cfg(feature = "discord")]
+    server: std::sync::Weak<backcord_discord::ready::Server>,
+    found: Arc<RoleFindings>,
+}
+
 /// The permissions that change the server itself, by their bit's number, and
 /// what each lets its holders do.
 const SERVER_POWERS: [(u32, &str); 4] = [
@@ -252,6 +268,40 @@ impl Application {
             RoleReport::Powerful => powerful(&page.original.roles, &channels),
             RoleReport::Unused => unused(&page.original.roles, &channels),
         }
+    }
+
+    /// [`Self::role_report`], as `kept` has it while neither the roles nor the
+    /// server changed since.
+    pub fn role_report_kept(&self, report: RoleReport, kept: &mut KeptReport) -> Arc<RoleFindings> {
+        let Some(settings) = &self.state.server_settings else {
+            return Arc::default();
+        };
+        let Some(Page::Roles(page)) = &settings.page else {
+            return Arc::default();
+        };
+        #[cfg(feature = "discord")]
+        let server = self
+            .discord_place(&settings.server)
+            .map(|(server, ..)| Arc::downgrade(&server.server))
+            .unwrap_or_default();
+        let known = kept
+            .0
+            .as_ref()
+            .filter(|known| known.report == report && known.roles == page.original.roles);
+        #[cfg(feature = "discord")]
+        let known = known.filter(|known| known.server.ptr_eq(&server));
+        if let Some(known) = known {
+            return known.found.clone();
+        }
+        let found = Arc::new(self.role_report(report));
+        kept.0 = Some(Reported {
+            report,
+            roles: page.original.roles.clone(),
+            #[cfg(feature = "discord")]
+            server,
+            found: found.clone(),
+        });
+        found
     }
 
     #[cfg(not(feature = "discord"))]

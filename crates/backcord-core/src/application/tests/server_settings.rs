@@ -1440,6 +1440,138 @@ fn a_role_made_without_a_list_opens_among_those_known() {
     assert!(page.change().is_none(), "nothing left to save");
 }
 
+/// A new role opens as soon as it's made; the list that comes after brings
+/// what else changed, over nothing written or heard since.
+#[test]
+fn a_new_role_opens_before_the_list_that_follows_it() {
+    let mut app = roles_page();
+    role_action(app.dispatch(Action::Roles(RoleInput::Create)));
+    let told = |made| Event::Made {
+        place: "discord:10".into(),
+        made: Box::new(made),
+    };
+    let new = || detail("50", "new role", 1, 0);
+    app.apply(told(crate::chat::Made::RoleFirst(new())));
+    assert_eq!(roles_of(&app).open.as_ref().expect("opened").id, "50");
+    app.dispatch(Action::Roles(RoleInput::Name("Crew".into())));
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving && settings.changed());
+    assert!(!settings.ready(), "Save waits for the list");
+    assert!(app.dispatch(Action::SaveServerSettings).is_empty());
+
+    // Helpers changes while the list, older than that, is on its way.
+    app.apply(Event::ServerRoleChanged {
+        server: "discord:10".into(),
+        role: Box::new(detail("30", "Helping", 2, 0)),
+    });
+    let mut list = roles();
+    list.roles.retain(|role| role.id != "40");
+    list.roles[0].members = 7;
+    list.roles.insert(2, new());
+    list.open = Some("50".into());
+    let answer = |list: ServerRoles| Event::ServerSettingsLoaded {
+        server: "discord:10".into(),
+        section: SettingsSection::Roles,
+        result: Ok(ServerSettingsPage::Roles(list)),
+    };
+    assert!(app.apply(answer(list)).is_empty(), "asked for once");
+    let page = roles_of(&app);
+    assert_eq!(page.open.as_ref().expect("still open").name, "Crew");
+    assert_eq!(page.role("30").expect("Helpers").name, "Helping");
+    assert!(page.role("40").is_none(), "deleted meanwhile");
+    assert_eq!(page.role("20").expect("Mods").members, 7);
+    assert!(app.state.server_settings.as_ref().unwrap().ready());
+
+    // A list that comes with nothing waiting for it changes nothing.
+    app.apply(answer(roles()));
+    assert!(roles_of(&app).role("40").is_none());
+}
+
+/// Without that list the new role stands, and may be saved.
+#[test]
+fn a_new_role_whose_list_never_came_may_be_saved() {
+    let mut app = roles_page();
+    role_action(app.dispatch(Action::Roles(RoleInput::Create)));
+    let new = || detail("50", "new role", 1, 0);
+    for made in [
+        crate::chat::Made::RoleFirst(new()),
+        crate::chat::Made::RoleUnlisted("50".into()),
+    ] {
+        app.apply(Event::Made {
+            place: "discord:10".into(),
+            made: Box::new(made),
+        });
+        app.dispatch(Action::Roles(RoleInput::Name("Crew".into())));
+    }
+    assert_eq!(roles_of(&app).open.as_ref().expect("open").name, "Crew");
+    assert!(app.state.server_settings.as_ref().unwrap().ready());
+}
+
+/// While a new role's list is on its way no other is made, copied or
+/// deleted, and the list of one made before isn't taken for it.
+#[test]
+fn a_second_new_role_waits_for_the_first_ones_list() {
+    let mut app = roles_page();
+    role_action(app.dispatch(Action::Roles(RoleInput::Create)));
+    app.apply(Event::Made {
+        place: "discord:10".into(),
+        made: Box::new(crate::chat::Made::RoleFirst(detail("50", "new role", 1, 0))),
+    });
+    for input in [
+        RoleInput::Create,
+        RoleInput::Duplicate("30".into()),
+        RoleInput::Delete("30".into()),
+        RoleInput::Confirm,
+    ] {
+        assert!(app.dispatch(Action::Roles(input)).is_empty());
+    }
+    let answer = |made: &str| {
+        let mut list = roles();
+        list.roles.insert(3, detail(made, "new role", 1, 0));
+        list.open = Some(made.into());
+        Event::ServerSettingsLoaded {
+            server: "discord:10".into(),
+            section: SettingsSection::Roles,
+            result: Ok(ServerSettingsPage::Roles(list)),
+        }
+    };
+    app.apply(answer("49"));
+    assert!(roles_of(&app).role("50").is_some() && roles_of(&app).awaits_list());
+    app.apply(answer("50"));
+    assert!(!roles_of(&app).awaits_list());
+    role_action(app.dispatch(Action::Roles(RoleInput::Create)));
+}
+
+/// That a new role's list won't come ends no save on another page.
+#[test]
+fn a_list_that_never_came_leaves_another_pages_save_alone() {
+    let mut app = roles_page();
+    role_action(app.dispatch(Action::Roles(RoleInput::Create)));
+    let told = |made| Event::Made {
+        place: "discord:10".into(),
+        made: Box::new(made),
+    };
+    app.apply(told(crate::chat::Made::RoleFirst(detail(
+        "50", "new role", 1, 0,
+    ))));
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Profile));
+    loaded(&mut app, "Test");
+    app.dispatch(Action::WriteServerSetting {
+        field: SettingsText::Name,
+        text: "Renamed".into(),
+    });
+    saved(app.dispatch(Action::SaveServerSettings));
+    app.apply(told(crate::chat::Made::RoleUnlisted("50".into())));
+    assert!(app.state.server_settings.as_ref().unwrap().saving);
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Err("refused".into()),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving);
+    assert_eq!(settings.error.as_deref(), Some("refused"));
+}
+
 /// A role held by more than Discord lists is searched whole.
 #[test]
 fn a_roles_member_search_reaches_those_not_listed() {

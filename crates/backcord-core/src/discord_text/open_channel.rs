@@ -15,6 +15,7 @@ use crate::chat::SendOptions;
 
 use super::{
     channels::SharedPreviews,
+    own_pictures::{Own, OwnPictures},
     render::{
         chat_card, chat_embed, chat_poll, chat_voice, custom_emoji, in_view_first,
         notice as notice_line, rendered, reply_snippet, sent_id, used_command,
@@ -477,6 +478,8 @@ pub struct OpenChannel {
     dirty: bool,
     pub(super) pictures: HashMap<String, Option<Arc<Picture>>>,
     pub(super) requested: HashSet<String>,
+    /// The pictures of messages sent from here, from the person's own files.
+    pub(super) own: OwnPictures,
     /// The previews on their way, to call off once out of view.
     pub(super) fetching: HashMap<String, Fetch>,
     visible: HashSet<u64>,
@@ -601,6 +604,7 @@ impl OpenChannel {
             dirty: false,
             pictures: HashMap::new(),
             requested: HashSet::new(),
+            own: OwnPictures::default(),
             fetching: HashMap::new(),
             visible: HashSet::new(),
             originals: HashMap::new(),
@@ -957,6 +961,7 @@ impl OpenChannel {
         self.trim(KEPT_MESSAGES);
         self.pictures.clear();
         self.requested.clear();
+        self.own.shelve();
         for (_, fetch) in self.fetching.drain() {
             fetch.task.abort();
         }
@@ -1092,6 +1097,7 @@ impl OpenChannel {
             return;
         }
         self.dirty = true;
+        self.own_arrived(&message);
         if let Some(nonce) = &message.nonce {
             self.arrived(nonce);
         }
@@ -1113,11 +1119,52 @@ impl OpenChannel {
         });
     }
 
+    /// A message that may have been sent from here came: its pictures are the
+    /// person's own files', here and wherever else they show.
+    fn own_arrived(&mut self, message: &Message) {
+        self.own.arrived(message);
+        self.share_own(message);
+    }
+
+    fn share_own(&self, message: &Message) {
+        for (at, attachment) in message.attachments.iter().enumerate() {
+            if let Own::Whole(picture) = self.own.of(message, at)
+                && let Some(url) = &attachment.preview_url
+            {
+                self.previews
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(url.clone(), picture.clone());
+            }
+        }
+    }
+
+    /// The picture of a file sent from here was decoded, or can't be:
+    /// whether it changed anything.
+    pub(super) fn own_picture(
+        &mut self,
+        nonce: &str,
+        at: usize,
+        picture: Option<Arc<Picture>>,
+    ) -> bool {
+        if !self.own.came(nonce, at, picture) {
+            return false;
+        }
+        // The message may have arrived meanwhile.
+        let sent = |message: &&Message| message.nonce.as_deref() == Some(nonce);
+        if let Some(message) = self.shown.messages.values().find(sent) {
+            self.share_own(message);
+            self.rendered.remove(&message.order());
+        }
+        true
+    }
+
     /// Adds a message to the newest kept while a window shows.
     fn insert_latest(&mut self, mut message: Message) {
         if self.deleted.contains(&message.order()) {
             return;
         }
+        self.own_arrived(&message);
         if let Some(nonce) = &message.nonce {
             self.arrived(nonce);
         }
@@ -1492,6 +1539,7 @@ impl OpenChannel {
 
     fn put_left(&mut self, message: &Waiting, why: Option<&str>) {
         self.sent.insert(message.nonce.clone());
+        self.own.look(&message.nonce, &message.files());
         self.pending.push(Pending {
             nonce: message.nonce.clone(),
             body: message.body.clone(),
@@ -1535,6 +1583,7 @@ impl OpenChannel {
         else {
             return;
         };
+        self.own.look(nonce, &pending.files);
         pending.failed = false;
         pending.queued = None;
         pending.offline = left.is_some();
@@ -1595,6 +1644,9 @@ impl OpenChannel {
             watch_upload(&progress, &done, &room, &nonce);
             progress
         });
+        // Those that went stay between its tries, and leave with its send
+        // however that ends, unless the message took them.
+        let kept = progress.is_some().then(|| discord.keep_files());
         let queue = crate::extras::send_queue();
         let sends = self.sends.clone();
         sends.add(message, keeps);
@@ -1709,6 +1761,7 @@ impl OpenChannel {
                     &files,
                     voice.clone(),
                     progress.as_ref(),
+                    kept.as_ref(),
                 );
                 // Cancelled while its files go, the upload stops there.
                 let sent = tokio::select! {
@@ -1716,7 +1769,9 @@ impl OpenChannel {
                     () = stop.notified() => break Err("Cancelled.".to_owned()),
                     sent = sending => sent,
                 };
-                let Unsent { error, asked, lost } = match sent {
+                let Unsent {
+                    error, asked, lost, ..
+                } = match sent {
                     Ok(message) => break Ok(message),
                     Err(failure) => failure,
                 };
@@ -1996,6 +2051,7 @@ impl OpenChannel {
             return false;
         }
         let pending = self.pending.remove(at);
+        self.own.forget(&pending.nonce);
         self.sends.done(&pending.nonce);
         if !pending.failed {
             pending.stop.notify_one();
@@ -2567,6 +2623,7 @@ impl OpenChannel {
         if !sharper {
             return;
         }
+        self.hand_over_own();
         let mut again = Vec::new();
         let kept = self.latest.iter_mut().flat_map(|run| &mut run.messages);
         for (order, message) in self.shown.messages.iter_mut().chain(kept) {
@@ -2586,6 +2643,31 @@ impl OpenChannel {
         for url in again {
             self.fetch_picture(discord, done, url);
         }
+    }
+
+    /// The display is sharper: the pictures from the person's own files were
+    /// decoded for the one before, so they show only until Discord's come, as
+    /// the previews that came from it do. A row whose own is still decoding is
+    /// made anew, to ask for Discord's.
+    pub(super) fn hand_over_own(&mut self) {
+        let mut handed = Vec::new();
+        for (order, message) in &self.shown.messages {
+            for (at, attachment) in message.attachments.iter().enumerate() {
+                if self.own.of(message, at) == Own::Coming {
+                    self.rendered.remove(order);
+                }
+                if let Own::Whole(picture) = self.own.of(message, at)
+                    && let Some(url) = &attachment.preview_url
+                {
+                    handed.push((url.clone(), picture.clone()));
+                }
+            }
+        }
+        for (url, picture) in handed {
+            self.requested.insert(url.clone());
+            self.pictures.insert(url, Some(picture));
+        }
+        self.own.sharper();
     }
 
     /// Data Saver went off: the previews on screen, its lighter copies, are
@@ -2621,6 +2703,10 @@ impl OpenChannel {
             // Made anew, it asks for what it shows nothing of yet.
             let row = self.rendered.remove(order);
             for (index, attachment) in message.attachments.iter().enumerate() {
+                // The person's own file is whole.
+                if matches!(self.own.of(message, index), Own::Whole(_) | Own::Coming) {
+                    continue;
+                }
                 let (preview, still) = (&attachment.preview_url, &attachment.still_url);
                 // One the row took from the shared previews, which let go of
                 // it now, shows on as the channel's own.
@@ -2723,6 +2809,15 @@ impl OpenChannel {
             return false;
         }
         let before = std::mem::replace(&mut self.visible, visible);
+        let shows: HashSet<&str> = self
+            .visible
+            .iter()
+            .filter_map(|order| self.shown.messages.get(order)?.nonce.as_deref())
+            .collect();
+        let pending = &self.pending;
+        self.own.in_view(&shows, |nonce| {
+            pending.iter().any(|pending| pending.nonce == nonce)
+        });
         let urls: HashSet<_> = self
             .shown
             .messages
@@ -3308,6 +3403,7 @@ impl OpenChannel {
         self.sharpen(discord, done);
         self.follow_saver(discord, done);
         self.load_originals(discord, done);
+        self.own.ask(&self.room, &mut self.tasks, done);
         let snapshot = discord.snapshots().borrow().clone();
         let me = snapshot.user_id.clone().unwrap_or_default();
         let server = snapshot
@@ -3402,22 +3498,32 @@ impl OpenChannel {
                 attachments: pending
                     .files
                     .iter()
-                    .map(|file| Attachment {
-                        name: file.name.clone(),
-                        size: Some(file.size),
-                        image: false,
-                        dimensions: None,
-                        preview: None,
-                        preview_failed: false,
-                        placeholder: None,
-                        shown_size: None,
-                        placement: Placement::Message,
-                        gif: None,
-                        url: None,
-                        spoiler: file.spoiler,
-                        video: false,
-                        description: file.description.clone(),
-                        ..Default::default()
+                    .enumerate()
+                    .map(|(at, file)| {
+                        // A picture shows as it will once Discord has it.
+                        let own = self.own.file(&pending.nonce, at);
+                        Attachment {
+                            name: file.name.clone(),
+                            size: Some(file.size),
+                            image: own.is_some(),
+                            dimensions: own.map(|own| own.size),
+                            preview: own.and_then(|own| own.picture.clone()),
+                            preview_failed: false,
+                            placeholder: None,
+                            shown_size: own.map(|own| {
+                                let (width, height) = own.size;
+                                let (most, tallest) =
+                                    (crate::chat::PREVIEW_WIDTH, crate::chat::PREVIEW_HEIGHT);
+                                crate::chat::fit(width, height, most, tallest)
+                            }),
+                            placement: Placement::Message,
+                            gif: None,
+                            url: None,
+                            spoiler: file.spoiler,
+                            video: false,
+                            description: file.description.clone(),
+                            ..Default::default()
+                        }
                     })
                     .collect(),
                 ..row
@@ -3478,7 +3584,8 @@ impl OpenChannel {
         let attachments = message
             .attachments
             .iter()
-            .map(|attachment| {
+            .enumerate()
+            .map(|(at, attachment)| {
                 let mut preview_of = |url: &String| match self.pictures.get(url) {
                     Some(picture) => Some(picture.clone()),
                     None => {
@@ -3497,7 +3604,17 @@ impl OpenChannel {
                         None
                     }
                 };
-                let mut preview = attachment.preview_url.as_ref().and_then(&mut preview_of);
+                // One sent from here shows from its own file, and isn't
+                // asked for.
+                let of_discord = attachment.preview_url.as_ref();
+                let mut preview = match self.own.of(message, at) {
+                    Own::Whole(picture) => Some(Some(picture.clone())),
+                    Own::Coming => None,
+                    Own::Frame(frame) => of_discord
+                        .and_then(&mut preview_of)
+                        .or_else(|| Some(Some(frame.clone()))),
+                    Own::No => of_discord.and_then(&mut preview_of),
+                };
                 // A GIF's video that can't be shown gives way to its
                 // picture, which shows while the video comes too, as
                 // Discord's poster does: its first picture, often smaller.
@@ -4181,6 +4298,8 @@ pub(super) struct Unsent {
     pub(super) asked: Option<std::time::Duration>,
     /// It failed for want of a connection.
     pub(super) lost: Option<Lost>,
+    /// Discord may have refused it for the uploads it named.
+    files_refused: bool,
 }
 
 impl Unsent {
@@ -4190,11 +4309,17 @@ impl Unsent {
             error,
             asked: None,
             lost: None,
+            files_refused: false,
         }
     }
 }
 
-/// Sends a message once: Discord's message, or why not.
+/// A file of a message going: its path, its name, whether it's a spoiler and
+/// its description.
+type GoingFile = (PathBuf, String, bool, Option<String>);
+
+/// Sends a message once: Discord's message, or why not. The files `kept` has
+/// from an earlier try don't go again, unless Discord no longer has them.
 #[allow(
     clippy::too_many_arguments,
     reason = "what a message is made of, as start_send has it"
@@ -4207,31 +4332,63 @@ pub(super) async fn send_once(
     body: &str,
     reply: Option<&str>,
     options: SendOptions,
-    files: &[(PathBuf, String, bool, Option<String>)],
+    files: &[GoingFile],
     voice: Option<crate::chat::VoiceClip>,
     progress: Option<&Arc<backcord_discord::upload_progress::Progress>>,
+    kept: Option<&backcord_discord::api::Kept>,
+) -> Result<Message, Unsent> {
+    let mut earlier = kept.filter(|kept| kept.any());
+    loop {
+        let sent = send_with_files(
+            discord,
+            guild,
+            channel,
+            nonce,
+            body,
+            reply,
+            options,
+            files,
+            voice.clone(),
+            progress,
+            kept,
+        )
+        .await;
+        match (&sent, earlier.take()) {
+            // Once, with all of them sent afresh, as each try used to.
+            (Err(failure), Some(kept)) if failure.files_refused => kept.let_go(),
+            _ => return sent,
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "what a message is made of, as start_send has it"
+)]
+async fn send_with_files(
+    discord: &Discord,
+    guild: &str,
+    channel: &str,
+    nonce: &str,
+    body: &str,
+    reply: Option<&str>,
+    options: SendOptions,
+    files: &[GoingFile],
+    voice: Option<crate::chat::VoiceClip>,
+    progress: Option<&Arc<backcord_discord::upload_progress::Progress>>,
+    kept: Option<&backcord_discord::api::Kept>,
 ) -> Result<Message, Unsent> {
     let failed = |error: anyhow::Error| Unsent {
+        files_refused: backcord_discord::api::files_refused(&error),
         asked: backcord_discord::api::slow_down(&error),
         lost: backcord_discord::api::lost(&error),
         error: error.to_string(),
     };
-    let mut read = Vec::with_capacity(files.len());
-    for (path, name, spoiler, description) in files {
-        let (name, data) = if voice.is_some() {
-            let data = tokio::fs::read(path)
-                .await
-                .map_err(|_| Unsent::here(format!("BACKCORD could not read {name}.")))?;
-            (name.clone(), data.into())
-        } else {
-            outgoing_from(name, path).await.map_err(Unsent::here)?
-        };
-        read.push(backcord_discord::api::NewFile {
-            name: upload_name(&name, *spoiler),
-            data,
-            description: description.clone(),
-        });
+    let mut preparing = Vec::with_capacity(files.len());
+    for (at, file) in files.iter().enumerate() {
+        preparing.push(going(at, file, voice.is_some(), kept));
     }
+    let mut read = two_at_a_time(preparing).await.map_err(Unsent::here)?;
     let sending = backcord_discord::api::Sending {
         nonce,
         reply,
@@ -4257,7 +4414,16 @@ pub(super) async fn send_once(
             .await
             .map_err(failed);
     }
-    let sending = discord.send(guild, channel, body, sending, read);
+    let sending = async {
+        match kept {
+            Some(kept) => {
+                discord
+                    .send_keeping(guild, channel, body, sending, read, kept)
+                    .await
+            }
+            None => discord.send(guild, channel, body, sending, read).await,
+        }
+    };
     if options.gif {
         return sending.await.map_err(failed);
     }
@@ -4270,27 +4436,116 @@ pub(super) async fn send_once(
         .map_err(failed)
 }
 
+/// A message's file `at` its place as it goes, or why it can't. One `kept`
+/// has goes without its contents: it's with Discord already.
+async fn going(
+    at: usize,
+    (path, name, spoiler, description): &GoingFile,
+    voice: bool,
+    kept: Option<&backcord_discord::api::Kept>,
+) -> Result<backcord_discord::api::NewFile, String> {
+    let prepare = async {
+        if !voice {
+            return outgoing_from(name, path).await;
+        }
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|_| format!("BACKCORD could not read {name}."))?;
+        Ok((name.clone(), data.into()))
+    };
+    let prepared = match kept {
+        Some(kept) => {
+            let made = || {
+                let (name, path) = (name.clone(), path.clone());
+                async move {
+                    let unread = format!("BACKCORD could not read {name}.");
+                    tokio::task::spawn_blocking(move || made_from(&name, &path))
+                        .await
+                        .map_err(|_| unread)
+                }
+            };
+            unless_went(|made: &str| kept.has(at, made), made, prepare).await?
+        }
+        None => Some(prepare.await?),
+    };
+    let (name, data) = prepared.unwrap_or_else(|| (name.clone(), Default::default()));
+    Ok(backcord_discord::api::NewFile {
+        name: upload_name(&name, *spoiler),
+        data,
+        description: description.clone(),
+    })
+}
+
+/// What `prepare` gives, or none when the file `has` gone already as `made`
+/// says it is. A file or a setting changed while it was prepared leaves unsure
+/// which of the two goes: it's noted as made from nothing known, so the next
+/// try sends it again.
+pub(super) async fn unless_went<T, Made: Future<Output = Result<String, String>>>(
+    has: impl Fn(&str) -> bool,
+    made: impl Fn() -> Made,
+    prepare: impl Future<Output = Result<T, String>>,
+) -> Result<Option<T>, String> {
+    let before = made().await?;
+    if has(&before) {
+        return Ok(None);
+    }
+    let prepared = prepare.await?;
+    if made().await? != before {
+        has("");
+    }
+    Ok(Some(prepared))
+}
+
+/// What a file going under `name` is made from: the file at `path` as it
+/// stands, and the settings that change what goes.
+pub(super) fn made_from(name: &str, path: &std::path::Path) -> String {
+    format!(
+        "{:?} {} {} {} {}",
+        waiting::stamp(path),
+        crate::security::strip_metadata(),
+        crate::security::anonymous_names(),
+        crate::extras::auto_zips(name),
+        crate::extras::fix_file_extensions(),
+    )
+}
+
+/// What each of `preparing` gives, in their order, two of them at a time: a
+/// picture's metadata taken out or a file zipped keeps one processor busy,
+/// and holds the file whole, so never all ten at once. The first that fails,
+/// in their order, ends it.
+pub(super) async fn two_at_a_time<T>(
+    preparing: Vec<impl Future<Output = Result<T, String>>>,
+) -> Result<Vec<T>, String> {
+    use futures_util::{StreamExt as _, TryStreamExt as _};
+    futures_util::stream::iter(preparing)
+        .buffered(2)
+        .try_collect()
+        .await
+}
+
 /// Files to add to a message, as a new message's go: each under the
 /// name it goes by, a spoiler's marked, with its description.
 pub(super) async fn read_files(
     files: &[OutgoingFile],
 ) -> Result<Vec<backcord_discord::api::NewFile>, String> {
-    let mut read = Vec::with_capacity(files.len());
+    let mut preparing = Vec::with_capacity(files.len());
     for file in files {
-        let own = file
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let name = file.name.clone().unwrap_or(own);
-        let (name, data) = outgoing_from(&name, &file.path).await?;
-        read.push(backcord_discord::api::NewFile {
-            name: upload_name(&name, file.spoiler),
-            data,
-            description: file.description.clone(),
+        preparing.push(async move {
+            let own = file
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = file.name.clone().unwrap_or(own);
+            let (name, data) = outgoing_from(&name, &file.path).await?;
+            Ok::<_, String>(backcord_discord::api::NewFile {
+                name: upload_name(&name, file.spoiler),
+                data,
+                description: file.description.clone(),
+            })
         });
     }
-    Ok(read)
+    two_at_a_time(preparing).await
 }
 
 /// A file as it goes to Discord, as [`crate::security::outgoing_file`] makes

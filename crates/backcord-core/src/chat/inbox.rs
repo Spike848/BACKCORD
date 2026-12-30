@@ -3,8 +3,30 @@
 use super::*;
 
 /// The most unread channels the inbox lists, each with its newest unread
-/// messages, which Discord is asked for one channel after another.
+/// messages, which Discord is asked for a few channels at a time.
 pub const INBOX_ROOMS: usize = 20;
+
+/// Held by who waits for an answer that takes several requests; dropped, the
+/// rest of them aren't made.
+#[derive(Default)]
+pub struct Wait(std::sync::Arc<()>);
+
+impl Wait {
+    /// What goes with the command, for whoever carries it out.
+    pub fn wanted(&self) -> Wanted {
+        Wanted(std::sync::Arc::downgrade(&self.0))
+    }
+}
+
+/// Whether anyone still waits for a command's answer ([`Wait`]).
+#[derive(Clone)]
+pub struct Wanted(std::sync::Weak<()>);
+
+impl Wanted {
+    pub fn still(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
 
 /// What the inbox's Mentions lists, as Discord's filters choose: mentions
 /// through `@everyone` and `@here`, through this account's roles, and

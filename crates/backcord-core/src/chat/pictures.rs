@@ -423,6 +423,26 @@ fn decode_kept_picture(
     })
 }
 
+/// The sides a file waiting over the composer's text has its preview made to
+/// fit.
+pub const STAGED_PREVIEW: u32 = 240;
+
+/// The picture these pixels make, as [`decode_picture`] gives the one in
+/// their PNG, without packing and unpacking them.
+pub fn picture_of(pixels: image::RgbaImage, width: u32, height: u32) -> Picture {
+    let picture = if pixels.width() > width || pixels.height() > height {
+        shrunk(image::DynamicImage::ImageRgba8(pixels), width, height)
+    } else {
+        pixels
+    };
+    Picture {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: Pixels::new(picture.width(), picture.height(), picture.into_raw()),
+        animation: None,
+    }
+}
+
 /// `picture` shrunk to fit `width` by `height`, keeping its shape. One
 /// with see-through parts is averaged premultiplied, as a browser shrinks
 /// it: averaged as it comes, the colour of its clear pixels (black, as a

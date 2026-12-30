@@ -16,6 +16,13 @@ pub enum Clipboard {
     Files(Vec<PathBuf>),
     /// A picture's file contents, and the extension for its type.
     Picture(Vec<u8>, &'static str),
+    /// A picture copied as pixels: its PNG, and its preview over the
+    /// composer's text, made from them.
+    #[cfg_attr(
+        target_os = "linux",
+        allow(dead_code, reason = "Linux pastes pictures as they come")
+    )]
+    Pixels(Vec<u8>, std::sync::Arc<backcord_core::chat::Picture>),
     /// Text, or nothing BACKCORD can attach.
     Other,
 }
@@ -89,7 +96,7 @@ fn read_arboard() -> Clipboard {
     ) else {
         return Clipboard::Other;
     };
-    png(&pixels)
+    png(pixels)
 }
 
 /// Pixels as a PNG file to attach.
@@ -97,10 +104,14 @@ fn read_arboard() -> Clipboard {
     target_os = "linux",
     allow(dead_code, reason = "Linux pastes pictures as they come")
 )]
-fn png(pixels: &image::RgbaImage) -> Clipboard {
+fn png(pixels: image::RgbaImage) -> Clipboard {
+    use backcord_core::chat::{STAGED_PREVIEW, picture_of};
     let mut png = std::io::Cursor::new(Vec::new());
     match pixels.write_to(&mut png, image::ImageFormat::Png) {
-        Ok(()) => Clipboard::Picture(png.into_inner(), "png"),
+        Ok(()) => {
+            let preview = picture_of(pixels, STAGED_PREVIEW, STAGED_PREVIEW);
+            Clipboard::Pixels(png.into_inner(), preview.into())
+        }
         Err(error) => {
             tracing::debug!(%error, "could not save a pasted picture as PNG");
             Clipboard::Other
@@ -404,7 +415,7 @@ mod windows {
         let pixels = open.data(*format).and_then(|dib| bitmap(dib.bytes()));
         drop(open);
         match pixels {
-            Some(pixels) => png(&pixels),
+            Some(pixels) => png(pixels),
             None => {
                 tracing::debug!(format, "could not read the clipboard's bitmap");
                 Clipboard::Other
@@ -734,6 +745,23 @@ mod tests {
         );
     }
 
+    /// The preview made from a bitmap's pixels is the one its file gives,
+    /// larger than a tile's or not, see-through or not.
+    #[test]
+    fn a_bitmaps_preview_is_its_files() {
+        use backcord_core::chat::{STAGED_PREVIEW, decode_picture};
+        for (width, height) in [(700, 300), (30, 500), (20, 10)] {
+            let pixels = image::RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([x as u8, y as u8, (x * y) as u8, (x + y) as u8])
+            });
+            let Clipboard::Pixels(file, preview) = png(pixels) else {
+                panic!("a PNG");
+            };
+            let from_file = decode_picture(&file, STAGED_PREVIEW, STAGED_PREVIEW);
+            assert_eq!(from_file.as_ref(), Some(&*preview));
+        }
+    }
+
     #[test]
     fn refuses_a_short_bitmap() {
         let mut dib = v5_header(32, 0, [0; 4], 2);
@@ -759,6 +787,7 @@ mod tests {
         match read() {
             Clipboard::Files(files) => println!("files {files:?}"),
             Clipboard::Picture(bytes, extension) => println!("picture {extension} {}", bytes.len()),
+            Clipboard::Pixels(png, _) => println!("pixels, a PNG of {}", png.len()),
             Clipboard::Other => println!("other"),
         }
     }

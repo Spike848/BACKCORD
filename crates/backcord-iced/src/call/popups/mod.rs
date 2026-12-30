@@ -162,6 +162,7 @@ pub fn close_popup(app: &mut App) {
     app.call.board_menu = None;
     app.call.board_keyed = None;
     app.call.board_volume_open = false;
+    soundboard::forget_words();
     // Volumes still moving as it closes stay where they were heard last.
     if let Some(value) = app.call.board_volume.take() {
         app.client

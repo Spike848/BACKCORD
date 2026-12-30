@@ -287,19 +287,56 @@ impl Discord {
         options: crate::api::Sending<'_>,
         files: Vec<crate::api::NewFile>,
     ) -> Result<Message> {
+        self.send_with(guild, channel, content, options, files, None)
+            .await
+    }
+
+    /// Where a message that may go more than once keeps the files that went,
+    /// for [`Self::send_keeping`].
+    pub fn keep_files(&self) -> crate::api::Kept {
+        crate::api::Kept::new(Arc::clone(&self.api))
+    }
+
+    /// [`Self::send`], keeping the files that went in `kept` when it fails,
+    /// and not sending again those already there, whose contents in `files`
+    /// may be empty.
+    pub async fn send_keeping(
+        &self,
+        guild: &str,
+        channel: &str,
+        content: &str,
+        options: crate::api::Sending<'_>,
+        files: Vec<crate::api::NewFile>,
+        kept: &crate::api::Kept,
+    ) -> Result<Message> {
+        self.send_with(guild, channel, content, options, files, Some(kept))
+            .await
+    }
+
+    async fn send_with(
+        &self,
+        guild: &str,
+        channel: &str,
+        content: &str,
+        options: crate::api::Sending<'_>,
+        files: Vec<crate::api::NewFile>,
+        kept: Option<&crate::api::Kept>,
+    ) -> Result<Message> {
         let started = std::time::Instant::now();
         let attachments = files.len();
         let (files, descriptions): (Vec<_>, Vec<_>) = files
             .into_iter()
             .map(|file| ((file.name, file.data), file.description))
             .unzip();
-        let uploads = self.upload(channel, files, options.progress).await;
-        let uploads = match uploads {
+        let uploads = self
+            .upload_with(channel, files, options.progress, kept)
+            .await;
+        let (uploads, sizes): (Vec<_>, Vec<_>) = match uploads {
             Ok(mut uploads) => {
-                for (upload, description) in uploads.iter_mut().zip(descriptions) {
+                for ((upload, _), description) in uploads.iter_mut().zip(descriptions) {
                     upload.description = description.filter(|text| !text.trim().is_empty());
                 }
-                uploads
+                uploads.into_iter().unzip()
             }
             Err(error) => {
                 message_failed(channel, &error);
@@ -324,8 +361,11 @@ impl Discord {
             ),
             Err(error) => message_failed(channel, error),
         }
-        if sent.is_err() {
-            self.discard(&uploads).await;
+        match kept {
+            Some(kept) if sent.is_ok() => kept.taken(),
+            Some(kept) => kept.keep(uploads.into_iter().zip(sizes).map(Some).collect()),
+            None if sent.is_ok() => {}
+            None => self.discard(uploads),
         }
         let value = sent?;
         self.write_names().learn_message(server(guild), &value);
@@ -356,7 +396,7 @@ impl Discord {
             .send(server(guild), channel, "", options, &uploads)
             .await;
         if sent.is_err() {
-            self.discard(&uploads).await;
+            self.discard(uploads.into());
         }
         let value = sent?;
         self.write_names().learn_message(server(guild), &value);
@@ -365,41 +405,50 @@ impl Discord {
 
     /// Uploads files for a message in `channel`, given as their names and
     /// contents, all at once as Discord's client does, counted into
-    /// `progress`; if one fails, the others are thrown away.
+    /// `progress`; if one fails, the others stop and are thrown away.
     pub(super) async fn upload(
         &self,
         channel: &str,
         files: Vec<(String, impl Into<crate::upload_progress::Contents>)>,
         progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
     ) -> Result<Vec<crate::api::Upload>> {
-        if let Some(progress) = progress {
-            progress.restart();
-        }
-        let results =
-            futures_util::future::join_all(files.into_iter().map(|(name, data)| async move {
-                self.api.upload(channel, &name, data, progress).await
-            }))
-            .await;
-        let mut uploads = Vec::with_capacity(results.len());
-        let mut failed = None;
-        for result in results {
-            match result {
-                Ok(upload) => uploads.push(upload),
-                Err(error) => failed = failed.or(Some(error)),
-            }
-        }
-        match failed {
-            Some(error) => {
-                self.discard(&uploads).await;
-                Err(error)
-            }
-            None => Ok(uploads),
-        }
+        let went = self.upload_with(channel, files, progress, None).await?;
+        Ok(went.into_iter().map(|(upload, _)| upload).collect())
     }
 
-    /// Throws away uploads no message took.
-    pub(super) async fn discard(&self, uploads: &[crate::api::Upload]) {
-        futures_util::future::join_all(uploads.iter().map(|upload| self.api.discard(upload))).await;
+    /// [`Self::upload`], each with its size, but for the files `kept` has;
+    /// if one fails it keeps the others.
+    async fn upload_with(
+        &self,
+        channel: &str,
+        files: Vec<(String, impl Into<crate::upload_progress::Contents>)>,
+        progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
+        kept: Option<&crate::api::Kept>,
+    ) -> Result<Vec<crate::api::Went>> {
+        let files = files
+            .into_iter()
+            .map(|(name, data)| (name, data.into()))
+            .collect();
+        let went = kept.map(crate::api::Kept::went).unwrap_or_default();
+        let uploaded = self
+            .api
+            .upload_all(channel, files, went, kept.is_some(), progress)
+            .await;
+        uploaded.map_err(|(error, went)| {
+            match kept {
+                Some(kept) => kept.keep(went),
+                None => {
+                    let went = went.into_iter().flatten();
+                    self.discard(went.map(|(upload, _)| upload).collect());
+                }
+            }
+            error
+        })
+    }
+
+    /// Throws away uploads no message took, on their own: nothing waits.
+    pub(super) fn discard(&self, uploads: Vec<crate::api::Upload>) {
+        crate::api::discard_apart(&self.api, uploads);
     }
 
     /// Posts in a server's forum, as Discord's client does: a post named
@@ -443,7 +492,7 @@ impl Discord {
             .create_post(forum, title, archive_after, tags, content, &uploads)
             .await;
         if posted.is_err() {
-            self.discard(&uploads).await;
+            self.discard(uploads);
         }
         posted?["id"]
             .as_str()
@@ -549,7 +598,7 @@ impl Discord {
             .edit_adding(channel, id, content, keep, &uploads)
             .await;
         if edited.is_err() {
-            self.discard(&uploads).await;
+            self.discard(uploads);
         }
         message::parse(&edited?).ok_or_else(|| anyhow!("could not understand Discord's answer"))
     }

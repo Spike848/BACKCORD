@@ -1,8 +1,11 @@
 //! A call whose network is cut a hundred times, at different moments: the
 //! voice, both cameras, the stream shared and the one watched each come back
-//! every time, and nothing is left running.
+//! every time, and nothing is left running. Four tests share the cuts out,
+//! side by side; one makes them all in a row, for `scripts/test-fake-discord
+//! --long`.
 
 use std::{
+    ops::Range,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::Instant,
 };
@@ -13,6 +16,8 @@ use super::*;
 const VOICE: usize = 62;
 const STREAM: usize = 17;
 const GATEWAY: usize = 4;
+/// The tests that share the cuts out.
+const PARTS: usize = 4;
 /// The longest a cut takes to be over: a stream dropped again and again
 /// waits up to 8 s between tries, the gateway longer.
 const BACK: Duration = Duration::from_secs(40);
@@ -20,6 +25,48 @@ const BACK: Duration = Duration::from_secs(40);
 /// files and sockets: the streams may be down as they're first counted.
 #[cfg(target_os = "linux")]
 const GROWTH: (usize, usize) = (24 << 10, 24);
+
+/// Which of the cuts a test makes, by their numbers: when each comes and what
+/// goes with it depend on its number.
+struct Cuts {
+    voice: Range<usize>,
+    stream: Range<usize>,
+    gateway: Range<usize>,
+}
+
+impl Cuts {
+    const ALL: Self = Self {
+        voice: 0..VOICE,
+        stream: 0..STREAM,
+        gateway: 0..GATEWAY,
+    };
+
+    /// The share of the test `number` of [`PARTS`], from 0.
+    fn part(number: usize) -> Self {
+        let share = |all: usize| (all * number / PARTS)..(all * (number + 1) / PARTS);
+        Self {
+            voice: share(VOICE),
+            stream: share(STREAM),
+            gateway: share(GATEWAY),
+        }
+    }
+}
+
+/// The parts leave no cut out and make none twice, and each has every kind:
+/// one in eight of the call's and one in four of a stream's differ.
+#[test]
+fn the_parts_make_the_hundred_cuts() {
+    assert_eq!(VOICE + 2 * STREAM + GATEWAY, 100);
+    let parts: Vec<Cuts> = (0..PARTS).map(Cuts::part).collect();
+    let all = |of: fn(&Cuts) -> Range<usize>| parts.iter().flat_map(of).collect::<Vec<_>>();
+    let whole = |range: Range<usize>| range.collect::<Vec<_>>();
+    assert_eq!(all(|cuts| cuts.voice.clone()), whole(Cuts::ALL.voice));
+    assert_eq!(all(|cuts| cuts.stream.clone()), whole(Cuts::ALL.stream));
+    assert_eq!(all(|cuts| cuts.gateway.clone()), whole(Cuts::ALL.gateway));
+    for part in &parts {
+        assert!(part.voice.len() >= 8 && part.stream.len() >= 4 && !part.gateway.is_empty());
+    }
+}
 
 /// How many of the fake's connections came up for `what`: "call", or a
 /// stream's key.
@@ -133,7 +180,7 @@ async fn bring_back(
     }
 }
 
-/// Cuts the call's connection [`VOICE`] times: just after it came back and
+/// Cuts the call's connection, once for each of `cuts`: just after it came back and
 /// later, sometimes again as it comes back, sometimes with its session gone
 /// or its server away for a second.
 async fn cut_the_call(
@@ -141,13 +188,15 @@ async fn cut_the_call(
     (call, listener): (&Call, &Dropping),
     assigned: &mut backcord_discord::service::VoiceServer,
     bobs: &AtomicU64,
+    cuts: Range<usize>,
     settled: impl Fn(),
 ) {
     let server = fixture.server;
     let drops = || listener.dropped.lock().unwrap().len();
     let mut handled = drops();
-    for number in 0..VOICE {
-        if number == VOICE / 3 {
+    let third = cuts.start + cuts.len() / 3;
+    for number in cuts {
+        if number == third {
             settled();
         }
         tokio::time::sleep(Duration::from_millis(number as u64 * 173 % 900)).await;
@@ -194,10 +243,10 @@ async fn cut_the_call(
     }
 }
 
-/// Cuts the stream `key` [`STREAM`] times, each once it carried its video
+/// Cuts the stream `key` once for each of `cuts`, each once it carried its video
 /// for a while, one time in four with its session gone.
-async fn cut_a_stream(server: &str, key: &str, frames: impl Fn() -> u64) {
-    for number in 0..STREAM {
+async fn cut_a_stream(server: &str, key: &str, cuts: Range<usize>, frames: impl Fn() -> u64) {
+    for number in cuts {
         tokio::time::sleep(Duration::from_millis(2_200 + number as u64 * 419 % 1_500)).await;
         let path = if number % 4 == 3 {
             "/_control/stream-drop?code=4006"
@@ -209,15 +258,15 @@ async fn cut_a_stream(server: &str, key: &str, frames: impl Fn() -> u64) {
     }
 }
 
-/// Has the gateway reconnect [`GATEWAY`] times, which the voices and the
+/// Has the gateway reconnect once for each of `cuts`, which the voices and the
 /// streams go on through.
-async fn cut_the_gateway(server: &str) {
+async fn cut_the_gateway(server: &str, cuts: Range<usize>) {
     let resumes = || {
         let counts: serde_json::Value =
             serde_json::from_str(&control(server, "GET", "/_control/sessions", "")).unwrap();
         counts["resumes"].as_u64().unwrap()
     };
-    for number in 0..GATEWAY {
+    for number in cuts {
         tokio::time::sleep(Duration::from_secs(12)).await;
         let before = resumes();
         post_control(server, "/_control/gateway-reconnect", "");
@@ -265,15 +314,60 @@ fn connections() -> (usize, usize) {
     )
 }
 
-/// Voice, cameras, a stream shared and one watched, cut a hundred times
-/// between them, at different moments. Each comes back every time; after them
-/// only the connections up have threads, memory and sockets are as they were
-/// after a third, and once left nothing is open on either side.
+/// The hundred cuts in a row, on one call: what a cut leaves behind adds up
+/// over all of them. `scripts/test-fake-discord --long` runs it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord hundred_times"]
+async fn a_call_cut_a_hundred_times_comes_back_each_time() {
+    comes_back_each_time("a_call_cut_a_hundred_times_comes_back_each_time", Cuts::ALL).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
-async fn a_call_cut_a_hundred_times_comes_back_each_time() {
-    assert_eq!(VOICE + 2 * STREAM + GATEWAY, 100);
-    let fixture = Fixture::start("a_call_cut_a_hundred_times_comes_back_each_time").await;
+async fn a_call_cut_again_and_again_comes_back_part_1() {
+    comes_back_each_time(
+        "a_call_cut_again_and_again_comes_back_part_1",
+        Cuts::part(0),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_call_cut_again_and_again_comes_back_part_2() {
+    comes_back_each_time(
+        "a_call_cut_again_and_again_comes_back_part_2",
+        Cuts::part(1),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_call_cut_again_and_again_comes_back_part_3() {
+    comes_back_each_time(
+        "a_call_cut_again_and_again_comes_back_part_3",
+        Cuts::part(2),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_call_cut_again_and_again_comes_back_part_4() {
+    comes_back_each_time(
+        "a_call_cut_again_and_again_comes_back_part_4",
+        Cuts::part(3),
+    )
+    .await;
+}
+
+/// Voice, cameras, a stream shared and one watched, cut as `cuts` says, at
+/// different moments, for the test `name`. Each comes back every time; after
+/// them only the connections up have threads, memory and sockets are as they
+/// were after a third, and once left nothing is open on either side.
+async fn comes_back_each_time(name: &str, cuts: Cuts) {
+    let fixture = Fixture::start(name).await;
     let (discord, server, guild, lounge) = (
         &fixture.discord,
         fixture.server,
@@ -388,17 +482,20 @@ async fn a_call_cut_a_hundred_times_comes_back_each_time() {
         #[cfg(target_os = "linux")]
         first.set(held());
     };
+    let mine_frames = || shared_frames(server, &mine_key);
+    let watched_frames = || seen.load(Ordering::Relaxed);
     tokio::join!(
         cut_the_call(
             &fixture,
             (&call, listener.as_ref()),
             &mut assigned,
             &bobs,
+            cuts.voice,
             settled
         ),
-        cut_a_stream(server, &mine_key, || shared_frames(server, &mine_key)),
-        cut_a_stream(server, &watched_key, || seen.load(Ordering::Relaxed)),
-        cut_the_gateway(server),
+        cut_a_stream(server, &mine_key, cuts.stream.clone(), mine_frames),
+        cut_a_stream(server, &watched_key, cuts.stream, watched_frames),
+        cut_the_gateway(server, cuts.gateway),
     );
     goes_on("after the last cut", everything).await;
     assert_eq!(discord.snapshots().borrow().status, Status::Online);

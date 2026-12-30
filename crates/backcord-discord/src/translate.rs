@@ -41,7 +41,7 @@ pub const LANGUAGES: [(&str, &str); 16] = [
 ];
 
 /// Where text goes to be translated, with what the person gave for it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Service {
     /// A LibreTranslate server: its address (`https://libretranslate.com`,
     /// `http://localhost:5000`), and its API key, empty for none.

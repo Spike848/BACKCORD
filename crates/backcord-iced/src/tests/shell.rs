@@ -280,6 +280,56 @@ fn the_trays_icon_is_made_once_after_the_window_opened() {
     assert!(app.shell.tray.is_none());
 }
 
+/// Memory was given back half a second after the window closed even with it
+/// open again, which took the pages it was drawing with; and what a video in
+/// a window of its own held stayed, as nothing gave it back once that closed.
+#[test]
+fn memory_is_given_back_once_no_window_needs_it() {
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    let id = app.shell.window.expect("the window");
+    let _ = app.update(Message::Shell(Event::CloseRequested(id)));
+    heard(&mut app, Heard::Tray(TrayChoice::Open));
+    assert!(!app.releases(), "it's open again");
+    assert!(!app.shell.release_again);
+
+    let id = app.shell.window.expect("the window again");
+    let _ = app.update(Message::Shell(Event::CloseRequested(id)));
+    let pip = window::Id::unique();
+    app.playback.pip = Some(crate::pip::Pip {
+        id: pip,
+        size: iced::Size::new(480.0, 270.0),
+        scale: None,
+    });
+    let closed = |app: &mut App, id| app.shell_event(Event::Closed(id)).units();
+    assert!(app.releases(), "the window's goes though a video plays on");
+    assert_eq!(closed(&mut app, id), 0, "the video is still there");
+    assert!(app.shell.release_again);
+    assert_eq!(closed(&mut app, pip), 1, "the last one: given back again");
+    assert!(app.releases());
+    assert_eq!(closed(&mut app, pip), 0, "once");
+}
+
+/// A pointer that rests on the tray's icon has the graphics made ready only
+/// for a window that isn't there, and changes nothing else.
+#[test]
+fn a_pointer_on_the_trays_icon_readies_only_a_window_that_isnt_open() {
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    assert!(!app.waits_for_window(), "it's open");
+    let id = app.shell.window.expect("the window");
+    let _ = app.update(Message::Shell(Event::CloseRequested(id)));
+    assert!(app.waits_for_window());
+    heard(&mut app, Heard::Tray(TrayChoice::Near));
+    assert!(app.shell.window.is_none(), "nothing opens by itself");
+    // The tests draw on the CPU, as a BACKCORD without a card does.
+    assert_eq!(app.shell.ahead, 0, "no card to make ready");
+    let _ = app.update(Message::Shell(Event::AheadOver(0)));
+    // A lost card is waited for, and readied, by itself.
+    app.shell.lost = Some(crate::shell::Lost::default());
+    assert!(!app.waits_for_window());
+}
+
 #[test]
 fn closing_without_a_tray_or_with_close_to_tray_off_quits() {
     let (mut app, _folder) = preview();
@@ -1140,6 +1190,236 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
         &app,
         "Right-click any message and pick Bookmark Message. Find it here, for your eyes only."
     ));
+}
+
+/// A long list of bookmarks builds only the cards near the view, and loads
+/// only their pictures; a card's height moves those after it.
+#[test]
+fn only_the_bookmarks_near_the_view_are_built() {
+    use backcord_core::chat::{Bookmark, InboxMessage};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let room = app.client.state().rooms[0].id.clone();
+    let saved = |n: u32| Bookmark {
+        room: room.clone(),
+        item: format!("d:{n}"),
+        saved_at: 1,
+        due_at: None,
+        message: Some(InboxMessage {
+            id: n.to_string(),
+            room: room.clone(),
+            author: format!("Person {n}"),
+            avatar: Some(format!("https://example.test/{n}.png")),
+            text: "Concert tickets".into(),
+            ..InboxMessage::default()
+        }),
+    };
+    app.client.app.state.bookmarks.list = (0..200).map(saved).collect();
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Bookmarks,
+    )));
+    assert!(shows(&app, "Person 0") && shows(&app, "Person 1"));
+    assert!(!super::present(&app, "Person 100"));
+    assert!(!super::present(&app, "Person 199"));
+    let wanted = window_bar::inbox_pictures(&app);
+    assert!(wanted.contains(&"https://example.test/0.png".to_owned()));
+    assert!(wanted.len() < 40, "{}", wanted.len());
+    // At its end, however far past it the list says it is.
+    app.inbox.as_mut().expect("open").saved_offset = 1e6;
+    assert!(super::present(&app, "Person 199"));
+    assert!(!super::present(&app, "Person 0"));
+    let wanted = window_bar::inbox_pictures(&app);
+    assert!(wanted.contains(&"https://example.test/199.png".to_owned()));
+    // The first drawn taller than the view: the fourth is far from it.
+    app.inbox.as_mut().expect("open").saved_offset = 0.0;
+    assert!(super::present(&app, "Person 3"));
+    let tall = vec![(crate::app::key("d:0"), 5_000.0)];
+    let _ = app.update(Message::Bar(window_bar::Event::InboxMeasured(tall)));
+    assert!(super::present(&app, "Person 0"));
+    assert!(!super::present(&app, "Person 3"));
+}
+
+/// The Unreads closed, or another tab in their place, ask about no more
+/// chats; the Mentions are still waited for, whatever shows.
+#[test]
+fn leaving_the_unreads_stops_asking_about_their_chats() {
+    use backcord_core::application::Action;
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let load = |mentions| Action::LoadInbox {
+        mentions,
+        everyone: true,
+        roles: true,
+        all_servers: true,
+    };
+    let tab = |tab| Message::Bar(window_bar::Event::InboxTab(tab));
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    app.client.dispatch(load(false));
+    let _ = app.sync();
+    assert!(app.client.state().inbox.loading, "waited for");
+    let _ = app.update(tab(window_bar::Tab::Bookmarks));
+    assert!(!app.client.state().inbox.loading);
+    let _ = app.update(tab(window_bar::Tab::Unreads));
+    app.client.dispatch(load(false));
+    let _ = app.update(Message::Bar(window_bar::Event::CloseInbox));
+    assert!(!app.client.state().inbox.loading);
+    app.client.dispatch(load(true));
+    let _ = app.sync();
+    assert!(app.client.state().inbox.loading, "the Mentions");
+}
+
+/// The inbox's rows as they were made: every server's channels gone through
+/// for each change, and all the rooms for each message.
+fn rows_as_they_were(app: &App, tab: window_bar::Tab) -> Vec<window_bar::InboxRow> {
+    use window_bar::{InboxRow, Tab};
+    let state = app.client.state();
+    let servers: std::collections::HashMap<&str, &backcord_core::chat::ChatServer> = state
+        .servers
+        .iter()
+        .flat_map(|server| {
+            let channels = server.channels.iter();
+            channels.map(move |channel| (channel.as_str(), &**server))
+        })
+        .collect();
+    let row = |id: &str, room: &backcord_core::chat::ChatRoom| {
+        let server = servers.get(room.id.as_str());
+        InboxRow {
+            id: id.to_owned(),
+            name: if room.direct {
+                room.name.clone()
+            } else {
+                format!("#{}", room.name)
+            },
+            avatar_name: server.map_or(room.name.clone(), |server| server.name.clone()),
+            place: server.map(|server| server.name.clone()).unwrap_or_default(),
+            picture: if room.direct {
+                room.avatar.clone()
+            } else {
+                server.and_then(|server| server.icon.clone())
+            },
+            mentions: room.mentions,
+            direct: room.direct,
+        }
+    };
+    let find = |id: &str| state.rooms.iter().find(|room| room.id == id);
+    match tab {
+        Tab::Bookmarks | Tab::Reminders => state
+            .saved_messages(tab == Tab::Reminders)
+            .into_iter()
+            .map(|bookmark| match find(&bookmark.room) {
+                Some(room) => row(&bookmark.item, room),
+                None => InboxRow {
+                    id: bookmark.item.clone(),
+                    name: String::new(),
+                    avatar_name: String::new(),
+                    place: String::new(),
+                    picture: None,
+                    mentions: 0,
+                    direct: false,
+                },
+            })
+            .collect(),
+        Tab::Mentions => {
+            let mut seen = std::collections::HashSet::new();
+            let messages = state.inbox.messages.iter();
+            messages
+                .filter(|message| seen.insert(message.room.as_str()))
+                .filter_map(|message| Some(row(&message.room, find(&message.room)?)))
+                .collect()
+        }
+        Tab::Unreads => state
+            .rooms
+            .iter()
+            .filter(|room| !room.request && !room.unlisted)
+            .filter(|room| room.mentions > 0 || (room.unread > 0 && !room.muted))
+            .take(backcord_core::chat::INBOX_ROOMS)
+            .map(|room| row(&room.id, room))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// On an account of thousands of channels each tab lists the same rows as
+/// when all of them were gone through, and as chats answer one by one the
+/// messages of the others stay as they were laid out.
+#[test]
+fn the_inbox_lists_the_same_rows_without_going_through_every_channel() {
+    use backcord_core::{
+        application::AppState,
+        chat::{Bookmark, InboxMessage},
+    };
+    use window_bar::Tab;
+    let (mut app, _folder) = super::search_speed::crowded();
+    own_bar(&mut app);
+    let picked = ["discord:@me:7", "discord:g3:3-5", "discord:g299:299-66"].map(str::to_owned);
+    let said = |id: usize, room: &str| InboxMessage {
+        id: id.to_string(),
+        room: room.into(),
+        author: "Annie".into(),
+        text: format!("message {id}"),
+        ..InboxMessage::default()
+    };
+    let mark = |state: &mut AppState, mentions: bool| {
+        for room in &mut state.rooms {
+            let at = picked.iter().position(|id| *id == room.id);
+            let room = Arc::make_mut(room);
+            room.unread = u64::from(at.is_some());
+            room.mentions = u64::from(at == Some(1));
+        }
+        state.inbox.mentions = mentions;
+        state.inbox.loading = false;
+        // Two in one of the rooms.
+        let rooms = picked.iter().chain(&picked[..1]).enumerate();
+        state.inbox.messages = rooms.map(|(id, room)| said(id, room)).collect();
+        let elsewhere = "discord:gone:1".to_owned();
+        let saved = picked.iter().chain([&elsewhere]).enumerate();
+        state.bookmarks.list = saved
+            .map(|(id, room)| Bookmark {
+                room: room.clone(),
+                item: format!("d:{id}"),
+                saved_at: 1,
+                due_at: None,
+                message: Some(said(id, room)),
+            })
+            .collect();
+    };
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    for (tab, count) in [
+        (Tab::Unreads, 3),
+        (Tab::Mentions, 3),
+        (Tab::Bookmarks, 4),
+        (Tab::Reminders, 0),
+        (Tab::FriendAlerts, 0),
+    ] {
+        mark(&mut app.client.app.state, tab == Tab::Mentions);
+        app.inbox.as_mut().expect("open").tab = tab;
+        window_bar::inbox_sync(&mut app);
+        let was = rows_as_they_were(&app, tab);
+        let inbox = app.inbox.as_ref().expect("open");
+        assert_eq!(inbox.rows, was, "{tab:?}");
+        assert_eq!(inbox.rows.len(), count, "{tab:?}");
+        assert_eq!(inbox.bodies.len(), inbox.messages.len(), "{tab:?}");
+    }
+    // Each message shown has its text, one edited its new one.
+    mark(&mut app.client.app.state, false);
+    app.inbox.as_mut().expect("open").tab = Tab::Unreads;
+    window_bar::inbox_sync(&mut app);
+    let messages = &mut app.client.app.state.inbox.messages;
+    messages[1].text = "edited since".into();
+    messages.remove(0);
+    messages.push(said(9, &picked[2]));
+    let now = messages.clone();
+    window_bar::inbox_sync(&mut app);
+    let inbox = app.inbox.as_ref().expect("open");
+    assert_eq!(inbox.messages, now);
+    let link = crate::theme::rgb(app.theme.mention);
+    for message in &now {
+        let anew = crate::markdown::parse(&message.text, &[], link, &message.id, |_| false);
+        let laid = &inbox.bodies[&message.id];
+        assert_eq!(*laid, anew, "{}", message.id);
+    }
+    assert_eq!(inbox.bodies.len(), now.len());
 }
 
 /// Bookmark Folders: a folder made in the inbox takes a bookmark, and shows

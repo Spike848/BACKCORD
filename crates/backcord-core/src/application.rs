@@ -86,6 +86,7 @@ mod permissions_viewer;
 mod person_wall;
 mod picks;
 mod place_search;
+mod put_aside;
 mod questify;
 mod questify_auto;
 mod quests;
@@ -109,8 +110,9 @@ pub use crowd::{
 };
 pub use picks::{GroupMove, Picked, Picks};
 pub use reaction_faces::{FACE_PEOPLE, ReactionFaces};
-pub use server::ServerInfo;
+pub use server::{KeptRoles, ServerInfo};
 pub use server_lists::Boosters;
+pub use server_voice::AskedVoice;
 pub use voice_automations::{
     VoiceAutomations, leaving_soon, set_voice_automations, voice_automations,
 };
@@ -136,6 +138,7 @@ mod server;
 mod server_events;
 mod server_lists;
 mod server_settings;
+mod server_voice;
 mod server_watch;
 mod session;
 mod slash;
@@ -312,7 +315,7 @@ pub use server_settings::{
 pub use server_settings::{HeldDelete, LEAVE_TRIES, TAG_PALETTES, TagPage};
 pub use server_settings::{IntegrationsTab, ListedKind, audit_kind, audit_target};
 pub use server_settings::{
-    ManyDone, ManyInput, ManyMembers, RoleFinding, RoleFindings, RoleReport, RoleWhy,
+    KeptReport, ManyDone, ManyInput, ManyMembers, RoleFinding, RoleFindings, RoleReport, RoleWhy,
 };
 pub use server_watch::{RUSH_JOINS, RUSH_LEAST, RUSH_MOST};
 pub use shop::{
@@ -449,6 +452,9 @@ pub struct AppState {
     /// Server mutes and deafens waiting for someone to join voice, by
     /// server and user, as Discord takes them only in voice.
     pub pending_server_voice: Vec<(String, String, crate::chat::MemberChange)>,
+    /// Server mutes and deafens sent and not yet said back by Discord, which
+    /// show at once.
+    pub asked_voice: AskedVoice,
     /// The inbox's messages, for its tab, as Discord last gave them.
     pub inbox: Inbox,
     /// The room Channel Peek shows, or showed last.
@@ -1289,6 +1295,9 @@ pub struct Application {
     /// Voice Watch: where everyone was in voice at the last list.
     voice_seen: Option<std::collections::HashMap<String, voice_watch::Seen>>,
     last_selected: HashMap<Navigation, String>,
+    /// A conversation showed since the start or the account came, so a chat
+    /// window holds back no other ([`Self::open_window_room`]).
+    window_room_shown: bool,
     samples: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// How often this device added each reaction.
     reaction_uses: HashMap<String, u32>,
@@ -1381,6 +1390,11 @@ pub struct Application {
     scheduled_hold: scheduled::Hold,
     /// A conversation to open once it's listed, such as a DM just started.
     pending_open: Option<String>,
+    /// What closed a moment ago, to show at once if it opens again.
+    put_aside: put_aside::PutAside,
+    /// Held while the inbox's messages asked for are wanted: the backend
+    /// asks for no more chats once it's let go of ([`chat::Wanted`]).
+    inbox_wait: Option<chat::Wait>,
     /// The message to show in it then, by its room and item.
     pending_jump: Option<(String, String)>,
     /// The server an invite joined, and the invite's channel, which

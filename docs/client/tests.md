@@ -156,9 +156,13 @@ real H264.
 
 ### A call cut a hundred times
 
-`a_call_cut_a_hundred_times_comes_back_each_time`
-(`tests/fake_server/calls/network_cuts.rs`, run by `scripts/test-fake-discord
-hundred_times`, some four minutes) speaks and films in the fake's Lounge,
+`tests/fake_server/calls/network_cuts.rs` cuts a call a hundred times. Four
+tests, `a_call_cut_again_and_again_comes_back_part_1` to `_4`, share the cuts
+out and run side by side. `a_call_cut_a_hundred_times_comes_back_each_time`
+makes them all in a row, some three minutes, so that what each leaves behind
+adds up: `scripts/check` without `--fast` runs it, and so do
+`scripts/test-fake-discord --long` and `scripts/test-fake-discord
+hundred_times`. Each speaks and films in the fake's Lounge,
 watches Bob's camera, shares a screen and watches Bob's stream, and cuts them a
 hundred times between them: the call's connection just after it came back,
 later, again while it comes back, with its session gone (4006) or its server

@@ -32,6 +32,19 @@ pub struct ServerInfo {
     pub community: bool,
 }
 
+/// A server's roles as [`Application::server_roles_kept`] last sorted them,
+/// for a view that reads them at every rebuild.
+#[derive(Clone, Debug, Default)]
+pub struct KeptRoles(
+    /// The server they're of, which another takes the place of with any
+    /// change, and them.
+    #[cfg(feature = "discord")]
+    Option<(
+        std::sync::Weak<backcord_discord::ready::Server>,
+        Arc<[ServerRole]>,
+    )>,
+);
+
 /// The Discord server and, for a room id, the channel or category a place
 /// names: a server id or a room id.
 #[cfg(feature = "discord")]
@@ -213,6 +226,25 @@ impl Application {
         }
         let _ = place;
         None
+    }
+
+    /// [`Self::server_roles`], as `kept` has them while the server didn't
+    /// change since.
+    pub fn server_roles_kept(&self, place: &str, kept: &mut KeptRoles) -> Arc<[ServerRole]> {
+        #[cfg(feature = "discord")]
+        if let Some((listed, ..)) = self.discord_place(place) {
+            let server = Arc::downgrade(&listed.server);
+            if let Some((of, roles)) = &kept.0
+                && of.ptr_eq(&server)
+            {
+                return roles.clone();
+            }
+            let roles: Arc<[ServerRole]> = self.server_roles(place).into();
+            kept.0 = Some((server, roles.clone()));
+            return roles;
+        }
+        let _ = kept;
+        self.server_roles(place).into()
     }
 
     /// A Discord server's roles, highest first, without @everyone; empty for

@@ -78,7 +78,7 @@ pub use errors::{
 
 // BACKCORD port: the adapters looked for before the window is made.
 mod ahead;
-pub use ahead::{Step, start_ahead, wait_for_card};
+pub use ahead::{Step, let_go_ahead, start_ahead, wait_for_card};
 
 mod memory;
 pub use memory::{GpuMemory, gpu_memory, last_gpu_memory, want_gpu_memory};

@@ -3,7 +3,11 @@
 //! the pointer up or down over the others, lifted on a ground of its own,
 //! and where it's let go, rounded to whole rows, is where it moves to. The
 //! list only says so (`on_move`, from and to); its owner moves it. Rows
-//! that may not move have no handle.
+//! that may not move have no handle. A long list may give only the rows in
+//! view ([`Reorder::part`]): the one being dragged goes on over those that
+//! come in as it's scrolled.
+
+use std::collections::HashMap;
 
 use iced::{
     Background, Border, Color, Element, Length, Rectangle, Size, Theme, Vector,
@@ -24,6 +28,16 @@ pub struct Reorder<'a, M> {
     lifted: Color,
     radius: f32,
     on_move: Box<dyn Fn(usize, usize) -> M + 'a>,
+    on_lift: Option<Box<dyn Fn(Option<usize>) -> M + 'a>>,
+    part: Option<Part>,
+}
+
+/// Which rows are given, when not all are.
+struct Part {
+    /// Each one's place among all, in order.
+    places: Vec<usize>,
+    /// How tall every row is.
+    height: f32,
 }
 
 impl<'a, M: Clone> Reorder<'a, M> {
@@ -44,6 +58,8 @@ impl<'a, M: Clone> Reorder<'a, M> {
             lifted: Color::TRANSPARENT,
             radius: 0.0,
             on_move: Box::new(on_move),
+            on_lift: None,
+            part: None,
         }
     }
 
@@ -61,15 +77,85 @@ impl<'a, M: Clone> Reorder<'a, M> {
         self
     }
 
+    /// The rows are only some of the list's, every one `height` tall:
+    /// `places` says where each is among them all, in order. Whether rows
+    /// may move, their keys, which it takes, and the places it sends are
+    /// still of the whole list.
+    pub fn part(mut self, places: Vec<usize>, height: f32) -> Self {
+        self.part = Some(Part { places, height });
+        self
+    }
+
+    /// Sends which row is being dragged as it's taken, and none once it's let
+    /// go: a list that gives a [`part`](Self::part) keeps that row in it,
+    /// scrolled out of view too.
+    pub fn on_lift(mut self, on_lift: impl Fn(Option<usize>) -> M + 'a) -> Self {
+        self.on_lift = Some(Box::new(on_lift));
+        self
+    }
+
     fn movable(&self, index: usize) -> bool {
         self.movable.get(index).copied().unwrap_or(false)
     }
+
+    /// How many rows the whole list has.
+    fn count(&self) -> usize {
+        match self.part {
+            Some(_) => self.movable.len(),
+            None => self.rows.len(),
+        }
+    }
+
+    /// The place in the list of the row given at `at`.
+    fn place(&self, at: usize) -> usize {
+        match &self.part {
+            Some(part) => part.places.get(at).copied().unwrap_or(usize::MAX),
+            None => at,
+        }
+    }
+
+    /// Which of the rows given is at `index` in the list, if it's given.
+    fn given(&self, index: usize) -> Option<usize> {
+        match &self.part {
+            Some(part) => part.places.binary_search(&index).ok(),
+            None => (index < self.rows.len()).then_some(index),
+        }
+    }
+
+    /// The given rows' keys, by which each keeps its state as others come
+    /// into view; none for a list given whole, whose rows keep theirs by
+    /// their place.
+    fn given_keys(&self) -> Vec<u64> {
+        match &self.part {
+            Some(part) => part
+                .places
+                .iter()
+                .map(|place| self.keys.get(*place).copied().unwrap_or_default())
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// How tall the row at `index` in the list is.
+    fn height(&self, layout: Layout<'_>, index: usize) -> Option<f32> {
+        match &self.part {
+            Some(part) => Some(part.height),
+            None => Some(layout.children().nth(index)?.bounds().height),
+        }
+    }
 }
 
-/// The row being dragged: its place, where the press was, how far it has
-/// come; and its key, where rows have one.
+/// The row being dragged, and what the list was as it was last drawn.
 #[derive(Default)]
-struct Dragging(Option<(usize, f32, f32)>, Option<u64>);
+struct Dragging {
+    /// Its place, where the press was, how far it has come.
+    row: Option<(usize, f32, f32)>,
+    /// Its key, where rows have one.
+    key: Option<u64>,
+    /// How many rows the list had, and the keys of those given of a part.
+    count: usize,
+    given: Vec<u64>,
+}
 
 impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     fn size(&self) -> Size<Length> {
@@ -81,7 +167,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Dragging::default())
+        tree::State::new(Dragging {
+            count: self.count(),
+            given: self.given_keys(),
+            ..Dragging::default()
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -89,15 +179,31 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     }
 
     fn diff(&self, tree: &mut Tree) {
-        let listed = tree.children.len();
-        tree.diff_children(&self.rows);
+        let given = self.given_keys();
+        let dragging = tree.state.downcast_mut::<Dragging>();
         // A list of another length isn't the one being dragged: the row at
         // that place may be another now, so letting go moves nothing.
-        let dragging = tree.state.downcast_mut::<Dragging>();
-        if let Some((index, _, _)) = dragging.0
-            && (listed != self.rows.len() || self.keys.get(index).copied() != dragging.1)
+        if let Some((index, _, _)) = dragging.row
+            && (dragging.count != self.count() || self.keys.get(index).copied() != dragging.key)
         {
-            dragging.0 = None;
+            dragging.row = None;
+        }
+        dragging.count = self.count();
+        if dragging.given == given {
+            tree.diff_children(&self.rows);
+            return;
+        }
+        // Others are in view: each row still here keeps its state.
+        let was = std::mem::replace(&mut dragging.given, given);
+        let mut was: HashMap<u64, Tree> = was.into_iter().zip(tree.children.drain(..)).collect();
+        for (key, row) in dragging.given.iter().zip(&self.rows) {
+            tree.children.push(match was.remove(key) {
+                Some(mut state) => {
+                    state.diff(row);
+                    state
+                }
+                None => Tree::new(row),
+            });
         }
     }
 
@@ -109,8 +215,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     ) -> layout::Node {
         let width = limits.max().width;
         let mut top = 0.0;
+        let count = self.count() as f32;
+        let whole = self.part.as_ref().map(|part| part.height * count);
         let mut nodes = Vec::with_capacity(self.rows.len());
-        for (row, tree) in self.rows.iter_mut().zip(&mut tree.children) {
+        for (at, (row, tree)) in self.rows.iter_mut().zip(&mut tree.children).enumerate() {
+            if let Some(part) = &self.part {
+                top = part.places.get(at).copied().unwrap_or_default() as f32 * part.height;
+            }
             let limits =
                 layout::Limits::new(Size::new(width, 0.0), Size::new(width, f32::INFINITY));
             let node = row
@@ -120,7 +231,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
             top += node.size().height;
             nodes.push(node);
         }
-        layout::Node::with_children(Size::new(width, top), nodes)
+        layout::Node::with_children(Size::new(width, whole.unwrap_or(top)), nodes)
     }
 
     fn operate(
@@ -153,7 +264,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         viewport: &Rectangle,
     ) {
         let dragging = tree.state.downcast_mut::<Dragging>();
-        if let Some((index, start, offset)) = &mut dragging.0 {
+        if let Some((index, start, offset)) = &mut dragging.row {
             let index = *index;
             match event {
                 // The cursor, as the press's start: in a scrolled page or
@@ -168,16 +279,16 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
                 }
                 iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
                 | iced::Event::Mouse(mouse::Event::CursorLeft) => {
-                    let height = layout
-                        .children()
-                        .nth(index)
-                        .map_or(1.0, |row| row.bounds().height);
-                    let to = target(index, *offset, height, self.rows.len());
-                    dragging.0 = None;
+                    let height = self.height(layout, index).unwrap_or(1.0);
+                    let to = target(index, *offset, height, self.count());
+                    dragging.row = None;
                     shell.request_redraw();
                     shell.capture_event();
                     if to != index {
                         shell.publish((self.on_move)(index, to));
+                    }
+                    if let Some(on_lift) = &self.on_lift {
+                        shell.publish(on_lift(None));
                     }
                 }
                 _ => {}
@@ -187,13 +298,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         if let iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
             && let Some(position) = cursor.position()
         {
-            for (index, row) in layout.children().enumerate() {
+            for (at, row) in layout.children().enumerate() {
+                let index = self.place(at);
                 let bounds = row.bounds();
                 let handle =
                     Rectangle::new(bounds.position(), Size::new(self.handle, bounds.height));
                 if self.movable(index) && handle.contains(position) {
-                    dragging.0 = Some((index, position.y, 0.0));
-                    dragging.1 = self.keys.get(index).copied();
+                    dragging.row = Some((index, position.y, 0.0));
+                    dragging.key = self.keys.get(index).copied();
+                    if let Some(on_lift) = &self.on_lift {
+                        shell.publish(on_lift(Some(index)));
+                    }
                     shell.request_redraw();
                     shell.capture_event();
                     return;
@@ -223,16 +338,17 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if tree.state.downcast_ref::<Dragging>().0.is_some() {
+        if tree.state.downcast_ref::<Dragging>().row.is_some() {
             return mouse::Interaction::Grabbing;
         }
-        for (index, ((row, tree), layout)) in self
+        for (at, ((row, tree), layout)) in self
             .rows
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
             .enumerate()
         {
+            let index = self.place(at);
             let bounds = layout.bounds();
             let handle = Rectangle::new(bounds.position(), Size::new(self.handle, bounds.height));
             if self.movable(index) && cursor.is_over(handle) {
@@ -259,21 +375,22 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        let dragging = tree.state.downcast_ref::<Dragging>().0;
+        let dragging = tree.state.downcast_ref::<Dragging>().row;
         // The rows between the dragged one's place and where it would go
         // move aside for it, by its height.
         let aside = dragging.and_then(|(dragged, _, offset)| {
-            let height = layout.children().nth(dragged)?.bounds().height;
-            let to = target(dragged, offset, height, self.rows.len());
+            let height = self.height(layout, dragged)?;
+            let to = target(dragged, offset, height, self.count());
             Some((dragged, to, height))
         });
-        for (index, ((row, tree), layout)) in self
+        for (at, ((row, tree), layout)) in self
             .rows
             .iter()
             .zip(&tree.children)
             .zip(layout.children())
             .enumerate()
         {
+            let index = self.place(at);
             let shift = match aside {
                 Some((dragged, _, _)) if dragged == index => continue,
                 Some((dragged, to, height)) if dragged < index && index <= to => -height,
@@ -293,10 +410,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         let Some((index, _, offset)) = dragging else {
             return;
         };
+        let Some(at) = self.given(index) else {
+            return;
+        };
         let (Some(row), Some(tree), Some(layout)) = (
-            self.rows.get(index),
-            tree.children.get(index),
-            layout.children().nth(index),
+            self.rows.get(at),
+            tree.children.get(at),
+            layout.children().nth(at),
         ) else {
             return;
         };
@@ -361,12 +481,12 @@ mod tests {
             Reorder::new(rows.collect(), vec![true; count], 10.0, |_, _| ()).into()
         };
         let mut tree = Tree::new(rows(3));
-        tree.state.downcast_mut::<Dragging>().0 = Some((1, 0.0, 50.0));
+        tree.state.downcast_mut::<Dragging>().row = Some((1, 0.0, 50.0));
         tree.diff(rows(3));
-        let held = tree.state.downcast_ref::<Dragging>().0;
+        let held = tree.state.downcast_ref::<Dragging>().row;
         assert!(held.is_some(), "the same list drawn again");
         tree.diff(rows(2));
-        assert!(tree.state.downcast_ref::<Dragging>().0.is_none());
+        assert!(tree.state.downcast_ref::<Dragging>().row.is_none());
     }
 
     /// One made and another deleted at once: as many rows, but another at
@@ -382,11 +502,47 @@ mod tests {
                 .into()
         };
         let mut tree = Tree::new(rows(&[7, 8, 9]));
-        *tree.state.downcast_mut::<Dragging>() = Dragging(Some((1, 0.0, 50.0)), Some(8));
+        let held = tree.state.downcast_mut::<Dragging>();
+        (held.row, held.key) = (Some((1, 0.0, 50.0)), Some(8));
         tree.diff(rows(&[7, 8, 6]));
-        assert!(tree.state.downcast_ref::<Dragging>().0.is_some());
+        assert!(tree.state.downcast_ref::<Dragging>().row.is_some());
         tree.diff(rows(&[5, 7, 8]));
-        assert!(tree.state.downcast_ref::<Dragging>().0.is_none());
+        assert!(tree.state.downcast_ref::<Dragging>().row.is_none());
+    }
+
+    /// Of `count` rows, those at `places`.
+    fn part(places: &[usize], count: usize) -> Reorder<'static, ()> {
+        let rows = places
+            .iter()
+            .map(|_| Element::from(iced::widget::Space::new()));
+        Reorder::new(rows.collect(), vec![true; count], 10.0, |_, _| ())
+            .keys((0..count as u64).map(|place| 1000 + place).collect())
+            .part(places.to_vec(), 20.0)
+    }
+
+    #[test]
+    fn a_drag_goes_on_as_other_rows_come_into_view() {
+        let list = |places: &[usize], count| Element::from(part(places, count));
+        let mut tree = Tree::new(list(&[4, 5, 6], 100));
+        let held = tree.state.downcast_mut::<Dragging>();
+        (held.row, held.key) = (Some((5, 0.0, 50.0)), Some(1005));
+        // Scrolled on: the dragged row is still given, before the others.
+        tree.diff(list(&[5, 60, 61, 62], 100));
+        let held = tree.state.downcast_ref::<Dragging>();
+        assert_eq!(held.row, Some((5, 0.0, 50.0)));
+        assert_eq!(held.given, [1005, 1060, 1061, 1062]);
+        assert_eq!(tree.children.len(), 4);
+        // A role made elsewhere meanwhile.
+        tree.diff(list(&[5, 60, 61, 62], 101));
+        assert!(tree.state.downcast_ref::<Dragging>().row.is_none());
+    }
+
+    #[test]
+    fn a_part_knows_its_rows_places() {
+        let list = part(&[5, 60, 61], 100);
+        assert_eq!((list.count(), list.place(1)), (100, 60));
+        assert_eq!((list.given(61), list.given(6)), (Some(2), None));
+        assert!(!list.movable(list.place(9)), "no such row");
     }
 
     #[test]

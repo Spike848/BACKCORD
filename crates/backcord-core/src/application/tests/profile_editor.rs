@@ -1091,6 +1091,61 @@ fn the_effect_worn_is_asked_for_as_the_editor_reads_the_profile() {
     assert!(!asks(&read(&mut app)), "it's known now");
 }
 
+/// What the account owns waited for the shop's catalog, far larger, to be
+/// chosen from.
+#[test]
+#[cfg(feature = "discord")]
+fn whats_owned_is_there_to_choose_before_the_shops() {
+    use chat::{Collectible, CollectibleKind, Wardrobe};
+    let item = |sku: &str| Collectible {
+        kind: CollectibleKind::Decoration,
+        sku: sku.into(),
+        product: sku.into(),
+        name: sku.into(),
+        picture: None,
+        frame: Vec::new(),
+        effect: None,
+    };
+    let has = |app: &Application| {
+        let editor = app.state.profile_editor.as_ref().unwrap();
+        let Wardrobe::Loaded { owned, shop } = &editor.wardrobe else {
+            return None;
+        };
+        let skus = |items: &[Collectible]| {
+            items
+                .iter()
+                .map(|item| item.sku.clone())
+                .collect::<Vec<_>>()
+        };
+        Some((skus(owned), skus(shop), editor.shop_coming))
+    };
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    app.dispatch(Action::OpenWardrobe);
+    app.apply(Event::WardrobeOwned(vec![item("7")]));
+    assert_eq!(has(&app), Some((vec!["7".into()], vec![], true)));
+    app.apply(Event::WardrobeShop(vec![item("8")]));
+    let both = Some((vec!["7".into()], vec!["8".into()], false));
+    assert_eq!(has(&app), both);
+    // Asked for by an editor closed since: the shop's stays meanwhile.
+    app.apply(Event::WardrobeOwned(vec![item("7")]));
+    assert_eq!(has(&app), both);
+
+    // The backend stops between the two: asked for whole again, as ever.
+    app.dispatch(Action::CloseProfileEditor);
+    app.dispatch(Action::EditProfile);
+    app.dispatch(Action::OpenWardrobe);
+    app.apply(Event::WardrobeOwned(vec![item("7")]));
+    app.apply(Event::Restarting("Tries again in 2 s.".into()));
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(matches!(editor.wardrobe, Wardrobe::Failed(_)) && !editor.shop_coming);
+    assert!(matches!(
+        app.dispatch(Action::OpenWardrobe).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Wardrobe))]
+    ));
+}
+
 /// A collectible worn from the editor shows in its preview once Discord
 /// has it: the profile read again replaces what Discord had, and what's
 /// written stays.

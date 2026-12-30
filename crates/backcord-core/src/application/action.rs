@@ -1042,6 +1042,9 @@ pub enum Action {
         roles: bool,
         all_servers: bool,
     },
+    /// The inbox's Unreads no longer show: the rooms not asked about yet
+    /// aren't.
+    LeaveUnreads,
     /// Channel Peek looks into a room, which stays closed and unread, or
     /// with none lets go of it.
     Peek(Option<String>),

@@ -11,7 +11,7 @@
 //! always shows. The names seen this run are kept ([`seen`]) for Settings to
 //! list.
 
-use crate::{api::Api, service::Snapshot};
+use crate::{api::Api, game_detection::Scan, service::Snapshot};
 use serde_json::Value;
 use std::sync::{Arc, LazyLock, RwLock};
 use tokio::sync::watch;
@@ -211,6 +211,32 @@ fn names(found: &[String], said: [&Activity; 2]) -> Vec<String> {
     names
 }
 
+/// What the main window's session last said of the games running, in a chat
+/// window.
+static FROM_MAIN: LazyLock<watch::Sender<Scan>> =
+    LazyLock::new(|| watch::channel(Scan::default()).0);
+
+/// A chat window hears from the main window which `games` run, and whether
+/// that one `looked` for them already: two looking would find the same ones.
+pub fn told_by_main(games: &[String], looked: bool) {
+    FROM_MAIN.send_if_modified(|scan| {
+        let changed = *scan.games != *games || scan.looked != looked;
+        if changed {
+            *scan = Scan {
+                games: games.into(),
+                looked,
+            };
+        }
+        changed
+    });
+}
+
+/// In place of detection in a chat window: what the main window found, and
+/// no game to show on the profile, where the main window's session shows it.
+fn detected_by_main() -> (watch::Receiver<Activity>, watch::Receiver<Scan>) {
+    (watch::channel(None).1, FROM_MAIN.subscribe())
+}
+
 /// The game the account shows it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
@@ -252,6 +278,9 @@ pub(crate) fn local_rpc_off() -> bool {
 /// hears whether a game shows, or would but for the Custom Activity before
 /// it: one detection found, one a program says or the Activity open here,
 /// unless Ignore Activities keeps it off.
+///
+/// A chat window runs neither the server nor detection, which are the main
+/// window's: that one tells it the games running ([`told_by_main`]).
 pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
@@ -265,13 +294,22 @@ pub(crate) fn start(
     let (activity, receiver) = watch::channel(None);
     // Here, not in the task: sessions count in the order they start.
     let teller = Teller::new(RUNNING.clone());
+    let chat_window = crate::service::chat_window();
     tokio::spawn(async move {
         #[cfg(any(target_os = "linux", windows))]
-        let rpc = crate::rpc::start(api.clone(), snapshots, bridge);
+        let rpc = if chat_window {
+            watch::channel(None).1
+        } else {
+            crate::rpc::start(api.clone(), snapshots, bridge)
+        };
         #[cfg(not(any(target_os = "linux", windows)))]
         let (_rpc, rpc) = watch::channel(None);
         let sources = || {
-            let (detected, scans) = crate::game_detection::start(api.clone());
+            let (detected, scans) = if chat_window {
+                detected_by_main()
+            } else {
+                crate::game_detection::start(api.clone())
+            };
             Sources {
                 custom: crate::custom_activity::start(api.clone()),
                 embedded: EMBEDDED.subscribe(),
@@ -334,7 +372,7 @@ struct Sources {
     rpc: watch::Receiver<Activity>,
     detected: watch::Receiver<Activity>,
     /// Every game detection finds running, `detected` among them.
-    scans: watch::Receiver<crate::game_detection::Scan>,
+    scans: watch::Receiver<Scan>,
     /// BadgeFarmer's game, shown as detection's would be.
     farmed: watch::Receiver<Activity>,
     ignored: watch::Receiver<Ignored>,
@@ -509,6 +547,54 @@ mod tests {
             next,
             "an old session's end is not the new one's"
         );
+    }
+
+    /// A chat window's session names the games the main window found, with the
+    /// Activity open in it, and says it looked only once that one did: the
+    /// keys that talk wait for it.
+    #[tokio::test]
+    async fn a_chat_windows_session_runs_the_games_the_main_window_tells() {
+        let (told, mut running) = watch::channel(Running::default());
+        let (embedded, embedded_rx) = watch::channel(None);
+        let (activity, mut receiver) = watch::channel(None);
+        let (_shown, share_it) = watch::channel(true);
+        let teller = Teller::new(told);
+        let _work = tokio::spawn(async move {
+            let sources = move || {
+                let (detected, scans) = detected_by_main();
+                Sources {
+                    custom: watch::channel(None).1,
+                    embedded: embedded_rx.clone(),
+                    rpc: watch::channel(None).1,
+                    detected,
+                    scans,
+                    farmed: watch::channel(None).1,
+                    ignored: watch::channel(Ignored::default()).1,
+                }
+            };
+            let (found, gaming) = (watch::channel(None).0, watch::channel(false).0);
+            share(teller, share_it, activity, &found, &gaming, sources).await;
+        });
+        embedded.send_replace(Some(Arc::new(json!({"type": 0, "name": "Putt Party"}))));
+        let before = running
+            .wait_for(|now| !now.games.is_empty())
+            .await
+            .unwrap()
+            .clone();
+        assert!(!before.looked, "the main window said nothing yet");
+        told_by_main(&["Chess".into()], true);
+        let now = running.wait_for(|now| now.looked).await.unwrap().clone();
+        assert_eq!(*now.games, ["Chess".to_owned(), "Putt Party".to_owned()]);
+        // The profile shows only what's open here: Chess is the main
+        // window's session's to show.
+        let shown = receiver.wait_for(Option::is_some).await.unwrap().clone();
+        assert_eq!(shown.unwrap()["name"], "Putt Party");
+        told_by_main(&[], true);
+        running
+            .wait_for(|now| *now.games == ["Putt Party".to_owned()])
+            .await
+            .unwrap();
+        told_by_main(&[], false);
     }
 
     #[tokio::test]

@@ -22,6 +22,7 @@ mod expressions;
 mod insights;
 mod mod_board;
 pub(crate) mod moderation;
+mod near_end;
 mod official;
 mod ownership;
 pub(crate) mod people;
@@ -233,6 +234,7 @@ pub enum Event {
     PickSound,
     SoundPicked(String, String),
     Ban(BanInput),
+    /// Bans' list was scrolled near the end of its rows built.
     BansScrolled(Scroll),
     Automod(AutomodInput),
     /// One of AutoMod's form's lists.
@@ -370,7 +372,9 @@ impl Screen {
             Some(SettingsPage::Members(page)) => {
                 urls.extend(people::member_pictures(page, &self.people, height));
             }
-            Some(SettingsPage::Invites(page)) => urls.extend(people::invite_pictures(page)),
+            Some(SettingsPage::Invites(page)) => {
+                urls.extend(people::invite_pictures(page, &self.people, height));
+            }
             Some(SettingsPage::Applications(page)) => urls.extend(applications::pictures(page)),
             Some(SettingsPage::Bans(page)) => {
                 urls.extend(moderation::ban_pictures(page, self.bans, height));
@@ -419,6 +423,7 @@ impl Screen {
                 self.community.leave();
                 if shown(cx) != before {
                     self.people.leave();
+                    self.roles.leave();
                     self.bans = None;
                     self.audit = moderation::AuditList::default();
                     // Emoji's list starts at its top again too: with the
@@ -963,7 +968,7 @@ impl<'a> View<'a> {
                 SettingsPage::Bans(page) => (self.bans_page(page), true),
                 SettingsPage::AuditLog(page) => (self.audit_page(page), true),
                 SettingsPage::Members(page) => (self.members_page(core, page, screen), true),
-                SettingsPage::Invites(page) => (self.invites_page(core, page), true),
+                SettingsPage::Invites(page) => (self.invites_page(core, page, screen), true),
                 SettingsPage::Emoji(page) => (self.emoji_page(core, page, screen), true),
                 SettingsPage::Stickers(page) => (self.stickers_page(core, page), false),
                 SettingsPage::Webhooks(page) => (self.webhooks_page(core, page), true),
@@ -1100,7 +1105,9 @@ impl<'a> View<'a> {
         }
         let mut dialogs = Vec::new();
         match &core.page {
-            Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(core, page)),
+            Some(SettingsPage::Roles(page)) => {
+                dialogs.extend(self.roles_dialogs(core, page, screen));
+            }
             Some(SettingsPage::Bans(page)) => dialogs.extend(self.ban_dialog(core, page)),
             Some(SettingsPage::Safety(page)) => dialogs.extend(self.level_dialog(core, page)),
             Some(SettingsPage::AutoMod(page)) => dialogs.extend(self.automod_dialog(page)),

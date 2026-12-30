@@ -27,7 +27,7 @@ use iced::{
 use backcord_iced_kit::i18n::tr;
 
 use super::View;
-use super::{Drop, Event, SafetyPart, message, people};
+use super::{Drop, Event, SafetyPart, message, near_end::NearEnd, people};
 use crate::{
     app::Message,
     controls::{Kind, action},
@@ -41,7 +41,7 @@ use crate::{
     sync::{MARGIN, Scroll},
     theme::Theme,
     widgets::{
-        At, Hooks, Inner, Rows, Wrap,
+        Rows, Wrap,
         press::{Role, key_button, press},
     },
 };
@@ -135,8 +135,6 @@ const EMPTY_SIDE: f32 = 44.0;
 /// the gap under each.
 const AUDIT_ROW: f32 = 70.0;
 const AUDIT_GAP: f32 = 8.0;
-/// How near its end the audit list loads older entries.
-const NEAR_END: f32 = 8.0;
 /// Room at a search field's end for its glass or its X.
 const SEARCH_END: f32 = 40.0;
 /// Where a row's lines start, and an item's indent under its line.
@@ -206,53 +204,6 @@ impl AuditList {
         let first = tops[1..].partition_point(|end| *end < offset - MARGIN);
         let last = starts.partition_point(|top| *top <= offset + part.height + MARGIN);
         (first.min(last), last)
-    }
-}
-
-/// Round what a list holds: sends `ask` once it's scrolled down to its
-/// end, and where it is once that nears the end of the part `built`. Told
-/// by the list's own place rather than its `on_scroll`, whose message for
-/// every step made the whole page again as it scrolled.
-struct NearEnd {
-    ask: Option<Message>,
-    built: Scroll,
-}
-
-/// How far down the list was at the last event.
-#[derive(Default)]
-struct Reached(Option<f32>);
-
-impl Hooks<Message> for NearEnd {
-    type State = Reached;
-
-    fn update(
-        &mut self,
-        state: &mut Reached,
-        _: &iced::Event,
-        at: At,
-        shell: &mut iced::advanced::Shell<'_, Message>,
-        child: &mut Inner<'_, '_, Message>,
-    ) {
-        child.update(shell);
-        let from = at.viewport.y - at.bounds.y;
-        let down = state.0.replace(from).is_some_and(|before| from > before);
-        let height = at.viewport.height;
-        let (over, under) = (self.built.offset, self.built.offset + self.built.height);
-        if height > 0.0 && (from < over - MARGIN / 2.0 || from + height > under + MARGIN / 2.0) {
-            // Said once until the rows are built anew.
-            self.built = Scroll {
-                offset: from,
-                height,
-            };
-            shell.publish(message(Event::AuditSeen(self.built)));
-        }
-        let end = at.bounds.height - height;
-        if down
-            && from >= end - NEAR_END
-            && let Some(ask) = self.ask.take()
-        {
-            shell.publish(ask);
-        }
     }
 }
 
@@ -1086,7 +1037,8 @@ impl<'a> View<'a> {
             .into()
         } else {
             let pitch = BAN_ROW + BAN_GAP;
-            let (first, last) = bans_in_view(shown.len(), self.s.bans, self.cx.look.window.height);
+            let height = self.cx.look.window.height;
+            let (first, last) = bans_in_view(shown.len(), self.s.bans, height);
             let mut rows = Rows::new(shown.len() as f32 * pitch - BAN_GAP);
             for (index, ban_) in shown.iter().enumerate().take(last).skip(first) {
                 rows.push(
@@ -1098,10 +1050,15 @@ impl<'a> View<'a> {
             }
             let (ground, line) = (theme.wash(0.02), theme.line);
             container(
-                scroll_view(rows)
-                    .id(iced::widget::Id::new(BANS_LIST))
-                    .on_scroll(|viewport| message(Event::BansScrolled(Scroll::of(viewport))))
-                    .height(Length::Fill),
+                scroll_view(Wrap::new(
+                    rows,
+                    NearEnd::new(
+                        self.s.bans.unwrap_or(Scroll::new(height)),
+                        Event::BansScrolled,
+                    ),
+                ))
+                .id(iced::widget::Id::new(BANS_LIST))
+                .height(Length::Fill),
             )
             .padding(8)
             .style(move |_| container::Style {
@@ -1503,9 +1460,12 @@ impl<'a> View<'a> {
             // One that failed waits for Try Again, not for the scroll.
             let wants = page.older && !fetching && !page.older_failed;
             let ask = wants.then(|| audit(AuditInput::More));
-            scroll_view(Wrap::new(rows, NearEnd { ask, built: part }))
-                .height(Length::Fill)
-                .into()
+            scroll_view(Wrap::new(
+                rows,
+                NearEnd::new(part, Event::AuditSeen).ask(ask),
+            ))
+            .height(Length::Fill)
+            .into()
         };
         // Opened from Mod View, only what was done to its member shows.
         let of = page.of.as_ref().map(|(_, name)| {

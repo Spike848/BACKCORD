@@ -506,7 +506,10 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         .into_iter()
         .filter(|icon| wanted.is_empty() || name(*icon).to_lowercase().contains(&wanted))
         .collect();
-    found.sort_by_key(|icon| !kept.contains_key(&name(*icon)));
+    // With no picture kept they're in order, and each name is printed once.
+    if !kept.is_empty() {
+        found.sort_by_cached_key(|icon| !kept.contains_key(&name(*icon)));
+    }
     // A search finds among them all; else the first, or all with Show more.
     let all = !wanted.is_empty() || SHOW_ALL.get();
     let more = found.len().saturating_sub(LISTED);
@@ -629,6 +632,28 @@ mod tests {
         assert_eq!(frame[3], 0, "the top left corner is see-through");
         let middle = ((CUSTOM_SIDE / 2 * CUSTOM_SIDE + CUSTOM_SIDE / 2) * 4) as usize;
         assert_eq!(&frame[middle..middle + 4], &[0, 0, 255, 255]);
+    }
+
+    /// The icons with a picture of one's own come first in the list, the
+    /// others staying as they were.
+    #[test]
+    fn an_icon_with_a_picture_is_listed_first() {
+        let (mut app, _folder) = crate::tests::preview();
+        let last = name(Icon::ALL[Icon::ALL.len() - 1]);
+        let listed = |app: &App, name: &str| {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(800.0, 3000.0),
+                column(settings(app.ctx())),
+            );
+            ui.find(name).is_ok()
+        };
+        let [first, cut] = [0, LISTED - 1].map(|at| name(Icon::ALL[at]));
+        assert!(listed(&app, &first) && listed(&app, &cut) && !listed(&app, &last));
+        let icons = &mut app.layout.prefs.custom_icons;
+        icons.insert(last.clone(), "none.png".to_owned());
+        assert!(listed(&app, &last) && listed(&app, &first));
+        assert!(!listed(&app, &cut), "it took the last place");
     }
 
     /// Its header claims 65535 by 65535, 16 GB a frame.

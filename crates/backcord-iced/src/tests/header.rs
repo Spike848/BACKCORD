@@ -57,6 +57,79 @@ fn pinned_messages_show_under_their_button_and_a_click_jumps_and_closes_them() {
     assert!(!shows(&app, "Pinned Messages"));
 }
 
+/// A pin added, taken off or edited has its own text laid out, and the
+/// others keep theirs; only those that show are.
+#[test]
+fn only_the_pins_that_changed_are_laid_out_again() {
+    use std::sync::Arc;
+    let (mut app, _folder) = preview();
+    let pin = |app: &mut crate::app::App, pinned: Vec<ChatMessage>| {
+        change(app, |state| {
+            let room = state.selected.clone().expect("an open room");
+            state.pins = Some(Pins {
+                room,
+                messages: Some(Ok(pinned)),
+                ..Default::default()
+            });
+        });
+        let laid = app.popovers.laid_pins().iter();
+        laid.map(|found| (found.message.item.clone(), found.body.clone()))
+            .collect::<Vec<_>>()
+    };
+    let (a, b, c) = (said("a", "One"), said("b", "Two"), said("c", "Three"));
+    let first = pin(&mut app, vec![a.clone(), b, c]);
+    // One new on top, one gone and one edited.
+    let edited = said("c", "Three, edited");
+    let then = pin(&mut app, vec![said("new", "Zero"), a, edited]);
+    let items: Vec<&str> = then.iter().map(|(item, _)| item.as_str()).collect();
+    assert_eq!(items, ["new", "a", "c"]);
+    assert!(Arc::ptr_eq(&then[1].1, &first[0].1), "a reads as before");
+    assert!(!Arc::ptr_eq(&then[2].1, &first[2].1), "c was edited");
+    assert!(shows(&app, "Three, edited") && !shows(&app, "Two"));
+    let many = (0..60).map(|n| said(&format!("p{n}"), "Many")).collect();
+    assert_eq!(pin(&mut app, many).len(), 50, "those that show");
+}
+
+/// The box says whether its popout has rows, and which is lit, as the whole
+/// popout does, without the people and channels it suggests.
+#[test]
+fn the_search_box_knows_its_popouts_rows_without_gathering_them() {
+    use crate::search_popout::{Shown, first_lit, has_rows, outline, shown};
+    let (app, _folder) = in_general();
+    let state = app.client.state();
+    let mut searching = crate::search::Searching::default();
+    let mut lit = 0;
+    for text in [
+        "",
+        "trip",
+        "2024-05-01",
+        "from:",
+        "from:nobody-at-all",
+        "in:gen",
+        "has:",
+        "has:li",
+        "before:",
+        "trip from:",
+        "pinned:",
+    ] {
+        for jumping in [false, true] {
+            searching.text = text.into();
+            searching.caret = text.len();
+            searching.jumping = jumping;
+            let whole = shown(&searching, state, &["an old one".into()]);
+            let part = outline(&searching, state);
+            let rows = matches!(whole, Some(Shown::Rows(_)));
+            assert_eq!(has_rows(&searching, state), rows, "{text:?}");
+            assert_eq!(first_lit(part.as_ref()), first_lit(whole.as_ref()));
+            let calendar =
+                |shown: &Option<Shown>| matches!(shown, Some(Shown::Calendar { .. } | Shown::Jump));
+            assert_eq!(calendar(&part), calendar(&whole), "{text:?}");
+            lit += usize::from(first_lit(part.as_ref()).is_some());
+        }
+    }
+    assert!(lit > 0, "some light their first answer");
+}
+
 /// A pin Mass Mention Shield covers in the chat is covered on its card,
 /// until it's shown there or the shield is off.
 #[test]

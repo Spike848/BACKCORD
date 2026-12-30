@@ -6,12 +6,12 @@
 //! row, with Security Actions' pause.
 
 use crate::widgets::scroll_view;
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 use backcord_core::{
     application::{
-        Action, InviteInput, InvitesPage, MEMBER_PAGE_SIZES, MemberInput, MembersPage, PAUSE_HOURS,
-        ServerSettings,
+        Action, InviteInput, InvitesPage, KeptRoles, MEMBER_PAGE_SIZES, MemberInput, MembersPage,
+        PAUSE_HOURS, ServerSettings,
     },
     chat::{JoinMethod, ListedMember, Permission, ServerRole},
     clock,
@@ -22,7 +22,9 @@ use iced::{
 };
 
 use super::View;
-use super::{Drop, Event as Settings, Screen, message, moderation, roles::role_colour};
+use super::{
+    Drop, Event as Settings, Screen, message, moderation, near_end::NearEnd, roles::role_colour,
+};
 use crate::{
     app::Message,
     controls::{self, Kind, action},
@@ -36,7 +38,7 @@ use crate::{
     style::{edge, faded, rounded},
     sync::Scroll,
     theme::Theme,
-    widgets::{Hover, RightPress, Rows},
+    widgets::{Hover, RightPress, Rows, Wrap},
 };
 
 /// A member's and an invite's row, and the avatars in them.
@@ -105,14 +107,16 @@ pub(crate) const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 pub(super) const MEMBERS_LIST: &str = "members-list";
 
 /// Members' own: what's typed in the search and what was sent of it, the
-/// typing's count (only the last settling searches), and the list's
-/// viewport.
+/// typing's count (only the last settling searches), and the part of the
+/// list, Members' or Invites', its rows were last built for.
 #[derive(Default)]
 pub struct Local {
     typed: String,
     sent: String,
     typing: u64,
     scroll: Option<Scroll>,
+    /// The server's roles, which every row reads.
+    roles: RefCell<KeptRoles>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +125,7 @@ pub enum Event {
     /// The typing numbered so stopped long enough ago.
     Settled(u64),
     Enter,
+    /// The list was scrolled near the end of its rows built.
     Scrolled(Scroll),
     /// A member's menu, from More Options or a right click, where the
     /// pointer was pressed.
@@ -178,9 +183,18 @@ pub fn member_pictures(page: &MembersPage, local: &Local, height: f32) -> Vec<St
         .collect()
 }
 
-/// The inviters' pictures.
-pub fn invite_pictures(page: &InvitesPage) -> Vec<String> {
-    page.invites
+/// The invites' rows in view.
+fn invites_in_view(page: &InvitesPage, local: &Local, height: f32) -> (usize, usize) {
+    local
+        .scroll
+        .unwrap_or(Scroll::new(height))
+        .range(page.invites.len(), INVITE_ROW, 0.0)
+}
+
+/// The inviters' pictures, of the invites' rows in view.
+pub fn invite_pictures(page: &InvitesPage, local: &Local, height: f32) -> Vec<String> {
+    let (first, last) = invites_in_view(page, local, height);
+    page.invites[first..last]
         .iter()
         .filter_map(|invite| invite.inviter.as_ref())
         .map(|inviter| inviter.avatar.clone())
@@ -667,7 +681,7 @@ impl<'a> View<'a> {
             };
             table = table.push(container(body).height(Length::Fill).clip(true));
         } else {
-            let roles = app.server_roles(&core.server);
+            let roles = app.server_roles_kept(&core.server, &mut screen.people.roles.borrow_mut());
             let now = clock::now_ms();
             let gives_roles = app.may(&core.server, Permission::ManageRoles);
             let (first, last) = in_view(page, &screen.people, self.cx.look.window.height);
@@ -695,9 +709,8 @@ impl<'a> View<'a> {
                 );
             }
             table = table.push(
-                scroll_view(rows)
+                scroll_view(Wrap::new(rows, self.near_end(&screen.people)))
                     .id(iced::widget::Id::new(MEMBERS_LIST))
-                    .on_scroll(|viewport| local(Event::Scrolled(Scroll::of(viewport))))
                     .height(Length::Fill),
             );
         }
@@ -724,6 +737,14 @@ impl<'a> View<'a> {
             parts = parts.push(self.selection_bar(core, page));
         }
         parts.into()
+    }
+
+    /// Round the list's rows, which says once they're scrolled past.
+    fn near_end(self, local: &Local) -> NearEnd {
+        let top = Scroll::new(self.cx.look.window.height);
+        NearEnd::new(local.scroll.unwrap_or(top), |part| {
+            Settings::MemberLocal(Event::Scrolled(part))
+        })
     }
 
     /// Whether the page has room for every part of a table.
@@ -1215,10 +1236,12 @@ impl<'a> View<'a> {
     /// Invites: Pause or Enable Invites and Create Invite Link, then the
     /// invites, each counting down to when it expires and revoked by the
     /// X its row shows under the pointer; dimmed while invites are paused.
+    /// Only the rows in view and a little beyond are built.
     pub(super) fn invites_page(
         self,
         core: &'a ServerSettings,
         page: &'a InvitesPage,
+        screen: &'a Screen,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let app = &self.cx.app;
@@ -1307,14 +1330,19 @@ impl<'a> View<'a> {
             return parts.into();
         }
         let headings = invite_headings(self.cx.look);
-        let roles = app.server_roles(&core.server);
+        let roles = app.server_roles_kept(&core.server, &mut screen.people.roles.borrow_mut());
         let alpha = if paused { PAUSED } else { 1.0 };
-        let list = column(
-            page.invites
-                .iter()
-                .map(|listed| self.invite_row(listed, &roles, alpha)),
-        )
-        .width(Length::Fill);
+        let (first, last) = invites_in_view(page, &screen.people, self.cx.look.window.height);
+        let mut list = Rows::new(page.invites.len() as f32 * INVITE_ROW);
+        for (index, listed) in page.invites.iter().enumerate().take(last).skip(first) {
+            list.push(
+                crate::app::key(&listed.code),
+                index as f32 * INVITE_ROW,
+                INVITE_ROW,
+                self.invite_row(listed, &roles, alpha),
+            );
+        }
+        let list = Wrap::new(list, self.near_end(&screen.people));
         parts
             .push(headings)
             .push(scroll_view(list).height(Length::Fill))

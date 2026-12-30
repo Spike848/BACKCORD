@@ -819,6 +819,7 @@ pub fn finished(
         | Done::Pinned { room, .. }
         | Done::Picture { room, .. }
         | Done::FirstFrame { room, .. }
+        | Done::OwnPicture { room, .. }
         | Done::Image { room, .. }
         | Done::Saved { room, .. }
         | Done::Copied { room, .. }
@@ -1081,6 +1082,14 @@ pub fn finished(
         }
         (Done::FirstFrame { url, frame, .. }, Some(channel)) => {
             changed = channel.first_frame(url, frame);
+        }
+        (
+            Done::OwnPicture {
+                nonce, at, picture, ..
+            },
+            Some(channel),
+        ) => {
+            changed = channel.own_picture(&nonce, at, picture);
         }
         (Done::Failed { message, .. }, Some(_)) => {
             let _ = events.send(Event::RoomError { room, message });

@@ -2192,3 +2192,143 @@ fn the_call_grid_hides_your_camera_those_without_one_and_the_names() {
     assert_eq!(again.layout.voice.show_self_video, Some(false));
     assert!(again.layout.voice.hide_tile_names);
 }
+
+/// The preview's call with `count` people more, "Person 0" and on, in a
+/// grid that scrolls, its tiles in their places already.
+fn grid_of(count: usize) -> (App, tempfile::TempDir) {
+    let (mut app, folder, _) = in_call();
+    change(&mut app, |state| {
+        let first = state.voice.participants[0].clone();
+        let people = (0..count).map(|at| {
+            let mut person = first.clone();
+            person.id = format!("person-{at}");
+            person.person.clone_from(&person.id);
+            person.user = format!("Person {at}");
+            person.local = false;
+            person
+        });
+        state.voice.participants.extend(people);
+    });
+    settled(&mut app);
+    (app, folder)
+}
+
+/// The tiles are where they were: none glides from another place.
+fn settled(app: &mut App) {
+    *app.call.glides.get_mut() = crate::call::Glides::default();
+}
+
+/// The people whose tiles are built, in view or not.
+fn built(app: &App) -> std::collections::BTreeSet<String> {
+    use super::{Candidate, Settings, Simulator};
+    let room = crate::call::stage::stage_room(app);
+    let stage = crate::call::stage::stage_view(app);
+    let mut ui = Simulator::with_size(Settings::default(), room, stage);
+    let mut built = std::collections::BTreeSet::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text { content, .. } = candidate
+            && content.starts_with("Person ")
+        {
+            built.insert(content.to_owned());
+        }
+        None::<()>
+    });
+    built
+}
+
+/// Those whose tiles are in sight, or within `beyond` of it.
+fn near(app: &App, beyond: f32) -> std::collections::BTreeSet<String> {
+    use crate::call::stage::{Slot, on_stage, stage, stage_room};
+    let (slots, _, tiles, _) = stage(app);
+    let height = stage_room(app).height;
+    let top = app.call.scrolled;
+    let people = on_stage(&app.client.state().voice);
+    slots
+        .iter()
+        .zip(&tiles)
+        .filter(|(_, tile)| tile.y < top + height + beyond && tile.y + tile.height > top - beyond)
+        .filter_map(|(slot, _)| match slot {
+            Slot::Person(at) => Some(people[*at].user.clone()),
+            _ => None,
+        })
+        .filter(|name| name.starts_with("Person "))
+        .collect()
+}
+
+/// Of a large call's tiles only those near the grid's viewport are built,
+/// wherever it's scrolled to: all in sight, and as far beyond as a scroll
+/// goes before it's told. All while they move to new places.
+#[test]
+fn a_large_calls_grid_builds_the_tiles_near_its_viewport() {
+    use crate::call::stage::{stage, stage_room};
+    let (mut app, _folder) = grid_of(80);
+    let most = stage(&app).3 - stage_room(&app).height;
+    assert!(most > 1000.0, "it scrolls: {most}");
+    for scrolled in [0.0, most / 2.0, most] {
+        let _ = crate::call::update(&mut app, Event::Scrolled(scrolled));
+        let built = built(&app);
+        let must = near(&app, crate::widgets::SETTLE_STEP);
+        assert!(!must.is_empty());
+        assert!(built.is_superset(&must), "at {scrolled}: {built:?}");
+        assert_eq!(built, near(&app, crate::sync::MARGIN), "at {scrolled}");
+        assert!(built.len() < 80, "{} at {scrolled}", built.len());
+    }
+}
+
+/// The offsets the grid's scroll is told at: as each tile comes into sight
+/// or leaves it, as its camera's pictures are asked for and let go.
+#[test]
+fn a_tile_into_sight_is_an_edge_of_the_grids_scroll() {
+    use crate::call::stage::{shown_at, sight_edges};
+    let tiles: Vec<Rectangle> = (0..40_u16)
+        .map(|at| {
+            let (column, row) = (f32::from(at % 3), f32::from(at / 3));
+            Rectangle::new(
+                Point::new(column * 310.0, row * 175.0),
+                Size::new(302.0, 167.0),
+            )
+        })
+        .collect();
+    let height = 600.0;
+    let edges = sight_edges(&tiles, height);
+    let seen = |scrolled: f32| -> Vec<bool> {
+        tiles
+            .iter()
+            .map(|tile| shown_at(*tile, scrolled, height, 1.0).is_some())
+            .collect()
+    };
+    for step in 0..3000_u16 {
+        let (from, to) = (f32::from(step) * 0.5, f32::from(step) * 0.5 + 0.5);
+        let passed = edges.iter().any(|edge| (from..=to).contains(edge));
+        assert!(passed || seen(from) == seen(to), "from {from} to {to}");
+    }
+}
+
+/// What a view of a call of 50 costs, built and laid out, with every tile
+/// built, as before, and with those near its viewport.
+#[test]
+#[ignore = "measures a large call's view; run it by name with --ignored --nocapture"]
+fn large_call_view_cost() {
+    use super::{Settings, Simulator};
+    let (mut app, _folder) = grid_of(50);
+    let mut time = |all: bool| {
+        crate::call::stage::ALL_TILES.set(all);
+        settled(&mut app);
+        let mut times: Vec<std::time::Duration> = (0..100)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                drop(Simulator::with_size(
+                    Settings::default(),
+                    app.shell.frame,
+                    app.view(),
+                ));
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        times[times.len() / 2]
+    };
+    let (before, after) = (time(true), time(false));
+    crate::call::stage::ALL_TILES.set(false);
+    println!("a call of 50, view and layout: before {before:?}, after {after:?}");
+}

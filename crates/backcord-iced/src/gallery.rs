@@ -70,6 +70,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     for message in state.messages.iter().rev() {
         for (index, attachment) in message.attachments.iter().enumerate() {
             if (attachment.image || attachment.video)
+                && message.opens_pictures()
                 && !attachment.spoiler
                 && !crate::message::attachments::covered(ctx, message, index)
             {

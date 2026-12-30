@@ -138,6 +138,12 @@ its standard output:
 - `hidden`, with a number, says that every other window hides its chats, as
   the window asked for the time numbered so (`Hide`, below): it may share a
   screen;
+- `games`, with their names as JSON and whether it looked for them yet, says
+  which games run, as the window opens and as that changes
+  (`chatwin::tell_games`): the per-game settings of a call in the window go
+  by them. The window's own session looks for none, starts no local RPC server
+  and shows no game on the profile, which the main window's session does. An
+  Activity open in the chat window counts there as before;
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -181,6 +187,16 @@ ends first, the chat windows end too: the messages already queued are in
 `discord-auto-delete.json` for the next start, and one sent in the moment
 between isn't deleted.
 
+A chat window opens its conversation as soon as it's listed, from the list
+kept on this computer before Discord answers (`Application::open_window_room`),
+and shows nothing until then: the first DM, which the main window starts on,
+would be loaded and could be marked read. A thread that isn't listed is asked
+for once the account is online; a conversation that can't be opened says so.
+Until it's online the window hushes nothing in the main one. What the main
+window keeps on disk for both isn't read ahead again: the GIF picker's home
+(unless GIF Provider has another provider, whose home isn't kept), the servers'
+icons and the Shop's catalog. Each is read as its picker or the Shop opens.
+
 Changes to `chatwin.json` wait in memory and one thread writes them
 (`chatwin::keep`), so the window never waits for the disk: a place a second
 after the window stops, the rest at once, and all of it before BACKCORD ends.
@@ -188,7 +204,8 @@ The main window and each chat window are processes of their own, so each holds
 `chatwin.lock` from reading the file to writing it. It also lists the windows open (`open`). A window closed by its
 own close button leaves the list; one that ends with BACKCORD stays in it.
 With the gear's **Open chat windows again at startup** on, the main window
-opens those listed once the account is online; with it off, the list is
+opens those listed once the account is online, one after another a moment
+apart (`chatwin::open_next`); with it off, the list is
 emptied then. **New chat windows stay on top** is Stay on Top for a
 conversation that has no place kept yet.
 
@@ -213,9 +230,9 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 ## Limits
 
 - Each chat window is a gateway session and a client's worth of memory.
-- Per-game settings hold in a chat window's own call too: its session looks
-  for games as the main one's does. The rules are those of when it opened, as
-  every setting is.
+- Per-game settings hold in a chat window's own call too, by the games the
+  main window finds (`games`, above). The rules are those of when it opened,
+  as every setting is.
 - A call answered or started in a chat window lives in that process and ends
   with the window, but for a graphics card lost (above). An incoming call
   shows in the main window and in each chat window. Rejoin Voice is the main window's: a chat window opened during

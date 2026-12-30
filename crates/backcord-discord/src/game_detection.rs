@@ -187,6 +187,47 @@ struct Identity {
     started: u64,
 }
 
+/// How long a process is asked for its path and its user at each scan, in
+/// seconds, while it doesn't tell both, and how often after: it's likely a
+/// protected one, which never does.
+const SETTLE: u64 = 60;
+
+/// Whether a process is asked for its path and its user once, not at each
+/// scan: on Windows, where one keeps its program while it runs. Elsewhere
+/// exec() gives the same process another.
+const ASKED_ONCE: bool = cfg!(target_os = "windows");
+
+/// A process whose path and user are known, or likely never will be: while
+/// the same one runs, it isn't asked for them again before `until`.
+struct Settled {
+    started: u64,
+    name: u64,
+    /// In Unix seconds.
+    until: u64,
+}
+
+impl Settled {
+    fn is(&self, process: &sysinfo::Process) -> bool {
+        self.started == process.start_time() && self.name == name_hash(process)
+    }
+}
+
+fn name_hash(process: &sysinfo::Process) -> u64 {
+    let mut hash = DefaultHasher::new();
+    process.name().hash(&mut hash);
+    hash.finish()
+}
+
+/// Until when a process started at `started`, asked for its `path` and its
+/// user at `now`, isn't asked again, all in seconds; none for the next scan,
+/// as one just started may not have a path yet.
+fn settled_until(path: Option<&Path>, user_known: bool, started: u64, now: u64) -> Option<u64> {
+    if user_known && path.is_some_and(|path| !path.as_os_str().is_empty()) {
+        return Some(u64::MAX);
+    }
+    (now.saturating_sub(started) >= SETTLE).then_some(now + SETTLE)
+}
+
 struct Known {
     started: u64,
     fingerprint: u64,
@@ -307,8 +348,17 @@ struct Detector {
     catalog: Catalog,
     steam: steam::Steam,
     steam_roots: Vec<PathBuf>,
+    /// What Steam's manifests said when last read.
+    manifests: steam::Manifests,
     next_steam: Instant,
     known: HashMap<u32, Known>,
+    /// The processes, this user's and others', not asked again
+    /// ([`ASKED_ONCE`]), and the generation they were asked in: what's to
+    /// be recognised anew needs its path again.
+    settled: HashMap<u32, Settled>,
+    settled_in: u64,
+    /// This user, as BACKCORD's own process says.
+    me: Option<sysinfo::Uid>,
     selection: Selection,
     present: Present,
     /// The names of every game running, as the last scan left them.
@@ -446,8 +496,12 @@ impl Detector {
             catalog,
             steam: steam::Steam::default(),
             steam_roots,
+            manifests: steam::Manifests::default(),
             next_steam: Instant::now(),
             known: HashMap::new(),
+            settled: HashMap::new(),
+            settled_in: 0,
+            me: None,
             selection: Selection::default(),
             present: Present::default(),
             running: Arc::default(),
@@ -483,9 +537,51 @@ impl Detector {
         self.present = Present::default();
     }
 
+    /// Lists the processes into `system`, each with its path and its user
+    /// but for the settled ([`Self::settled`]) at `now`, in Unix seconds;
+    /// returns those just asked.
+    fn list(&mut self, system: &mut System, now: u64) -> Vec<sysinfo::Pid> {
+        let names = ProcessRefreshKind::nothing().without_tasks();
+        let whole = names
+            // A launcher can exec() a game with the same PID/start time.
+            // One executable lookup per scan avoids stale sysinfo paths.
+            .with_exe(UpdateKind::Always)
+            .with_user(UpdateKind::OnlyIfNotSet);
+        if !ASKED_ONCE {
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, whole);
+            return Vec::new();
+        }
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, names);
+        if self.settled_in != self.generation {
+            self.settled.clear();
+            self.settled_in = self.generation;
+        }
+        self.settled.retain(|pid, settled| {
+            now < settled.until
+                && system
+                    .process(sysinfo::Pid::from_u32(*pid))
+                    .is_some_and(|process| settled.is(process))
+        });
+        let ask: Vec<sysinfo::Pid> = system
+            .processes()
+            .keys()
+            .filter(|pid| !self.settled.contains_key(&pid.as_u32()))
+            .copied()
+            .collect();
+        if !ask.is_empty() {
+            system.refresh_processes_specifics(ProcessesToUpdate::Some(&ask), false, whole);
+        }
+        ask
+    }
+
     fn scan(&mut self, now_ms: u64) -> Option<Arc<Value>> {
         if Instant::now() >= self.next_steam {
-            if let Some(steam) = steam::Steam::load(&self.steam_roots, &self.catalog, &self.steam) {
+            if let Some(steam) = steam::Steam::load(
+                &self.steam_roots,
+                &self.catalog,
+                &self.steam,
+                &mut self.manifests,
+            ) {
                 self.steam = steam;
                 self.generation = self.generation.wrapping_add(1);
             }
@@ -494,32 +590,27 @@ impl Detector {
         // A table of every process for this scan only: what lasts between
         // scans is what BACKCORD learned of each, in `known`.
         let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .without_tasks()
-                // A launcher can exec() a game with the same PID/start time.
-                // One executable lookup per scan avoids stale sysinfo paths.
-                .with_exe(UpdateKind::Always)
-                .with_user(UpdateKind::OnlyIfNotSet),
-        );
+        let asked = self.list(&mut system, now_ms / 1000);
         broadcasters::note(&system);
-        let me = sysinfo::get_current_pid()
-            .ok()
-            .and_then(|pid| system.process(pid))
-            .and_then(|p| p.user_id())
-            .cloned();
+        if self.me.is_none() {
+            self.me = sysinfo::get_current_pid()
+                .ok()
+                .and_then(|pid| system.process(pid))
+                .and_then(|p| p.user_id())
+                .cloned();
+        }
+        let me = self.me.clone();
         // Fetch command lines only for new Wine processes or catalogue rules
         // that explicitly require arguments. Never read process environments.
         let arguments: Vec<_> = system
             .processes()
             .iter()
             .filter_map(|(pid, process)| {
-                if me
-                    .as_ref()
-                    .zip(process.user_id())
-                    .is_some_and(|(me, other)| me != other)
+                if self.settled.contains_key(&pid.as_u32())
+                    || me
+                        .as_ref()
+                        .zip(process.user_id())
+                        .is_some_and(|(me, other)| me != other)
                 {
                     return None;
                 }
@@ -565,10 +656,12 @@ impl Detector {
         let mut due = Vec::new();
         self.seen = system.processes().len();
         for (pid, process) in system.processes() {
-            if me
-                .as_ref()
-                .zip(process.user_id())
-                .is_some_and(|(me, other)| me != other)
+            // A settled one is as `known` has it, or another user's.
+            if self.settled.contains_key(&pid.as_u32())
+                || me
+                    .as_ref()
+                    .zip(process.user_id())
+                    .is_some_and(|(me, other)| me != other)
             {
                 continue;
             }
@@ -625,6 +718,23 @@ impl Detector {
                     generation: self.generation,
                 },
             );
+        }
+        for pid in asked {
+            if let Some(process) = system.process(pid)
+                && let Some(until) = settled_until(
+                    process.exe(),
+                    process.user_id().is_some(),
+                    process.start_time(),
+                    now_ms / 1000,
+                )
+            {
+                let settled = Settled {
+                    started: process.start_time(),
+                    name: name_hash(process),
+                    until,
+                };
+                self.settled.insert(pid.as_u32(), settled);
+            }
         }
         let found: Vec<Found> = self
             .known
@@ -899,6 +1009,88 @@ pub(crate) mod tests {
         games.end(1 - second);
         games.scan();
         assert!(games.scan().games.is_empty());
+    }
+
+    #[test]
+    fn a_process_settles_once_its_path_and_user_are_known() {
+        let path = Path::new("C:\\Games\\Game.exe");
+        assert_eq!(settled_until(Some(path), true, 100, 101), Some(u64::MAX));
+        // Just started: Windows has no path for it yet, or none of its user.
+        assert_eq!(settled_until(Some(Path::new("")), true, 100, 101), None);
+        assert_eq!(settled_until(None, true, 100, 101), None);
+        assert_eq!(settled_until(Some(path), false, 100, 101), None);
+        // Protected ones, some without even a start, are asked now and then.
+        let old = 100 + SETTLE;
+        assert_eq!(settled_until(None, false, 100, old), Some(old + SETTLE));
+        assert_eq!(settled_until(None, false, 0, old), Some(old + SETTLE));
+    }
+
+    /// Asking each process once finds what asking all of them at each scan
+    /// does, as games start, change name and end.
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn processes_asked_once_are_recognised_as_when_asked_each_time() {
+        let mut games = Games::start(&["First", "Second"]);
+        let anew = |games: &Games| {
+            let mut detector = Detector::new(Catalog::default(), Vec::new());
+            detector.executables = games.detector.executables.clone();
+            detector.scan(crate::service::now_ms());
+            detector.running.clone()
+        };
+        // The one started last leads, and both may have the same second.
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort();
+            names
+        };
+        for _ in 0..3 {
+            assert_eq!(sorted(&games.scan().games), ["First", "Second"]);
+            assert_eq!(sorted(&anew(&games)), ["First", "Second"]);
+        }
+        let first = games.children[0].0.id();
+        assert!(games.detector.settled.contains_key(&first), "asked no more");
+        // A custom game named anew: its settled process is asked again.
+        let named = games.detector.executables.clone();
+        let entries: Vec<custom_games::CustomGame> = named
+            .iter()
+            .map(|(path, game)| custom(path, &format!("New {}", game.name)))
+            .collect();
+        games.detector.set_executables(&entries);
+        assert_eq!(sorted(&games.scan().games), ["New First", "New Second"]);
+        // Ended, it's forgotten, and the other stays.
+        games.end(0);
+        games.scan();
+        assert!(!games.detector.settled.contains_key(&first));
+        assert_eq!(*games.scan().games, ["New Second".to_owned()]);
+        assert_eq!(*anew(&games), ["New Second".to_owned()]);
+    }
+
+    /// A scan's questions to Windows: every process asked for its path and
+    /// its user, as it was, and none, as when no process is new.
+    #[test]
+    #[cfg(target_os = "windows")]
+    #[ignore = "measures what listing the processes costs; run it by name with --ignored --nocapture"]
+    fn process_list_cost() {
+        let names = ProcessRefreshKind::nothing().without_tasks();
+        let whole = names
+            .with_exe(UpdateKind::Always)
+            .with_user(UpdateKind::OnlyIfNotSet);
+        let mut times = [Vec::new(), Vec::new()];
+        let mut processes = 0;
+        for _ in 0..50 {
+            for (times, kind) in times.iter_mut().zip([whole, names]) {
+                let started = Instant::now();
+                let mut system = System::new();
+                system.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+                processes = system.processes().len();
+                times.push(started.elapsed());
+            }
+        }
+        let [before, now] = times.map(|mut times| {
+            times.sort();
+            times[times.len() / 2]
+        });
+        eprintln!("{processes} processes listed (median): {before:?} before, {now:?} now");
     }
 
     #[test]

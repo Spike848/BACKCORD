@@ -2,6 +2,7 @@
 //! kept for channels shown lately, and the subscriptions that bring them.
 
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     pin::Pin,
     sync::{Arc, RwLock},
@@ -19,7 +20,7 @@ use crate::{
     cache,
     event::Event,
     gateway::{Dispatch, Gateway},
-    member_list::{ListedMember, MemberList, Presence},
+    member_list::{ListedMember, MemberList, Presence, Told},
     message::Names,
     ready::PRIVATE,
 };
@@ -592,15 +593,21 @@ impl MemberLists {
     /// list on screen changed, which the session shows a moment later with
     /// the presences after it ([`Self::show_presences`]).
     pub(super) fn presence(&mut self, data: &Value) -> bool {
-        if let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user"]["id"].as_str())
-        {
-            for kept in &mut self.kept {
-                if kept.guild() == guild && kept.lists(user) {
-                    Arc::make_mut(kept).presence(data);
-                }
+        let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user"]["id"].as_str())
+        else {
+            return false;
+        };
+        // Read once, by the first list that has them, and shared by all.
+        let told = OnceCell::new();
+        let told = || told.get_or_init(|| Told::read(user, data));
+        for kept in &mut self.kept {
+            if kept.guild() == guild && kept.lists(user) {
+                Arc::make_mut(kept).presence(guild, user, told);
             }
         }
-        self.shown.as_mut().is_some_and(|list| list.presence(data))
+        self.shown
+            .as_mut()
+            .is_some_and(|list| list.presence(guild, user, told))
     }
 
     /// Shows the list on screen with the presences it took in.
@@ -1039,6 +1046,46 @@ mod tests {
         // Bob, in both, goes idle.
         lists.presence(&presence("10", "2"));
         assert_eq!(shared(&lists), [false, false]);
+    }
+
+    /// A presence is read once for the list on screen and those kept, which
+    /// share what it says; one that changes nothing changes no list.
+    #[tokio::test]
+    async fn a_presence_is_read_once_for_every_list() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        for readers in ["everyone", "3007946959"] {
+            let mut list = MemberList::new("10".into(), "11".into(), readers.into());
+            list.apply(&sync(readers), &mut Names::default());
+            lists.keep(list);
+        }
+        let mut shown = MemberList::new("10".into(), "12".into(), "5".into());
+        shown.apply(&sync("5"), &mut Names::default());
+        lists.shown = Some(shown);
+        let playing = json!({
+            "guild_id": "10", "user": {"id": "2"}, "status": "idle",
+            "activities": [{"type": 0, "name": "Factorio"}],
+        });
+        assert!(lists.presence(&playing));
+        assert!(!lists.presence(&playing), "the same again");
+        let names = Names::default();
+        let all = lists.kept.iter().map(|kept| &**kept).chain(&lists.shown);
+        let bobs: Vec<ListedMember> = all
+            .map(|list| list.members(None, &names).remove(0))
+            .collect();
+        assert_eq!(bobs.len(), 3);
+        for bob in &bobs {
+            assert_eq!(bob.presence, Presence::Idle);
+            assert_eq!(bob.activity.as_deref(), Some("Playing Factorio"));
+            assert!(Arc::ptr_eq(&bob.activities, &bobs[2].activities));
+        }
+        // Of another server, or with no server, it's no list's.
+        let mut elsewhere = playing.clone();
+        elsewhere["guild_id"] = json!("20");
+        elsewhere["status"] = json!("dnd");
+        assert!(!lists.presence(&elsewhere));
+        elsewhere["guild_id"] = Value::Null;
+        assert!(!lists.presence(&elsewhere));
     }
 
     #[tokio::test]

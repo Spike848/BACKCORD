@@ -42,6 +42,10 @@ const ZOOM_NOTE: Duration = Duration::from_millis(1200);
 /// go of the window's last pieces as its event loop goes on.
 const RELEASE_AFTER: Duration = Duration::from_millis(500);
 
+/// How long the graphics made ready for a window that may open
+/// ([`TrayChoice::Near`]) wait for it.
+const AHEAD_FOR: Duration = Duration::from_secs(10);
+
 /// How long after the window opens the speller is made: Windows' takes tens
 /// of milliseconds for each language, which the first frame waited for.
 const SPELLER_AFTER: Duration = Duration::from_millis(400);
@@ -128,6 +132,12 @@ pub struct Shell {
     /// down from ([`App::fit_zoom`]), until the next size told.
     pub fitted_from: Option<(Size, f32)>,
     pub tray: Option<Box<dyn Tray>>,
+    /// How many times the graphics were made ready for a window
+    /// ([`App::make_ready`]).
+    pub ahead: u64,
+    /// Memory was given back with a video or a panel still in a window of its
+    /// own: it's given back again once the last of them closes.
+    pub release_again: bool,
     /// The tray's icon is still to be made ([`App::start_tray`]).
     pub tray_due: bool,
     /// The number last put on the taskbar's icon (`Desktop::taskbar_badge`).
@@ -222,6 +232,9 @@ pub enum Event {
     Uncover,
     /// The window's memory is due to be given back.
     Release,
+    /// The graphics made ready, for the time of this count, waited long
+    /// enough for a window ([`App::make_ready`]).
+    AheadOver(u64),
     /// The window has shown for a moment: its fields' speller is made.
     Speller,
     /// A moment after the first window opened: the tray's icon is made.
@@ -639,14 +652,24 @@ impl App {
                 if crate::overlay::is_overlay(self, id) {
                     self.overlay = self.overlay.fresh();
                 }
-                crate::panel_windows::closed(self, id)
+                let closed = crate::panel_windows::closed(self, id);
+                Task::batch([closed, self.release_after_last()])
             }
             Event::Uncover => {
                 desktop::desktop().lift_curtain();
                 Task::none()
             }
             Event::Release => {
-                desktop::desktop().release_memory();
+                if self.releases() {
+                    desktop::desktop().release_memory();
+                }
+                Task::none()
+            }
+            Event::AheadOver(count) => {
+                if count == self.shell.ahead && self.waits_for_window() && iced_wgpu::let_go_ahead()
+                {
+                    return after(RELEASE_AFTER, Message::Shell(Event::Release));
+                }
                 Task::none()
             }
             Event::StartTray => {
@@ -1114,6 +1137,7 @@ impl App {
                 self.shell.token = desktop::desktop().tray_token();
                 self.open_window()
             }
+            Heard::Tray(TrayChoice::Near) => self.make_ready(),
             Heard::Tray(TrayChoice::Disconnect) => {
                 self.client.dispatch(Action::Voice(voice::Command::Leave));
                 self.sync()
@@ -1517,6 +1541,50 @@ impl App {
         self.close_window()
     }
 
+    /// Whether memory is given back now, as it's due after a window closed. Not
+    /// with the main window open again: Windows would take the pages it draws
+    /// with, to read each of them back at once.
+    pub(crate) fn releases(&mut self) -> bool {
+        if self.shell.window.is_some() {
+            return false;
+        }
+        self.shell.release_again = !self.own_windows().is_empty();
+        true
+    }
+
+    /// The last window open beside a closed main one went, and what the
+    /// renderer held for it: given back too.
+    fn release_after_last(&mut self) -> Task<Message> {
+        if !self.shell.release_again || !self.own_windows().is_empty() {
+            return Task::none();
+        }
+        self.shell.release_again = false;
+        after(RELEASE_AFTER, Message::Shell(Event::Release))
+    }
+
+    /// Whether the next window opened makes the graphics anew: none is open,
+    /// the overlay's neither, nor is a lost card waited for, which readies
+    /// them itself.
+    pub(crate) fn waits_for_window(&self) -> bool {
+        self.own_windows().is_empty() && self.overlay.id.is_none() && self.shell.lost.is_none()
+    }
+
+    /// The window may be asked for next, by a click on the tray's icon: the
+    /// graphics card's device and pipelines are made ready on a thread, as at
+    /// a start, so it shows sooner. Not asked for within [`AHEAD_FOR`], they're
+    /// let go of.
+    fn make_ready(&mut self) -> Task<Message> {
+        if !self.waits_for_window() || !crate::renderer::gpu() {
+            return Task::none();
+        }
+        iced_wgpu::start_ahead(|_| {});
+        self.shell.ahead += 1;
+        after(
+            AHEAD_FOR,
+            Message::Shell(Event::AheadOver(self.shell.ahead)),
+        )
+    }
+
     /// Closes the window to the tray: iced drops it, its renderer and its
     /// widgets, and the window's own pictures go with them.
     pub fn close_window(&mut self) -> Task<Message> {
@@ -1525,6 +1593,7 @@ impl App {
         }
         let shown = self.pictures_shown(false);
         self.client.app.window_went(shown);
+        self.shell.release_again = false;
         Task::batch([
             self.drop_window(),
             after(RELEASE_AFTER, Message::Shell(Event::Release)),

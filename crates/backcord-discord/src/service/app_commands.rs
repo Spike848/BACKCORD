@@ -292,7 +292,7 @@ impl Discord {
             .interact(&body, interaction.again_when_limited())
             .await;
         if sent.is_err() {
-            self.discard(&uploads).await;
+            self.discard(uploads);
         }
         sent?;
         let nonce = interaction.nonce();

@@ -590,6 +590,7 @@ impl Gateway {
             Some(early) => early.taken(url, bot).await,
             None => None,
         };
+        let opened_ahead = ahead.is_some();
         let mut connection = match ahead {
             Some(opened) => opened?,
             None => Connection::open(url, token).await?,
@@ -602,7 +603,6 @@ impl Gateway {
         connection.limiter = limiter;
         crate::botlogin::raw(token).clone_into(&mut connection.token);
         connection.emulated = if bot { None } else { client::emulated() };
-        let lost = connection.losing.subscribe();
         crate::gateway_stats::connected();
         reconnects.identify(Instant::now())?;
         tracing::info!(
@@ -621,7 +621,33 @@ impl Gateway {
                 "client_state": client_state,
             })
         };
-        connection.write(IDENTIFY, &identify).await?;
+        if let Err(error) = connection.write(IDENTIFY, &identify).await {
+            if !opened_ahead {
+                return Err(error);
+            }
+            // The connection opened ahead was gone, which only sending on it
+            // told: IDENTIFY didn't go, and goes on another at once.
+            tracing::debug!(%error, "the gateway connection opened ahead was gone");
+            let Connection {
+                own,
+                mut limiter,
+                token: login,
+                emulated,
+                ..
+            } = connection;
+            limiter.sent.clear();
+            connection = Connection {
+                own,
+                limiter,
+                token: login,
+                emulated,
+                ..Connection::open(url, token).await?
+            };
+            crate::gateway_stats::connected();
+            reconnects.identify(Instant::now())?;
+            connection.write(IDENTIFY, &identify).await?;
+        }
+        let lost = connection.losing.subscribe();
 
         let (commands, commands_received) = mpsc::unbounded_channel();
         let (events_sent, events) = mpsc::unbounded_channel();
@@ -1948,6 +1974,12 @@ mod tests {
         tokio::time::sleep(moment).await;
         assert_eq!(identified_on(&discord, early, None).await.0, 1);
 
+        // It was reset without a word.
+        let (early, old) = greeted(NO_HEARTBEAT).await;
+        drop(old);
+        tokio::time::sleep(moment).await;
+        assert_eq!(identified_on(&discord, early, None).await.0, 1);
+
         // Its first heartbeat is due: at the latest 100 ms after HELLO.
         let (early, _old) = greeted(Duration::from_millis(100)).await;
         tokio::time::sleep(moment * 2).await;
@@ -2018,21 +2050,35 @@ mod tests {
                         .unwrap()
                     };
                     let server = async {
-                        let (stream, _) = discord.listener.accept().await.unwrap();
-                        tokio::time::sleep(WAY).await;
-                        let socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-                        let mut peer = Peer {
-                            socket,
-                            sequence: 0,
-                            heartbeats: 0,
-                        };
-                        peer.send(json!({"op": HELLO, "d": {"heartbeat_interval": 300_000}}))
-                            .await;
-                        assert_eq!(peer.command().await["op"], IDENTIFY);
-                        let took = started.elapsed();
-                        peer.dispatch("READY", json!({"session_id": "session"}))
-                            .await;
-                        (took, peer)
+                        loop {
+                            let (stream, _) = discord.listener.accept().await.unwrap();
+                            tokio::time::sleep(WAY).await;
+                            let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
+                            else {
+                                continue;
+                            };
+                            let hello = json!({"op": HELLO, "d": {"heartbeat_interval": 300_000}});
+                            // BACKCORD drops one opened ahead that's no longer
+                            // good, such as by its random first heartbeat, and
+                            // opens another.
+                            if socket.send(Message::text(hello.to_string())).await.is_err() {
+                                continue;
+                            }
+                            let Some(Ok(Message::Text(text))) = socket.next().await else {
+                                continue;
+                            };
+                            let command: Value = serde_json::from_str(&text).unwrap();
+                            assert_eq!(command["op"], IDENTIFY);
+                            let took = started.elapsed();
+                            let mut peer = Peer {
+                                socket,
+                                sequence: 0,
+                                heartbeats: 0,
+                            };
+                            peer.dispatch("READY", json!({"session_id": "session"}))
+                                .await;
+                            break (took, peer);
+                        }
                     };
                     let (_gateway, (took, _peer)) = tokio::join!(client, server);
                     times.push(took);

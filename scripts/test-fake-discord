@@ -6,19 +6,26 @@
 # crates/backcord-discord/tests/fake_env.rs against it with an environment.
 # scripts/check runs it all, as its last step without --matrix; its --fast
 # leaves it out unless --fake is given too.
-# Usage: scripts/test-fake-discord [FILTER…], test names or parts of them
-# (`scripts/test-fake-discord forum`), passed to each test binary; in
-# backcord-core they pick among the Discord tests above alone.
-# Each fake_server test starts a fake of its own, logging to
-# target/fake-discord-TEST.log; `grep -rn '^async fn'
-# crates/backcord-discord/tests/fake_server` lists them. cargo nextest
-# runs them side by side, eight at a time (.config/nextest.toml); without
-# it, cargo test runs them one after another.
-# For the backcord-core tests it starts one fake, waits until it answers,
-# runs them with the `fast` profile, then stops it; its log is
-# target/fake-discord.log. Then it does the same for fake_env.rs, against
-# a fake running testing/envs/example.json, whose log is
-# target/fake-discord-env.log.
+# Usage: scripts/test-fake-discord [--long] [--workspace] [FILTER…]
+# FILTERs are test names or parts of them (`scripts/test-fake-discord forum`);
+# in backcord-core they pick among the Discord tests above alone.
+# --long adds the call cut a hundred times in a row, about 3 minutes, whose
+# hundred cuts four tests share out otherwise; a FILTER that names it runs it
+# too. scripts/check runs it without --fast.
+# --workspace builds as `cargo test --workspace` does, so that right after it,
+# as in scripts/check --fast, nothing is compiled again. Alone it would
+# compile the window's tests too. It's for cargo nextest.
+# Any other argument with a hyphen goes to cargo nextest, such as
+# --test-threads=2.
+# Each test has a fake Discord of its own, logging to
+# target/fake-discord-TEST.log: fake_server's, fake_interactions' and
+# fake_commands' tests start theirs, and testing/with-fake-discord starts one
+# for each of the others. `grep -rn '^async fn'
+# crates/backcord-discord/tests/fake_server` lists the first. cargo nextest
+# runs them side by side, eight at a time.
+# Without cargo nextest, cargo test runs them one after another, and
+# backcord-core's share one fake, whose log is target/fake-discord.log;
+# fake_env.rs's is target/fake-discord-env.log.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -27,7 +34,64 @@ if [[ -z "${IN_NIX_SHELL:-}" ]] && command -v nix >/dev/null; then
   exec nix develop path:./nix --command "$0" "$@"
 fi
 
+long=
+workspace=
+filters=()
+options=()
+for argument in "$@"; do
+  case $argument in
+    --long) long=1 ;;
+    --workspace) workspace=1 ;;
+    -*) options+=("$argument") ;;
+    *[!A-Za-z0-9_:]* | '')
+      echo "scripts/test-fake-discord: '$argument' isn't part of a test's name" >&2
+      exit 2
+      ;;
+    *) filters+=("$argument") ;;
+  esac
+done
+
 mkdir -p target
+
+# Every test beside the others. A folder with a space in its name can't be a
+# runner's, so there the tests run the other way.
+if command -v cargo-nextest >/dev/null && [[ $PWD != *[[:space:]]* ]]; then
+  # nextest's own words for the tests to run.
+  picked=
+  for filter in "${filters[@]}"; do
+    picked+="${picked:+ or }test(~$filter)"
+  done
+  if [[ -z $picked ]]; then
+    picked='all()'
+    [[ -n $long ]] || picked='not test(~a_call_cut_a_hundred_times)'
+  fi
+  service='binary(fake_server) or binary(fake_interactions) or binary(fake_commands) or binary(fake_env)'
+  core='package(backcord-core) and kind(lib) and test(/^(discord_text|discord_voice|discord_link)::tests::|^application::tests::(discord_account|pickers)/)'
+  programs=(--test fake_server --test fake_interactions --test fake_commands --test fake_env)
+  # Each fake takes about 100 MB with its test.
+  if [[ " ${options[*]}" != *' --test-threads'* ]]; then
+    beside=$(nproc)
+    options+=("--test-threads=$((beside < 8 ? beside : 8))")
+  fi
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  runner=CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$host")_RUNNER
+  export "$runner=bash $PWD/testing/with-fake-discord"
+  status=0
+  run() {
+    local tests=$1
+    shift
+    cargo nextest run --locked --cargo-profile fast --run-ignored only --no-fail-fast --no-tests=pass \
+      "${options[@]}" "$@" -E "($tests) and ($picked)" || status=1
+  }
+  if [[ -n $workspace ]]; then
+    run "($service) or ($core)" --workspace --lib "${programs[@]}"
+  else
+    run "$service" -p backcord-discord "${programs[@]}"
+    run "$core" -p backcord-core --lib
+  fi
+  exit "$status"
+fi
+
 fakes=()
 # Stops every fake: a stopped one's status fails `wait`, which mustn't end
 # the trap before the next.
@@ -65,14 +129,12 @@ start_fake() {
   server="http://127.0.0.1:$port"
 }
 
-if command -v cargo-nextest >/dev/null; then
-  cargo nextest run --locked --cargo-profile fast -p backcord-discord --test fake_server \
-    --test fake_interactions --test fake_commands --run-ignored only --no-fail-fast --no-tests=pass "$@"
-else
-  cargo test --locked --profile fast -p backcord-discord --test fake_server -- --ignored "$@"
-  cargo test --locked --profile fast -p backcord-discord --test fake_interactions -- --ignored "$@"
-  cargo test --locked --profile fast -p backcord-discord --test fake_commands -- --ignored "$@"
-fi
+skipped=()
+[[ -n $long ]] || ((${#filters[@]})) || skipped=(--skip a_call_cut_a_hundred_times)
+set -- "${filters[@]}"
+cargo test --locked --profile fast -p backcord-discord --test fake_server -- --ignored "${skipped[@]}" "$@"
+cargo test --locked --profile fast -p backcord-discord --test fake_interactions -- --ignored "$@"
+cargo test --locked --profile fast -p backcord-discord --test fake_commands -- --ignored "$@"
 # Among backcord-core's ignored tests ($listed), those whose names start
 # with the pattern given first and hold any FILTER, one per line. libtest
 # runs a test that matches any of its filters, so a FILTER passed beside the

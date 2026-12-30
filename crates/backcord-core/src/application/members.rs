@@ -799,7 +799,8 @@ impl Application {
 
     /// Gives a member a role or takes it away, ends their timeout, or mutes,
     /// deafens, moves or disconnects them in voice, when this account may;
-    /// Discord's GUILD_MEMBER_UPDATE or VOICE_STATE_UPDATE shows it.
+    /// Discord's GUILD_MEMBER_UPDATE or VOICE_STATE_UPDATE shows it. A role
+    /// and a server mute or deafen show at once.
     pub(super) fn change_member(
         &mut self,
         place: String,
@@ -865,6 +866,10 @@ impl Application {
                 }
                 if let MemberChange::Timeout { until_ms: None, .. } = &change {
                     self.forget_found_timeout(&server, &user);
+                }
+                // No answer comes in the preview.
+                if !self.state.preview {
+                    self.state.asked_voice.ask(&server, &user, &change);
                 }
                 return vec![Effect::Backend(Command::Discord(DiscordCommand::Member {
                     server,

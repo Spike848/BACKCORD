@@ -148,6 +148,21 @@ impl Client {
         }
     }
 
+    /// What tells the call how a stroke under way goes on, made a command by
+    /// `command`, in its turn after what was dispatched; none without a
+    /// backend that hears it.
+    pub fn tells_ink(
+        &self,
+        command: impl Fn(Vec<backcord_core::ink::Spot>) -> backcord_core::voice::Command + 'static,
+    ) -> Option<crate::call::stage::Tells> {
+        let backend = self.backend.as_ref().filter(|_| !self.app.state.preview)?;
+        let sender = backend.sender();
+        Some(Box::new(move |spots| {
+            let command = backcord_core::chat::Command::Voice(command(spots));
+            sender.send(command).is_ok()
+        }))
+    }
+
     /// The backend's runtime, for what runs beside the window.
     pub fn runtime(&self) -> &BackgroundRuntime {
         &self.runtime

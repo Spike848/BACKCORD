@@ -18,7 +18,7 @@ use iced::{
     widget::{button, container, row, text, tooltip},
 };
 
-use super::stage::{self, Pen};
+use super::stage::{self, Pen, Straight};
 use crate::{
     app::{App, Message},
     controls,
@@ -141,6 +141,8 @@ pub struct Board {
     /// It was asked for with nothing shared yet: its tile is made large
     /// once there is one.
     comes: bool,
+    /// How the stroke under way goes to the stream.
+    pub straight: Straight,
 }
 
 impl Default for Board {
@@ -151,11 +153,20 @@ impl Default for Board {
             pen: FIRST,
             folded: false,
             comes: false,
+            straight: Straight::default(),
         }
     }
 }
 
 impl Board {
+    /// Takes in what the hand drew since the window last heard of it, which
+    /// the stream has.
+    fn catch_up(&mut self) {
+        if let Some((spots, _)) = self.straight.shut() {
+            let _told = self.pages[self.page].more(spots);
+        }
+    }
+
     pub fn sheet(&self) -> &Sheet {
         &self.pages[self.page]
     }
@@ -199,6 +210,7 @@ pub fn shared(app: &App) -> bool {
 /// The whiteboard was just asked for as the stream: the page goes to its
 /// worker, and the call shows with its tile large, ready to draw on.
 pub fn started(app: &mut App) {
+    app.call.board.catch_up();
     app.client.dispatch(Action::GoToCall);
     app.video.zoom_to(stage::OWN_SCREEN, 1.0, (0.0, 0.0));
     // A tile that isn't there yet can't stay large (`stage::keep_focus`).
@@ -210,6 +222,9 @@ pub fn started(app: &mut App) {
 
 /// After the call changed: the whiteboard asked for is there, and large.
 pub fn follow(app: &mut App) {
+    if !shared(app) {
+        app.call.board.catch_up();
+    }
     let voice = &app.client.state().voice;
     if voice.active() && voice.sharing.is_none() {
         return;
@@ -221,8 +236,10 @@ pub fn follow(app: &mut App) {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let board = &mut app.call.board;
+    board.catch_up();
     let page = board.page;
     let begins = matches!(event, Event::Begin(_));
+    let draws = begins || matches!(event, Event::More(_));
     let edit = match event {
         Event::Begin(stroke) => Some(board.pages[page].begin(stroke)),
         Event::More(spots) => board.pages[page].more(spots),
@@ -253,6 +270,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         return Task::none();
     };
     app.client.dispatch(Action::Voice(Command::Board(edit)));
+    if draws {
+        // The rest of the stroke needs no message.
+        let tells = app
+            .client
+            .tells_ink(|spots| Command::Board(Edit::More(spots)));
+        app.call.board.straight.open(tells);
+    }
     let synced = app.sync();
     if begins {
         // Out of the composer: the keys undo here from now on.

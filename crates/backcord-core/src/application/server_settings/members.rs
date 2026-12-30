@@ -11,6 +11,11 @@ use crate::chat::{
 /// asks: five pages, or 250; a chunk this full may have more after it.
 pub const MEMBERS_CHUNK: usize = 250;
 
+/// For how long after they came all the members a search found are put in
+/// another order here, in milliseconds: later, Discord is asked again, as
+/// others may have joined.
+const WHOLE_FOR: u64 = 60_000;
+
 /// The page sizes Members offers, as Discord's footer does.
 pub const MEMBER_PAGE_SIZES: [usize; 4] = [12, 25, 50, 100];
 
@@ -259,6 +264,8 @@ pub struct MembersPage {
     pub indexing: bool,
     /// What Discord didn't answer, and why, until it's asked again.
     failed: Option<(MembersQuery, String)>,
+    /// When the search's first chunk came, in Unix milliseconds.
+    came: u64,
     pub filters: MemberFilters,
     /// The members selected, as they were listed, in the order chosen.
     pub selected: Vec<ListedMember>,
@@ -286,6 +293,7 @@ impl MembersPage {
             sent: Vec::new(),
             indexing: false,
             failed: None,
+            came: 0,
             filters: MemberFilters::default(),
             selected: Vec::new(),
             bulk: None,
@@ -487,10 +495,16 @@ impl MembersPage {
         }
         if query.after.is_none() {
             self.members = members;
+            self.came = crate::clock::now_ms();
         } else {
             self.members.extend(members);
         }
-        // In the order chosen, as Discord's client sorts what it fetched.
+        self.put_in_order();
+        self.page = self.page.min(self.pages() - 1);
+    }
+
+    /// In the order chosen, as Discord's client sorts what it fetched.
+    fn put_in_order(&mut self) {
         let sort = self.sort;
         self.members.sort_by(|a, b| {
             let id = |member: &ListedMember| member.person.id.parse::<u64>().unwrap_or_default();
@@ -501,7 +515,18 @@ impl MembersPage {
                 _ => b.joined.cmp(&a.joined),
             }
         });
-        self.page = self.page.min(self.pages() - 1);
+    }
+
+    /// Whether every member the search finds is here, as it found them
+    /// moments ago: nothing more to fetch, on its way or refused.
+    fn whole(&self) -> bool {
+        !self.more
+            && !self.fetching()
+            && self.failed.is_none()
+            && self
+                .total
+                .is_none_or(|total| total <= self.members.len() as u64)
+            && crate::clock::now_ms().saturating_sub(self.came) < WHOLE_FOR
     }
 
     /// `user` left the server: off the page and the selection, and counted
@@ -529,11 +554,18 @@ impl MembersPage {
         self.restart()
     }
 
+    /// Another order. All those found, just fetched, are put in it here;
+    /// else Discord is asked, whose first chunk is another in each order.
     pub(super) fn sort_by(&mut self, sort: u8) -> Option<MembersQuery> {
         if sort == self.sort || usize::from(sort) > MEMBER_SORTS.len() {
             return None;
         }
         self.sort = sort;
+        if self.whole() {
+            self.put_in_order();
+            self.page = 0;
+            return None;
+        }
         self.restart()
     }
 

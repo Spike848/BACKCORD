@@ -933,17 +933,22 @@ pub fn search_fold(text: &str) -> String {
 }
 
 impl SoundChoice {
+    /// What the search looks for its words in, each folded by
+    /// [`search_fold`]: its name, then its emoji's name and short codes.
+    pub fn words(&self) -> Vec<String> {
+        let mut words = vec![search_fold(&self.name)];
+        if let Some(emoji) = emojis::get(&self.emoji) {
+            words.push(search_fold(emoji.name()));
+            let codes = emoji.shortcodes();
+            words.extend(codes.map(|code| search_fold(&code.replace('_', " "))));
+        }
+        words
+    }
+
     /// Whether its name, or its emoji's name or short code, holds `query`,
     /// already folded by [`search_fold`]; anything does an empty one.
     pub fn matches(&self, query: &str) -> bool {
-        query.is_empty()
-            || search_fold(&self.name).contains(query)
-            || emojis::get(&self.emoji).is_some_and(|emoji| {
-                search_fold(emoji.name()).contains(query)
-                    || emoji
-                        .shortcodes()
-                        .any(|code| search_fold(&code.replace('_', " ")).contains(query))
-            })
+        query.is_empty() || self.words().iter().any(|word| word.contains(query))
     }
 }
 
@@ -1121,6 +1126,9 @@ pub enum Command {
     ReceiveLimit(ReceiveLimit),
     /// Play the soundboard sound with this id for everyone in the call.
     Soundboard(String),
+    /// The button of the soundboard sound with this id is pressed: its file is
+    /// had, if it isn't kept, before the press ends and plays it.
+    LoadSound(String),
     /// Play the soundboard sound with this id here only, to hear it first.
     PreviewSound(String),
     /// Add the soundboard sound with this id to the account's favourites,

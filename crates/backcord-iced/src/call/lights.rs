@@ -59,6 +59,15 @@ pub fn drawn(light: &Light) -> bool {
     light.drawn()
 }
 
+/// Whether `light` is lit, for what is laid out by it: asked at each redraw
+/// the window hears of, before it's drawn, which comes again once it changes.
+pub fn followed(light: &Light) -> bool {
+    if let Some((window, _)) = pictures::window() {
+        note(window, Ask::Whole);
+    }
+    light.drawn()
+}
+
 /// A ring's lamp, lit while `light` is. What is painted again alone reads it
 /// then too, outside of any drawing: its window is the one that drew it.
 pub fn lamp(light: &Light) -> Lamp {
@@ -83,6 +92,8 @@ fn changes() -> impl Stream<Item = Asks> + Send + 'static {
     stream::unfold(voice::turns(), |mut turns| async move {
         loop {
             turns.changed().await.ok()?;
+            // Voice State Export's file says who speaks, drawn or not.
+            crate::small_tools::voice_turned();
             let asks = voice::changed();
             if asks != Asks::Nothing {
                 return Some((asks, turns));

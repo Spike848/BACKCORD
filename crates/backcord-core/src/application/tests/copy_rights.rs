@@ -124,7 +124,16 @@ fn a_channels_rights_go_to_those_ticked_that_differ() {
     copy(&mut app, CopyRightsInput::Tick(all));
     // What's ticked goes, though the search no longer finds it.
     copy(&mut app, CopyRightsInput::Find("lou".into()));
-    assert_eq!(app.copy_groups()[0].targets.len(), 1);
+    let (groups, going) = app.copy_lists();
+    assert_eq!(groups[0].targets.len(), 1);
+    assert_eq!(going, 2, "counted though it no longer finds it");
+    // A category's name finds all it holds, and none is found by another.
+    copy(&mut app, CopyRightsInput::Find(" TALK ".into()));
+    let (groups, going) = app.copy_lists();
+    assert_eq!((groups[0].targets.len(), going), (3, 2));
+    copy(&mut app, CopyRightsInput::Find("nowhere".into()));
+    assert_eq!(app.copy_lists(), (vec![], 2));
+    copy(&mut app, CopyRightsInput::Find("lou".into()));
     let effects = copy(&mut app, CopyRightsInput::Go);
     assert_eq!(
         sent(&effects),

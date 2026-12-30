@@ -195,14 +195,40 @@ impl Discord {
         guild: &str,
         code: Option<&str>,
     ) -> Result<server_settings::Vanity> {
+        let _changing = self.kept_settings.changing(guild);
         let answer = self.api.modify_vanity_url(guild, code).await?;
         Ok(server_settings::parse_vanity(&answer))
     }
 
     /// A server's settings, for its Engagement and Boost Perks pages.
     pub async fn guild_settings(&self, guild: &str) -> Result<server_settings::GuildSettings> {
+        let asked = self.kept_settings.asking();
         let settings = self.api.guild(guild).await?;
-        Ok(server_settings::parse_guild(&settings))
+        let settings = server_settings::parse_guild(&settings);
+        self.kept_settings.keep(guild, &settings, asked);
+        Ok(settings)
+    }
+
+    /// A server's settings as a page opens: those another page asked for
+    /// just before, while connected and Discord hasn't said they changed,
+    /// else asked for. After a change, or to look again, there's
+    /// [`Self::guild_settings`].
+    pub async fn guild_settings_lately(
+        &self,
+        guild: &str,
+    ) -> Result<server_settings::GuildSettings> {
+        let connected = self.snapshots.borrow().status == Status::Online;
+        if let Some(kept) = self.kept_settings.get(guild).filter(|_| connected) {
+            return Ok(kept);
+        }
+        self.guild_settings(guild).await
+    }
+
+    /// Whether a server has a Custom Invite Link, by what the gateway said.
+    pub fn has_vanity(&self, guild: &str) -> bool {
+        let snapshot = self.snapshots.borrow();
+        let server = snapshot.servers.iter().find(|server| server.id == guild);
+        server.is_some_and(|server| server.vanity.is_some())
     }
 
     /// Changes a server's settings with `body`'s fields, giving them as
@@ -212,6 +238,7 @@ impl Discord {
         guild: &str,
         body: &Value,
     ) -> Result<server_settings::GuildSettings> {
+        let _changing = self.kept_settings.changing(guild);
         let settings = self.api.modify_guild(guild, body).await?;
         Ok(server_settings::parse_guild(&settings))
     }
@@ -370,6 +397,7 @@ impl Discord {
         hours: u8,
         kept: (Option<u64>, Option<u64>),
     ) -> Result<(Option<u64>, Option<u64>)> {
+        let _changing = self.kept_settings.changing(guild);
         // Pause Invites Forever: hours 0 turns on the server's old
         // INVITES_DISABLED, which has no end; any other choice takes it
         // off, a timed pause too, else invites stayed off past its end.
@@ -501,6 +529,7 @@ impl Discord {
 
     /// Sets whether a server's moderators need two-factor authentication.
     pub async fn set_mfa_level(&self, guild: &str, level: u8) -> Result<()> {
+        let _changing = self.kept_settings.changing(guild);
         self.api.set_mfa_level(guild, level).await?;
         Ok(())
     }
@@ -586,10 +615,12 @@ impl Discord {
     }
 
     /// The server's settings, roles, categories and channels as Discord has
-    /// them now, for a backup: two requests, and nothing is changed.
+    /// them now, for a backup: two requests, made together, and nothing is
+    /// changed.
     pub async fn server_backup(&self, guild: &str) -> Result<crate::server_backup::ServerBackup> {
-        let settings = self.api.guild(guild).await?;
-        let channels = self.api.guild_channels(guild).await?;
+        let (settings, channels) =
+            tokio::join!(self.api.guild(guild), self.api.guild_channels(guild));
+        let (settings, channels) = (settings?, channels?);
         let taken = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());

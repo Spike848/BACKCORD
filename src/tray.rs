@@ -43,6 +43,13 @@ pub enum Choice {
     Settings,
     Updates,
     Status(Status),
+    /// The pointer rests on the icon or presses it: the window may be asked
+    /// for next.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only Windows tells of the pointer over an icon")
+    )]
+    Near,
 }
 
 /// What the icon and its menu show.
@@ -461,7 +468,10 @@ mod linux {
 
 #[cfg(windows)]
 mod windows {
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        time::{Duration, Instant},
+    };
 
     use windows_sys::{
         Win32::{
@@ -478,7 +488,8 @@ mod windows {
                     MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW,
                     SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_NONOTIFY,
                     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CONTEXTMENU,
-                    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+                    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONUP, WM_USER,
+                    WNDCLASSW, WS_OVERLAPPED,
                 },
             },
         },
@@ -501,6 +512,61 @@ mod windows {
         /// thread, whose message loop winit runs.
         static ICON: RefCell<Option<Icon>> = const { RefCell::new(None) };
         static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+        static HOVER: Cell<Hover> = const { Cell::new(Hover::NONE) };
+    }
+
+    /// How long the pointer moves over the icon before it's taken to stay:
+    /// one on its way to another icon is gone by then.
+    const STAYS: Duration = Duration::from_millis(150);
+    /// How long without a move makes the next one a new visit.
+    const LEFT: Duration = Duration::from_secs(1);
+    /// How often a pointer that stays is told of, at most.
+    const TOLD_EVERY: Duration = Duration::from_secs(2);
+
+    /// The pointer's visit to the icon, of which the shell tells only moves.
+    #[derive(Clone, Copy)]
+    struct Hover {
+        /// When the visit began, and its last move.
+        visit: Option<(Instant, Instant)>,
+        told: Option<Instant>,
+    }
+
+    impl Hover {
+        const NONE: Self = Self {
+            visit: None,
+            told: None,
+        };
+
+        /// The pointer moved over the icon: whether to say it stays.
+        fn moved(&mut self, now: Instant) -> bool {
+            let since = match self.visit {
+                Some((since, last)) if now.duration_since(last) < LEFT => since,
+                _ => now,
+            };
+            self.visit = Some((since, now));
+            now.duration_since(since) >= STAYS && self.tells(now)
+        }
+
+        /// Whether it's time to say so again.
+        fn tells(&mut self, now: Instant) -> bool {
+            let due = self
+                .told
+                .is_none_or(|told| now.duration_since(told) >= TOLD_EVERY);
+            if due {
+                self.told = Some(now);
+            }
+            due
+        }
+    }
+
+    /// Has `HOVER` hear of the pointer, and says when it's near.
+    fn hover(heard: impl FnOnce(&mut Hover, Instant) -> bool) {
+        let mut hover = HOVER.get();
+        let near = heard(&mut hover, Instant::now());
+        HOVER.set(hover);
+        if near {
+            choose(Choice::Near);
+        }
     }
 
     struct Icon {
@@ -659,6 +725,9 @@ mod windows {
             match lparam as u32 {
                 WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => choose(Choice::Open),
                 WM_RBUTTONUP | WM_CONTEXTMENU => menu(window),
+                WM_MOUSEMOVE => hover(Hover::moved),
+                // Open comes as the button goes up.
+                WM_LBUTTONDOWN => hover(Hover::tells),
                 _ => {}
             }
             return 0;
@@ -736,7 +805,28 @@ mod windows {
 
     #[cfg(test)]
     mod tests {
-        use super::{NIM_ADD, NIM_MODIFY, put_back};
+        use std::time::{Duration, Instant};
+
+        use super::{Hover, NIM_ADD, NIM_MODIFY, put_back};
+
+        #[test]
+        fn only_a_pointer_that_stays_on_the_icon_is_near() {
+            let start = Instant::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let mut hover = Hover::NONE;
+            // On its way over it, twice.
+            for ms in [0, 40, 90, 5000, 5060, 5120] {
+                assert!(!hover.moved(at(ms)), "at {ms}");
+            }
+            assert!(hover.moved(at(5200)), "it stays");
+            assert!(!hover.moved(at(5300)), "told already");
+            assert!(!hover.tells(at(5400)), "pressed right after");
+            assert!(!hover.moved(at(6000)) && !hover.moved(at(6800)));
+            assert!(hover.moved(at(7250)), "still there");
+            // Pressed at once, it's near at once.
+            let mut pressed = Hover::NONE;
+            assert!(pressed.tells(start));
+        }
 
         #[test]
         fn an_icon_still_there_as_the_taskbar_is_made_isnt_taken_for_gone() {

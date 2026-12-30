@@ -18,7 +18,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -34,6 +34,7 @@ use backcord_core::{
     backcord_discord::{
         kept_file,
         outside_window_rest::is_snowflake,
+        own_activity,
         service::{REFUSED_LOGIN, arm_timed_for, disarm_timed_for},
     },
     extras::TimedAsk,
@@ -80,6 +81,8 @@ pub const LEAST: Size = Size::new(440.0, 360.0);
 const MOST: f32 = 16384.0;
 /// The most windows opened again at the start.
 const RESTORED: usize = 12;
+/// How long after one of them the next opens.
+const BETWEEN: Duration = Duration::from_millis(250);
 /// How long after the window last moved its place is written.
 const KEEP_AFTER: Duration = Duration::from_secs(1);
 /// How long until what couldn't be written is tried again: twice as long after
@@ -135,22 +138,85 @@ pub enum Event {
     /// A chat window: every other window hides its chats, as this one asked
     /// for the time numbered so.
     Hidden(u64),
+    /// A chat window: the games the main window found running, by name, and
+    /// whether it looked for them already. This window's per-game settings go
+    /// by them; it looks for none itself.
+    Games(Vec<String>, bool),
+    /// The main window: the games running changed.
+    GamesChanged,
+    /// The main window: the next of the windows kept from before opens.
+    OpenNext,
     /// The main window: a chat window said how the account was left there,
     /// lost the graphics card, or shares.
     SaidLeft,
 }
 
-/// The main window hears at once what its chat windows mute and deafen.
+/// The main window hears at once what its chat windows mute and deafen, and
+/// tells them the games running as they change.
 pub fn subscription() -> Option<Subscription<Message>> {
     if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
         return None;
     }
-    Some(Subscription::run(|| {
+    let left = Subscription::run(|| {
         iced::futures::stream::unfold((), |()| async {
             SAID_LEFT.notified().await;
             Some((Message::ChatWin(Event::SaidLeft), ()))
         })
-    }))
+    });
+    let games = Subscription::run(|| {
+        let mut running = own_activity::running();
+        // One that came since the windows were last told counts too.
+        running.mark_changed();
+        iced::futures::stream::unfold(running, |mut running| async move {
+            running.changed().await.ok()?;
+            Some((Message::ChatWin(Event::GamesChanged), running))
+        })
+    });
+    Some(Subscription::batch([left, games]))
+}
+
+/// Tells the chat windows the games running when they changed: their calls
+/// have per-game settings too, and looking for games in each window would
+/// find the same ones again. Nothing before this one's session began.
+pub fn tell_games(now: &own_activity::Running) {
+    if is_child()
+        || now.session == 0
+        || WINDOWS.with_borrow(HashMap::is_empty)
+        || GAMES.with_borrow(|told| told.as_ref() == Some(now))
+    {
+        return;
+    }
+    tell_all(&json_line("games", &(&*now.games, now.looked)));
+    GAMES.set(Some(now.clone()));
+}
+
+/// Tells them the games running now, if they weren't yet: after every
+/// message, as a window just opened hears of them only here.
+pub fn tell_running() {
+    if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
+        return;
+    }
+    let now = {
+        let running = games_running();
+        let now = running.borrow();
+        if GAMES.with_borrow(|told| told.as_ref() == Some(&*now)) {
+            return;
+        }
+        // Let go of before the pipes are written to, which may take a while.
+        now.clone()
+    };
+    tell_games(&now);
+}
+
+#[cfg(not(test))]
+fn games_running() -> tokio::sync::watch::Receiver<own_activity::Running> {
+    own_activity::running()
+}
+
+/// The tests' threads share nothing: each has games of its own.
+#[cfg(test)]
+fn games_running() -> tokio::sync::watch::Receiver<own_activity::Running> {
+    RUNNING.with(tokio::sync::watch::Sender::subscribe)
 }
 
 /// What a chat window asks the main one to do, which has the custom plug-ins,
@@ -838,6 +904,7 @@ pub fn signed_out(root: &Path) {
 
 /// Ends the chat windows, told `why`, and forgets they were open.
 fn close_all(root: &Path, why: &str) {
+    RESTORING.with_borrow_mut(VecDeque::clear);
     tell_all(why);
     let windows = WINDOWS.with_borrow_mut(std::mem::take);
     if !windows.is_empty() {
@@ -887,6 +954,10 @@ fn told_line(line: &str) -> Option<Event> {
         }
         "rejoin" => return serde_json::from_str(json).ok().map(Event::Rejoin),
         "hidden" => return json.parse().ok().map(Event::Hidden),
+        "games" => {
+            let told: Option<(Vec<String>, bool)> = serde_json::from_str(json).ok();
+            return told.map(|(games, looked)| Event::Games(games, looked));
+        }
         _ => {}
     }
     let mut words = line.trim().splitn(3, ' ');
@@ -943,6 +1014,8 @@ thread_local! {
     /// The Discord account the main window was last on, by user id.
     static ACCOUNT: RefCell<Option<String>> = const { RefCell::new(None) };
     static RESTORED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Those of them still to open ([`open_next`]).
+    static RESTORING: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
     /// Security's switches as the chat windows were last told them.
     static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
     /// App Lock's settings as they were last told them.
@@ -953,6 +1026,8 @@ thread_local! {
     static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// How the account was left, as they were last told it.
     static HUSHED: RefCell<Option<(String, Hushed)>> = const { RefCell::new(None) };
+    /// The games running as they were last told them.
+    static GAMES: RefCell<Option<own_activity::Running>> = const { RefCell::new(None) };
     /// What they said of it, which outlives the window that did.
     static LEFT: Arc<Left> = Arc::default();
     /// Discord was told, since it last connected, of the servers of the chat
@@ -978,10 +1053,12 @@ pub fn set_child(room: Option<&str>) {
 #[cfg(test)]
 pub fn forget_start() {
     RESTORED_ONCE.set(false);
+    RESTORING.with_borrow_mut(VecDeque::clear);
     ACCOUNT.set(None);
     WINDOWS.with_borrow_mut(HashMap::clear);
     LOCK_SET.set(None);
     HUSHED.set(None);
+    GAMES.set(None);
     PROOF.set(None);
     HEARD.set(true);
 }
@@ -1249,26 +1326,39 @@ fn write_as_asked(asked: &mpsc::Receiver<bool>) {
 /// left. The `last` time, as BACKCORD ends, another BACKCORD that's changing
 /// the file is waited for no further.
 fn write_waiting(only: Option<&Path>, last: bool) -> bool {
-    /// Held by the one writing, so an older change never lands last.
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _writing = lock(&WRITING);
-    let mut waiting = lock(&WAITING).clone();
-    waiting.retain(|waiting| only.is_none_or(|only| only == waiting.root));
+    let mut roots: Vec<PathBuf> = lock(&WAITING)
+        .iter()
+        .map(|waiting| waiting.root.clone())
+        .filter(|root| only.is_none_or(|only| only == root))
+        .collect();
+    roots.sort();
+    roots.dedup();
     let mut whole = true;
-    while let Some(first) = waiting.first() {
-        let root = first.root.clone();
-        let (here, others): (Vec<_>, Vec<_>) = waiting
-            .into_iter()
-            .partition(|waiting| waiting.root == root);
-        waiting = others;
-        if let Err(error) = change_file(&root, &here, last) {
-            tracing::warn!(%error, "could not keep the chat windows yet");
-            whole = false;
-            continue;
-        }
-        lock(&WAITING).retain(|left| here.iter().all(|done| done.number != left.number));
+    for root in roots {
+        whole &= write_folder(&root, last);
     }
     whole
+}
+
+/// Writes those waiting for `root`; whether none is left.
+fn write_folder(root: &Path, last: bool) -> bool {
+    /// Each folder's is held by the one writing there, so an older change
+    /// never lands last; and a folder that another BACKCORD holds keeps
+    /// nobody from writing to the others.
+    static WRITING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let turn = lock(&WRITING).entry(root.to_owned()).or_default().clone();
+    let _writing = lock(&turn);
+    let mut here = lock(&WAITING).clone();
+    here.retain(|waiting| waiting.root == root);
+    if here.is_empty() {
+        return true;
+    }
+    if let Err(error) = change_file(root, &here, last) {
+        tracing::warn!(%error, "could not keep the chat windows yet");
+        return false;
+    }
+    lock(&WAITING).retain(|left| here.iter().all(|done| done.number != left.number));
+    true
 }
 
 /// Makes `changes` in `root`'s `chatwin.json`, replaced whole, with no other
@@ -1386,6 +1476,7 @@ fn open_window(
         HEARD.set(false);
         // Told after this message, as `layout.json` may be behind.
         HUSHED.set(None);
+        GAMES.set(None);
         PROOF.set(None);
         keep(root, Change::Opened(room.to_owned()));
         Ok(())
@@ -1493,6 +1584,9 @@ fn spawn(root: &Path, room: &str, preview: bool, on_cpu: bool) -> std::io::Resul
 
 #[cfg(test)]
 thread_local! {
+    /// The games this test's thread finds running.
+    pub static RUNNING: tokio::sync::watch::Sender<own_activity::Running> =
+        tokio::sync::watch::channel(own_activity::Running::default()).0;
     /// The lines this test's thread wrote its chat windows.
     pub static TOLD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The chat windows this test's thread asked for.
@@ -1696,29 +1790,43 @@ pub fn sync(app: &App) -> Task<Message> {
     if !ready || !on(&app.layout.prefs) || RESTORED_ONCE.replace(true) {
         return Task::none();
     }
-    let root = app.client.root().to_owned();
-    let kept = read_kept(&root).open;
+    let root = app.client.root();
+    let kept = read_kept(root).open;
     if kept.is_empty() {
         return Task::none();
     }
     if !app.layout.prefs.chatwin_restore.unwrap_or(false) {
-        keep(&root, Change::NoneOpen);
+        keep(root, Change::NoneOpen);
         return Task::none();
     }
-    let preview = state.preview;
-    for room in kept.iter().take(RESTORED) {
-        if let Err(error) = open_window(
-            &root,
-            room,
-            preview,
-            app.lock.locked,
-            &app.layout.prefs,
-            false,
-        ) {
-            tracing::warn!(%error, "could not open a chat window again");
-        }
+    RESTORING.set(kept.into_iter().take(RESTORED).collect());
+    open_next(app)
+}
+
+/// Opens the next of the windows kept from before, and has the one after it
+/// follow in a moment: each starts a process, which this window waits for,
+/// and all at once they held it up just as it came. One the person opened
+/// meanwhile stays where it is.
+fn open_next(app: &App) -> Task<Message> {
+    if !on(&app.layout.prefs) {
+        RESTORING.with_borrow_mut(VecDeque::clear);
     }
-    Task::none()
+    let next = RESTORING.with_borrow_mut(|rooms| {
+        std::iter::from_fn(|| rooms.pop_front())
+            .find(|room| !WINDOWS.with_borrow(|windows| windows.contains_key(room)))
+    });
+    let Some(room) = next else {
+        return Task::none();
+    };
+    let (locked, prefs) = (app.lock.locked, &app.layout.prefs);
+    let preview = app.client.state().preview;
+    if let Err(error) = open_window(app.client.root(), &room, preview, locked, prefs, false) {
+        tracing::warn!(%error, "could not open a chat window again");
+    }
+    if RESTORING.with_borrow(VecDeque::is_empty) {
+        return Task::none();
+    }
+    crate::after(BETWEEN, Message::ChatWin(Event::OpenNext))
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -1728,7 +1836,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(room) = child_room() else {
                 return Task::none();
             };
-            app.client.dispatch(Action::OpenChat(room));
+            OWN.with_borrow_mut(|own| own.shown = true);
+            // Listed on this computer, it's open since before Discord
+            // answered: opened again, it would load again.
+            if app.client.state().selected.as_ref() != Some(&room) {
+                app.client.dispatch(Action::OpenChat(room));
+            }
             app.sync()
         }
         Event::Front if is_child() => {
@@ -1820,6 +1933,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             OWN.with_borrow_mut(|own| own.commands = commands);
             Task::none()
         }
+        Event::Games(games, looked) if is_child() => {
+            own_activity::told_by_main(&games, looked);
+            Task::none()
+        }
+        Event::OpenNext if !is_child() => {
+            let next = open_next(app);
+            Task::batch([next, app.sync()])
+        }
+        Event::GamesChanged => {
+            tell_running();
+            Task::none()
+        }
         Event::Hushed(user, left) if is_child() => {
             app.layout.hushed.insert(user, left);
             app.sync()
@@ -1834,6 +1959,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::SaidLeft
         | Event::Hidden(_)
+        | Event::Games(..)
+        | Event::OpenNext
         | Event::Front
         | Event::ParentGone
         | Event::Close
@@ -2046,7 +2173,10 @@ pub fn tell_main(app: &App) {
         return;
     }
     let state = app.client.state();
+    // What's kept of its conversation shows before Discord answers, and has
+    // none of the messages that come meanwhile.
     let front = app.shell.focused
+        && OWN.with_borrow(|own| own.shown)
         && !app.lock.locked
         && !crate::call::dm::screen_over(app)
         && state.selected == child_room();
@@ -2501,7 +2631,9 @@ mod tests {
         let root = folder.path();
         let on_disk = || kept_file::read::<Kept>(&root.join(FILE)).open;
         keep(root, Change::Opened("10".into()));
-        let theirs = kept_file::hold(&root.join(LOCK), Duration::ZERO).expect("nobody has it");
+        // A program another test starts just then has the lock `keep` let go
+        // of open too, until it runs.
+        let theirs = kept_file::hold(&root.join(LOCK), HOLD_WAIT).expect("nobody has it");
         let started = Instant::now();
         hand(root, Change::Closed("10".into()));
         hand(root, Change::Opened("11".into()));

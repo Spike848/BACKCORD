@@ -128,22 +128,28 @@ fn a_dialog_in_settings_closing_goes_with_them_and_leaves_nothing() {
     // It moves here, as in the window.
     come::set_arrivals(true);
     motion::set_reduce_motion(false);
+    // From frame to frame on a clock of its own: on a busy machine, or as
+    // the drawing waits for another test's corners, more time than the
+    // dialog takes to go passed between two.
+    let mut now = std::time::Instant::now();
     // How much of the dialog is drawn going after a frame.
-    let after_frame = |app: &App, came_in: bool| {
-        let before = std::time::Instant::now();
+    let mut after_frame = |app: &App, came_in: bool| {
+        now += std::time::Duration::from_millis(16);
+        motion::hold_time(Some(now));
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
         let mut frame = || {
-            let now = iced::window::Event::RedrawRequested(std::time::Instant::now());
-            ui.simulate([iced::Event::Window(now)]);
+            let redraw = iced::window::Event::RedrawRequested(std::time::Instant::now());
+            ui.simulate([iced::Event::Window(redraw)]);
             let _ = super::drawn(&mut ui);
         };
         frame();
         if came_in {
-            std::thread::sleep(std::time::Duration::from_millis(600));
+            now += std::time::Duration::from_millis(600);
+            motion::hold_time(Some(now));
             frame();
         }
-        ghost::still_open("settings-extra", 0, before)
+        ghost::still_open("settings-extra", 0, now)
     };
     assert_eq!(after_frame(&app, true), 0.0, "open");
     let _ = app.update(bulk(false));
@@ -157,6 +163,7 @@ fn a_dialog_in_settings_closing_goes_with_them_and_leaves_nothing() {
     }
     let _ = app.update(Message::PopupGone(Popup::Layer(Layer::Settings)));
     assert_eq!(after_frame(&app, false), 0.0, "nothing after them");
+    motion::hold_time(None);
 }
 
 /// Settings opened again as they close are the new ones, opening: the

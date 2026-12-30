@@ -285,16 +285,11 @@ fn members_pages_through_discords_chunks_and_drops_late_answers() {
     // Newest first, as Discord's sort 0.
     assert_eq!(page.members[0].person.id, "8");
 
-    // Joined Discord, oldest first: by id.
+    // Joined Discord, oldest first: by id. Both that match are here, so
+    // Discord isn't asked again.
     let sorted = app.dispatch(Action::Members(MemberInput::Sort(4)));
-    let query = searched(&sorted).cloned().unwrap();
-    assert_eq!(query.sort, 4);
-    app.apply(Event::MembersFound {
-        server: SERVER.into(),
-        query,
-        result: Ok((vec![member(9, 3), member(8, 2)], None)),
-    });
-    assert_eq!(members(&app).members[0].person.id, "8");
+    assert_eq!(searched(&sorted), None);
+    assert_eq!(members(&app).members[0].person.id, "7");
 
     // A bigger page keeps the first member shown in view.
     assert_eq!(
@@ -303,6 +298,50 @@ fn members_pages_through_discords_chunks_and_drops_late_answers() {
     );
     app.dispatch(Action::Members(MemberInput::PageSize(25)));
     assert_eq!(members(&app).page_size, 25);
+}
+
+/// Another order of a list that's whole is what Discord would answer; one
+/// with more to fetch is asked for, as its first chunk is another.
+#[test]
+fn a_whole_list_is_put_in_order_here_and_a_part_is_asked_for() {
+    let mut app = discord_server();
+    let mut few: Vec<ListedMember> = (0..40)
+        .map(|n| member(1000 + n * 7 % 40, 500 + n * 11 % 40))
+        .collect();
+    listing(&mut app, few.clone(), Some(40));
+    let ids = |list: &[ListedMember]| -> Vec<String> {
+        list.iter().map(|member| member.person.id.clone()).collect()
+    };
+    let number = |member: &ListedMember| member.person.id.parse::<u64>().expect("an id");
+    app.dispatch(Action::Members(MemberInput::Page(2)));
+    for sort in [2, 3, 4, 1, 0] {
+        let asked = app.dispatch(Action::Members(MemberInput::Sort(sort)));
+        assert_eq!(searched(&asked), None, "{sort}");
+        match sort {
+            2 => few.sort_by_key(|member| member.joined),
+            3 => few.sort_by_key(|member| std::cmp::Reverse(number(member))),
+            4 => few.sort_by_key(number),
+            _ => few.sort_by_key(|member| std::cmp::Reverse(member.joined)),
+        }
+        let page = members(&app);
+        assert_eq!(ids(&page.members), ids(&few), "{sort}");
+        assert_eq!((page.sort, page.page), (sort, 0), "from its first page");
+        assert!(!page.fetching());
+    }
+
+    // Discord counts more than it sent.
+    listing(&mut app, few.clone(), Some(41));
+    let asked = app.dispatch(Action::Members(MemberInput::Sort(2)));
+    assert_eq!(searched(&asked).map(|query| query.sort), Some(2));
+    // While that's on its way the list is no whole one.
+    let asked = app.dispatch(Action::Members(MemberInput::Sort(3)));
+    assert_eq!(searched(&asked).map(|query| query.sort), Some(3));
+
+    // A full chunk may have more after it.
+    let chunk = (0..MEMBERS_CHUNK as u64).map(|n| member(1000 + n, 10_000 - n));
+    listing(&mut app, chunk.collect(), None);
+    let asked = app.dispatch(Action::Members(MemberInput::Sort(2)));
+    assert_eq!(searched(&asked).map(|query| query.sort), Some(2));
 }
 
 #[test]
@@ -392,6 +431,74 @@ fn invites_open(settings: GuildSettings) -> Application {
         }),
     });
     app
+}
+
+/// Invites seen before show at once, and change nothing until Discord sent
+/// them anew, which takes their place.
+#[test]
+fn a_page_seen_before_shows_at_once_and_waits_to_be_changed() {
+    let answer = |result| Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::Invites,
+        result,
+    };
+    let anew = |code: &str| {
+        Ok(ServerSettingsPage::Invites {
+            invites: vec![invite(code, "Carol", None)],
+            settings: GuildSettings::default(),
+        })
+    };
+    let settings = |app: &Application| app.state.server_settings.clone().unwrap();
+    let away_and_back = |app: &mut Application| {
+        app.dispatch(Action::ServerSettingsSection(SettingsSection::Safety));
+        assert!(settings(app).loading(), "Safety Setup is asked for first");
+        let effects = app.dispatch(Action::ServerSettingsSection(SettingsSection::Invites));
+        // Among the pictures it shows.
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::ServerSettings {
+                section: SettingsSection::Invites,
+                ..
+            }))
+        )));
+    };
+    let mut app = invites_open(GuildSettings::default());
+    app.dispatch(Action::Invites(InviteInput::Security));
+    away_and_back(&mut app);
+    assert_eq!(invites(&app).invites.len(), 2, "shown at once");
+    assert!(invites(&app).security.is_none(), "with nothing open");
+    let revoke = || Action::Invites(InviteInput::Revoke("zzz".into()));
+    let effects = app.dispatch(revoke());
+    assert_eq!(asked(&effects), None, "not over older data");
+    app.apply(answer(anew("zzz")));
+    assert_eq!(invites(&app).invites.len(), 1);
+    let effects = app.dispatch(revoke());
+    assert_eq!(asked(&effects), Some(&InvitesAction::Revoke("zzz".into())));
+
+    // Discord refuses: today's words, and nothing old left to change.
+    away_and_back(&mut app);
+    app.apply(answer(Err("Discord didn't send the invites.".into())));
+    let now = settings(&app);
+    assert!(now.page.is_none());
+    assert_eq!(
+        now.error.as_deref(),
+        Some("Discord didn't send the invites.")
+    );
+
+    // As App Lock shuts, what's kept goes.
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Invites));
+    app.apply(answer(anew("zzz")));
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Safety));
+    app.forget_put_aside();
+    app.dispatch(Action::ServerSettingsSection(SettingsSection::Invites));
+    assert!(settings(&app).loading());
+
+    // No answer can come any more.
+    app.apply(answer(anew("zzz")));
+    away_and_back(&mut app);
+    app.stopped();
+    let now = settings(&app);
+    assert!(now.page.is_none() && now.error.is_some());
 }
 
 #[test]

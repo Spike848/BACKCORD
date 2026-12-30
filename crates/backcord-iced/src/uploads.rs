@@ -72,6 +72,8 @@ pub enum Event {
     UnstageAside(usize),
     SpoilerAside(usize),
     ClipboardAside(String, Option<Vec<PathBuf>>),
+    /// One of those two, of a picture whose preview is made already.
+    Previewed(Arc<Picture>, Box<Event>),
     /// A file's preview was made, or couldn't be.
     Preview(PathBuf, Option<Arc<Picture>>),
     /// Files dragged over the window, dropped (one at a time), the drop
@@ -510,6 +512,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 None => Task::none(),
             };
             Task::batch([staged, asked])
+        }
+        Event::Previewed(preview, paste) => {
+            if let Event::Clipboard(_, Some(files)) | Event::ClipboardAside(_, Some(files)) =
+                &*paste
+                && let [path] = files.as_slice()
+            {
+                // Its tile shows it from the start. Should it wait nowhere on
+                // screen, it goes with those of files no longer there.
+                let thumbnails = &mut app.uploads.thumbnails;
+                thumbnails.insert(path.clone(), Some(preview));
+            }
+            update(app, *paste)
         }
         Event::Clipboard(room, None) => paste_text(app, &room, false),
         Event::ClipboardAside(room, None) => paste_text(app, &room, true),
@@ -953,9 +967,10 @@ pub fn previews(app: &mut App) -> Task<Message> {
                 let path = path.clone();
                 async move {
                     let _turn = PREVIEWING.acquire().await;
+                    let most = chat::STAGED_PREVIEW;
                     tokio::task::spawn_blocking(move || {
                         read_up_to(&path, PREVIEWED)
-                            .and_then(|data| chat::decode_picture(&data, 240, 240))
+                            .and_then(|data| chat::decode_picture(&data, most, most))
                             .map(Arc::new)
                     })
                     .await

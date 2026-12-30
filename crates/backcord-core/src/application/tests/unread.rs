@@ -159,6 +159,94 @@ fn the_inbox_mentions_ask_with_their_filters_and_mark_one_read() {
     )));
 }
 
+/// The inbox's Unreads show each chat as it answers, those read since go,
+/// and leaving them asks about no more. Each tab keeps its list while the
+/// other shows, until its answer; signing out lets go of both.
+#[test]
+#[cfg(feature = "discord")]
+fn the_inbox_shows_each_unread_chat_as_it_answers_and_stops_once_left() {
+    let room = "discord:10:21";
+    let mut app = connected();
+    app.apply(unread_channel(true, 5));
+    let load = |app: &mut Application, mentions: bool| {
+        let effects = app.dispatch(Action::LoadInbox {
+            mentions,
+            everyone: true,
+            roles: true,
+            all_servers: true,
+        });
+        effects
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::Inbox {
+                    wanted, rooms, ..
+                })) => Some((wanted, rooms)),
+                _ => None,
+            })
+            .expect("asked")
+    };
+    let said = |id: &str| chat::InboxMessage {
+        id: id.into(),
+        room: room.into(),
+        ..Default::default()
+    };
+    let came = |id: &str| Event::InboxRoom {
+        room: room.into(),
+        messages: vec![said(id)],
+    };
+    let (first, rooms) = load(&mut app, false);
+    assert_eq!(rooms, [(room.to_owned(), Some("d:5".to_owned()))]);
+    assert!(first.still());
+    app.apply(came("7"));
+    assert_eq!(app.state.inbox.messages, [said("7")]);
+    assert!(app.state.inbox.loading, "the rest is on its way");
+    // The same chat again takes its own place.
+    app.apply(came("8"));
+    assert_eq!(app.state.inbox.messages, [said("8")]);
+
+    // Mentions: the Unreads are asked about no more, and none show there.
+    let (mentions, _) = load(&mut app, true);
+    assert!(!first.still() && mentions.still());
+    assert!(app.state.inbox.messages.is_empty());
+    app.apply(came("9"));
+    assert!(app.state.inbox.messages.is_empty(), "late");
+    app.apply(Event::Inbox {
+        mentions: true,
+        filter: chat::MentionFilter::default(),
+        result: Ok(vec![said("3")]),
+    });
+
+    // Back: what came shows at once, then the mentions do.
+    let (again, _) = load(&mut app, false);
+    assert_eq!(app.state.inbox.messages, [said("8")]);
+    app.dispatch(Action::LeaveUnreads);
+    assert!(!again.still() && !app.state.inbox.loading);
+    app.apply(came("9"));
+    assert_eq!(app.state.inbox.messages, [said("8")], "nobody waits");
+    let (mentions, _) = load(&mut app, true);
+    assert_eq!(app.state.inbox.messages, [said("3")]);
+    app.dispatch(Action::LeaveUnreads);
+    assert!(mentions.still(), "the Mentions aren't the Unreads");
+    // Discord refused: it says so.
+    app.apply(Event::Inbox {
+        mentions: true,
+        filter: chat::MentionFilter::default(),
+        result: Err("busy".into()),
+    });
+    assert_eq!(app.state.inbox.error.as_deref(), Some("busy"));
+
+    // Read up to 8 meanwhile, the kept one isn't unread.
+    app.apply(unread_channel(true, 8));
+    load(&mut app, false);
+    assert!(app.state.inbox.messages.is_empty());
+
+    app.apply(came("9"));
+    load(&mut app, true);
+    app.forget_put_aside();
+    load(&mut app, false);
+    assert!(app.state.inbox.messages.is_empty(), "let go of");
+}
+
 /// Bob's Discord messages with these snowflakes, and Alice's where `own`.
 #[cfg(feature = "discord")]
 fn discord_messages(ids: impl IntoIterator<Item = u64>, own: &[u64]) -> Vec<ChatMessage> {

@@ -29,6 +29,10 @@ memory. As BACKCORD starts, the shown language's are made on a thread
 (`i18n::read_ahead`) beside what the window reads. Going from one language to another keeps the first one's map until
 a restart. A partial file is left out of the program: only tests have it.
 
+A text made at run time is tried against the templates that start with its
+first letter and those that start with a `{}`, the longest first
+(`Templates::may_fit`).
+
 A line that's missing shows in English, alone or in a template's place, so
 a label added to the code never breaks a language that hasn't got it yet. A
 whole sentence without a line stays in English to its end: "{} or {}" and the

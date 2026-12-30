@@ -126,22 +126,26 @@ pub(super) fn command(
             };
             let discord = discord.clone();
             tokio::spawn(async move {
-                let wardrobe = match discord.wardrobe().await {
-                    Ok((owned, shop)) => crate::chat::Wardrobe::Loaded {
-                        owned: owned.into_iter().map(collectible).collect(),
-                        shop: shop.into_iter().map(collectible).collect(),
-                    },
+                let items = |items: Vec<backcord_discord::wardrobe::Item>| {
+                    items.into_iter().map(collectible).collect::<Vec<_>>()
+                };
+                let shop = discord
+                    .wardrobe(|owned| {
+                        let _ = events.send(Event::WardrobeOwned(items(owned)));
+                    })
+                    .await;
+                let _ = events.send(match shop {
+                    Ok(shop) => Event::WardrobeShop(items(shop)),
                     Err(error) => {
                         tracing::warn!(
                             error = format!("{error:#}"),
                             "could not fetch this account's collectibles"
                         );
-                        crate::chat::Wardrobe::Failed(format!(
+                        Event::Wardrobe(crate::chat::Wardrobe::Failed(format!(
                             "Discord didn't send your collectibles: {error}"
-                        ))
+                        )))
                     }
-                };
-                let _ = events.send(Event::Wardrobe(wardrobe));
+                });
             });
         }
         DiscordCommand::OwnBadges => {

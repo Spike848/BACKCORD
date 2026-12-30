@@ -987,42 +987,7 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 let previews = previews.clone();
                 tokio::spawn(async move {
-                    let mut shown: Vec<crate::chat::ChatMessage> = Vec::new();
-                    let mut before: Option<String> = None;
-                    // Most channels have one page; the rest follow, up to
-                    // as many as a channel holds.
-                    for page in 0..PIN_PAGES {
-                        let asked = discord.pins_page(&guild, &channel, before.as_deref()).await;
-                        let (pins, next) = match asked {
-                            Ok(page) => page,
-                            Err(error) => {
-                                tracing::warn!(error = format!("{error:#}"), "could not list pins");
-                                // Those that came stay.
-                                if page == 0 {
-                                    let result = Err(error.to_string());
-                                    let _ = events.send(Event::Pins { room, result });
-                                }
-                                return;
-                            }
-                        };
-                        // The list shows at once, its pictures as they come.
-                        let mut found = found_in(&discord, &room, &pins);
-                        let listed = shown.iter().chain(&found).cloned().collect();
-                        let _ = events.send(Event::Pins {
-                            room: room.clone(),
-                            result: Ok(listed),
-                        });
-                        with_previews(&discord, &previews, &pins, &mut found).await;
-                        shown.append(&mut found);
-                        let _ = events.send(Event::Pins {
-                            room: room.clone(),
-                            result: Ok(shown.clone()),
-                        });
-                        before = next;
-                        if before.is_none() {
-                            return;
-                        }
-                    }
+                    list_pins(&discord, &previews, (&guild, &channel), &room, &events).await;
                 });
             }
             (discord, _) => {
@@ -1073,7 +1038,13 @@ pub(super) fn command(
                         .iter()
                         .any(|file| file.image || file.video)
                     {
-                        with_previews(&discord, &previews, linked, &mut found).await;
+                        let mut show = |found: &[crate::chat::ChatMessage]| {
+                            let _ = events.send(Event::LinkedMessage {
+                                id: id.clone(),
+                                result: Ok(found.first().cloned().map(Box::new)),
+                            });
+                        };
+                        with_previews(&discord, &previews, linked, &mut found, &mut show).await;
                         let _ = events.send(Event::LinkedMessage {
                             id,
                             result: Ok(found.pop().map(Box::new)),
@@ -1386,10 +1357,10 @@ pub(super) fn command(
                                 .collect();
                             // The results show at once, their pictures as
                             // they come: a slow site held them all back.
-                            if !wanted_previews(&page.messages, &found).is_empty() {
-                                let at_once = hits
+                            let mut show = |found: &[crate::chat::ChatMessage]| {
+                                let so_far = hits
                                     .iter()
-                                    .zip(&found)
+                                    .zip(found)
                                     .map(|(hit, message)| crate::chat::SearchHit {
                                         room: hit.room.clone(),
                                         message: message.clone(),
@@ -1398,12 +1369,17 @@ pub(super) fn command(
                                     .collect();
                                 let _ = events.send(search_found(Ok(Searched::Page {
                                     total: page.total,
-                                    hits: at_once,
+                                    hits: so_far,
                                     words: page.words.clone(),
                                     indexing_older: page.indexing_older,
                                 })));
+                            };
+                            let messages = &page.messages;
+                            if !wanted_previews(messages, &found).is_empty() {
+                                show(&found);
+                                with_previews(&discord, &previews, messages, &mut found, &mut show)
+                                    .await;
                             }
-                            with_previews(&discord, &previews, &page.messages, &mut found).await;
                             for (hit, message) in hits.iter_mut().zip(found) {
                                 hit.message = message;
                             }
@@ -1954,9 +1930,10 @@ pub(super) fn command(
         mentions,
         rooms,
         filter,
+        wanted,
     }) = command
     {
-        inbox(mentions, rooms, filter, discord, events);
+        inbox(mentions, rooms, filter, wanted, discord, events);
         return None;
     }
     if let Command::Discord(DiscordCommand::Peek { room }) = command {
@@ -3335,12 +3312,66 @@ const FEED_LEAST_WAIT_MS: u64 = 60 * 1000;
 /// The most messages the inbox shows of each channel.
 const INBOX_EACH: usize = 5;
 
+/// How many of the inbox's rooms are asked about at once.
+const INBOX_AT_ONCE: usize = 4;
+
+/// Asks about each of `rooms` with `ask`, a few at once, telling `came` of
+/// each as it answers; then all of them, in the rooms' order, or why, if
+/// nothing came. None once nobody waits, which asks about no more.
+async fn unread_rooms<Asked>(
+    rooms: Vec<(String, Option<String>)>,
+    wanted: &crate::chat::Wanted,
+    ask: impl Fn((String, Option<String>)) -> Asked,
+    came: impl Fn(&str, &[InboxMessage]),
+) -> Option<Result<Vec<InboxMessage>, String>>
+where
+    Asked: Future<Output = Option<(String, Result<Vec<InboxMessage>, String>)>>,
+{
+    use futures_util::StreamExt;
+    let (ask, came) = (&ask, &came);
+    let rooms = rooms.into_iter().take(crate::chat::INBOX_ROOMS);
+    let mut answers: Vec<(usize, Result<Vec<InboxMessage>, String>)> =
+        futures_util::stream::iter(rooms.enumerate())
+            .map(|(at, room)| async move {
+                if !wanted.still() {
+                    return None;
+                }
+                let (room, found) = ask(room).await?;
+                if let Ok(messages) = &found
+                    && wanted.still()
+                {
+                    came(&room, messages);
+                }
+                Some((at, found))
+            })
+            .buffer_unordered(INBOX_AT_ONCE)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+    if !wanted.still() {
+        return None;
+    }
+    answers.sort_by_key(|(at, _)| *at);
+    let (mut all, mut failed) = (Vec::new(), None);
+    for (_, found) in answers {
+        match found {
+            Ok(messages) => all.extend(messages),
+            Err(error) => failed = Some(error),
+        }
+    }
+    Some(match failed {
+        Some(error) if all.is_empty() => Err(error),
+        _ => Ok(all),
+    })
+}
+
 /// The inbox's messages: those that mention this account, or the newest
 /// unread of each of `rooms` after the one last read there.
 fn inbox(
     mentions: bool,
     rooms: Vec<(String, Option<String>)>,
     filter: crate::chat::MentionFilter,
+    wanted: crate::chat::Wanted,
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
 ) {
@@ -3369,43 +3400,22 @@ fn inbox(
                 })
                 .map_err(|error| error.to_string())
         } else {
-            let mut all = Vec::new();
-            let mut failed = None;
-            for (room, after) in rooms.into_iter().take(crate::chat::INBOX_ROOMS) {
-                let Some((_, channel)) = discord::parse_room(&room) else {
-                    continue;
-                };
-                let after: Option<u64> = after
-                    .as_deref()
-                    .and_then(|item| item.strip_prefix("d:"))
-                    .and_then(|id| id.parse().ok());
-                // The newest page, not the one right after the last read:
-                // with more unread than a page, that would be the oldest.
-                match discord.messages_after(channel, None).await {
-                    Ok(page) => {
-                        let unread = |value: &&serde_json::Value| {
-                            after.is_none_or(|after| {
-                                value["id"]
-                                    .as_str()
-                                    .and_then(|id| id.parse::<u64>().ok())
-                                    .is_some_and(|id| id > after)
-                            })
-                        };
-                        let mut found: Vec<InboxMessage> = page
-                            .iter()
-                            .filter(unread)
-                            .filter_map(|value| inbox_message(&discord, value, Some(&room)))
-                            .collect();
-                        found.sort_by_key(|message| message.at);
-                        let skip = found.len().saturating_sub(INBOX_EACH);
-                        all.extend(found.into_iter().skip(skip));
-                    }
-                    Err(error) => failed = Some(error.to_string()),
+            let ask = |(room, after): (String, Option<String>)| {
+                let discord = &discord;
+                async move {
+                    let found = newest_unread(discord, &room, after.as_deref()).await?;
+                    Some((room, found))
                 }
-            }
-            match failed {
-                Some(error) if all.is_empty() => Err(error),
-                _ => Ok(all),
+            };
+            let came = |room: &str, messages: &[InboxMessage]| {
+                let _ = events.send(Event::InboxRoom {
+                    room: room.to_owned(),
+                    messages: messages.to_vec(),
+                });
+            };
+            match unread_rooms(rooms, &wanted, ask, came).await {
+                Some(result) => result,
+                None => return,
             }
         };
         if let Err(error) = &result {
@@ -3417,6 +3427,127 @@ fn inbox(
             result,
         });
     });
+}
+
+/// The newest unread messages of `room`, after the one last read there, the
+/// oldest first; none for a room that isn't Discord's.
+async fn newest_unread(
+    discord: &Discord,
+    room: &str,
+    after: Option<&str>,
+) -> Option<Result<Vec<InboxMessage>, String>> {
+    let (_, channel) = discord::parse_room(room)?;
+    let after: Option<u64> = after
+        .and_then(|item| item.strip_prefix("d:"))
+        .and_then(|id| id.parse().ok());
+    // The newest page, not the one right after the last read: with more
+    // unread than a page, that would be the oldest.
+    let page = match discord.messages_after(channel, None).await {
+        Ok(page) => page,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    let unread = |value: &&serde_json::Value| {
+        after.is_none_or(|after| {
+            value["id"]
+                .as_str()
+                .and_then(|id| id.parse::<u64>().ok())
+                .is_some_and(|id| id > after)
+        })
+    };
+    let mut found: Vec<InboxMessage> = page
+        .iter()
+        .filter(unread)
+        .filter_map(|value| inbox_message(discord, value, Some(room)))
+        .collect();
+    found.sort_by_key(|message| message.at);
+    let skip = found.len().saturating_sub(INBOX_EACH);
+    Some(Ok(found.split_off(skip)))
+}
+
+/// A channel's pins as they come: the pages one after another, each shown at
+/// once, and their pictures beside them as they arrive.
+struct PinsComing<'a> {
+    room: &'a str,
+    events: &'a UnboundedSender<Event>,
+    shown: std::sync::Mutex<Vec<crate::chat::ChatMessage>>,
+}
+
+impl PinsComing<'_> {
+    /// Changes the pins that came, and shows them all.
+    fn change<T>(&self, change: impl FnOnce(&mut Vec<crate::chat::ChatMessage>) -> T) -> T {
+        let mut shown = self
+            .shown
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = change(&mut shown);
+        let _ = self.events.send(Event::Pins {
+            room: self.room.to_owned(),
+            result: Ok(shown.clone()),
+        });
+        changed
+    }
+}
+
+/// Lists the pins of `channel` of `guild`, which is `room`. A slow picture
+/// holds back neither the others nor the next page.
+async fn list_pins(
+    discord: &Discord,
+    previews: &SharedPreviews,
+    (guild, channel): (&str, &str),
+    room: &str,
+    events: &UnboundedSender<Event>,
+) {
+    let list = &PinsComing {
+        room,
+        events,
+        shown: std::sync::Mutex::default(),
+    };
+    let (listed, mut pages) =
+        tokio::sync::mpsc::unbounded_channel::<(usize, Vec<Message>, Vec<ChatMessage>)>();
+    // It owns `listed`: the pictures end with the last page's.
+    let ask = async move {
+        let mut before: Option<String> = None;
+        // Most channels have one page; the rest follow, up to as many as a
+        // channel holds.
+        for page in 0..PIN_PAGES {
+            let asked = discord.pins_page(guild, channel, before.as_deref()).await;
+            let (pins, next) = match asked {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(error = format!("{error:#}"), "could not list pins");
+                    // Those that came stay.
+                    if page == 0 {
+                        let _ = events.send(Event::Pins {
+                            room: room.to_owned(),
+                            result: Err(error.to_string()),
+                        });
+                    }
+                    return;
+                }
+            };
+            let found = found_in(discord, room, &pins);
+            let from = list.change(|shown| {
+                let from = shown.len();
+                shown.extend_from_slice(&found);
+                from
+            });
+            let _ = listed.send((from, pins, found));
+            before = next;
+            if before.is_none() {
+                return;
+            }
+        }
+    };
+    let pictures = async {
+        while let Some((from, pins, mut found)) = pages.recv().await {
+            let mut show = |found: &[crate::chat::ChatMessage]| {
+                list.change(|shown| shown[from..from + found.len()].clone_from_slice(found));
+            };
+            with_previews(discord, previews, &pins, &mut found, &mut show).await;
+            show(&found);
+        }
+    };
+    tokio::join!(ask, pictures);
 }
 
 /// How many of a room's newest messages Channel Peek shows.
@@ -3567,7 +3698,85 @@ fn named_by(content: &str, value: &serde_json::Value, known: impl Fn(&str) -> bo
 
 #[cfg(test)]
 mod inbox_tests {
-    use super::named_by;
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
+
+    use super::{INBOX_AT_ONCE, InboxMessage, named_by, unread_rooms};
+    use crate::chat::Wait;
+
+    fn rooms(count: usize) -> Vec<(String, Option<String>)> {
+        (0..count).map(|at| (format!("r{at}"), None)).collect()
+    }
+
+    fn said(room: &str) -> Vec<InboxMessage> {
+        vec![InboxMessage {
+            id: format!("in {room}"),
+            room: room.into(),
+            ..InboxMessage::default()
+        }]
+    }
+
+    /// Each unread chat is told of as it answers, a slow one holding up
+    /// none; few are asked at once, and all of them come in their order.
+    #[tokio::test]
+    async fn each_unread_chat_is_told_of_as_it_answers() {
+        let wait = Wait::default();
+        let (now, most) = (Cell::new(0_usize), Cell::new(0_usize));
+        let told = RefCell::new(Vec::new());
+        let ask = |(room, _): (String, Option<String>)| {
+            let (now, most) = (&now, &most);
+            async move {
+                now.set(now.get() + 1);
+                most.set(most.get().max(now.get()));
+                let slow = if room == "r0" { 200 } else { 5 };
+                tokio::time::sleep(Duration::from_millis(slow)).await;
+                now.set(now.get() - 1);
+                let found = match room.as_str() {
+                    "r2" => Err("busy".to_owned()),
+                    _ => Ok(said(&room)),
+                };
+                Some((room, found))
+            }
+        };
+        let came = |room: &str, messages: &[InboxMessage]| {
+            assert_eq!(messages, said(room));
+            told.borrow_mut().push(room.to_owned());
+        };
+        let all = unread_rooms(rooms(9), &wait.wanted(), ask, came).await;
+        let all = all.expect("waited for").expect("some came");
+        let order: Vec<&str> = all.iter().map(|message| message.room.as_str()).collect();
+        assert_eq!(order, ["r0", "r1", "r3", "r4", "r5", "r6", "r7", "r8"]);
+        assert_eq!(most.get(), INBOX_AT_ONCE);
+        assert_eq!(told.borrow().len(), 8);
+        assert_eq!(told.borrow().last().map(String::as_str), Some("r0"));
+    }
+
+    /// Once the Unreads are left, chats not asked about yet aren't, and
+    /// nothing is told of; with every chat refused, it says why.
+    #[tokio::test]
+    async fn unread_chats_are_asked_about_only_while_someone_waits() {
+        let wait = RefCell::new(Some(Wait::default()));
+        let wanted = wait.borrow().as_ref().expect("waiting").wanted();
+        let asked = Cell::new(0_usize);
+        let ask = |(room, _): (String, Option<String>)| {
+            asked.set(asked.get() + 1);
+            // Left as the first few are asked about.
+            *wait.borrow_mut() = None;
+            std::future::ready(Some((room.clone(), Ok(said(&room)))))
+        };
+        let came = |room: &str, _: &[InboxMessage]| panic!("{room} told of");
+        assert!(unread_rooms(rooms(9), &wanted, ask, came).await.is_none());
+        assert_eq!(asked.get(), 1);
+
+        let wait = Wait::default();
+        let ask = |(room, _): (String, Option<String>)| {
+            std::future::ready(Some((room, Err("busy".to_owned()))))
+        };
+        let result = unread_rooms(rooms(3), &wait.wanted(), ask, |_, _| {}).await;
+        assert_eq!(result, Some(Err("busy".to_owned())));
+    }
 
     #[test]
     fn people_unknown_go_by_the_name_the_message_gives() {

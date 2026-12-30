@@ -14,7 +14,9 @@ use backcord_core::{
     theme::{self as palette, Custom},
 };
 use iced::{
-    Alignment, Border, Color, Element, Length,
+    Alignment, Border, Color, Element, Length, Rectangle, Size, Vector,
+    advanced::{Layout, Widget, layout, renderer, widget::Tree},
+    mouse,
     widget::{Space, button, column, container, row, stack, text},
 };
 
@@ -32,8 +34,20 @@ use crate::{
     form::{self, switch},
     pictures::Icon,
     themes::color,
-    widgets::{ColourPad, Hsv, hsv_rgb, rgb_hsv},
+    widgets::{ColourPad, Hsv, Renderer, hsv_rgb, rgb_hsv},
 };
+
+/// What's under More options, made only once it shows ([`folds`]).
+type Folded<'r, 'a> = Box<dyn FnOnce() -> Vec<Element<'a, Message>> + 'r>;
+
+/// What More options has of the section with this `bit`: `make` is asked for
+/// it while it's open, and by the search, which lists it closed too.
+fn folds<'r, 'a>(
+    bit: u8,
+    make: impl FnOnce() -> Vec<Element<'a, Message>> + 'r,
+) -> (u8, Folded<'r, 'a>) {
+    (bit, Box::new(make))
+}
 
 /// A theme's tile: at least this wide, this tall, this far apart.
 const TILE: f32 = 150.0;
@@ -1539,10 +1553,9 @@ impl<'a> Page<'a> {
                             })
                             .collect()
                     },
-                    Some((
-                        MORE_BACKGROUND,
-                        vec![crate::backdrop::icon_settings(self.cx)],
-                    )),
+                    Some(folds(MORE_BACKGROUND, || {
+                        vec![crate::backdrop::icon_settings(self.cx)]
+                    })),
                 ),
                 self.glow_section(),
                 self.window_section(),
@@ -1636,8 +1649,18 @@ impl<'a> Page<'a> {
         about: &'a str,
         reset: Option<(Message, bool)>,
         parts: Vec<Element<'a, Message>>,
-        more: Option<(u8, Vec<Element<'a, Message>>)>,
+        more: Option<(u8, Folded<'_, 'a>)>,
     ) -> Element<'a, Message> {
+        let more = more.map(|(bit, make)| {
+            let open = self.s.more & bit != 0;
+            // Closed, only the search asks what's in it.
+            let rarer = if open || form::is_listing() {
+                make()
+            } else {
+                Vec::new()
+            };
+            (bit, open, rarer)
+        });
         form::note_name(title);
         let theme = self.cx.look.theme;
         let words = column![
@@ -1667,8 +1690,7 @@ impl<'a> Page<'a> {
         for part in parts {
             body = body.push(part);
         }
-        if let Some((bit, rarer)) = more {
-            let open = self.s.more & bit != 0;
+        if let Some((bit, open, rarer)) = more {
             body = body.push(self.more_toggle(bit, open));
             if open {
                 for part in rarer {
@@ -1874,7 +1896,8 @@ impl<'a> Page<'a> {
         }
         parts.push(self.island_switch());
         parts.push(self.perf_switch());
-        let more = (prefs.island == Some(true)).then(|| (MORE_ISLAND, self.island_look()));
+        let more =
+            (prefs.island == Some(true)).then(|| folds(MORE_ISLAND, move || self.island_look()));
         self.section(
             backcord_iced_kit::i18n::tr("Window"),
             if cfg!(windows) {
@@ -2066,7 +2089,7 @@ impl<'a> Page<'a> {
             ),
             Some((theme_message(Event::Reset(Part::Colours)), custom)),
             rows(shown),
-            Some((MORE_COLOURS, rows(rarer))),
+            Some(folds(MORE_COLOURS, || rows(rarer))),
         )
     }
 
@@ -2338,94 +2361,133 @@ fn copy_name(name: &str) -> String {
     backcord_iced_kit::i18n::t(format!("{name} copy"))
 }
 
+/// How tall a theme's small window is.
+const SMALL: f32 = 78.0;
+
 /// A theme's small window, 78 px tall: the rail with three servers, the
 /// sidebar's channels, two messages and the composer, in its colours.
 pub(crate) fn preview<'a>(palette: &palette::Theme, width: f32) -> Element<'a, Message> {
-    let c = |colour| color(colour);
-    let (rail, sidebar, chat, raised, accent, ink, muted) = (
-        c(palette.rail),
-        c(palette.sidebar),
-        c(palette.chat),
-        c(palette.raised),
-        c(palette.accent),
-        c(palette.text),
-        c(palette.muted),
-    );
-    let blob = |w: f32, h: f32, colour: Color, radius: f32| -> Element<'a, Message> {
-        container(Space::new())
-            .width(w)
-            .height(h)
-            .style(move |_| crate::style::rounded(colour, radius))
-            .into()
-    };
-    let mut layers = stack![blob(width, 78.0, chat, 6.0)];
-    layers = layers.push(blob(16.0, 78.0, rail, 0.0));
-    for index in 0..3 {
-        let (colour, radius) = if index == 0 {
-            (accent, 3.0)
-        } else {
-            (raised, 5.0)
+    Element::new(SmallWindow {
+        palette: *palette,
+        width,
+    })
+}
+
+/// [`preview`]'s boxes, drawn by one widget in one layer over the chat's
+/// ground: each in a layer of its own, a page of tiles had over a hundred.
+struct SmallWindow {
+    palette: palette::Theme,
+    width: f32,
+}
+
+impl SmallWindow {
+    /// What it's made of, from its corner, each over those before it: where,
+    /// in which colour, how round.
+    fn boxes(&self) -> Vec<(Rectangle, Color, f32)> {
+        let palette = &self.palette;
+        let [rail, sidebar, chat, raised, accent, ink, muted] = [
+            palette.rail,
+            palette.sidebar,
+            palette.chat,
+            palette.raised,
+            palette.accent,
+            palette.text,
+            palette.muted,
+        ]
+        .map(color);
+        let at = |x: f32, y: f32, width: f32, height: f32| Rectangle {
+            x,
+            y,
+            width,
+            height,
         };
-        layers = layers.push(placed(
-            blob(10.0, 10.0, colour, radius),
-            3.0,
-            6.0 + index as f32 * 13.0,
-        ));
+        let mut boxes = vec![
+            (at(0.0, 0.0, self.width, SMALL), chat, 6.0),
+            (at(0.0, 0.0, 16.0, SMALL), rail, 0.0),
+        ];
+        for index in 0..3 {
+            let (colour, radius) = if index == 0 {
+                (accent, 3.0)
+            } else {
+                (raised, 5.0)
+            };
+            let y = 6.0 + index as f32 * 13.0;
+            boxes.push((at(3.0, y, 10.0, 10.0), colour, radius));
+        }
+        boxes.push((at(16.0, 0.0, 38.0, SMALL), sidebar, 0.0));
+        for index in 0..4 {
+            let long = if index == 1 {
+                24.0
+            } else {
+                18.0 + (index % 2) as f32 * 4.0
+            };
+            let colour = if index == 1 { ink } else { muted };
+            let y = 8.0 + index as f32 * 11.0;
+            boxes.push((at(22.0, y, long, 4.0), colour, 2.0));
+        }
+        let room = self.width - 66.0;
+        for index in 0..2 {
+            let y = 8.0 + index as f32 * 22.0;
+            let first = index == 0;
+            let avatar = if first { accent } else { muted };
+            boxes.push((at(60.0, y, 10.0, 10.0), avatar, 5.0));
+            let name = if first { 22.0 } else { 16.0 };
+            boxes.push((at(74.0, y + 1.0, name, 4.0), ink, 2.0));
+            let words = (room - 14.0).min(if first { 52.0 } else { 40.0 });
+            boxes.push((at(74.0, y + 8.0, words, 3.0), muted, 1.5));
+        }
+        boxes.push((at(60.0, SMALL - 18.0, room, 12.0), raised, 4.0));
+        let send = 60.0 + room - 10.0;
+        boxes.push((at(send, SMALL - 18.0, 6.0, 6.0), accent, 3.0));
+        boxes
     }
-    layers = layers.push(placed(blob(38.0, 78.0, sidebar, 0.0), 16.0, 0.0));
-    for index in 0..4 {
-        let w = if index == 1 {
-            24.0
-        } else {
-            18.0 + (index % 2) as f32 * 4.0
+}
+
+impl<M> Widget<M, iced::Theme, Renderer> for SmallWindow {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fixed(self.width), Length::Fixed(SMALL))
+    }
+
+    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, self.width, SMALL)
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let bounds = layout.bounds();
+        let Some(seen) = bounds.intersection(viewport) else {
+            return;
         };
-        let colour = if index == 1 { ink } else { muted };
-        layers = layers.push(placed(
-            blob(w, 4.0, colour, 2.0),
-            22.0,
-            8.0 + index as f32 * 11.0,
-        ));
+        let fill = |renderer: &mut Renderer, (at, colour, radius): (Rectangle, Color, f32)| {
+            let at = at + Vector::new(bounds.x, bounds.y);
+            if at.intersects(&seen) {
+                let quad = renderer::Quad {
+                    bounds: at,
+                    border: crate::style::round(radius),
+                    ..renderer::Quad::default()
+                };
+                renderer.fill_quad(quad, colour);
+            }
+        };
+        let mut boxes = self.boxes().into_iter();
+        if let Some(ground) = boxes.next() {
+            fill(renderer, ground);
+        }
+        renderer.with_layer(seen, |renderer| {
+            for each in boxes {
+                fill(renderer, each);
+            }
+        });
     }
-    let room = width - 66.0;
-    for index in 0..2 {
-        let y = 8.0 + index as f32 * 22.0;
-        let first = index == 0;
-        layers = layers
-            .push(placed(
-                blob(10.0, 10.0, if first { accent } else { muted }, 5.0),
-                60.0,
-                y,
-            ))
-            .push(placed(
-                blob(if first { 22.0 } else { 16.0 }, 4.0, ink, 2.0),
-                74.0,
-                y + 1.0,
-            ))
-            .push(placed(
-                blob(
-                    (room - 14.0).min(if first { 52.0 } else { 40.0 }),
-                    3.0,
-                    muted,
-                    1.5,
-                ),
-                74.0,
-                y + 8.0,
-            ));
-    }
-    layers = layers
-        .push(placed(blob(room, 12.0, raised, 4.0), 60.0, 78.0 - 18.0))
-        .push(placed(
-            blob(6.0, 6.0, accent, 3.0),
-            60.0 + room - 10.0,
-            78.0 - 18.0,
-        ));
-    container(layers.width(width).height(78))
-        .clip(true)
-        .style(|_| iced::widget::container::Style {
-            border: crate::style::round(6),
-            ..Default::default()
-        })
-        .into()
 }
 
 impl<'a> Page<'a> {
@@ -3169,4 +3231,135 @@ fn swatches<'a>(
     ]
     .spacing(8)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The small window as it was once made: each box a widget, in a layer of
+    /// its own.
+    fn preview_in_layers<'a>(palette: &palette::Theme, width: f32) -> Element<'a, Message> {
+        let c = |colour| color(colour);
+        let (rail, sidebar, chat, raised, accent, ink, muted) = (
+            c(palette.rail),
+            c(palette.sidebar),
+            c(palette.chat),
+            c(palette.raised),
+            c(palette.accent),
+            c(palette.text),
+            c(palette.muted),
+        );
+        let blob = |w: f32, h: f32, colour: Color, radius: f32| -> Element<'a, Message> {
+            container(Space::new())
+                .width(w)
+                .height(h)
+                .style(move |_| crate::style::rounded(colour, radius))
+                .into()
+        };
+        let mut layers = stack![blob(width, 78.0, chat, 6.0)];
+        layers = layers.push(blob(16.0, 78.0, rail, 0.0));
+        for index in 0..3 {
+            let (colour, radius) = if index == 0 {
+                (accent, 3.0)
+            } else {
+                (raised, 5.0)
+            };
+            layers = layers.push(placed(
+                blob(10.0, 10.0, colour, radius),
+                3.0,
+                6.0 + index as f32 * 13.0,
+            ));
+        }
+        layers = layers.push(placed(blob(38.0, 78.0, sidebar, 0.0), 16.0, 0.0));
+        for index in 0..4 {
+            let w = if index == 1 {
+                24.0
+            } else {
+                18.0 + (index % 2) as f32 * 4.0
+            };
+            let colour = if index == 1 { ink } else { muted };
+            layers = layers.push(placed(
+                blob(w, 4.0, colour, 2.0),
+                22.0,
+                8.0 + index as f32 * 11.0,
+            ));
+        }
+        let room = width - 66.0;
+        for index in 0..2 {
+            let y = 8.0 + index as f32 * 22.0;
+            let first = index == 0;
+            layers = layers
+                .push(placed(
+                    blob(10.0, 10.0, if first { accent } else { muted }, 5.0),
+                    60.0,
+                    y,
+                ))
+                .push(placed(
+                    blob(if first { 22.0 } else { 16.0 }, 4.0, ink, 2.0),
+                    74.0,
+                    y + 1.0,
+                ))
+                .push(placed(
+                    blob(
+                        (room - 14.0).min(if first { 52.0 } else { 40.0 }),
+                        3.0,
+                        muted,
+                        1.5,
+                    ),
+                    74.0,
+                    y + 8.0,
+                ));
+        }
+        layers = layers
+            .push(placed(blob(room, 12.0, raised, 4.0), 60.0, 78.0 - 18.0))
+            .push(placed(
+                blob(6.0, 6.0, accent, 3.0),
+                60.0 + room - 10.0,
+                78.0 - 18.0,
+            ));
+        container(layers.width(width).height(78))
+            .clip(true)
+            .style(|_| iced::widget::container::Style {
+                border: crate::style::round(6),
+                ..Default::default()
+            })
+            .into()
+    }
+
+    /// The one widget draws the very pixels its boxes drew in their layers,
+    /// between whole pixels too and cut by a page's edge.
+    #[test]
+    fn a_themes_small_window_is_the_same_pixel_for_pixel() {
+        let drawn = |shown: Element<'static, Message>, cut: f32| {
+            let placed = container(shown).padding(iced::Padding {
+                top: 5.6,
+                left: 7.3,
+                ..iced::Padding::ZERO
+            });
+            // As in a page: it cuts what it shows, and leaves it its height.
+            let page = iced::widget::scrollable(placed).height(cut).direction(
+                iced::widget::scrollable::Direction::Vertical(crate::widgets::no_bar()),
+            );
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                Size::new(260.0, 100.0),
+                page,
+            );
+            crate::tests::drawn(&mut ui)
+        };
+        for built_in in palette::BUILT_IN.iter().step_by(4) {
+            for (width, cut) in [(134.0, 100.0), (171.4, 41.3), (230.0, 72.0)] {
+                let now = drawn(preview(&built_in.theme, width), cut);
+                let once = drawn(preview_in_layers(&built_in.theme, width), cut);
+                assert!(now == once, "{} at {width}, cut at {cut}", built_in.id);
+                let first = &now.2[..4];
+                assert!(
+                    now.2.chunks_exact(4).any(|pixel| pixel != first),
+                    "{} draws nothing",
+                    built_in.id
+                );
+            }
+        }
+    }
 }

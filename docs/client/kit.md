@@ -113,7 +113,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   by the strip at its left (its handle, for those that may move) follows
   the pointer, lifted on a ground of its own, the rows between pushing
   aside for it, and where it's let go, rounded to whole rows, is sent as
-  from and to for its owner to move.
+  from and to for its owner to move. A long list gives only the rows in view
+  (`part`), and keeps the one `on_lift` names among them.
 - `widgets::glide_to`: sends a `scroll_view` with an `id` somewhere over a
   wheel notch's time, at once with Reduce Motion; from further off than the
   rows its owner builds, it jumps near first.
@@ -262,7 +263,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `Holds` (a child that keeps the pointer's moves over it from what it floats over; `Rows`
   hands events to its last row first, as a stack does), and `Settle` (a
   scrollable whose scroll reports go on only when they matter; with
-  `Settle::with`, what its rows say of the pointer waits until it's still).
+  `Settle::with`, what its rows say of the pointer waits until it's still;
+  with `Settle::at_edges`, one goes on as soon as the list passes an offset
+  that matters, as where a call's tile comes into sight).
 - `widgets::flames::flames`: a button in pixel-art fire (Themes' Flaming
   buttons), a "Doom fire" round a cracked and worn ground, its `Flame`
   saying its `Tone` (rest, on, danger), whether it moves, its corners and

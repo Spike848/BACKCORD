@@ -1,4 +1,4 @@
-# BACKCORD libDF on tract 0.23
+# BACKCORD libDF, its networks written out
 
 This is libDF, DeepFilterNet's Rust implementation, from
 https://github.com/Rikorose/DeepFilterNet at `d375b2d`, the repository's last
@@ -11,18 +11,21 @@ DeepFilterNet 3.
 repository's `models/`; the other models' features won't build.
 `Cargo.toml.orig` is the repository's manifest.
 
-libDF asks for tract `^0.21.4`. It runs on tract 0.23, which takes a third
-less time per 10 ms block than 0.21.4, loads faster and allocates less;
-the commit that brought it in has the numbers. Changes, marked `BACKCORD:` in
-the source where they aren't plain renames:
+libDF runs its networks on tract, a general engine. BACKCORD doesn't ship it:
+the feature `dfn3` is libDF's processing with the networks written out, and
+the feature `tract` adds tract, for BACKCORD's tests to compare them with and
+for processors other than x86-64. libDF asks for tract `^0.21.4`; here it's
+0.23. Changes, marked `BACKCORD:` in the source where they aren't plain
+renames:
 
-- `Cargo.toml`: tract 0.23, ndarray 0.17 (tract's), no `readme`, which
-  pointed outside the crate.
-- `src/tract.rs`: tract 0.23's names for the same calls (`to_plain_array_view`,
-  `into_plain_array`, `symbols`, a borrowed plan for `SimpleState::new`, a
-  scalar read through `try_as_plain_ram`); `with_output_names` put back over
-  `select_outputs_by_name`; `tvalue_to_array_view_mut` for tract's `TValue`,
-  now a plain `Arc<Tensor>`; the model read from `../models`.
+- `Cargo.toml`: tract 0.23, ndarray 0.17 (tract's), the feature `dfn3`, no
+  `readme`, which pointed outside the crate; and an `rlib` alone, without the
+  C libraries (`cdylib`, `staticlib`) nothing here links, 107 to 194 MB for
+  each build.
+- `src/tract.rs`: ndarray's arrays where it had tract's; the model read from
+  `../models`; tract 0.23's names for the same calls. What builds the networks
+  for tract is in `src/tract/graphs.rs`, with `with_output_names` put back
+  over `select_outputs_by_name`.
 - `src/lib.rs`: allows ndarray 0.17's deprecation of `into_shape` and newer
   Rust's elided-lifetime lint, which a path dependency's build shows.
 
@@ -53,11 +56,16 @@ Networks shared by several users, marked `BACKCORD:` too:
 
 The networks written out, marked `BACKCORD:` too:
 
-- `src/dfn3.rs` runs DeepFilterNet 3's three networks as written out for AVX2
-  and FMA, with the weights read from the same graphs, rather than by tract.
-  `RuntimeParams::written_out` (`with_written_out`) asks for it; it's off by
-  default, and tract still runs them for more than one channel and on a
-  processor without either. The sums keep to 32 bits and mostly to tract's
+- `src/dfn3.rs` runs DeepFilterNet 3's three networks as written out, with the
+  weights read from the same graphs (`src/dfn3/graph.rs` reads the ONNX files),
+  rather than by tract. `src/dfn3/run.rs` has the sums once, compiled for each
+  `Kind` of processor: AVX2 and FMA, AVX and FMA, AVX, and SSE2, which every
+  x86-64 processor has; `src/dfn3/lanes.rs` has what they add and multiply
+  with. The sigmoid and the hyperbolic tangent are tract's (MIT or Apache-2.0,
+  https://github.com/sonos/tract), the same coefficients in the same order, so
+  that with AVX2 and FMA they are its own to the bit.
+  `RuntimeParams::written_out` (`with_written_out`) asks for it; with the
+  feature `tract` it's off by default. More than one channel needs tract. The sums keep to 32 bits and mostly to tract's
   order: over nine minute-long signals the output was within 0.08 of a 16-bit
   step of tract's. Keeping the recurrent units' weights in 16 bits instead
   was no faster at a call's pace and up to 44 steps off on clipped speech.

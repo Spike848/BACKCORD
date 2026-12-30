@@ -5,10 +5,11 @@
 //! are the server's, as its snapshot shares them; their first messages are
 //! asked for ten at a time, for the cards near the top and then for more as
 //! the list scrolls, as Discord's client asks for those it shows. Archived
-//! pages and a search's results bring their own. All of it is kept only
-//! while the forum shows.
+//! pages and a search's results bring their own. The forum closed last keeps
+//! its cards, which show at once when it opens again while all of it is
+//! asked for anew.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::chat::{ForumTag, ForumTagEdit, ListedThread, PostStarter, PostStarters, ShownEmoji};
@@ -100,8 +101,10 @@ pub struct ForumView {
     pub list: ThreadList,
     /// Posts' first messages, by room id; none where it was deleted.
     pub starters: HashMap<String, Option<PostStarter>>,
-    /// Posts whose first messages are on their way.
-    asking: Vec<String>,
+    /// Those of them from when it last showed, to ask for again.
+    stale: HashSet<String>,
+    /// Posts whose first messages are on their way, by request.
+    asking: Vec<Vec<String>>,
     /// Asking failed: it waits for the list to scroll before asking again.
     stalled: bool,
     /// How many cards, from the top, want their first messages.
@@ -340,9 +343,17 @@ impl Application {
     /// any made while it shows, with the server's threads.
     pub(super) fn show_forum(&mut self, room: String) -> Vec<Effect> {
         let archived = self.may(&room, chat::Permission::ReadHistory);
-        let (list, mut effects) = ThreadList::open(room.clone(), archived);
+        let (mut list, mut effects) = ThreadList::open(room.clone(), archived);
+        // As it was left, until what's asked for comes; another's goes.
+        let kept = self.put_aside.forum.take();
+        let kept = kept.filter(|kept| archived && kept.list.room == room);
+        let kept = kept.unwrap_or_default();
+        list.kept = !kept.list.archived.is_empty();
+        list.archived = kept.list.archived;
         let view = ForumView {
             list,
+            stale: kept.starters.keys().cloned().collect(),
+            starters: kept.starters,
             shown: CARDS,
             read: self.forum_read(&room),
             ..ForumView::default()
@@ -355,14 +366,29 @@ impl Application {
         effects
     }
 
-    /// Forgets the forum, as another room shows.
+    /// Closes the forum, as another room shows: its first cards are kept for
+    /// when it opens again, in place of the last one's.
     pub(super) fn close_forum(&mut self) -> Vec<Effect> {
-        match self.state.forum.take() {
-            Some(_) => vec![Effect::Backend(Command::Discord(
-                DiscordCommand::CloseThreads,
-            ))],
-            None => vec![],
+        let Some(ShownForum { mut view, .. }) = self.state.forum.take() else {
+            return vec![];
+        };
+        // Only the first page of the older ones is asked for as it opens.
+        let first = view.list.archived.len().min(CARDS);
+        for thread in view.list.archived.drain(first..) {
+            view.starters.remove(&thread.room);
         }
+        self.put_aside.forum = Some(ForumView {
+            list: ThreadList {
+                room: view.list.room,
+                archived: view.list.archived,
+                ..ThreadList::default()
+            },
+            starters: view.starters,
+            ..ForumView::default()
+        });
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::CloseThreads,
+        ))]
     }
 
     /// Searches the posts' titles, as Enter in the forum's search does; an
@@ -417,7 +443,10 @@ impl Application {
         else {
             return vec![];
         };
-        forum.starters.extend(starters);
+        for (post, starter) in starters {
+            forum.stale.remove(&post);
+            forum.starters.insert(post, starter);
+        }
         forum.list.came(query, offset, result);
         self.ask_starters()
     }
@@ -432,20 +461,29 @@ impl Application {
     ) -> Vec<Effect> {
         // What an earlier visit asked for says nothing of the posts asked
         // for now: taken as theirs, it would call them deleted.
-        let Some(forum) = self
+        let Some((forum, at)) = self
             .state
             .forum
             .as_mut()
-            .filter(|forum| forum.list.room == room && forum.asking == posts)
+            .filter(|forum| forum.list.room == room)
+            .and_then(|forum| {
+                let at = forum.asking.iter().position(|asked| *asked == posts)?;
+                Some((forum, at))
+            })
         else {
             return vec![];
         };
-        let asked = std::mem::take(&mut forum.asking);
+        let asked = forum.asking.remove(at);
         match result {
             Ok(starters) => {
-                // One Discord didn't answer for was deleted.
+                // One Discord didn't answer for was deleted, though its card
+                // showed one from before.
                 for post in asked {
-                    forum.starters.entry(post).or_insert(None);
+                    if forum.stale.remove(&post) {
+                        forum.starters.insert(post, None);
+                    } else {
+                        forum.starters.entry(post).or_insert(None);
+                    }
                 }
                 forum.starters.extend(starters);
             }
@@ -459,18 +497,28 @@ impl Application {
 
     /// Asks for the first messages the cards on top want, unless some are
     /// on their way: the posts the server's snapshot knows, as archived
-    /// pages and searches bring their own.
+    /// pages and searches bring their own. A page of cards is asked for
+    /// together, ten posts to a request.
     pub(super) fn ask_starters(&mut self) -> Vec<Effect> {
         let wanted: Vec<String> = match self.state.forum.as_ref() {
             Some(forum) if forum.asking.is_empty() && !forum.stalled => {
+                // Where Discord may refuse them, one request finds out.
+                let most = match self.may(&forum.list.room, chat::Permission::ReadHistory) {
+                    true => CARDS,
+                    false => STARTERS_PER_ASK,
+                };
                 let posts = self.forum_posts().unwrap_or_default();
+                // Older ones from before are answered for by their page.
+                let older = posts.older.iter().filter(|_| !forum.list.kept);
                 posts
                     .active
                     .iter()
-                    .chain(&posts.older)
+                    .chain(older)
                     .take(forum.shown)
-                    .filter(|post| post.starter.is_none())
-                    .take(STARTERS_PER_ASK)
+                    .filter(|post| {
+                        post.starter.is_none() || forum.stale.contains(&post.thread.room)
+                    })
+                    .take(most)
                     .map(|post| post.thread.room.clone())
                     .collect()
             }
@@ -479,11 +527,18 @@ impl Application {
         let Some(forum) = self.state.forum.as_mut().filter(|_| !wanted.is_empty()) else {
             return vec![];
         };
-        forum.asking.clone_from(&wanted);
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Posts {
-            room: forum.list.room.clone(),
-            posts: wanted,
-        }))]
+        forum.asking = wanted
+            .chunks(STARTERS_PER_ASK)
+            .map(<[String]>::to_vec)
+            .collect();
+        let room = &forum.list.room;
+        let ask = |posts: &Vec<String>| {
+            Effect::Backend(Command::Discord(DiscordCommand::Posts {
+                room: room.clone(),
+                posts: posts.clone(),
+            }))
+        };
+        forum.asking.iter().map(ask).collect()
     }
 
     /// What the forum's posts are made from now, while one shows: they are

@@ -9,7 +9,10 @@
 //! kept. Stores' memory table (`memory_table.rs`), which names nobody, goes
 //! to the log too with its debug lines on.
 
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use backcord_core::backcord_discord::devtools::{self as kept, Kind, List, Source};
 use iced::{
@@ -142,8 +145,22 @@ pub fn toggles(
     *key == keyboard::Key::Named(key::Named::F12) || inspect
 }
 
+/// Whether `now`, what's kept counted by its changes, is another number than
+/// `seen`, which it becomes.
+pub(crate) fn is_new(seen: &AtomicU64, now: u64) -> bool {
+    seen.swap(now, Ordering::Relaxed) != now
+}
+
+/// The panel's clock ticked: something was kept since it last did.
+fn news() -> bool {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    is_new(&SEEN, kept::changes())
+}
+
 /// F12 and Ctrl+Shift+I toggle the panel wherever the keys are; while it's
-/// open and the window shows, what it shows is drawn again twice a second.
+/// open and the window shows, it looks twice a second whether there's
+/// something new, and only then the window is drawn again. Stores has live
+/// figures, which are drawn at each look.
 pub fn subscription(app: &App) -> Subscription<Message> {
     let keys = iced::event::listen_with(|event, _, _| match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -156,11 +173,13 @@ pub fn subscription(app: &App) -> Subscription<Message> {
         _ => None,
     });
     if app.devtools.open && app.window_shows() {
-        Subscription::batch([
-            keys,
-            iced::time::every(std::time::Duration::from_millis(500))
-                .map(|_| Message::DevTools(Event::Tick)),
-        ])
+        let looks = iced::time::every(std::time::Duration::from_millis(500));
+        let ticks = if app.devtools.tab == Tab::Stores {
+            looks.map(|_| Message::DevTools(Event::Tick))
+        } else {
+            looks.filter_map(|_| news().then_some(Message::DevTools(Event::Tick)))
+        };
+        Subscription::batch([keys, ticks])
     } else {
         keys
     }
@@ -295,18 +314,14 @@ fn newest<T>(items: Vec<T>) -> (Vec<T>, usize) {
 
 fn events_page(app: &App) -> Element<'_, Message> {
     let tools = &app.devtools;
-    let shown: Vec<_> = kept::events()
-        .into_iter()
-        .filter(|event| {
-            let chip = match event.kind {
-                Kind::Event => 0,
-                Kind::Impression => 1,
-                Kind::Network => 2,
-            };
-            tools.chips[chip] && found(&tools.search, &[event.name, &event.location])
-        })
-        .collect();
-    let (shown, total) = newest(shown);
+    let (shown, total) = kept::newest_events(ROWS, |event| {
+        let chip = match event.kind {
+            Kind::Event => 0,
+            Kind::Impression => 1,
+            Kind::Network => 2,
+        };
+        tools.chips[chip] && found(&tools.search, &[event.name, &event.location])
+    });
     let theme = &app.theme;
     let rows = shown
         .into_iter()
@@ -357,11 +372,8 @@ fn source(source: Source) -> &'static str {
 
 fn dispatcher_page(app: &App) -> Element<'_, Message> {
     let tools = &app.devtools;
-    let shown: Vec<_> = kept::messages()
-        .into_iter()
-        .filter(|message| found(&tools.search, &[&message.name]))
-        .collect();
-    let (shown, total) = newest(shown);
+    let (shown, total) =
+        kept::newest_messages(ROWS, |message| found(&tools.search, &[&message.name]));
     let theme = &app.theme;
     let rows = shown
         .into_iter()
@@ -453,16 +465,12 @@ fn request_detail(request: &kept::Request) -> String {
 
 fn network_page(app: &App) -> Element<'_, Message> {
     let tools = &app.devtools;
-    let shown: Vec<_> = kept::requests()
-        .into_iter()
-        .filter(|request| {
-            found(
-                &tools.search,
-                &[&request.path, &request.method, &request.host],
-            )
-        })
-        .collect();
-    let (shown, total) = newest(shown);
+    let (shown, total) = kept::newest_requests(ROWS, |request| {
+        found(
+            &tools.search,
+            &[&request.path, &request.method, &request.host],
+        )
+    });
     let theme = &app.theme;
     let rows = shown
         .into_iter()
@@ -610,13 +618,17 @@ pub fn stores(app: &App) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
             ],
         ),
     ];
+    let [events, messages, requests] = kept::counts();
     let mut kept_lines = vec![
-        ("Events:", kept::events().len().to_string()),
-        ("Gateway messages:", kept::messages().len().to_string()),
-        ("Requests:", kept::requests().len().to_string()),
+        ("Events:", events.to_string()),
+        ("Gateway messages:", messages.to_string()),
+        ("Requests:", requests.to_string()),
         ("Payloads held:", size(kept::held() as u64)),
     ];
-    if let Some(memory) = kept::memory() {
+    // The working set: one call to Windows. Where that reading isn't to be had,
+    // the longer way to the same figure.
+    let memory = backcord_core::memory_ceiling::read().map(|reading| reading.now);
+    if let Some(memory) = memory.or_else(kept::memory) {
         kept_lines.push(("Memory in use:", size(memory)));
     }
     sections.push(("DevTools and memory", kept_lines));
@@ -920,7 +932,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     }
     let ctx = app.ctx();
     let theme = &app.theme;
-    let experiments = !kept::experiments().0.is_empty();
+    let experiments = kept::assigned();
     let tab = |label: &'static str, tab: Tab| {
         let chosen = tools.tab == tab;
         controls::tab(

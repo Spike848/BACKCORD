@@ -128,8 +128,7 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
     {
         hook(user, presence);
     }
-    let line = crate::member_list::activity(&presence["activities"]);
-    let activities = crate::activity::activities(&presence["activities"]);
+    let (line, activities) = crate::member_list::doing(&presence["activities"]);
     let mut seen = seen();
     if line.is_none() && activities.is_empty() {
         seen.remove(user);

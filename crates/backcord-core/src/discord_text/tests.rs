@@ -195,6 +195,204 @@ fn live_events_echoes_and_failed_sends() {
     assert_eq!(sent_id("n:101"), None);
 }
 
+/// A message going with these files, as `start_send` leaves it.
+fn going_with(open: &mut OpenChannel, nonce: &str, files: Vec<PendingFile>) {
+    open.sent.insert(nonce.into());
+    open.own.look(nonce, &files);
+    open.pending.push(Pending {
+        nonce: nonce.into(),
+        body: "hi".into(),
+        reply: None,
+        options: Default::default(),
+        files,
+        failed: false,
+        queued: None,
+        offline: false,
+        stop: Arc::default(),
+        refused: None,
+        upload: None,
+        ticket: 0,
+    });
+}
+
+/// A picture of 40 by 20 in `folder`, to send.
+fn picture_file(folder: &std::path::Path) -> PendingFile {
+    let path = folder.join("a.png");
+    image::RgbImage::from_pixel(40, 20, image::Rgb([9, 90, 200]))
+        .save(&path)
+        .unwrap();
+    PendingFile {
+        size: std::fs::metadata(&path).unwrap().len(),
+        path,
+        name: "a.png".into(),
+        spoiler: false,
+        description: None,
+        voice: None,
+    }
+}
+
+/// Discord's message for the one sent under `nonce` with [`picture_file`].
+fn with_picture(id: &str, nonce: &str) -> Message {
+    Message {
+        attachment_ids: vec!["1".into()],
+        attachments: vec![backcord_discord::message::Attachment {
+            name: "a.png".into(),
+            image: true,
+            dimensions: Some((40, 20)),
+            preview_url: Some(format!("preview-{id}")),
+            shown: Shown::Message,
+            ..Default::default()
+        }],
+        ..message(id, Some(nonce))
+    }
+}
+
+/// A picture sent from here is the person's own file's once Discord has it,
+/// wherever it shows; one refused keeps it for Send again, and one cancelled
+/// lets go of it.
+#[test]
+fn a_sent_picture_stays_its_own_files() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(vec![]));
+    // A file each: one written again is another picture by then.
+    let _folders = ["300", "301", "302"].map(|nonce| {
+        let folder = tempfile::tempdir().unwrap();
+        going_with(&mut open, nonce, vec![picture_file(folder.path())]);
+        folder
+    });
+    let decoded = Arc::new(Picture::default());
+    assert!(open.own_picture("300", 0, Some(decoded.clone())));
+    open.sent("300", Ok(with_picture("9", "300")));
+    let shared = |open: &OpenChannel, url: &str| open.previews.lock().unwrap().get(url);
+    let shows = shared(&open, "preview-9").expect("shared");
+    assert!(Arc::ptr_eq(&shows, &decoded));
+
+    // One that came before its picture was decoded.
+    assert!(open.live(&Live::Created(Arc::new(with_picture("10", "301")))));
+    assert!(shared(&open, "preview-10").is_none());
+    assert!(open.own_picture("301", 0, Some(decoded.clone())));
+    assert!(shared(&open, "preview-10").is_some());
+
+    assert!(open.own_picture("302", 0, Some(decoded.clone())));
+    open.sent("302", Err("refused".into()));
+    assert!(open.own.file("302", 0).unwrap().picture.is_some());
+    assert!(open.cancel("n:302"));
+    assert!(open.own.file("302", 0).is_none());
+    assert!(!open.own_picture("302", 0, Some(decoded)), "too late");
+}
+
+/// The row of a picture going has its place and its pixels from the start,
+/// and the same ones once Discord has it, whose copy isn't asked for.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_sent_pictures_row_doesnt_change_as_it_arrives() {
+    let discord = fake_discord().await;
+    let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
+    let folder = tempfile::tempdir().unwrap();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(vec![]));
+    going_with(&mut open, "300", vec![picture_file(folder.path())]);
+    let going = open.publish(&discord, &done)[0].attachments[0].clone();
+    assert!(going.image && going.preview.is_none());
+    assert_eq!(going.dimensions, Some((40, 20)));
+    let decoded = loop {
+        let work = tokio::time::timeout(Duration::from_secs(10), finished.recv());
+        if let Done::OwnPicture { picture, .. } = work.await.unwrap().unwrap() {
+            break picture.expect("decoded");
+        }
+    };
+    assert!(open.own_picture("300", 0, Some(decoded.clone())));
+    let same = |row: &chat::Attachment| {
+        assert_eq!(row.dimensions, Some((40, 20)));
+        assert!(Arc::ptr_eq(row.preview.as_ref().unwrap(), &decoded));
+    };
+    same(&open.publish(&discord, &done)[0].attachments[0]);
+    open.sent("300", Ok(with_picture("9", "300")));
+    open.visible(vec!["d:9".into()]);
+    let rows = open.publish(&discord, &done);
+    assert_eq!((rows.len(), rows[0].item.as_str()), (1, "d:9"));
+    same(&rows[0].attachments[0]);
+    assert!(open.requested.is_empty(), "Discord's copy isn't asked for");
+}
+
+/// Two files are prepared at a time, given in their order; the first of them
+/// that fails is the one told of, though a later one fails sooner.
+#[tokio::test]
+async fn files_are_prepared_two_at_a_time_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let prepare = |fails: &'static [usize]| {
+        let (now, most) = (&now, &most);
+        (0..6usize)
+            .map(move |at| async move {
+                most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                // The earlier ones take longer.
+                for _ in at..6 {
+                    tokio::task::yield_now().await;
+                }
+                now.fetch_sub(1, SeqCst);
+                if fails.contains(&at) {
+                    Err(at.to_string())
+                } else {
+                    Ok(at)
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let all = two_at_a_time(prepare(&[])).await;
+    assert_eq!(all, Ok(vec![0, 1, 2, 3, 4, 5]));
+    assert_eq!(most.load(SeqCst), 2);
+    assert_eq!(two_at_a_time(prepare(&[2, 3])).await, Err("2".into()));
+}
+
+/// A file changed between two tries isn't taken for the one that went.
+#[test]
+fn a_changed_file_is_made_from_something_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.txt");
+    std::fs::write(&path, "one").unwrap();
+    let before = made_from("a.txt", &path);
+    std::fs::write(&path, "another").unwrap();
+    assert_ne!(made_from("a.txt", &path), before);
+}
+
+/// A setting changed as a file is prepared, then put back, doesn't have the
+/// next try take what went for what the setting asks.
+#[tokio::test]
+async fn a_setting_changed_as_a_file_is_prepared_sends_it_again() {
+    use std::cell::{Cell, RefCell};
+    let strips = Cell::new(true);
+    // As `Kept::has`, each file prepared having gone.
+    let noted = RefCell::new(String::new());
+    let has = |made: &str| noted.replace(made.to_owned()) == made;
+    let made = || std::future::ready(Ok(format!("strips {}", strips.get())));
+    let changed = async {
+        strips.set(false);
+        Ok("raw")
+    };
+    assert_eq!(unless_went(has, made, changed).await, Ok(Some("raw")));
+    strips.set(true);
+    let again = async { Ok("stripped") };
+    assert_eq!(unless_went(has, made, again).await, Ok(Some("stripped")));
+    let kept = async { Ok("needless") };
+    assert_eq!(unless_went(has, made, kept).await, Ok(None));
+}
+
+/// A picture still decoding as the display gets sharper has its row made anew,
+/// for Discord's to be asked for: it stayed blank.
+#[test]
+fn a_picture_still_decoding_gives_way_on_a_sharper_display() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(vec![message("5", None)]));
+    going_with(&mut open, "300", vec![picture_file(folder.path())]);
+    open.sent("300", Ok(with_picture("9", "300")));
+    open.rendered.insert(5, Arc::default());
+    open.rendered.insert(9, Arc::default());
+    open.hand_over_own();
+    assert_eq!(open.rendered.keys().collect::<Vec<_>>(), [&5]);
+}
+
 #[test]
 fn send_queue_waits_as_discord_asks_and_a_queued_send_can_be_cancelled() {
     use std::time::{Duration, SystemTime};

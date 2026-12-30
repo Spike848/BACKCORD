@@ -367,9 +367,9 @@ pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
     ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, Hold, INVITED, JUMP_LINK, JumpList,
-    JumpRow, Leaving, Notifier, Offered, PasteReader, PointerAt, Program, Programs, ScreenPlace,
-    Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices,
-    UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace, jump_choice,
+    JumpRow, Leaving, Notifier, Offered, PasteReader, PastedFiles, PointerAt, Program, Programs,
+    ScreenPlace, Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus,
+    UpdateChoices, UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace, jump_choice,
 };
 pub use iced::window::Window;
 /// Whether what the windows draw with on the GPU is lost

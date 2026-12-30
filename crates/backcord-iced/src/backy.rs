@@ -29,7 +29,7 @@ mod lab;
 mod mutual;
 mod stalking;
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{cell::RefCell, collections::BTreeSet, time::Duration};
 
 use backcord_core::{
     application::{Action, SentPurge},
@@ -78,6 +78,8 @@ const POPOUT_WIDTH: f32 = 320.0;
 pub struct Scanner {
     /// The trail, the newest first, as it was read.
     records: Vec<Record>,
+    /// What the search and filters found of them last, whatever the period.
+    kept: RefCell<Option<Kept>>,
     /// The trail's version it was read at; none before it was.
     version: Option<u64>,
     /// Set by tests, which give the history their own records.
@@ -102,6 +104,14 @@ pub struct Scanner {
     pub stalking: stalking::Stalking,
 }
 
+/// The places of the records that a search and filters keep, but for the
+/// period, which goes by the clock.
+#[derive(Debug)]
+struct Kept {
+    filter: Filter,
+    places: Vec<usize>,
+}
+
 impl Scanner {
     /// Reads again what `section`, one of Backy's pages, shows: the
     /// scanner's runs, the lab, the trail or Stalking's logs, which are on
@@ -124,6 +134,7 @@ impl Scanner {
         self.version = Some(send_trail::version());
         self.records = send_trail::records();
         self.records.reverse();
+        *self.kept.get_mut() = None;
         self.forget_gone();
     }
 
@@ -147,6 +158,7 @@ impl Scanner {
     pub fn pin(&mut self, records: Vec<Record>) {
         self.pinned = true;
         self.records = records;
+        *self.kept.get_mut() = None;
         self.forget_gone();
     }
 
@@ -160,20 +172,41 @@ impl Scanner {
         }
     }
 
-    /// The records the search and filters keep, the newest first.
+    /// The records the search and filters keep, the newest first. They're
+    /// searched once for the same search and filters, but for the period.
     pub fn found(&self) -> Vec<&Record> {
-        let filter = self.filter();
         let now = backcord_core::clock::now_ms();
         let midnight = send_trail::midnight(now);
-        self.records
-            .iter()
-            .filter(|record| filter.keeps(record, now, midnight))
+        let filter = Filter {
+            period: Period::All,
+            ..self.filter()
+        };
+        let mut kept = self.kept.borrow_mut();
+        if kept.as_ref().is_none_or(|kept| kept.filter != filter) {
+            let places = (0..self.records.len())
+                .filter(|at| filter.keeps(&self.records[*at], now, midnight))
+                .collect();
+            *kept = Some(Kept { filter, places });
+        }
+        let period = Filter {
+            period: self.period,
+            ..Filter::default()
+        };
+        kept.iter()
+            .flat_map(|kept| &kept.places)
+            .map(|at| &self.records[*at])
+            .filter(|record| period.keeps(record, now, midnight))
             .collect()
     }
 
     /// The records on the page shown, and how many pages there are.
     pub fn shown(&self) -> (Vec<&Record>, usize) {
-        let found = self.found();
+        self.page_of(self.found())
+    }
+
+    /// Those of the records `found` on the page shown, and how many pages
+    /// there are.
+    fn page_of<'a>(&self, found: Vec<&'a Record>) -> (Vec<&'a Record>, usize) {
         let pages = found.len().div_ceil(PAGE).max(1);
         let page = self.page.min(pages - 1);
         let shown = found.into_iter().skip(page * PAGE).take(PAGE).collect();
@@ -541,16 +574,20 @@ pub fn page<'a>(scanner: &'a Scanner, section: Section, cx: Ctx<'a>) -> Vec<Elem
         Section::BackyScanner => mutual::page(&scanner.mutual, cx),
         Section::BackyPresenceLab => lab::page(&scanner.lab, cx),
         Section::Stalking => stalking::page(&scanner.stalking, cx),
-        _ => vec![
-            trail_hero(scanner, cx),
-            trail_settings(cx),
-            history(scanner, cx),
-        ],
+        _ => {
+            let found = scanner.found();
+            vec![
+                trail_hero(scanner, found.len(), cx),
+                trail_settings(cx),
+                history(scanner, found, cx),
+            ]
+        }
     }
 }
 
-/// Send Trail's hero: what it is, and its counts as tags.
-fn trail_hero<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
+/// Send Trail's hero: what it is, and its counts as tags, `found` of them
+/// what the search and filters keep.
+fn trail_hero<'a>(scanner: &'a Scanner, found: usize, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let dms: BTreeSet<&str> = scanner
         .records
@@ -567,7 +604,7 @@ fn trail_hero<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
         ),
         vec![
             kit::chip(theme, t(format!("{} tracked", scanner.records.len())), true),
-            kit::chip(theme, t(format!("{} visible", scanner.found().len())), true),
+            kit::chip(theme, t(format!("{found} visible")), true),
             kit::chip(
                 theme,
                 t(format!("{} selected", scanner.selected.len())),
@@ -672,9 +709,9 @@ fn trail_settings<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
 }
 
 /// Selective outbound purge: the history, its search and filters, the
-/// purge's card, the messages grouped by where they went, the pages, and
-/// Clear history; one panel.
-fn history<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
+/// purge's card, the messages `found` grouped by where they went, the pages,
+/// and Clear history; one panel.
+fn history<'a>(scanner: &'a Scanner, found: Vec<&'a Record>, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let mut body = column![
         kit::head(
@@ -749,7 +786,7 @@ fn history<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
     if let Some(note) = &scanner.note {
         body = body.push(form::note_in(note.as_str(), theme.secondary));
     }
-    let (shown, pages) = scanner.shown();
+    let (shown, pages) = scanner.page_of(found);
     if shown.is_empty() {
         body = body.push(if scanner.records.is_empty() {
             kit::empty(

@@ -170,6 +170,9 @@ impl Refusals {
 #[derive(Default)]
 pub struct Limits {
     inner: Mutex<Inner>,
+    /// Wakes the requests waiting as an answer says what's left, for each to
+    /// look again: after a refill the rest wait only for the first answer.
+    answered: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -256,7 +259,8 @@ pub enum Room {
 /// each came after a delay of its own.
 const SAME_RESET: Duration = Duration::from_millis(500);
 
-/// How long the others wait for the first answer after a bucket refilled.
+/// How long the others wait at most for the first answer after a bucket
+/// refilled: they go on as it comes ([`Limits::acquire`]).
 const PROBE: Duration = Duration::from_millis(300);
 
 /// How long a request with no answer counts as on its way: longer than
@@ -291,15 +295,30 @@ impl Limits {
     /// Waits until a request on `route` may go, and counts it against its
     /// bucket. Errors when that would take longer than [`MAX_WAIT`].
     pub async fn acquire(&self, route: &str) -> Result<(), Duration> {
+        // When the wait last told ends.
+        let mut until: Option<Instant> = None;
         loop {
-            let wait = self.reserve(route, Instant::now());
+            // From before looking, so an answer between the two isn't missed.
+            let answered = self.answered.notified();
+            let now = Instant::now();
+            let mut wait = self.reserve(route, now);
             if wait.is_zero() {
                 return Ok(());
             }
-            if wait > MAX_WAIT {
+            if wait <= MAX_WAIT {
+                until = Some(now + wait);
+            } else if let Some(until) = until.filter(|until| *until > now) {
+                // Woken early, it waits the rest of that before it fails.
+                wait = until - now;
+            } else {
                 return Err(wait);
             }
-            tokio::time::sleep(wait).await;
+            // Woken early, it reserves as one that just came: nothing goes
+            // that the bucket, as answered, doesn't let go.
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = answered => {}
+            }
         }
     }
 
@@ -363,6 +382,7 @@ impl Limits {
     /// Discord didn't refuse with a 429; see [`Self::limited`] for those.
     pub fn update(&self, route: &str, headers: &HeaderMap) {
         self.update_at(route, StatusCode::OK, headers, &Value::Null, Instant::now());
+        self.answered.notify_waiters();
     }
 
     /// Learns the limits from a 429 on `route`, with its JSON `body`, whose
@@ -775,6 +795,39 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(limits.reserve(route, last), Duration::ZERO);
         }
+    }
+
+    /// The rest slept the whole of [`PROBE`], however soon the first answer
+    /// came. Woken, they go only as far as it lets them.
+    #[tokio::test]
+    async fn the_rest_go_as_the_first_answer_after_a_refill_comes() {
+        let limits = Limits::default();
+        let route = "POST /channels/1/attachments";
+        let answer = |remaining: &str, reset: &str| {
+            limits.update(
+                route,
+                &headers(&[
+                    ("x-ratelimit-bucket", "abc"),
+                    ("x-ratelimit-remaining", remaining),
+                    ("x-ratelimit-reset-after", reset),
+                ]),
+            );
+        };
+        // Refilled already.
+        answer("0", "0");
+        assert_eq!(limits.acquire(route).await, Ok(()), "one goes to learn");
+        let mut waiting: Vec<_> = (0..4).map(|_| Box::pin(limits.acquire(route))).collect();
+        let mut gone = || {
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            waiting.retain_mut(|request| request.as_mut().poll(&mut cx).is_pending());
+            4 - waiting.len()
+        };
+        assert_eq!(gone(), 0, "the rest wait for its answer");
+        answer("2", "30");
+        assert_eq!(gone(), 2, "as many as it says are left, at once");
+        // Another's answer wakes them too, and lets none go.
+        answer("0", "30");
+        assert_eq!(gone(), 2);
     }
 
     /// With answers that take longer than the wait for the first, a second

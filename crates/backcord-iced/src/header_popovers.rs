@@ -77,6 +77,7 @@ pub const PEOPLE_FIELD: &str = "add-people-field";
 pub struct Popovers {
     /// The right edge of the button the open one came from.
     pub right: f32,
+    /// The pins that show, laid out.
     pins: Vec<Found>,
     /// How many pins show past the first [`PINS_SHOWN`], as Show more adds.
     pins_more: usize,
@@ -95,6 +96,12 @@ pub struct Popovers {
 }
 
 impl Popovers {
+    /// The pins laid out, for the tests.
+    #[cfg(test)]
+    pub fn laid_pins(&self) -> &[Found] {
+        &self.pins
+    }
+
     /// Lets go of what's laid out in the old theme's inks: the pins' cards
     /// and the topic.
     pub fn forget_laid(&mut self) {
@@ -520,25 +527,33 @@ pub fn popovers_sync(app: &mut App) {
         Some(Ok(pinned)) => pinned,
         _ => &[],
     };
-    let kept = app
-        .popovers
-        .pins
-        .iter()
-        .zip(pinned)
-        // The same message as it reads now: a pin edited since is laid
-        // out again.
-        .take_while(|(found, message)| *found.message == **message)
-        .count();
-    if kept < app.popovers.pins.len() || kept < pinned.len() {
-        let fresh: Vec<_> = pinned[kept..]
+    // Those that show: a page at a time, as a channel may have 250.
+    let most = PINS_SHOWN + app.popovers.pins_more;
+    let pinned = &pinned[..pinned.len().min(most)];
+    let laid = &app.popovers.pins;
+    let same = |(found, message): (&Found, &backcord_core::chat::ChatMessage)| {
+        // The same message as it reads now: a pin edited since, or whose
+        // picture came, is laid out again, and it alone.
+        *found.message == *message
+    };
+    if laid.len() != pinned.len() || !laid.iter().zip(pinned).all(same) {
+        let mut laid: std::collections::HashMap<String, Found> =
+            std::mem::take(&mut app.popovers.pins)
+                .into_iter()
+                .map(|found| (found.message.item.clone(), found))
+                .collect();
+        let pins: Vec<Result<Found, _>> = pinned
             .iter()
-            .map(|message| std::sync::Arc::new(message.clone()))
+            .map(|message| {
+                laid.remove(&message.item)
+                    .filter(|found| *found.message == *message)
+                    .ok_or_else(|| std::sync::Arc::new(message.clone()))
+            })
             .collect();
-        app.popovers.pins.truncate(kept);
-        for message in fresh {
-            let found = crate::found::found(app, message);
-            app.popovers.pins.push(found);
-        }
+        app.popovers.pins = pins
+            .into_iter()
+            .map(|found| found.unwrap_or_else(|message| crate::found::found(app, message)))
+            .collect();
     }
     app.popovers.threads_sync(&app.client.app);
     app.popovers.people_sync(app.client.state());
@@ -858,7 +873,7 @@ impl<'a> View<'a> {
                     )
                 });
                 let mut list = column(cards).spacing(8).padding(12);
-                if self.s.pins.len() > most {
+                if matches!(pins, Some(Some(Ok(pinned))) if pinned.len() > most) {
                     list = list
                         .push(self.foot(backcord_iced_kit::i18n::tr("Show more"), Event::MorePins));
                 }

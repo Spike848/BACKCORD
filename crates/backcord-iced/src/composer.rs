@@ -1130,11 +1130,19 @@ fn paste(app: &App, which: Writing) -> Task<Message> {
     {
         return Task::perform(
             async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
-            move |files| {
-                Message::Write(Event::Uploads(if aside {
+            move |pasted| {
+                let (files, preview) = match pasted {
+                    Some(pasted) => (Some(pasted.files), pasted.preview),
+                    None => (None, None),
+                };
+                let paste = if aside {
                     Uploads::ClipboardAside(room, files)
                 } else {
                     Uploads::Clipboard(room, files)
+                };
+                Message::Write(Event::Uploads(match preview {
+                    Some(preview) => Uploads::Previewed(preview, Box::new(paste)),
+                    None => paste,
                 }))
             },
         );

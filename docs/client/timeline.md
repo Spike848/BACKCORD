@@ -722,7 +722,10 @@ for the service to find, into Translate Into's language (the interface's
 unless chosen; `translate::LANGUAGES` lists sixteen). "Translating..."
 shows under the text until the answer comes, then the translation, as plain
 text, with "Translated from" the language found and Revert Translation,
-which the menu offers too and which takes it away. Translations are the
+which the menu offers too and which takes it away; Translate then has it back
+without asking, for the same text, service, key and language, until the
+account is switched or App Lock shuts. A failure is asked for again. An answer that comes late, for a
+service, key or language the message is no longer asked with, is dropped. Translations are the
 window's own (`Timeline::translations`, by message) while BACKCORD runs,
 each of the text it was asked for: once the message is edited the old one
 goes, the menu offers Translate again, and Auto Translate asks once for the

@@ -198,7 +198,8 @@ Changes, marked `BACKCORD port` in the source:
   when the window's surface takes that card; the pipelines are made again
   if its format or antialiasing differ, and all of it if the card does.
   `start_ahead` takes what to call after each step (`Step`), for the log's
-  `startup:` line. With no such adapter, an instance of every backend is made, as stock does.
+  `startup:` line, and starts nothing while what it found before waits;
+  `let_go_ahead` drops that when no window opened. With no such adapter, an instance of every backend is made, as stock does.
 - `src/engine.rs` `Engine::new`, `src/quad.rs` `Pipeline::new`,
   `src/text.rs` `Pipeline::new`: the plain and the gradient quads', the
   pictures' and the text's pipelines are made at once, on four threads, as

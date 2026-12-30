@@ -594,7 +594,7 @@ async fn connected(
                         state.quality = quality;
                         Chosen::change(remembered, |kept| kept.quality = quality);
                     }
-                    Some(Command::StopLive | Command::BlurStream(_) | Command::PauseStream(_) | Command::StreamView(_) | Command::Board(_) | Command::StreamAreas(_) | Command::StreamInk(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipOwn(_) | Command::Still(..) | Command::Freeze(..) | Command::ClipLength(_)) => {}
+                    Some(Command::StopLive | Command::BlurStream(_) | Command::PauseStream(_) | Command::StreamView(_) | Command::Board(_) | Command::StreamAreas(_) | Command::StreamInk(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::LoadSound(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipOwn(_) | Command::Still(..) | Command::Freeze(..) | Command::ClipLength(_)) => {}
                 },
                 result = camera::opened(&mut opening) => {
                     opening = None;

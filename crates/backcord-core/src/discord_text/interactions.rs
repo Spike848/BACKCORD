@@ -112,17 +112,18 @@ fn interact(
 /// The names and bytes of the files at `paths` as they go to an app: with
 /// Image Metadata and the other settings for files sent, as a message's are.
 async fn read_files(paths: &[PathBuf]) -> Result<(Vec<String>, Vec<Vec<u8>>), String> {
-    let (mut names, mut files) = (Vec::new(), Vec::new());
+    let mut preparing = Vec::with_capacity(paths.len());
     for path in paths {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let data = tokio::fs::read(path)
-            .await
-            .map_err(|_| format!("BACKCORD could not read {name}."))?;
-        let (name, data) = super::open_channel::outgoing(&name, data).await?;
-        names.push(name);
-        files.push(data);
+        preparing.push(async move {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let data = tokio::fs::read(path)
+                .await
+                .map_err(|_| format!("BACKCORD could not read {name}."))?;
+            super::open_channel::outgoing(&name, data).await
+        });
     }
-    Ok((names, files))
+    let read = super::open_channel::two_at_a_time(preparing).await?;
+    Ok(read.into_iter().unzip())
 }
 
 /// Runs an app's command: reads its files, sends them with it in one

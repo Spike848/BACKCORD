@@ -5,8 +5,8 @@
 //!
 //! What there is to find is taken from the pages themselves, laid out once
 //! for their names ([`crate::form::listing`]), so a setting or a plug-in
-//! added to one is found with nothing else to write: one page at a time,
-//! each in a message of its own, a moment after Settings open
+//! added to one is found with nothing else to write: as many
+//! pages in one message as go in [`TOGETHER`], a moment after Settings open
 //! ([`Settings::gathers`]), and kept while they're open. [`ENTRIES`] adds
 //! other words for a setting, and those a page shows only at times.
 
@@ -467,6 +467,14 @@ impl Found {
 /// frames in between go on as they would.
 const OPENING: Duration = Duration::from_millis(400);
 const EVERY: Duration = Duration::from_millis(30);
+/// How long pages are laid out for in one message, one at least: each message
+/// has the whole window built again, which many of them take longer than. In
+/// the tests, one page a message.
+pub const TOGETHER: Duration = if cfg!(test) {
+    Duration::ZERO
+} else {
+    Duration::from_millis(3)
+};
 
 /// What the search has yet to look among, laid out in one go: a page, what
 /// it has only in its advanced mode, or Plugins' cards.
@@ -1209,14 +1217,19 @@ impl Settings {
             .then(|| lay_out(part, self.platform, cx))
     }
 
-    /// Takes in what [`Self::next_gathered`] brought; words already typed
-    /// find what's in it too.
+    /// Takes in what [`Self::next_gathered`] brought; [`Self::gathered`]
+    /// once that's all for now.
     pub fn gather(&mut self, brought: Option<Brought>, state: &AppState) {
-        self.gathering = None;
         let index = self.look_among(state);
         if let Some(brought) = brought {
             index.take(brought);
         }
+    }
+
+    /// After the pages of one message: words already typed find what's in
+    /// them too.
+    pub fn gathered(&mut self, state: &AppState) {
+        self.gathering = None;
         if !self.query.trim().is_empty() {
             let query = std::mem::take(&mut self.query);
             self.search_for(query, state);
@@ -1227,7 +1240,7 @@ impl Settings {
         }
     }
 
-    /// Has the next page laid out a moment later ([`super::Event::Gather`]),
+    /// Has the next pages laid out a moment later ([`super::Event::Gather`]),
     /// unless the search has them all or one is on its way. It stops as
     /// Settings go.
     pub fn gathers(&mut self, state: &AppState) -> Task<Message> {

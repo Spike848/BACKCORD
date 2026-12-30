@@ -21,7 +21,7 @@ use iced::{
 };
 
 use super::View;
-use super::{Event as Settings, Screen, message, moderation::face};
+use super::{Event as Settings, Screen, message, moderation::face, near_end::NearEnd};
 use crate::{
     app::Message,
     controls::{self, Kind, action, lights},
@@ -34,7 +34,7 @@ use crate::{
     pictures::Icon,
     style::{corners, edge, faded, hex, rounded},
     sync::Scroll,
-    widgets::{Hover, Pan, Rows},
+    widgets::{Hover, Pan, Rows, Wrap},
 };
 
 /// Emoji's rows: a table's heading, whose strip of columns' names is so
@@ -106,10 +106,11 @@ const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 pub(super) const EMOJI_NAME: &str = "emoji-upload-name";
 
 /// Emoji's own while it shows: an emoji's name being written in its row,
-/// and the list's viewport.
+/// and which part of the list is in view.
 #[derive(Default)]
 pub struct Local {
     renaming: Option<(String, String)>,
+    /// The part of the tables their lines were last built for.
     scroll: Option<Scroll>,
 }
 
@@ -598,11 +599,15 @@ impl<'a> View<'a> {
             };
             rows.push(key, tops[index], line.height(), view);
         }
-        // The page scrolls as one: what's over the tables is lower than a
-        // window, which [`in_view`] looks past on either side.
-        let list = scroll_view(parts.push(rows))
-            .on_scroll(|viewport| local_event(Event::Scrolled(Scroll::of(viewport))))
-            .height(Length::Fill);
+        // The page scrolls as one, and the tables tell where they are in it.
+        let built = local
+            .scroll
+            .unwrap_or(Scroll::new(self.cx.look.window.height));
+        let near = NearEnd::new(built, |part| {
+            Settings::ExpressionLocal(Event::Scrolled(part))
+        })
+        .slack(built.height / 2.0);
+        let list = scroll_view(parts.push(Wrap::new(rows, near))).height(Length::Fill);
         // A click beside a name being written sends it, as Discord's field
         // does when it loses the keys.
         mouse_area(list)

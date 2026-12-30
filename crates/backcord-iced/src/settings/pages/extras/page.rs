@@ -228,12 +228,12 @@ impl<'a> Page<'a> {
     fn found_customs(self) -> Vec<backcord_core::plugins::Plugin> {
         let mut plugins = backcord_core::plugins::list();
         if self.narrowed() {
-            let query = &self.s.plugin_search;
+            let sought = Sought::of(&self.s.plugin_search);
             plugins.retain(|plugin| {
                 let manifest = &plugin.manifest;
                 self.s.plugin_filter.shows(plugin.enabled)
-                    && (plugin_found(query, &manifest.name, &manifest.description)
-                        || plugin_found(query, &plugin.id, &manifest.author))
+                    && (sought.finds(&manifest.name, &manifest.description)
+                        || sought.finds(&plugin.id, &manifest.author))
             });
         }
         plugins
@@ -525,16 +525,26 @@ impl<'a> Page<'a> {
                 });
             }
         });
+        // A page has only its own cards, and counts none of the others.
+        if HOMED.get().is_some_and(|section| home != Some(section)) {
+            return None;
+        }
         let star = super::super::tool_plugins::starred(&self.cx.layout.prefs, name);
         let query = &self.s.plugin_search;
         let searched = HOMED.get().is_none() && !query.trim().is_empty();
-        let named = searched && (plugin_named(query, name) || plugin_keyed(query, &flip));
+        let sought = searched.then(|| Sought::of(query));
+        let named = sought
+            .as_ref()
+            .is_some_and(|sought| sought.names(name) || sought.keys(&flip));
         // Only the cards that show are laid out: every view makes them all.
         let shown = match HOMED.get() {
             Some(section) => home == Some(section),
             None => {
                 self.s.plugin_filter.shows(on)
-                    && (named || plugin_found(query, name, description))
+                    && (named
+                        || sought
+                            .as_ref()
+                            .is_none_or(|sought| sought.tells(description)))
                     && (home.is_none() || star == Some(true) || self.narrowed())
             }
         };

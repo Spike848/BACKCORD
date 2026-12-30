@@ -40,9 +40,22 @@ pub const HIDDEN: &str = "[redacted]";
 static OPEN: AtomicBool = AtomicBool::new(false);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicU64 = AtomicU64::new(1);
+/// How many times what's kept has changed.
+static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// How many times what's kept has changed: another number than before, and
+/// there's something new to draw.
+pub fn changes() -> u64 {
+    CHANGES.load(Ordering::Acquire)
+}
+
+/// Counts a change, once it's there to be read.
+fn changed() {
+    CHANGES.fetch_add(1, Ordering::Release);
 }
 
 /// The panel opened or closed: open, payloads are kept.
@@ -72,6 +85,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The newest `most` of `entries` that `shows` takes, oldest first, and how
+/// many it takes in all: only those given back are copied.
+fn newest<T: Clone>(
+    entries: &VecDeque<T>,
+    most: usize,
+    shows: impl Fn(&T) -> bool,
+) -> (Vec<T>, usize) {
+    let mut taken = entries.iter().rev().filter(|entry| shows(entry));
+    let mut newest: Vec<T> = taken.by_ref().take(most).cloned().collect();
+    let total = newest.len() + taken.count();
+    newest.reverse();
+    (newest, total)
 }
 
 // --- Redaction ---------------------------------------------------------
@@ -348,11 +375,18 @@ pub fn event(
     while events.len() > KEPT {
         events.pop_front();
     }
+    changed();
 }
 
 /// The events kept, oldest first.
 pub fn events() -> Vec<AppEvent> {
     lock(&EVENTS).iter().cloned().collect()
+}
+
+/// The newest `most` events that `shows` takes, oldest first, and how many
+/// it takes in all.
+pub fn newest_events(most: usize, shows: impl Fn(&AppEvent) -> bool) -> (Vec<AppEvent>, usize) {
+    newest(&lock(&EVENTS), most, shows)
 }
 
 // --- Dispatcher --------------------------------------------------------
@@ -541,11 +575,18 @@ pub fn message(
         kept(),
         BUDGET * 3 / 4,
     );
+    changed();
 }
 
 /// The gateways' messages kept, oldest first.
 pub fn messages() -> Vec<Message> {
     lock(&MESSAGES).entries.iter().cloned().collect()
+}
+
+/// The newest `most` of the gateways' messages that `shows` takes, oldest
+/// first, and how many it takes in all.
+pub fn newest_messages(most: usize, shows: impl Fn(&Message) -> bool) -> (Vec<Message>, usize) {
+    newest(&lock(&MESSAGES).entries, most, shows)
 }
 
 // --- Network -----------------------------------------------------------
@@ -620,6 +661,7 @@ pub fn request(mut request: Request) -> u64 {
     request.path = redact_path(&request.path);
     let id = request.id;
     lock(&REQUESTS).push(request, kept(), BUDGET / 4);
+    changed();
     id
 }
 
@@ -643,12 +685,27 @@ pub fn answered(id: u64, answer: impl FnOnce(&mut Request)) {
             request.response_body = Some(Arc::from(HIDDEN));
         }
         ring.held = ring.held - before + request.weight();
+        changed();
     }
 }
 
 /// The requests kept, oldest first.
 pub fn requests() -> Vec<Request> {
     lock(&REQUESTS).entries.iter().cloned().collect()
+}
+
+/// The newest `most` requests that `shows` takes, oldest first, and how
+/// many it takes in all.
+pub fn newest_requests(most: usize, shows: impl Fn(&Request) -> bool) -> (Vec<Request>, usize) {
+    newest(&lock(&REQUESTS).entries, most, shows)
+}
+
+/// How many events, gateway messages and requests are kept now.
+pub fn counts() -> [usize; 3] {
+    let events = lock(&EVENTS).len();
+    let messages = lock(&MESSAGES).entries.len();
+    let requests = lock(&REQUESTS).entries.len();
+    [events, messages, requests]
 }
 
 /// Notes a websocket opening to `url`, returning its id and when it
@@ -730,6 +787,12 @@ pub fn ready(data: &Value) {
         experiments,
         guild_experiments,
     };
+    changed();
+}
+
+/// Whether READY assigned any experiment.
+pub fn assigned() -> bool {
+    !lock(&EXPERIMENTS).experiments.is_empty()
 }
 
 /// The experiments READY assigned, and how many server experiments came.
@@ -771,6 +834,7 @@ pub fn clear(list: List) {
         List::Messages => lock(&MESSAGES).clear(),
         List::Requests => lock(&REQUESTS).clear(),
     }
+    changed();
 }
 
 #[cfg(test)]
@@ -927,6 +991,82 @@ mod tests {
         );
     }
 
+    /// The newest that show are those of the whole list copied and cut to as
+    /// many, as the panel once did, and so is their count.
+    #[test]
+    fn the_newest_that_show_are_those_of_the_whole_list() {
+        let entries: VecDeque<u32> = (0..1000).collect();
+        for most in [0, 1, 300, 1000, 5000] {
+            for every in [1, 3, 7, 2000] {
+                let shows = |entry: &u32| entry % every == 1 % every;
+                let whole: Vec<u32> = entries.iter().copied().filter(shows).collect();
+                let skip = whole.len().saturating_sub(most);
+                let (taken, total) = newest(&entries, most, shows);
+                assert_eq!(total, whole.len(), "{most} of every {every}");
+                assert_eq!(taken, whole[skip..], "{most} of every {every}");
+            }
+        }
+    }
+
+    /// Whatever comes is counted, an answer to a request already there too,
+    /// or the panel wouldn't draw it.
+    #[test]
+    fn everything_kept_counts_as_a_change() {
+        let count = |what: &str, work: &dyn Fn()| {
+            let before = changes();
+            work();
+            assert!(changes() > before, "{what}");
+        };
+        count("an event", &|| event(Kind::Event, "counted", "Test", &[]));
+        count("a message", &|| {
+            message(Source::Gateway, "COUNTED".into(), None, None, 0, None);
+        });
+        count("a request and its answer", &|| {
+            let before = changes();
+            let id = request(Request::default());
+            assert!(changes() > before);
+            let before = changes();
+            answered(id, |request| request.status = Some(200));
+            assert!(changes() > before);
+        });
+    }
+
+    /// What a list of the panel copies at each drawing of it: the whole ring
+    /// and then its newest 300, as it did, beside those 300 alone.
+    #[test]
+    #[ignore = "measures what the panel's lists cost; run it by name with --ignored --nocapture"]
+    fn devtools_list_cost() {
+        let entries: VecDeque<Request> = (0..KEPT)
+            .map(|at| Request {
+                id: at as u64,
+                method: "GET".into(),
+                host: "discord.com".into(),
+                path: format!("/api/v9/channels/{at}/messages"),
+                request_headers: vec![("x-name".into(), "a value".into()); 12],
+                response_headers: vec![("x-name".into(), "a value".into()); 20],
+                ..Request::default()
+            })
+            .collect();
+        let median = |work: &dyn Fn() -> usize| {
+            let mut times: Vec<_> = (0..60)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    std::hint::black_box(work());
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[times.len() / 2]
+        };
+        let whole = median(&|| {
+            let all: Vec<Request> = entries.iter().cloned().collect();
+            let skip = all.len() - 300;
+            std::hint::black_box(all.into_iter().skip(skip).collect::<Vec<_>>()).len()
+        });
+        let few = median(&|| newest(&entries, 300, |_| true).0.len());
+        println!("{KEPT} requests kept, 300 shown (median): whole ring {whole:?}, newest {few:?}");
+    }
+
     #[test]
     fn events_hide_secret_properties_and_clear() {
         event(
@@ -1014,5 +1154,6 @@ mod tests {
         assert_eq!(guild, 2);
         assert_eq!(experiments[0].hash, 4_130_837_190);
         assert_eq!((experiments[0].revision, experiments[0].bucket), (3, 1));
+        assert!(assigned());
     }
 }

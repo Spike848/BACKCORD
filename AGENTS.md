@@ -31,7 +31,8 @@
   `calls_in_dms`), a second or so each. Run the whole suite, about 30 s, once
   before the last commit of work on `crates/backcord-discord`,
   `discord_text` or `testing/fake_discord.ts`, by itself or with
-  `scripts/check --fast --fake`. Matrix and LiveKit: `scripts/test-stack up`.
+  `scripts/check --fast --fake`. `--long` adds a call cut a hundred times in
+  a row, which `scripts/check` without `--fast` runs. Matrix and LiveKit: `scripts/test-stack up`.
 - Where code lives, and how a UI change flows from the window to
   `application/`: `docs/architecture.md`. Changing the window
   (`crates/backcord-iced`, its kit `crates/backcord-iced-kit`): where an

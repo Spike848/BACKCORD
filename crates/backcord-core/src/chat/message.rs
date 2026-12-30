@@ -774,6 +774,13 @@ impl Poll {
 }
 
 impl ChatMessage {
+    /// Whether its pictures open in the viewer: those of a message Discord
+    /// doesn't have yet show from the person's own files, and there's
+    /// nothing larger to fetch.
+    pub fn opens_pictures(&self) -> bool {
+        !self.item.starts_with("n:")
+    }
+
     /// Whether the timeline highlights it: a mention always, as Discord's
     /// client does, and a reply to this account's message while it's `new`.
     pub fn highlighted(&self, new: bool) -> bool {

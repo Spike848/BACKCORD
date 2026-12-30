@@ -167,8 +167,8 @@ async fn read_away(file: PathBuf, way: Way) -> Result<Read, &'static str> {
 /// The first file copied, or the copied picture as a file; none for text.
 pub(super) async fn copied() -> Option<PathBuf> {
     let read = crate::desktop::desktop().paste_reader()?;
-    let files = tokio::task::spawn_blocking(read).await.ok()??;
-    files.into_iter().next()
+    let pasted = tokio::task::spawn_blocking(read).await.ok()??;
+    pasted.files.into_iter().next()
 }
 
 /// The background's picture, if it's one of the person's own and still.

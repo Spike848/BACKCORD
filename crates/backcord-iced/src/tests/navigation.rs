@@ -613,7 +613,10 @@ fn a_voice_channels_list_tells_a_server_mute_from_ones_own() {
     let (mut app, _folder) = preview();
     let theme = app.theme.clone();
     let (grey, red) = (theme.muted, theme.danger);
-    let marks = |person| crate::sidebar::voice::person_marks(&theme, &person).collect::<Vec<_>>();
+    let marks = |person: backcord_core::chat::VoicePerson| {
+        let server = [person.server_muted, person.server_deafened];
+        crate::sidebar::voice::person_marks(&theme, &person, server).collect::<Vec<_>>()
+    };
     assert_eq!(marks(ann(false, false, false, false)), []);
     assert_eq!(
         marks(ann(true, false, true, false)),

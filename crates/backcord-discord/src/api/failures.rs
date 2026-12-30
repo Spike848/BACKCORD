@@ -186,6 +186,20 @@ pub(crate) fn unposted(error: anyhow::Error) -> anyhow::Error {
     error.context(Unposted(said))
 }
 
+/// Discord's code for a message naming an upload it doesn't have.
+const UPLOADED_FILE_NOT_FOUND: u64 = 50146;
+
+/// Whether Discord may have refused a message for the uploads it named, as
+/// ones it let go of since, rather than for what it says: with fresh ones it
+/// may go.
+pub fn files_refused(error: &anyhow::Error) -> bool {
+    !error.is::<Unposted>()
+        && matches!(
+            code(error),
+            Some(UPLOADED_FILE_NOT_FOUND | INVALID_FORM_BODY)
+        )
+}
+
 /// Whether a request failed for want of a connection rather than by
 /// Discord's answer, and whether Discord may have got it all the same.
 pub fn lost(error: &anyhow::Error) -> Option<Lost> {

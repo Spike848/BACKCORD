@@ -384,7 +384,11 @@ threads](servers.md#a-channels-list-of-threads).
   /channels/{id}/messages/pins`, whose `items` carry each `message`. BACKCORD asks
   each time they open, 50 a page (the most `limit` takes): while `has_more`
   is set it asks for the page `before` the last one's `pinned_at`, up to five
-  pages. In a DM, or a channel where the
+  pages. Each page shows as it comes, and their pictures as they arrive,
+  a slow one holding back neither the others nor the next page. The first 50
+  pins of the last three conversations whose pins were open are kept in
+  memory, without pictures: they show at once until Discord's answer or
+  refusal takes their place (`application/put_aside.rs`). In a DM, or a channel where the
   account has Pin Messages, a pin's card has an X beside Jump under the
   pointer: Discord's Unpin Message asks "You sure you want to remove this
   pinned message?" with the message and the tip that Shift skips it, and
@@ -555,6 +559,8 @@ threads](servers.md#a-channels-list-of-threads).
   results when nothing's left. A filter that would take the search past
   512 characters isn't added: "Unable to add filter" / "You have reached
   the maximum length for a search query." / "Back to editing".
+- A page of results seen a moment ago shows at once as it was, while it's
+  asked for again: the last five of the same search, in the same order.
 - A server's results are headed by the channel they're in, and the search
   stays open in the server's channels. Clicking a result in another
   channel opens it on the messages around the result
@@ -1135,7 +1141,8 @@ lists what the account owns with `GET /users/@me/collectibles-purchases`:
 products, each with `items` of a `type` (0 decoration, 1 effect, 2
 nameplate, 3 frame) and a `sku_id`, a product that groups variants with
 `variants`. The shop's come from the same catalog as the frames, the
-categories whose `unpublished_at` hasn't passed. Wearing one, or taking it
+categories whose `unpublished_at` hasn't passed; far larger, it's waited for
+with what's owned there already. Wearing one, or taking it
 off with `null`, is, as docs.discord.food has them, `PATCH /users/@me`
 with `avatar_decoration_sku_id` or `nameplate_sku_id`, and `PATCH
 /users/@me/profile` with `profile_effect_id` (Nitro only) or
@@ -2046,8 +2053,11 @@ blocking task lists this user's processes with
 `sysinfo`, built with only its `system` feature: each one's executable, start
 time and user, and the command line only for Wine processes and the few
 rules that need arguments. It never reads CPU, memory, environments or
-threads, and drops the process list after each scan. A process seen before and unchanged
-isn't matched again. Wine and Proton processes match by the Windows program
+threads, and drops the process list after each scan. On Windows a process is
+asked for its executable and user once, not at each scan: it keeps both while
+it runs. One that doesn't tell them is asked at each scan of its first minute,
+as one just started may not have its path yet, and once a minute after. A
+process seen before and unchanged isn't matched again. Wine and Proton processes match by the Windows program
 in their command line, and runtime helpers, crash reporters and anti-cheat
 services don't count. The game started last shows and stays while it runs.
 One that ended clears after two scans without it, up to 30 s. Only the
@@ -2096,9 +2106,10 @@ Discord's list names many games only by their Windows executable. Steam's
 game's install folder is that game, under Discord's identity when the list
 has its Steam id and else under the manifest's name. Proton, the Steam Linux
 Runtime and any other install with a `toolmanifest.vdf` don't count, nor do
-the Steamworks redistributables. The manifests are read at most once a
-minute, from Steam's usual folders, its Flatpak's and the libraries they
-name, and the list again only when the games installed change; no game's
+the Steamworks redistributables. The manifests are looked at at most once a
+minute, only those whose size or date changed are read, and all of them every
+ten minutes. They come from Steam's usual folders, its Flatpak's and the libraries they
+name. The list is read again only when the games installed change; no game's
 files are walked. A sandbox that hides the host's processes from BACKCORD
 hides their games too.
 
@@ -2134,7 +2145,8 @@ Presence and detection off unless those paths are set, so they never take the
 desktop's socket.
 
 `backcord-game-detection-probe` measures the detector alone, without Discord,
-and prints counts, times and heap, never process names or paths:
+and prints counts, times and heap, never process names or paths (what each part
+costs beside how it was: [measurements](../measurements/README.md#what-looking-for-games-costs)):
 
 ```sh
 nix develop path:./nix --command cargo build --profile measure -p backcord-discord --bin backcord-game-detection-probe

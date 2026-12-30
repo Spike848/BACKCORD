@@ -33,11 +33,14 @@ pub use reexport_dataset_modules::*;
 mod capi;
 #[cfg(feature = "logging")]
 pub mod logging;
-#[cfg(feature = "tract")]
+// BACKCORD: DeepFilterNet 3 written out, and libDF's processing on it or on
+// tract.
+#[cfg(all(feature = "dfn3", target_arch = "x86_64"))]
+pub mod dfn3;
+#[cfg(feature = "dfn3")]
 pub mod tract;
-// BACKCORD: DeepFilterNet 3 written out.
-#[cfg(all(feature = "tract", target_arch = "x86_64"))]
-mod dfn3;
+#[cfg(all(feature = "dfn3", not(feature = "tract"), not(target_arch = "x86_64")))]
+compile_error!("the networks are written out for x86-64 alone; elsewhere they need `tract`");
 
 #[cfg(feature = "wasm")]
 mod wasm;

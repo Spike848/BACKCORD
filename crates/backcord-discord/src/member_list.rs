@@ -12,7 +12,7 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    activity::{Activities, activities},
+    activity::{Activities, Activity, activities},
     collectibles::{Nameplate, Style},
     message::{self, CustomEmoji, Names, Tag},
     ready::Server,
@@ -148,6 +148,26 @@ struct Person {
     /// Where they're online; see [`crate::platforms`].
     #[serde(skip)]
     clients: crate::platforms::Clients,
+}
+
+/// What a presence says of someone, read once for every list that has them.
+pub(crate) struct Told {
+    presence: Presence,
+    activity: Option<String>,
+    activities: Activities,
+    clients: crate::platforms::Clients,
+}
+
+impl Told {
+    pub(crate) fn read(user: &str, presence: &Value) -> Self {
+        let (activity, activities) = doing(&presence["activities"]);
+        Self {
+            presence: Presence::parse(presence),
+            activity,
+            activities,
+            clients: crate::platforms::learn(user, presence),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -480,30 +500,31 @@ impl MemberList {
         true
     }
 
-    /// Applies a PRESENCE_UPDATE to a listed member; returns whether it changed.
-    pub fn presence(&mut self, data: &Value) -> bool {
-        if data["guild_id"] != self.guild.as_str() {
+    /// Applies the presence a PRESENCE_UPDATE of `guild` tells of `user`, if
+    /// they're listed, which alone has it read; returns whether it changed.
+    pub(crate) fn presence<'a>(
+        &mut self,
+        guild: &str,
+        user: &str,
+        told: impl FnOnce() -> &'a Told,
+    ) -> bool {
+        if guild != self.guild {
             return false;
         }
-        let Some(person) = data["user"]["id"]
-            .as_str()
-            .and_then(|user| self.people.get_mut(user))
-        else {
+        let Some(person) = self.people.get_mut(user) else {
             return false;
         };
-        let presence = Presence::parse(data);
-        let activity = activity(&data["activities"]);
-        let activities = activities(&data["activities"]);
-        let clients =
-            crate::platforms::learn(data["user"]["id"].as_str().unwrap_or_default(), data);
-        let changed = person.presence != presence
-            || person.activity != activity
-            || person.activities != activities
-            || person.clients != clients;
-        person.presence = presence;
-        person.activity = activity;
-        person.activities = activities;
-        person.clients = clients;
+        let told = told();
+        let changed = person.presence != told.presence
+            || person.activity != told.activity
+            || person.activities != told.activities
+            || person.clients != told.clients;
+        if changed {
+            person.presence = told.presence;
+            person.activity.clone_from(&told.activity);
+            person.activities = told.activities.clone();
+            person.clients = told.clients;
+        }
         changed
     }
 
@@ -585,15 +606,15 @@ fn row(guild: &str, item: &Value, names: &mut Names, people: &mut HashMap<String
         return Row::Unknown;
     };
     names.learn_member(guild, member);
-    let presence = &member["presence"];
+    let told = Told::read(user, &member["presence"]);
     people.insert(
         user.to_owned(),
         Person {
             roles: names.shared_roles(guild, user).unwrap_or_default(),
-            presence: Presence::parse(presence),
-            activity: activity(&presence["activities"]),
-            activities: activities(&presence["activities"]),
-            clients: crate::platforms::learn(user, presence),
+            presence: told.presence,
+            activity: told.activity,
+            activities: told.activities,
+            clients: told.clients,
         },
     );
     Row::Member(user.to_owned())
@@ -603,35 +624,46 @@ fn row(guild: &str, item: &Value, names: &mut Names, people: &mut HashMap<String
 /// they're playing, streaming, listening to, watching or competing in. A
 /// custom emoji starts the status in Discord's markup, `<:name:id>`; see
 /// [`status_emoji`].
-pub fn activity(activities: &Value) -> Option<String> {
+pub fn activity(presence: &Value) -> Option<String> {
+    custom_status(presence).or_else(|| line(&activities(presence)))
+}
+
+/// A presence's [`activity`] and its [`activities`], read once for both.
+pub(crate) fn doing(presence: &Value) -> (Option<String>, Activities) {
+    let activities = activities(presence);
+    let line = custom_status(presence).or_else(|| line(&activities));
+    (line, activities)
+}
+
+/// The line of the first of someone's activities that has one.
+fn line(activities: &[Activity]) -> Option<String> {
+    activities.iter().find_map(Activity::line)
+}
+
+/// The words of the custom status among a presence's activities, unless
+/// it's empty.
+fn custom_status(activities: &Value) -> Option<String> {
     const CUSTOM: u64 = 4;
-    if let Some(custom) = activities
+    let custom = activities
         .as_array()?
         .iter()
-        .find(|activity| activity["type"] == CUSTOM)
-    {
-        let emoji = &custom["emoji"];
-        let emoji = match (emoji["name"].as_str(), emoji["id"].as_str()) {
-            (name, Some(id)) => Some(format!(
-                "<{}:{}:{id}>",
-                if emoji["animated"] == true { "a" } else { "" },
-                name.unwrap_or("emoji"),
-            )),
-            (Some(name), None) => Some(name.to_owned()),
-            (None, None) => None,
-        };
-        let text: Vec<&str> = [emoji.as_deref(), custom["state"].as_str()]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect();
-        if !text.is_empty() {
-            return Some(text.join(" "));
-        }
-    }
-    crate::activity::activities(activities)
-        .iter()
-        .find_map(crate::activity::Activity::line)
+        .find(|activity| activity["type"] == CUSTOM)?;
+    let emoji = &custom["emoji"];
+    let emoji = match (emoji["name"].as_str(), emoji["id"].as_str()) {
+        (name, Some(id)) => Some(format!(
+            "<{}:{}:{id}>",
+            if emoji["animated"] == true { "a" } else { "" },
+            name.unwrap_or("emoji"),
+        )),
+        (Some(name), None) => Some(name.to_owned()),
+        (None, None) => None,
+    };
+    let text: Vec<&str> = [emoji.as_deref(), custom["state"].as_str()]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!text.is_empty()).then(|| text.join(" "))
 }
 
 /// The custom emoji an [`activity`] starts with, and the words after it.
@@ -739,6 +771,24 @@ mod tests {
         // Discord never took his row: he rejoined first, and its sync lists him.
         list.apply(&sync, &mut names);
         assert_eq!(list.members(None, &names).len(), 1);
+    }
+
+    #[test]
+    fn the_line_and_the_activities_read_together_are_those_read_apart() {
+        for presence in [
+            json!([]),
+            json!(null),
+            json!([{"type": 0, "name": "Factorio"}, {"type": 2, "name": "Spotify"}]),
+            json!([{"type": 6, "state": "chilling"}, {"type": 3, "name": "Films"}]),
+            json!([{"type": 0, "name": "Factorio"}, {"type": 4, "state": "brb"}]),
+            // An empty custom status leaves the line to the game.
+            json!([{"type": 4, "state": ""}, {"type": 0, "name": "Factorio"}]),
+        ] {
+            let apart = (activity(&presence), activities(&presence));
+            assert_eq!(doing(&presence), apart, "{presence}");
+        }
+        let game = doing(&json!([{"type": 4, "state": ""}, {"type": 0, "name": "Factorio"}]));
+        assert_eq!(game.0.as_deref(), Some("Playing Factorio"));
     }
 
     #[test]
@@ -878,9 +928,8 @@ mod tests {
         );
         assert_eq!(members[0].activity.as_deref(), Some("Playing Chess"));
         assert_eq!(members[1].color, None);
-        assert!(list.presence(
-            &json!({"guild_id": "10", "user": {"id": "2"}, "status": "idle", "activities": []})
-        ));
+        let idle = Told::read("2", &json!({"status": "idle", "activities": []}));
+        assert!(list.presence("10", "2", || &idle));
         assert_eq!(
             list.members(Some(&server), &names)[1].presence,
             Presence::Idle

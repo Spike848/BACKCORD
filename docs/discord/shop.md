@@ -21,14 +21,18 @@ after Discord connects from the disk (`discord-shop-catalog.json`, the
 answer as it came, used for a week at most and deleted after), then 15
 seconds later from Discord unless what's kept is under six hours old, each
 kept for the next start. It shows until the Shop's own read comes
-(`ShopAnswer::Kept`), so the Shop opens on its cards at once; opened
+(`ShopAnswer::Kept` from the disk, `ShopAnswer::Ahead` from Discord), so the Shop opens on its cards at once; opened
 sooner than that, it shows what the disk has while Discord answers. While
 the Shop isn't shown the first 48 of its pictures, in Discord's order (its
 first screens), go to the disk cache through the background prefetch,
 behind every picture shown, not into memory. What this account owns, its
 Orbs and its payment methods are never read ahead.
 
-As the Shop opens (again only after five minutes, or with its Refresh):
+As the Shop opens (again only after five minutes, or with its Refresh). On a
+catalog Discord gave this login ahead less than five minutes before, only what
+isn't the catalog is asked for (`ShopAsk::Account`), and the whole again once
+that catalog is five minutes old; never on the disk's, which may be older, or
+another account's:
 
 - `GET /collectibles-categories/v2?include_bundles=true&variants_return_style=1`:
   the categories in Discord's order, each with its products. A product's
@@ -50,7 +54,8 @@ As the Shop opens (again only after five minutes, or with its Refresh):
   Card numbers never reach BACKCORD, and nothing is stored.
 
 Only the catalog must come; without the rest the Shop shows no Orbs or
-methods rather than failing.
+methods rather than failing. Asked for without the catalog, it fails only when
+none of the rest comes.
 
 ## The screen
 

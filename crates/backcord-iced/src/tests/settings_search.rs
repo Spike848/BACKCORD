@@ -548,6 +548,42 @@ fn the_pages_come_one_at_a_time_and_stay() {
     assert!(gather_one(&mut app).is_some(), "gone with Settings");
 }
 
+/// Laid out together in one message, the pages bring what they do one a
+/// message, in the same order, and words already typed find it.
+#[test]
+fn the_pages_laid_out_together_bring_the_same() {
+    let rows = |app: &App| {
+        let settings = app.win.settings.get().expect("open");
+        settings.searched_rows()
+    };
+    let (mut apart, _folder) = open();
+    gather(&mut apart);
+    let (mut together, _folder) = open();
+    let _ = together.update(Message::Settings(Event::Gather));
+    assert!(awaits(&together).is_some(), "only begun");
+    search(&mut together, "send queue");
+    assert!(!shows(&together, "Send Queue"), "its page is still to come");
+    let _ = together.gather_search(Duration::MAX);
+    assert_eq!(awaits(&together), None, "all in one message");
+    assert!(shows(&together, "Send Queue"));
+    assert_eq!(rows(&together), rows(&apart));
+}
+
+/// What's folded under Themes' More options isn't made while it's closed, but
+/// the search finds it all the same.
+#[test]
+fn whats_under_more_options_is_listed_while_closed() {
+    let (app, _folder) = open();
+    let names = crate::settings::laid_out(Section::Appearance, Default::default(), app.ctx());
+    // The first shows, the others only with More options open.
+    for label in ["Main colour", "Links", "Lines"] {
+        assert!(
+            names.iter().any(|name| name == label),
+            "{label} isn't listed: {names:?}"
+        );
+    }
+}
+
 /// Laying the pages out for their names draws no icon, copies no picture
 /// and plays none.
 #[test]
@@ -579,6 +615,50 @@ fn the_pages_laid_out_for_the_search_make_no_picture() {
     };
     crate::form::listing(false, || assert!(copy().is_none()));
     assert!(copy().is_some(), "as ever in a page that shows");
+}
+
+/// What a view of Settings' heavier pages costs, built alone and laid out over
+/// the one before as the window does it, beside a light page's. Plugins'
+/// layout is what laying out only the cards in view could save at most.
+#[test]
+#[ignore = "measures what Settings' pages cost; run it by name with --ignored --nocapture"]
+fn settings_pages_cost() {
+    use iced::advanced::renderer::Headless as _;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    let (mut app, _folder) = preview();
+    let made = iced::Renderer::new(iced::Font::with_name("Fira Sans"), iced::Pixels(16.0), None);
+    let mut renderer = iced::futures::executor::block_on(made).expect("a renderer");
+    let middle = |mut times: Vec<Duration>| {
+        times.sort();
+        times[times.len() / 2]
+    };
+    for (page, words) in [
+        (Section::Account, ""),
+        (Section::Messages, ""),
+        (Section::Voice, ""),
+        (Section::Appearance, ""),
+        (Section::Extras, ""),
+        (Section::Extras, "zzzz"),
+    ] {
+        let _ = app.update(Message::Settings(Event::Open(page)));
+        let _ = app.update(Message::Settings(Event::PluginSearch(words.into())));
+        let mut cache = Cache::default();
+        let (mut built, mut laid) = (Vec::new(), Vec::new());
+        for _ in 0..60 {
+            let started = Instant::now();
+            let view = app.view();
+            built.push(started.elapsed());
+            let started = Instant::now();
+            let ui = UserInterface::build(view, app.shell.frame, cache, &mut renderer);
+            laid.push(started.elapsed());
+            cache = ui.into_cache();
+        }
+        println!(
+            "{page:?} {words:?} (median): built {:?}, laid out {:?}",
+            middle(built),
+            middle(laid)
+        );
+    }
 }
 
 /// What each page costs the window's thread as it's laid out for the
