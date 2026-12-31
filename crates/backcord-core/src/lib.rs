@@ -71,6 +71,8 @@ mod discord_video;
 #[cfg(feature = "discord")]
 mod discord_voice;
 pub mod dominant_colour;
+#[cfg(any(windows, test))]
+pub mod drawer;
 pub mod emoji;
 pub mod emoji_studio;
 #[cfg(feature = "discord")]
@@ -139,6 +141,8 @@ pub mod picture_scale;
 pub mod presence_lab;
 #[cfg(feature = "discord")]
 pub mod preview_worker;
+#[cfg(any(windows, test))]
+pub mod rounding;
 pub mod security;
 #[cfg(feature = "discord")]
 pub mod send_trail;

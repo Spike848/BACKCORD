@@ -146,7 +146,9 @@ pub struct App {
     /// Whether a batch of pictures to ask for is due; what was asked for
     /// is the core's to know (`Application::picture_requested`).
     pub asking: bool,
-    pub reporting: bool,
+    /// The report of the rows in view that's due, to call off once one goes
+    /// sooner.
+    pub reporting: Option<iced::task::Handle>,
     /// The message the keyboard is stepping on (`timeline/keys.rs`), by item.
     pub keyed: Option<String>,
     /// What the timeline's voice messages and videos show of their playing.
@@ -673,7 +675,7 @@ impl App {
             forward: Default::default(),
             confirm_focus: true,
             asking: false,
-            reporting: false,
+            reporting: None,
             keyed: None,
             playback: Default::default(),
             leaving: None,
@@ -1187,7 +1189,7 @@ impl App {
             }
             Message::AskPictures => self.ask_now(),
             Message::Report => {
-                self.reporting = false;
+                self.reporting = None;
                 self.report()
             }
             Message::Fitted(copies) => {

@@ -108,6 +108,12 @@ fn fix_mmap_threshold() {
     }
 }
 
+/// The system's heap, with the window's thread's small blocks kept for its
+/// next ones.
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: backcord_core::drawer::Drawer = backcord_core::drawer::Drawer;
+
 fn main() -> Result<()> {
     #[cfg(feature = "discord")]
     backcord_core::backcord_discord::startup::begin();
@@ -128,6 +134,9 @@ fn main() -> Result<()> {
         logging::init_to_stderr();
         return backcord_core::preview_worker::run();
     }
+    // The window is this thread's.
+    #[cfg(windows)]
+    backcord_core::drawer::here();
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "desktop")]
     let updated_from;

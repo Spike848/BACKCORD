@@ -4,6 +4,7 @@ use crate::core::layout;
 use crate::core::mouse;
 use crate::core::overlay;
 use crate::core::renderer;
+use crate::core::time::{Duration, Instant};
 use crate::core::widget;
 use crate::core::window;
 use crate::core::{
@@ -28,6 +29,43 @@ pub struct UserInterface<'a, Message, Theme, Renderer> {
     state: widget::Tree,
     overlay: Option<Overlay>,
     bounds: Size,
+    // BACKCORD: what the pointer last showed as.
+    pointer: Option<Pointer>,
+}
+
+/// BACKCORD: how long the pointer may keep its shape while the window is
+/// drawn frame after frame and the pointer stays where it is. Asking every
+/// widget for it took about as long as drawing them.
+const POINTER_RESTS: Duration = Duration::from_millis(33);
+
+/// BACKCORD: the pointer's shape as the widgets last said it: where it was
+/// then, and when.
+#[derive(Debug, Clone, Copy)]
+struct Pointer {
+    cursor: mouse::Cursor,
+    at: Instant,
+    interaction: mouse::Interaction,
+}
+
+impl Pointer {
+    /// Whether it needn't be asked for again at a redraw at `now`, after
+    /// which the widgets want another at `next`: that one asks, or one after
+    /// it, so the shape is always right once nothing moves.
+    fn rests(
+        &self,
+        cursor: mouse::Cursor,
+        now: Instant,
+        next: window::RedrawRequest,
+    ) -> bool {
+        let follows = match next {
+            window::RedrawRequest::NextFrame => true,
+            window::RedrawRequest::At(at) => at <= now + POINTER_RESTS,
+            window::RedrawRequest::Wait => false,
+        };
+        follows
+            && self.cursor == cursor
+            && now.saturating_duration_since(self.at) < POINTER_RESTS
+    }
 }
 
 // BACKCORD: holds no layout. `draw` and `operate` lay the overlay out
@@ -99,7 +137,7 @@ where
     ) -> Self {
         let mut root = root.into();
 
-        let Cache { mut state } = cache;
+        let Cache { mut state, pointer } = cache;
         state.diff(root.as_widget());
 
         let base = root.as_widget_mut().layout(
@@ -114,6 +152,7 @@ where
             state,
             overlay: None,
             bounds,
+            pointer,
         }
     }
 
@@ -296,6 +335,10 @@ where
 
                 (base_cursor, event_statuses, interaction)
             } else {
+                // BACKCORD: one gone since is looked for no more as the
+                // window is drawn.
+                self.overlay = None;
+
                 (
                     cursor,
                     vec![event::Status::Ignored; events.len()],
@@ -373,17 +416,37 @@ where
             })
             .collect();
 
+        // BACKCORD: a redraw alone keeps the pointer's shape for a moment.
+        let redraw = match events {
+            [Event::Window(window::Event::RedrawRequested(now))] => Some(*now),
+            _ => None,
+        };
+        let kept = self.pointer.filter(|pointer| {
+            !has_layout_changed
+                && redraw.is_some_and(|now| {
+                    pointer.rests(base_cursor, now, redraw_request)
+                })
+        });
         let mouse_interaction =
-            if overlay_interaction == mouse::Interaction::None {
-                self.root.as_widget().mouse_interaction(
+            if overlay_interaction != mouse::Interaction::None {
+                self.pointer = None;
+                overlay_interaction
+            } else if let Some(pointer) = kept {
+                pointer.interaction
+            } else {
+                let interaction = self.root.as_widget().mouse_interaction(
                     &self.state,
                     Layout::new(&self.base),
                     base_cursor,
                     &viewport,
                     renderer,
-                )
-            } else {
-                overlay_interaction
+                );
+                self.pointer = Some(Pointer {
+                    cursor: base_cursor,
+                    at: redraw.unwrap_or_else(Instant::now),
+                    interaction,
+                });
+                interaction
             };
 
         (
@@ -579,13 +642,21 @@ where
     /// Relayouts and returns a new  [`UserInterface`] using the provided
     /// bounds.
     pub fn relayout(self, bounds: Size, renderer: &mut Renderer) -> Self {
-        Self::build(self.root, bounds, Cache { state: self.state }, renderer)
+        // Another size: the pointer is asked for anew.
+        let cache = Cache {
+            state: self.state,
+            pointer: None,
+        };
+        Self::build(self.root, bounds, cache, renderer)
     }
 
     /// Extract the [`Cache`] of the [`UserInterface`], consuming it in the
     /// process.
     pub fn into_cache(self) -> Cache {
-        Cache { state: self.state }
+        Cache {
+            state: self.state,
+            pointer: self.pointer,
+        }
     }
 }
 
@@ -593,6 +664,7 @@ where
 #[derive(Debug)]
 pub struct Cache {
     state: widget::Tree,
+    pointer: Option<Pointer>,
 }
 
 impl Cache {
@@ -603,6 +675,7 @@ impl Cache {
     pub fn new() -> Cache {
         Cache {
             state: widget::Tree::empty(),
+            pointer: None,
         }
     }
 }

@@ -28,6 +28,18 @@ upload large pictures in the frame, and on Windows draw with DX12 through
 DirectComposition, so a transparent window is. Each has a switch that keeps it
 from starting, for the GPU setting (`renderer::choose`).
 
+While frames follow each other and the pointer stays where it is, the widgets
+are asked for the pointer's shape at most every 33 ms, not at each frame, and
+always at the last one (`Pointer::rests` in `iced_runtime`): asking them all
+took as long as drawing them. So a widget's `mouse_interaction` only answers;
+what it must do each frame goes in `update`. A menu or tooltip that closed is
+looked for no more as the window is drawn, and a message no longer has the
+view from before it gone through once more. What builds the view costs the
+most while a list scrolls, so what a list says as it moves waits where it can
+(`widgets::Settle`): a picture that passes under the pointer is fetched
+ahead of a click only once the list rests on it, and a report of the rows in
+view that was put off is called off when a later one goes first.
+
 `vendor/iced_winit` and `vendor/iced_runtime` run the windows. Patched, a
 redraw that only moving pictures asked for updates and draws no widget: with
 the GPU, each picture's new frame takes its last one's place in the layers the

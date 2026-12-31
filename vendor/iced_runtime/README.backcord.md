@@ -7,7 +7,14 @@ was drawn with another overlay's layout and a container in it panicked on
 `layout.children().next().unwrap()` (iced_widget container.rs:363).
 
 Both now lay the overlay out again before using it, and the overlay
-layout the last update kept is gone, as nothing reads it. Search for `BACKCORD:`
+layout the last update kept is gone, as nothing reads it. An overlay that's
+gone is forgotten at the next update, not when the view is next built, so
+`draw` doesn't look for it each frame.
+
+`UserInterface::update` keeps the pointer's shape for 33 ms while redraws
+alone follow each other and the pointer stays where it is (`Pointer`); the
+last redraw always asks. `crates/backcord-iced-kit/src/pointer_rests_tests.rs`
+checks it. Search for `BACKCORD:`
 in `src/user_interface.rs`.
 
 `src/pictures.rs` (new): how a client has moving pictures alone drawn again, in

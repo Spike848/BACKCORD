@@ -951,6 +951,23 @@ fn the_preview_says_nothing_of_a_connection() {
     assert_eq!(app.client.state().notice, None);
 }
 
+/// A report put off builds the view again as it comes: one that goes sooner
+/// calls it off, and the last of a scroll still comes.
+#[test]
+fn a_report_that_goes_calls_off_the_one_put_off() {
+    let (mut app, _folder) = preview();
+    std::thread::sleep(crate::client::REPORT_EVERY);
+    let _ = app.report();
+    assert!(app.reporting.is_none(), "it went");
+    let _due = app.report();
+    let due = app.reporting.clone().expect("too soon after: put off");
+    let _ = app.report();
+    assert!(!due.is_aborted(), "still the one put off");
+    std::thread::sleep(crate::client::REPORT_EVERY);
+    let _ = app.report();
+    assert!(app.reporting.is_none() && due.is_aborted(), "called off");
+}
+
 #[test]
 fn a_conversation_is_read_only_while_the_window_is_in_front() {
     let (mut app, _folder) = preview();
@@ -958,7 +975,7 @@ fn a_conversation_is_read_only_while_the_window_is_in_front() {
     // The timeline's next report, once the last one is old enough.
     let report = |app: &mut App| {
         std::thread::sleep(crate::client::REPORT_EVERY);
-        app.reporting = false;
+        app.reporting = None;
         let _ = app.report();
     };
     report(&mut app);

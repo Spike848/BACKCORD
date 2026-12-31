@@ -83,6 +83,14 @@ minimized, and from the first of these on every 30 s while there's something
 to give back, down to every 2 minutes at rest. Nothing in use is paged out,
 and it runs on a thread of its own.
 
+The window's thread keeps the small blocks it frees for its next ones, 2 MB at
+the very most (`backcord_core::drawer`): each time the view is built it asks
+for thousands and frees those of the view before. Scrolling a chat, the heap
+took 14 million processor cycles a second there without it and 3 with it. An
+allocator with a heap of its own saved as much and kept far more memory.
+`f32::round` there is BACKCORD's own too (`backcord_core::rounding`), as
+the C runtime's takes detours; a test goes through every number there is.
+
 ## What the program says of itself
 
 Explorer, SmartScreen and antivirus programs read who made a file and what it

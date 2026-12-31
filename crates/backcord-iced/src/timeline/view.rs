@@ -189,7 +189,7 @@ fn messages<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
 }
 
 /// What a row says as the pointer comes onto it or leaves it, or onto a
-/// reaction, a voice message or a video in it: told once the list is
+/// reaction, a voice message, a video or a picture in it: told once the list is
 /// still ([`Settle`]).
 pub(crate) fn hovered(message: &Message) -> Option<Pointed> {
     let (kind, id, entered) = match message {
@@ -199,6 +199,9 @@ pub(crate) fn hovered(message: &Message) -> Option<Pointed> {
         }
         Message::Voice(crate::playback::Event::Point(item, entered)) => (2, key(item), *entered),
         Message::Clip(crate::playback::Clip::Point(clip, entered)) => (3, key(clip), *entered),
+        // A picture to fetch ahead of a click: of those that pass, only the
+        // one the pointer rests on.
+        Message::Image(crate::image_viewer::Event::Ahead(..)) => (4, 0, true),
         _ => return None,
     };
     Some(Pointed {

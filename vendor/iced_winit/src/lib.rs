@@ -1268,7 +1268,9 @@ async fn run_instance<P>(
                                 }
                             });
 
-                            if window_events.is_empty() && messages.is_empty() {
+                            // BACKCORD: nor with messages alone, which
+                            // have its interface built anew below.
+                            if window_events.is_empty() {
                                 continue;
                             }
 

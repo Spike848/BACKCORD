@@ -38,6 +38,8 @@ pub mod viewer;
 pub mod widgets;
 
 #[cfg(test)]
+mod pointer_rests_tests;
+#[cfg(test)]
 mod swap_glyphs_tests;
 #[cfg(test)]
 mod testing;

@@ -20,7 +20,9 @@ case "$backcord_release_target" in
     backcord_rust=(-Ctarget-feature=+crt-static "${backcord_rust[@]}")
     if [[ -n ${BACKCORD_COUNT:-} ]]; then
       # A program that counts what it runs, for new counts: docs/building.md.
-      backcord_rust+=(-Cprofile-generate)
+      # The cc crate, which reads these flags too, wants a folder named;
+      # LLVM_PROFILE_FILE goes before it.
+      backcord_rust+=(-Cprofile-generate=.)
     else
       # The counts of a tour of the app (docs/building.md, "What runs often"):
       # what runs often is made fast, and what doesn't small.

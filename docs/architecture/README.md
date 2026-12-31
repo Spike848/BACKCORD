@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit 02bd87cf with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit 9476123f with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -729,12 +729,12 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord
 
-23,602 lines 43 files
+23,611 lines 43 files
 
 - update 5,267
 - keybinds 2,554
 - desktop 1,502
-- main 1,323
+- main 1,332
 - notify 1,158
 - tray 958
 - instance 809
@@ -752,18 +752,18 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-iced
 
-481,915 lines 741 files
+481,947 lines 741 files
 
-- tests 88,272
+- tests 88,289
 - settings 73,348
 - call 25,226
 - server_settings 23,695
 - profile 15,728
-- app 9,160
+- app 9,162
 - sidebar 7,638
 - server_dialogs 7,526
 - message 6,947
-- timeline 5,809
+- timeline 5,812
 - pictures 5,651
 - backy 5,448
 - picker 5,438
@@ -775,7 +775,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-iced-kit
 
-50,688 lines 76 files
+50,829 lines 77 files
 
 - widgets 28,683
 - field 3,872
@@ -798,7 +798,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-core
 
-362,285 lines 584 files
+362,583 lines 586 files
 
 - application 149,130
 - discord_text 43,078
@@ -1122,7 +1122,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 
 ## 18. Module index
 
-725 modules, with their lines of Rust.
+728 modules, with their lines of Rust.
 
 
 ### backcord
@@ -1145,7 +1145,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [instance](../../src/instance.rs) | 809 | One BACKCORD for each data folder, unless Settings → Advanced allows more: starting it again brings the running one's window forward and ends. |
 | [jump_list](../../src/jump_list.rs) | 240 | The menu of BACKCORD's taskbar button on Windows, its jump list: the places opened last, then Mute, Deafen and the statuses (ICustomDestinationList). |
 | [keybinds](../../src/keybinds.rs) | 2,554 | Keybinds, as Discord's: keys held together that do something in any app, such as push to talk or toggling mute. |
-| [main](../../src/main.rs) | 1,323 | The program's start: its command line, the workers' modes, the data folder's lock, then the window. |
+| [main](../../src/main.rs) | 1,332 | The program's start: its command line, the workers' modes, the data folder's lock, then the window. |
 | [notify](../../src/notify.rs) | 1,158 | Desktop notifications. |
 | [other_program](../../src/other_program.rs) | 377 | Another BACKCORD tried in this one's place, from Settings' Updates page (backcord-iced/src/updates/other.rs): whether the file picked is one, and, once the person said yes, which version and whether it starts here. main starts it once the window closed (Exit::Other), on the same data folder. |
 | [overlay_window](../../src/overlay_window.rs) | 321 | The game overlay's window on Windows: kept above the others, games in a window or borderless full screen too, out of Alt+Tab, never activated by a click, on the monitor of the app in front. |
@@ -1184,7 +1184,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [animated](../../crates/backcord-iced/src/animated.rs) | 1,478 | A moving picture drawn one to one (Animated): on each of the window's redraws while it's in view, the frame of the core's picture that has fallen due, from its Player. |
 | [anonli](../../crates/backcord-iced/src/anonli.rs) | 132 | Anon.li Drop, in Settings › Security: the composer's + offers Upload with Anon.li Drop, which uploads the chosen file encrypted end to end (backcord_discord::anonli) and writes its link in the message, the key after its #. |
 | [answer_tray](../../crates/backcord-iced/src/answer_tray.rs) | 613 | Answer Tray, in Plugins: Add to Answer Tray in a message's menu gathers it over its conversation's composer, where each message gathered has a line for its answer. |
-| [app](../../crates/backcord-iced/src/app/mod.rs) | 9,160 | The window's state and what each message does to it. Parts: layers 1,952, focus 1,517, view 1,300, subscription 685, message 532, screens 520, settle 510, unhurried 316, left 268, window 53 |
+| [app](../../crates/backcord-iced/src/app/mod.rs) | 9,162 | The window's state and what each message does to it. Parts: layers 1,952, focus 1,517, view 1,300, subscription 685, message 532, screens 520, settle 510, unhurried 316, left 268, window 53 |
 | [app_directory](../../crates/backcord-iced/src/app_directory.rs) | 457 | Discord's App Directory, a screen of the DM list: a search sent with Enter, the categories as chips, the apps a page at a time as cards (icon, name, short description, how many servers), and an app's page: its description, screenshots, popular commands and links, with Add to Server and Add to My Apps, which open the authorization dialog, or Add App, which opens an app's own install page. |
 | [app_launcher](../../crates/backcord-iced/src/app_launcher.rs) | 322 | The App Launcher, the composer's Apps button, as Discord's: the open channel's apps, each with its commands, and the Activities Discord offers there, in one list, searched by name. |
 | [app_lock](../../crates/backcord-iced/src/app_lock.rs) | 600 | App Lock, in Settings › Security: with a password set, BACKCORD starts locked, and locks again after the time without use chosen, or at once from Lock Now. |
@@ -1413,7 +1413,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [suggest](../../crates/backcord-iced/src/suggest.rs) | 1,165 | Suggestions over the field being written in: the people, roles or channels an @ or # word may mention (the core's mention_suggestions), or the emoji a :name word may be (backcord_core::emoji::suggestions) and, in the composer where Chat's "Show stickers in autocomplete results" is on, the stickers named for it (Application::sticker_suggestions), one of which is sent at once as the word leaves the draft. |
 | [swaps](../../crates/backcord-iced/src/swaps.rs) | 1,096 | A window's new pictures without the rest of it: when only moving pictures (avatars, emoji, decorations, GIFs), a call's video, Animated Background or a widget's own moving part (a fire, a glow, the typing dots, a clock's words: widgets::parts) ask for a redraw, no widget is asked anything. |
 | [switcher](../../crates/backcord-iced/src/switcher.rs) | 1,591 | Three dialogs over the dimmed window: the quick switcher (Ctrl+K), New message, and Create a Poll. |
-| [sync](../../crates/backcord-iced/src/sync.rs) | 2,328 | Taking in what changed in the core's state, and what follows from it: the rows' heights, the member list held while people change, the rows in view reported to the core, and the pictures the built rows want, asked for in batches. |
+| [sync](../../crates/backcord-iced/src/sync.rs) | 2,338 | Taking in what changed in the core's state, and what follows from it: the rows' heights, the member list held while people change, the rows in view reported to the core, and the pictures the built rows want, asked for in batches. |
 | [sysplus_awake](../../crates/backcord-iced/src/sysplus_awake.rs) | 23 | Keep Awake in Calls: while this account is in a voice call, where it also watches and sends streams, the desktop is asked to keep the system from sleeping while idle and, unless that's turned off, the display on (Desktop::keep_awake; the root crate's sysplus_awake.rs). |
 | [sysplus_safe](../../crates/backcord-iced/src/sysplus_safe.rs) | 438 | Safe Mode and the culprit finder, in the window. |
 | [system_theme](../../crates/backcord-iced/src/system_theme.rs) | 137 | Themes' "Match Windows' light or dark": while it's on, a light theme shows while Windows' apps are light and a dark one while they're dark. |
@@ -1422,13 +1422,13 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [tabs](../../crates/backcord-iced/src/tabs.rs) | 828 | Channel tabs, as Discord's: several channels and DMs kept open in tabs across the title bar BACKCORD draws, each a reference to its room and nothing loaded for it until it's chosen. "Open in New Tab" in a channel's or DM's menu, a middle click on one in the sidebar, or Ctrl+T opens one; going somewhere puts it in the tab in front, or in a new tab after it when that one is pinned. |
 | [tag_card](../../crates/backcord-iced/src/tag_card.rs) | 503 | A server tag's card, as Discord's: a click on a tag beside a name in a message or on a profile opens the card of the server the tag is from, under the press. |
 | [terminal](../../crates/backcord-iced/src/terminal.rs) | 636 | The Terminal theme's layout: a terminal client's look drawn in the window. |
-| [tests](../../crates/backcord-iced/src/tests/mod.rs) | 88,272 | The window driven through iced_test's headless simulator, on the core's preview: each test builds the view, clicks and types into it as a person would, and hands the messages that came out to App::update, as iced's runtime does. Parts: timeline 3,373, writing 3,328, people 3,245, server 3,013, shell 2,669, calls 2,364, calls_tiles 2,334, menus 2,264, media 1,863, navigation 1,828, settings_themes 1,628, settings_voice 1,559, header 1,521, editor 1,391, flicker 1,379, calls_menus 1,284 and 141 more |
+| [tests](../../crates/backcord-iced/src/tests/mod.rs) | 88,289 | The window driven through iced_test's headless simulator, on the core's preview: each test builds the view, clicks and types into it as a person would, and hands the messages that came out to App::update, as iced's runtime does. Parts: timeline 3,373, writing 3,328, people 3,245, server 3,013, shell 2,686, calls 2,364, calls_tiles 2,334, menus 2,264, media 1,863, navigation 1,828, settings_themes 1,628, settings_voice 1,559, header 1,521, editor 1,391, flicker 1,379, calls_menus 1,284 and 141 more |
 | [text_extras](../../crates/backcord-iced/src/text_extras.rs) | 874 | The text side of the "text_extras" plug-ins (settings/pages/text_extras_page.rs): ANSI Colours, Greentext, Highlight Words, Script Badge, Bridge Names, Edit Messages Locally, Colour Text's command and Custom Quote's format. |
 | [text_tools](../../crates/backcord-iced/src/text_tools.rs) | 185 | View Raw, Decode Base64 and Unit Converter, in Plugins: each adds a row to a message's menu that shows, in a dialog, the message as written, the base64 in it decoded, or its measures in the other system, with Copy. |
 | [theme_kits](../../crates/backcord-iced/src/theme_kits.rs) | 950 | The era themes' looks beyond their colours (see "Era themes" in docs/themes.md): Y2K, Frutiger Aero, Windows XP and Windows 7 each lay a wallpaper under the window (a picture of one's own in the wallpapers folder, else the one built in, else one painted here from shapes and gradients) and let it through their grounds as glass; each has its emoji set, made of Twemoji's (emojiplus_packs::Style), and its icon pack (icon_pack). |
 | [themes](../../crates/backcord-iced/src/themes.rs) | 313 | The themes the window shows: one of the core's (backcord_core::theme) made the kit's Theme. |
 | [thread](../../crates/backcord-iced/src/thread.rs) | 1,606 | A Discord thread beside the open channel, in place of its member list, as Discord opens a thread from a message: its header (More, Open in full view, Close), its timeline, and a composer of its own with the reply's bar and files; and Discord's "New Thread" form in the same place: the message it starts from, its name, whether it's private, and the first message. |
-| [timeline](../../crates/backcord-iced/src/timeline/mod.rs) | 5,809 | The conversation and its timeline: messages as virtualized rows grouped as Discord groups them, a new day's date and the "New" divider above the first unread message, the history's edge (earlier messages loading, or the conversation's start and Discord's welcome), a mention's marigold tint, and the bars that jump to the first unread message and back to the present. Parts: view 1,190, rows 991, selection 613, scroll 522, picks 342, keys 342, fresh 205, clocks 195, vim 164, flash 131 |
+| [timeline](../../crates/backcord-iced/src/timeline/mod.rs) | 5,812 | The conversation and its timeline: messages as virtualized rows grouped as Discord groups them, a new day's date and the "New" divider above the first unread message, the history's edge (earlier messages loading, or the conversation's start and Discord's welcome), a mention's marigold tint, and the bars that jump to the first unread message and back to the present. Parts: view 1,193, rows 991, selection 613, scroll 522, picks 342, keys 342, fresh 205, clocks 195, vim 164, flash 131 |
 | [translate](../../crates/backcord-iced/src/translate.rs) | 743 | Translating messages, with a service chosen in Settings' Language (settings/pages/language.rs): a message's menu offers Translate, and the translation shows under the message's text until Revert Translation; with Translate before sending on, Enter in the composer shows what was written translated in a bar over it, and Enter again or Send translation sends that. |
 | [tts_panel](../../crates/backcord-iced/src/tts_panel.rs) | 383 | Parla con Loquendo's panel: Ctrl+Shift+L opens it over the window, or a keybind's Toggle Speak with Loquendo from any app, and nothing else does: no menu or button shows it. |
 | [tunnel](../../crates/backcord-iced/src/tunnel.rs) | 341 | How BACKCORD connects as it starts: through VLESS Tunnel's Xray or Security's proxy when either is on, and never around one that can't be used. |
@@ -1474,6 +1474,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [icons](../../crates/backcord-iced-kit/src/icons.rs) | 2,473 | The client's icons, from the kit's icons/, and the pictures drawn of them: each at a size and colour drawn once and kept until the window goes or the theme changes. |
 | [look](../../crates/backcord-iced-kit/src/look.rs) | 115 | What the kit's pieces draw with: the theme, the icons and the window's room. |
 | [piece](../../crates/backcord-iced-kit/src/piece.rs) | 1,628 | Text in the timeline that can be selected across messages: a press on a message's text starts a selection, dragging over others extends it through every author, time and text between, and Ctrl+C copies it. |
+| [pointer_rests_tests](../../crates/backcord-iced-kit/src/pointer_rests_tests.rs) | 139 | The pointer's shape while the window is drawn frame after frame, which the patched iced_runtime asks the widgets for now and then (vendor/iced_runtime/src/user_interface.rs). |
 | [popover](../../crates/backcord-iced-kit/src/popover.rs) | 488 | A widget with something that opens from it: suggestions over a field, a dropdown under its button, a menu over the composer's +. |
 | [renderer](../../crates/backcord-iced-kit/src/renderer.rs) | 169 | Which renderer draws: tiny-skia on the CPU or wgpu on the GPU, both in the one build, chosen once as BACKCORD starts (choose), before any picture is made, as each takes its pixels in its own format. |
 | [reorder](../../crates/backcord-iced-kit/src/reorder.rs) | 559 | A list whose rows are put in another order by dragging, as a server's roles are: a row is taken by its handle (a strip at its left), follows the pointer up or down over the others, lifted on a ground of its own, and where it's let go, rounded to whole rows, is where it moves to. |
@@ -1541,6 +1542,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [discord_video](../../crates/backcord-core/src/discord_video.rs) | 1,439 | Camera video in Discord calls, over the call's own voice connection. |
 | [discord_voice](../../crates/backcord-core/src/discord_voice.rs) | 5,587 | Discord voice: a call over BACKCORD's voice connection with its own audio, from asking Discord to join until leaving. |
 | [dominant_colour](../../crates/backcord-core/src/dominant_colour.rs) | 277 | The colours a picture gives what's around it, as Discord does: the one that stands out most, which a profile without a banner, accent or theme tints its banner with (dominant), and the one most of it is, which a call's tile without a camera takes from the person's avatar (common). |
+| [drawer](../../crates/backcord-core/src/drawer.rs) | 232 | The window's thread keeps the small blocks it frees, for its next ones. |
 | [emoji](../../crates/backcord-core/src/emoji.rs) | 2,865 | Emoji as the window names and finds them: the :name word being typed and what it suggests, a custom emoji's key and what it puts in a message, a reaction's shortcode, and the names Discord's settings keep favourite and used emoji by (discord_key, discord_name). |
 | [emoji_studio](../../crates/backcord-core/src/emoji_studio.rs) | 568 | Emoji Studio's picture work: a picture cropped, zoomed, rotated and flipped into the square an emoji is, 128 pixels across, as Discord's upload dialog does before it sends one. |
 | [emojiplus_emotes](../../crates/backcord-core/src/emojiplus_emotes.rs) | 742 | Twitch Emotes, in Plugins: the emotes of 7TV, BetterTTV and FrankerFaceZ (their global sets, and those of the Twitch channels chosen), which a message shows as pictures where it names one. |
@@ -1644,6 +1646,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [ring](../../crates/backcord-core/src/ring.rs) | 158 | The sounds of a DM call ringing: an incoming call's ring, and the ringback heard while ringing someone else. |
 | [risky_tools](../../crates/backcord-core/src/risky_tools.rs) | 377 | The risky plug-ins' one-off jobs, each asked for by a click: Import Tokens, Identity and Server Copier. |
 | [room](../../crates/backcord-core/src/room.rs) | 614 | Room mode: each voice in a Discord call heard from where it was put on a square around this account, which sits at its middle. |
+| [rounding](../../crates/backcord-core/src/rounding.rs) | 62 | roundf, what f32::round calls on Windows, without the detours the C runtime's takes: it looks at the number's class and raises flags nobody reads, and drawing rounds each edge and glyph it places. |
 | [runtime](../../crates/backcord-core/src/runtime.rs) | 175 | The two shared network threads, apart from the window's own. |
 | [saved_files](../../crates/backcord-core/src/saved_files.rs) | 177 | What BACKCORD does with a file somebody else named or sent as it goes to disk: the name it's given, and Windows' mark that it came from the internet, so that Windows warns before it runs and Office opens it in Protected View. |
 | [saved_replies](../../crates/backcord-core/src/saved_replies.rs) | 417 | Blanks in Saved Replies: a Custom Command's text (compose_plus.rs) may hold blanks to fill before it goes, Hi {name}, your order {number} is on its way. |

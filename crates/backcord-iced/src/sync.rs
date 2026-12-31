@@ -1351,9 +1351,12 @@ impl App {
         Task::batch([self.report(), ask])
     }
 
-    /// Tells the core which rows are in view, at most every 50 ms.
+    /// Tells the core which rows are in view, at most every 50 ms. One put
+    /// off is a message, which builds the view again though nothing on it
+    /// changed: a scroll that goes on reports with its own next step
+    /// instead, and calls that one off.
     pub fn report(&mut self) -> Task<Message> {
-        if self.reporting || self.timeline.messages.is_empty() {
+        if self.timeline.messages.is_empty() {
             return Task::none();
         }
         let (first, last) = self.timeline.in_view(0.0);
@@ -1364,8 +1367,15 @@ impl App {
             self.timeline.at_end,
             reads,
         ) {
-            self.reporting = true;
-            return after(REPORT_EVERY, Message::Report);
+            if self.reporting.is_some() {
+                return Task::none();
+            }
+            let (task, due) = after(REPORT_EVERY, Message::Report).abortable();
+            self.reporting = Some(due);
+            return task;
+        }
+        if let Some(due) = self.reporting.take() {
+            due.abort();
         }
         // What the report changed (earlier history asked for) shows later,
         // through events; the state it set is taken in here.

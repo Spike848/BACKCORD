@@ -23,6 +23,8 @@ moving picture had asked for.
   where each of them said which one shows it (`pictures::only`): then that one
   alone, and any whose widgets were outdated. Their views are all built anew
   as ever.
+- `src/lib.rs` `AboutToWait`: a window with no event of its own isn't updated
+  for a message alone: its view is built anew right after.
 - `src/lib.rs` `Control::ChangeFlow`: the loop sleeps until the earliest time
   any window asked for. Stock kept an earlier one that nothing waited for any
   more, and woke for it.
