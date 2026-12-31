@@ -79,6 +79,8 @@ pub enum Shortcut {
     StartCall,
     /// Ctrl+Shift+H.
     Help,
+    /// Ctrl+,: Settings, where they were left.
+    Settings,
     /// Ctrl+Enter, while a call rings.
     AnswerCall,
     /// Quick Reply, while it's on: the message below (`down`) or above to
@@ -184,6 +186,7 @@ pub fn anywhere(letter: char, shift: bool) -> Option<Shortcut> {
         ('b', true) => Some(Shortcut::Soundboard),
         ('h', true) => Some(Shortcut::Help),
         ('\'', false) => Some(Shortcut::StartCall),
+        (',', false) => Some(Shortcut::Settings),
         _ => None,
     }
 }
@@ -340,6 +343,7 @@ impl App {
             | Shortcut::Soundboard
             | Shortcut::StartCall
             | Shortcut::Help
+            | Shortcut::Settings
                 if self.recording_keybind() =>
             {
                 Task::none()
@@ -383,6 +387,9 @@ impl App {
                 self.update(Message::Call(crate::call::Event::Start(false)))
             }
             Shortcut::Help => self.update(Message::Bar(crate::window_bar::Event::Help)),
+            // Open already, they stay as they are.
+            Shortcut::Settings if self.win.settings.get().is_some() => Task::none(),
+            Shortcut::Settings => self.update(Message::Settings(crate::settings::Event::Reopen)),
         }
     }
 
@@ -702,6 +709,7 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
         (
             "WINDOW",
             vec![
+                ("Open Settings", &["Ctrl", ","]),
                 ("Keyboard Combos", &["Ctrl", "/"]),
                 ("Turn reading mode on or off", &["F9"]),
                 ("Open context menu", &["Shift", "F10"]),
@@ -758,6 +766,7 @@ fn named(shortcut: Shortcut) -> &'static str {
         Shortcut::Soundboard => "Open Soundboard",
         Shortcut::StartCall => "Start Voice Call",
         Shortcut::Help => "Get Help",
+        Shortcut::Settings => "Open Settings",
         Shortcut::AnswerCall => "Answer Incoming Call",
         Shortcut::QuickReply { edit: false, .. } => "Pick the message to reply to",
         Shortcut::QuickReply { edit: true, .. } => "Pick a message of yours to edit",
@@ -1165,6 +1174,8 @@ mod tests {
         assert_eq!(super::anywhere('d', true), Some(Shortcut::ToggleDeafen));
         assert_eq!(super::anywhere('b', false), None, "bold, in a field");
         assert_eq!(super::anywhere('\'', false), Some(Shortcut::StartCall));
+        assert_eq!(super::anywhere(',', false), Some(Shortcut::Settings));
+        assert_eq!(super::anywhere(',', true), None);
     }
 
     #[test]

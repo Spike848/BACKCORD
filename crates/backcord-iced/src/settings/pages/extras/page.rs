@@ -7,13 +7,21 @@ impl<'a> Page<'a> {
     /// Tools: the plugins that are tools of their own.
     pub(in crate::settings) fn tools_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut parts = vec![form::note(
-            theme,
-            backcord_iced_kit::i18n::tr(
-                "Tools that work beside your chats: each starts off until you turn it on, and its gear opens its settings.",
+        let mut parts = vec![
+            form::title(theme, backcord_iced_kit::i18n::tr("Tools")),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Tools that work beside your chats: each starts off until you turn it on, and its gear opens its settings.",
+                ),
             ),
-        )];
-        parts.extend(self.homed_plugins(crate::settings::Section::Tools));
+        ];
+        // The cards are all the page has: no Plugins heading over them.
+        parts.extend(
+            self.homed_plugins(crate::settings::Section::Tools)
+                .into_iter()
+                .skip(1),
+        );
         form::page(parts)
     }
 

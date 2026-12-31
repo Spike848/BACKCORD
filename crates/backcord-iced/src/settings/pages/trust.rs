@@ -64,6 +64,7 @@ impl<'a> Page<'a> {
             form::group(services.into_iter().map(|one| service(theme, one)))
         };
         form::page([
+            form::title(theme, tr("Services & Privacy")),
             form::note(
                 theme,
                 tr(

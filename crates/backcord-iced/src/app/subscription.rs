@@ -334,7 +334,7 @@ impl App {
                         }))
                     } else {
                         // The microphone, the sound and the soundboard, a
-                        // call and Help.
+                        // call, Help and Settings.
                         [
                             ("m", key::Code::KeyM),
                             ("d", key::Code::KeyD),
@@ -346,6 +346,7 @@ impl App {
                         .map(|(letter, _)| letter)
                         .or_else(|| match &key {
                             keyboard::Key::Character(typed) if typed == "'" => Some("'"),
+                            keyboard::Key::Character(typed) if typed == "," => Some(","),
                             _ => None,
                         })
                         .and_then(|typed| typed.chars().next())

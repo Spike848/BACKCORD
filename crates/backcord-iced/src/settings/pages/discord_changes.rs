@@ -36,6 +36,7 @@ fn send(event: Event) -> Option<Message> {
 impl<'a> Page<'a> {
     pub(in crate::settings) fn discord_changes_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
+        let title = form::title(theme, tr("What Discord changed"));
         let about = form::note(
             theme,
             tr(
@@ -44,7 +45,11 @@ impl<'a> Page<'a> {
         );
         let list = changes::list();
         if list.is_empty() {
-            return form::page([about, form::note(theme, tr("Nothing noticed so far."))]);
+            return form::page([
+                title,
+                about,
+                form::note(theme, tr("Nothing noticed so far.")),
+            ]);
         }
         let buttons = form::buttons([
             action(theme, tr("Copy Report"), Kind::Primary, send(Event::Copy)).into(),
@@ -54,7 +59,7 @@ impl<'a> Page<'a> {
         let cards = list
             .into_iter()
             .map(|change| card(theme, &change, change.first > since));
-        form::page([about, buttons, form::group(cards)])
+        form::page([title, about, buttons, form::group(cards)])
     }
 }
 

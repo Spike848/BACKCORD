@@ -52,8 +52,8 @@ do commands, run in order; the first error stops the rest:
   wheel NOTCHES [SECONDS]   a mouse wheel's notches (negative scrolls up),
       one at a time, spread over SECONDS
   key NAME|CODE, with modifiers as ctrl+a (names: enter esc tab backspace
-      delete space up down left right home end pageup pagedown f10 menu,
-      a-z, 0-9)
+      delete space up down left right home end pageup pagedown f6 f10 menu
+      comma, a-z, 0-9)
   keydown NAME|CODE | keyup NAME|CODE   holds a key down until keyup, as
       push to talk's key is held
   type TEXT (US layout letters, digits and common punctuation)

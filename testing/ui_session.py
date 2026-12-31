@@ -44,7 +44,7 @@ KEYS = {
     'esc': 1, 'backspace': 14, 'tab': 15, 'enter': 28, 'ctrl': 29, 'shift': 42,
     'alt': 56, 'space': 57, 'home': 102, 'up': 103, 'pageup': 104, 'left': 105,
     'right': 106, 'end': 107, 'down': 108, 'pagedown': 109, 'delete': 111,
-    'f6': 64, 'f10': 68, 'menu': 127,
+    'f6': 64, 'f10': 68, 'menu': 127, 'comma': 51,
 }
 KEYS.update(zip('abcdefghijklmnopqrstuvwxyz',
                 [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]))
@@ -379,10 +379,12 @@ def stop_recording():
 def press(name):
     """A key by name or evdev code, with modifiers joined by +, as ctrl+a."""
     *modifiers, key = name.split('+')
+    # All known before any goes down: one that isn't would leave Ctrl held.
     codes = [KEYS[modifier] for modifier in modifiers]
+    last = KEYS[key] if key in KEYS else int(key)
     for code in codes:
         INPUT['send'](f'key {code} 1')
-    INPUT['key'](int(key) if key.isdecimal() else KEYS[key])
+    INPUT['key'](last)
     for code in reversed(codes):
         INPUT['send'](f'key {code} 0')
 
@@ -508,7 +510,7 @@ def perform(command):
         press(rest)
         time.sleep(.2)
     elif verb in ('keydown', 'keyup'):
-        code = int(rest) if rest.isdecimal() else KEYS[rest]
+        code = KEYS[rest] if rest in KEYS else int(rest)
         INPUT['send'](f'key {code} {int(verb == "keydown")}')
         time.sleep(.1)
     elif verb == 'type':

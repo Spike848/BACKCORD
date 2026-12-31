@@ -2856,13 +2856,13 @@ just started	appena iniziato
 for {} min	da {} min
 for {} hr	da {} h
 for {} d	da {} g
-{}s ago	{}s fa
-{}m ago	{}m fa
-{}h ago	{}h fa
-{}d ago	{}g fa
+{}s ago	{} s fa
+{}m ago	{} min fa
+{}h ago	{} h fa
+{}d ago	{} g fa
 {}w ago	{} sett. fa
 {}mo ago	{} mesi fa
->30d ago	>30g fa
+>30d ago	>30 g fa
 >1y ago	>1 anno fa
 Activity — {}	Attività — {}
 Remove date filter 1	Rimuovi filtro data 1
@@ -6809,7 +6809,7 @@ Attachment pages	Pagine degli allegati
 {} pages	{} pagine
 1 page	1 pagina
 Pages 1–{} of {}: save it to read the rest.	Pagine 1–{} di {}: salvalo per leggere il resto.
-Profile card blur (0 off)	Sfocatura delle schede profilo (0 disattivata)
+Profile card blur (0 off)	Sfocatura delle schede profilo (0 spenta)
 The same, behind profile cards.	Lo stesso, dietro le schede profilo.
 Window corner roundness	Arrotondamento degli angoli della finestra
 As Windows 11 draws them: 0 square, 4 a little round, 8 round.	Come li disegna Windows 11: 0 squadrati, 4 poco arrotondati, 8 arrotondati.
@@ -10612,9 +10612,9 @@ No other app is playing sound right now.	Nessun'altra app sta riproducendo audio
 Send a sound file as a voice message	Invia un file audio come messaggio vocale
 BACKCORD couldn't make a voice message of that file.	BACKCORD non è riuscito a fare un messaggio vocale da quel file.
 Hide Personal Information	Nascondi informazioni personali
-While it's on, your email and phone number can't be revealed, and your sessions, linked accounts and invite links show as dots.	Mentre è attivo, email e numero di telefono non si possono mostrare, e sessioni, account collegati e link d'invito si vedono come puntini.
+While it's on, your email and phone number can't be revealed, and your sessions, linked accounts and invite links show as dots.	Mentre è attiva, email e numero di telefono non si possono mostrare, e sessioni, account collegati e link d'invito si vedono come puntini.
 Hold Back Notifications	Trattieni le notifiche
-While it's on, messages don't pop up or play their sound; calls still ring.	Mentre è attivo, i messaggi non compaiono e non suonano; le chiamate squillano comunque.
+While it's on, messages don't pop up or play their sound; calls still ring.	Mentre è attiva, i messaggi non compaiono e non suonano; le chiamate squillano comunque.
 Compress Large Files	Comprimi file grandi
 A picture or a video larger than the channel takes is made smaller until it fits, before it waits to go: a picture as a JPEG, a video encoded again as an MP4 at the quality its length allows. What still doesn't fit is split, with Split Large Files on.	Un'immagine o un video più grande di quanto il canale accetta viene rimpicciolito finché ci sta, prima di restare in attesa di invio: l'immagine come JPEG, il video ricodificato in MP4 alla qualità che la sua durata permette. Quello che ancora non ci sta viene diviso, con Dividi file grandi acceso.
 Compressing the large files…	Compressione dei file grandi…
@@ -11192,7 +11192,7 @@ As a phone's keyboard does, shows up to three words over the message box, under 
 Read and write files in its own folder	Leggere e scrivere file nella propria cartella
 Internet, only to the sites it lists	Internet, solo verso i siti che elenca
 none listed	nessuno elencato
-Panel blur (0 off)	Sfocatura dei pannelli (0 disattivata)
+Panel blur (0 off)	Sfocatura dei pannelli (0 spenta)
 Frosted glass under the server list, the channel list and the member list, while the chat shows the picture as above. Made again when you let go of the slider.	Vetro smerigliato sotto la lista dei server, la lista dei canali e la lista dei membri, mentre la chat mostra l'immagine come sopra. Viene rifatto quando lasci lo slider.
 GRAPHICS	GRAFICA
 MOVING PICTURES AND EFFECTS	IMMAGINI ANIMATE ED EFFETTI
@@ -11308,7 +11308,7 @@ New avatar ready	Nuovo avatar pronto
 SERVER TAG	TAG DEL SERVER
 None of its servers has a tag to wear.	Nessuno dei suoi server ha un tag da indossare.
 All random	Tutto casuale
-The retro web of 2000: violet glass, pastel sky, checkered floor, pixel emoji and sparkles.	Il web retrò del 2000: vetro viola, cielo pastello, pavimento a scacchi, emoji pixel e brillantini.
+The retro web of 2000: violet glass, pastel sky, checkered floor, pixel emoji and sparkles.	Il web del 2000: vetro viola, cielo pastello, scacchi, emoji pixel e brillantini.
 Aqua glass over sky, water bubbles and grass, glossy emoji.	Vetro acqua su cielo, bolle d'acqua ed erba, emoji lucide.
 Deep blue panels over a green hill, a green accent and 2001-style emoji.	Pannelli blu su una collina verde, accento verde ed emoji stile 2001.
 Dark blue glass over streaks of light, glassy emoji.	Vetro blu scuro su scie di luce, emoji di vetro.
@@ -11967,7 +11967,7 @@ Boost your server to Level {} to unlock more emoji slots!	Potenzia il server al 
 Upload Emoji opens one picture in the editor. The emoji is named using the file name.	Carica emoji apre un'immagine nell'editor. L'emoji prende il nome del file.
 Emoji name	Nome emoji
 Add Emoji	Aggiungi emoji
-Level {} stickers lost	Adesivi del livello {} persi
+Level {} stickers lost	Sticker del livello {} persi
 Boost your server to Level {} to unlock your stickers!	Potenzia il server al livello {} per sbloccare i tuoi sticker!
 Boost your server to Level {} to unlock {} more sticker slots!	Potenzia il server al livello {} per sbloccare altri {} slot sticker!
 Upload Instructions	Istruzioni per il caricamento
@@ -12571,6 +12571,7 @@ NAVIGATION	NAVIGAZIONE
 VOICE AND VIDEO	VOCE E VIDEO
 SELECTED MESSAGE	MESSAGGIO SELEZIONATO
 Get Help	Ottieni assistenza
+Open Settings	Apri le Impostazioni
 Decode streams with the GPU	Decodifica le dirette con la GPU
 Stream Privacy Code	Codice privacy della diretta
 Each stream has a code of its own, which changes as viewers come and go. The streamer and everyone watching see the same numbers.	Ogni diretta ha un codice suo, che cambia quando gli spettatori entrano ed escono. Chi trasmette e chi guarda vedono gli stessi numeri.
@@ -12633,8 +12634,8 @@ When I speak	Quando parlo io
 Reset Voice Settings	Reimposta impostazioni voce
 Reset this page	Reimposta questa pagina
 Put every setting on this page back as it was at first? The zoom stays as it is.	Riportare ogni impostazione di questa pagina a com'era all'inizio? Lo zoom resta com'è.
-Put every setting on this page back as it was at first? What your Discord account keeps, the plug-ins and the words you added to the dictionary stay.	Riportare ogni impostazione di questa pagina a com'era all'inizio? Ciò che conserva il tuo account Discord, i plug-in e le parole aggiunte al dizionario restano.
-Put the switches on this page back as they were at first? Your sounds, their volumes, the plug-ins and what your Discord account keeps stay.	Riportare gli interruttori di questa pagina a com'erano all'inizio? I tuoi suoni, i loro volumi, i plug-in e ciò che conserva il tuo account Discord restano.
+Put every setting on this page back as it was at first? What your Discord account keeps, the plug-ins and the words you added to the dictionary stay.	Riportare ogni impostazione di questa pagina a com'era all'inizio? Ciò che conserva il tuo account Discord, i plugin e le parole aggiunte al dizionario restano.
+Put the switches on this page back as they were at first? Your sounds, their volumes, the plug-ins and what your Discord account keeps stay.	Riportare gli interruttori di questa pagina a com'erano all'inizio? I tuoi suoni, i loro volumi, i plugin e ciò che conserva il tuo account Discord restano.
 Put every voice setting on this page back as it was at first? Your devices, your keybinds and the volumes you chose for people stay.	Riportare ogni impostazione vocale di questa pagina a com'era all'inizio? I dispositivi, le scorciatoie e i volumi scelti per le persone restano.
 This computer is too busy for DeepFilterNet, so some noise gets through.	Questo computer è troppo occupato per DeepFilterNet, quindi passa un po' di rumore.
 RNNoise is lighter: it takes out steady noise, though less of your typing.	RNNoise è più leggero: toglie il rumore costante, ma meno quello della tastiera.
@@ -13121,8 +13122,8 @@ Payment method removed.	Metodo di pagamento rimosso.
 Discord didn't say its prices. They are on its own page.	Discord non ha indicato i prezzi. Sono sulla sua pagina.
 Plans	Piani
 Trials, offers, gifts and Nitro Squads are on Discord's page.	Prove, offerte, regali e Nitro Squad sono sulla pagina di Discord.
-Custom emoji and stickers in every server, and uploads up to 50 MB.	Emoji e adesivi personalizzati in ogni server e file fino a 50 MB.
-Custom emoji and stickers in every server, uploads up to 500 MB, messages up to 4,000 characters, HD streaming, more for your profile, and 2 Boosts.	Emoji e adesivi personalizzati in ogni server, file fino a 500 MB, messaggi fino a 4.000 caratteri, streaming in HD, più opzioni per il profilo e 2 potenziamenti.
+Custom emoji and stickers in every server, and uploads up to 50 MB.	Emoji e sticker personalizzati in ogni server e file fino a 50 MB.
+Custom emoji and stickers in every server, uploads up to 500 MB, messages up to 4,000 characters, HD streaming, more for your profile, and 2 Boosts.	Emoji e sticker personalizzati in ogni server, file fino a 500 MB, messaggi fino a 4.000 caratteri, streaming in HD, più opzioni per il profilo e 2 potenziamenti.
 Your plan	Il tuo piano
 From the next renewal	Dal prossimo rinnovo
 Change Plan	Cambia piano
@@ -13427,7 +13428,7 @@ Plugin permissions	Permessi dei plugin
 NEEDED TO WORK	SERVE PER FUNZIONARE
 OUTSIDE SERVICES	SERVIZI ESTERNI
 WHAT CUSTOM PLUGINS MAY USE	COSA POSSONO USARE I PLUGIN PERSONALI
-What Discord changed	Cosa è cambiato su Discord
+What Discord changed	Cambiamenti di Discord
 BACKCORD notices by itself when Discord sends something it doesn't know, or no longer sends what it needs. Only names and types are kept, on this computer: no messages, names of people, ids or passwords. Nothing is sent.	BACKCORD si accorge da solo quando Discord manda qualcosa che non conosce, o non manda più quello che gli serve. Restano solo nomi tecnici e tipi, su questo computer: niente messaggi, nomi di persone, ID o password. Non viene inviato niente.
 Nothing noticed so far.	Per ora niente di nuovo.
 New event	Evento nuovo
@@ -13610,7 +13611,7 @@ Zoom back to 100%	Riporta lo zoom al 100%
 MORE SHORTCUTS	ALTRE SCORCIATOIE
 KEYBOARD SHORTCUTS	SCORCIATOIE DA TASTIERA
 Search shortcuts	Cerca scorciatoie
-What the keys do while BACKCORD's window is in front, plug-ins' while they're on. These keys can't be changed.	Che cosa fanno i tasti mentre la finestra di BACKCORD è in primo piano, quelli dei plug-in mentre sono attivi. Questi tasti non si cambiano.
+What the keys do while BACKCORD's window is in front, plug-ins' while they're on. These keys can't be changed.	Che cosa fanno i tasti mentre la finestra di BACKCORD è in primo piano, quelli dei plugin mentre sono attivi. Questi tasti non si cambiano.
 No shortcut matches your search.	Nessuna scorciatoia corrisponde alla ricerca.
 STORAGE	SPAZIO SU DISCO
 Videos and sounds played	Video e suoni riprodotti
@@ -13628,9 +13629,9 @@ The GIF picker's thumbnails. They download again as they show.	Le miniature del 
 What the built-in browser keeps for videos, Activities and checks.	Quello che il browser integrato tiene per video, Attività e verifiche.
 The log keeps to its own size and stays; Clean deletes the crash and hang reports and the slow frames noted.	Il registro limita da solo la sua dimensione e resta; Pulisci elimina le segnalazioni di arresto e di blocco e i fotogrammi lenti annotati.
 Your clips and screenshots. Delete them one by one in Clips.	Le tue clip e i tuoi screenshot. Eliminali uno per uno in Clip.
-Those you downloaded. Their plug-ins remove them.	Quelli che hai scaricato. Li tolgono i loro plug-in.
+Those you downloaded. Their plug-ins remove them.	Quelli che hai scaricato. Li tolgono i loro plugin.
 Each account opened in its own window keeps its own data.	Ogni account aperto in una finestra sua tiene i suoi dati.
-Your settings, logins, drafts, plug-ins and what they save.	Le tue impostazioni, gli accessi, le bozze, i plug-in e quello che salvano.
+Your settings, logins, drafts, plug-ins and what they save.	Le tue impostazioni, gli accessi, le bozze, i plugin e quello che salvano.
 Delete the recent chats kept on this PC? Discord still has them, but searching on this PC finds nothing until you open them again, and messages deleted since are gone.	Eliminare le chat recenti tenute su questo PC? Discord le ha ancora, ma la ricerca su questo PC non trova niente finché non le riapri, e i messaggi eliminati nel frattempo spariscono.
 Delete what web pages and Activities keep on this PC? You may have to sign in to them again, and an Activity can forget what it saved here.	Eliminare quello che pagine web e Attività tengono su questo PC? Potresti dover rifare l'accesso, e un'Attività può dimenticare quello che ha salvato qui.
 Delete the crash and hang reports and the slow frames noted? They don't come back, and they help find out why BACKCORD closed or stopped answering.	Eliminare le segnalazioni di arresto e di blocco e i fotogrammi lenti annotati? Non si recuperano, e aiutano a capire perché BACKCORD si è chiuso o non rispondeva.

@@ -887,3 +887,16 @@ fn a_search_finds_settings_by_other_words_and_goes_to_them() {
     })));
     assert!(present(&app, "Voice gate"), "under its light");
 }
+
+#[test]
+fn ctrl_and_comma_opens_settings_and_leaves_them_open() {
+    let (mut app, _folder) = preview();
+    let press = || Message::Shortcut(crate::shortcuts::Shortcut::Settings);
+    assert!(app.win.settings.get().is_none());
+    let _ = app.update(press());
+    assert!(app.win.settings.get().is_some(), "opened");
+    open(&mut app, Section::Messages);
+    let _ = app.update(press());
+    let settings = app.win.settings.get().expect("still open");
+    assert_eq!(settings.section(), Section::Messages);
+}
