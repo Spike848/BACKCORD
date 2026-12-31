@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit 63e18d5b with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit 140e5b15 with changes, 1 January 2027. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -798,7 +798,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-core
 
-362,790 lines 586 files
+363,095 lines 586 files
 
 - application 149,130
 - discord_text 43,078
@@ -806,7 +806,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 - stream_worker 9,345
 - discord_voice 5,587
 - matrix_chat 5,333
-- discord_audio 4,850
+- discord_audio 4,986
 - discord 4,494
 - audio_io 4,467
 - decode 4,407
@@ -1536,7 +1536,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [decode_limits](../../crates/backcord-core/src/decode_limits.rs) | 45 | What a picture may claim before it's decoded, the same for every format: a file of a few hundred bytes can claim any size, and decoding takes that much memory. |
 | [dice](../../crates/backcord-core/src/dice.rs) | 97 | Discord's dice roll from the composer: /roll-dice, with how many dice and how many sides, as Discord's new client offers it among its built-in commands, sends an ordinary message saying what came up ("I rolled 2 D6 and got **9**!"). |
 | [discord](../../crates/backcord-core/src/discord.rs) | 4,494 | Discord servers, channels and DMs in BACKCORD's lists. |
-| [discord_audio](../../crates/backcord-core/src/discord_audio.rs) | 4,850 | Discord voice's audio on this machine. |
+| [discord_audio](../../crates/backcord-core/src/discord_audio.rs) | 4,986 | Discord voice's audio on this machine. |
 | [discord_link](../../crates/backcord-core/src/discord_link.rs) | 1,516 | Linking a Discord account by QR code, or by a token the person pastes, beside the chat backend, so a build without Matrix can link before anything else runs. |
 | [discord_text](../../crates/backcord-core/src/discord_text.rs) | 43,078 | A Discord text channel in BACKCORD's conversation view. Parts: tests 5,045, open_channel 4,925, account 3,793, render 2,089, commands 1,837, people 1,381, gifs 1,357, paced 1,163, waiting 1,156, own_profile 1,062, paced/tests 1,011, server_settings 975, expressions 889, unfinished 879, roles 694, badge_farm 673 and 50 more |
 | [discord_video](../../crates/backcord-core/src/discord_video.rs) | 1,439 | Camera video in Discord calls, over the call's own voice connection. |
@@ -1610,7 +1610,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [nat_check](../../crates/backcord-core/src/nat_check.rs) | 497 | Network Diagnostic: what kind of NAT this PC is behind, for direct connections such as a stream between two people on different networks. |
 | [network](../../crates/backcord-core/src/network.rs) | 97 | Which network a room is on, and what that network lets BACKCORD do there. |
 | [new_tags](../../crates/backcord-core/src/new_tags.rs) | 148 | NEW tags: a small mark beside a setting that came with an update, until the person has looked at the page it is on. |
-| [noise](../../crates/backcord-core/src/noise.rs) | 1,235 | Noise suppression for Discord voice's microphone, and the voice gate's sensitivity. |
+| [noise](../../crates/backcord-core/src/noise.rs) | 1,404 | Noise suppression for Discord voice's microphone, and the voice gate's sensitivity. |
 | [noise_trial](../../crates/backcord-core/src/noise_trial.rs) | 352 | Hear the difference: five seconds of the microphone, recorded on the person's click, played back through each noise suppressor. |
 | [office](../../crates/backcord-core/src/office.rs) | 387 | Office Preview: the words of a Word, Excel, PowerPoint or OpenDocument file, read out of the ZIP it is, for its card's preview as a text file's. |
 | [on_air](../../crates/backcord-core/src/on_air.rs) | 251 | What this account's stream may show in place of the whole of what's shared, as the window and the stream's worker tell each other. |

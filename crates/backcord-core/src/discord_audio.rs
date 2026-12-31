@@ -22,7 +22,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     audio_io::{LastingInput, LastingOutput},
-    noise::{Denoiser, PAIR, Sent},
+    noise::{Denoiser, Ears, PAIR, Sent},
 };
 
 mod sound_output;
@@ -863,6 +863,10 @@ struct Denoised {
     /// it stays so, as changing networks is heard.
     spared: bool,
     idle: u32,
+    /// The voice's next 20 ms as it goes in and comes out, and whether
+    /// they're there for [`VoiceEffects::add`] to take.
+    ears: Box<Ears>,
+    ready: bool,
 }
 
 impl Denoised {
@@ -872,24 +876,51 @@ impl Denoised {
             low_latency,
             spared: false,
             idle: 0,
+            ears: Box::new([[[0.0; BLOCK]; PAIR]; 2]),
+            ready: false,
         }
     }
 
     /// Takes the noise out of 20 ms of interleaved stereo, in place.
+    #[cfg(test)]
     fn process(&mut self, frame: &mut [i16]) {
+        self.give(frame);
+        Self::together([&mut *self]);
+        self.take(frame);
+    }
+
+    /// Hands it 20 ms of interleaved stereo, for [`Self::together`].
+    fn give(&mut self, frame: &[i16]) {
         self.network.poll();
-        let Network::Ready(denoiser) = &mut self.network else {
-            return;
-        };
-        let mut ears = [[[0.0; BLOCK]; PAIR]; 2];
-        for (channel, ear) in ears.iter_mut().enumerate() {
+        self.ready = true;
+        for (channel, ear) in self.ears.iter_mut().enumerate() {
             let samples = ear.as_flattened_mut().iter_mut();
             for (value, both) in samples.zip(frame.chunks_exact(2)) {
                 *value = f32::from(both[channel]);
             }
         }
-        denoiser.ears(&mut ears, Sent::Gated);
-        for (channel, ear) in ears.iter().enumerate() {
+    }
+
+    /// Takes the noise out of what each was given, side by side: their
+    /// networks' weights are read once for all.
+    fn together<'a>(voices: impl IntoIterator<Item = &'a mut Self>) {
+        let voices = voices
+            .into_iter()
+            .filter_map(|voice| match &mut voice.network {
+                Network::Ready(denoiser) => Some((&mut **denoiser, &mut *voice.ears)),
+                _ => None,
+            });
+        crate::noise::ears_together(voices, Sent::Gated);
+    }
+
+    /// The 20 ms given, without their noise, into `frame`; as they are there
+    /// while the network isn't loaded.
+    fn take(&mut self, frame: &mut [i16]) {
+        self.ready = false;
+        if !matches!(self.network, Network::Ready(_)) {
+            return;
+        }
+        for (channel, ear) in self.ears.iter().enumerate() {
             for (value, both) in ear.as_flattened().iter().zip(frame.chunks_exact_mut(2)) {
                 both[channel] = crate::voice_compressor::sample(*value);
             }
@@ -911,11 +942,54 @@ struct Effects {
 }
 
 impl VoiceEffects {
+    /// Takes the noise out of each of `voices`' 20 ms ahead of [`Self::add`],
+    /// all at once, which costs less than one by one. Someone here twice goes
+    /// alone the second time.
+    fn denoise<'a>(
+        &mut self,
+        voices: impl Iterator<Item = (u64, &'a [i16])>,
+        low_latency_chosen: bool,
+    ) {
+        let started = Instant::now();
+        for (user, samples) in voices {
+            let denoised = self.denoised(user, low_latency_chosen);
+            if !denoised.ready {
+                denoised.give(samples);
+            }
+        }
+        Denoised::together(self.denoisers.values_mut().filter(|one| one.ready));
+        self.strain.spent += started.elapsed();
+    }
+
+    /// `user`'s noise reduction, of the kind it should be now.
+    fn denoised(&mut self, user: u64, low_latency_chosen: bool) -> &mut Denoised {
+        // Past eight, a new voice gets the light one: each DeepFilterNet
+        // takes over 1% of a core. Sooner where the processor can't keep up;
+        // a voice that has one keeps it.
+        let heavy = |denoised: &Denoised| !denoised.low_latency;
+        let had = self.denoisers.get(&user);
+        let had_heavy = had.is_some_and(heavy);
+        let spared = !low_latency_chosen
+            && !had_heavy
+            && (self.strain.on() || had.is_some_and(|denoised| denoised.spared));
+        let low_latency = low_latency_chosen
+            || spared
+            || (!had_heavy && self.denoisers.values().filter(|one| heavy(one)).count() >= 8);
+        let denoised = self
+            .denoisers
+            .entry(user)
+            .or_insert_with(|| Denoised::new(low_latency));
+        if denoised.low_latency != low_latency {
+            *denoised = Denoised::new(low_latency);
+        }
+        denoised.spared = spared;
+        denoised.idle = 0;
+        denoised
+    }
+
     /// Adds `user`'s `samples`, 20 ms of interleaved stereo, at `gain` into
     /// `sum`, through the effects chosen.
     fn add(&mut self, user: u64, samples: &[i16], gain: Ramp, chosen: &Chosen, sum: &mut [f32]) {
-        let effects = self.voices.entry(user).or_default();
-        effects.idle = 0;
         let bypassed = crate::volume::effects_bypassed(&crate::volume::IdText::new(user));
         let filtered = chosen.filters() && !bypassed;
         let samples = if filtered {
@@ -924,34 +998,20 @@ impl VoiceEffects {
             // Noise reduction first, so the filters, the gate, the compressor
             // and the de-esser all work on the voice without its noise.
             if chosen.denoise {
-                // Past eight, a new voice gets the light one: each
-                // DeepFilterNet takes over 1% of a core. Sooner where the
-                // processor can't keep up; a voice that has one keeps it.
-                let heavy = |denoised: &Denoised| !denoised.low_latency;
-                let had = self.denoisers.get(&user);
-                let had_heavy = had.is_some_and(heavy);
-                let spared = !chosen.denoise_low_latency
-                    && !had_heavy
-                    && (self.strain.on() || had.is_some_and(|denoised| denoised.spared));
-                let low_latency = chosen.denoise_low_latency
-                    || spared
-                    || (!had_heavy
-                        && self.denoisers.values().filter(|one| heavy(one)).count() >= 8);
-                let denoised = self
-                    .denoisers
-                    .entry(user)
-                    .or_insert_with(|| Denoised::new(low_latency));
-                if denoised.low_latency != low_latency {
-                    *denoised = Denoised::new(low_latency);
-                }
-                denoised.spared = spared;
-                denoised.idle = 0;
                 let started = Instant::now();
-                denoised.process(&mut self.frame);
+                let mut frame = std::mem::take(&mut self.frame);
+                let denoised = self.denoised(user, chosen.denoise_low_latency);
+                if !denoised.ready {
+                    denoised.give(&frame);
+                    Denoised::together([&mut *denoised]);
+                }
+                denoised.take(&mut frame);
+                self.frame = frame;
                 self.strain.spent += started.elapsed();
             } else {
                 self.denoisers.clear();
             }
+            let effects = self.voices.entry(user).or_default();
             if chosen.high_pass {
                 if effects.high_pass.cutoff() != chosen.high_pass_cutoff {
                     effects.high_pass =
@@ -985,6 +1045,8 @@ impl VoiceEffects {
         } else {
             gain
         };
+        let effects = self.voices.entry(user).or_default();
+        effects.idle = 0;
         match chosen.limit {
             Some(ceiling) => {
                 let ceiling = crate::voice_limiter::ceiling(ceiling);
@@ -1002,6 +1064,9 @@ impl VoiceEffects {
             effects.idle <= FORGET_AFTER
         });
         self.denoisers.retain(|_, denoised| {
+            // Given and never taken, as when their effects were just bypassed:
+            // the next frame isn't to play it.
+            denoised.ready = false;
             denoised.idle += 1;
             denoised.idle <= DENOISER_FORGET_AFTER
         });
@@ -1072,6 +1137,16 @@ fn mix(
     out: &mut [i16],
 ) {
     let mut sum = [0f32; FRAME_SAMPLES];
+    if let Some((chosen, effects)) = &mut effects
+        && chosen.denoise
+    {
+        let filtered = voices.iter().copied().filter(|(user, _)| {
+            !volume(*user).silent()
+                && !backcord_discord::message::known_bot(*user)
+                && !crate::volume::effects_bypassed(&crate::volume::IdText::new(*user))
+        });
+        effects.denoise(filtered, chosen.denoise_low_latency);
+    }
     for (user, samples) in voices {
         let gain = volume(*user);
         if gain.silent() {
@@ -3505,6 +3580,67 @@ mod tests {
             }
             assert!(heard > 50, "{low_latency}: {heard} blocks heard");
         }
+    }
+
+    /// Voices mixed in one frame, whose noise goes side by side, sound as each
+    /// does by itself; so does one here twice, and one whose frame was given
+    /// but never taken plays nothing old after.
+    #[test]
+    fn noise_reduction_for_others_takes_each_voice_once() {
+        let chosen = Chosen {
+            denoise: true,
+            ..Default::default()
+        };
+        let ready = |users: &[u64]| {
+            let mut effects = VoiceEffects::default();
+            for user in users {
+                let mut one = Denoised::new(false);
+                while matches!(one.network, Network::Loading(_)) {
+                    std::thread::sleep(Duration::from_millis(5));
+                    one.network.poll();
+                }
+                effects.denoisers.insert(*user, one);
+            }
+            effects
+        };
+        let frame = |index: usize, user: u64| -> Vec<i16> {
+            (0..FRAME_SAMPLES)
+                .map(|at| {
+                    let time = (index * FRAME_SAMPLES + at / 2 * 2) as f32 / 96_000.0;
+                    let tone = (time * 90.0 * user as f32).fract() - 0.5;
+                    (tone * 8000.0) as i16
+                })
+                .collect()
+        };
+        let users = [1, 2, 3];
+        let gain = Ramp::steady(1.0);
+        let mut together = ready(&users);
+        let mut alone = users.map(|user| ready(&[user]));
+        for index in 0..40 {
+            let frames = users.map(|user| (user, frame(index, user)));
+            let mut heard = [[0f32; FRAME_SAMPLES]; 3];
+            let mut expected = heard;
+            let given = frames.iter().map(|(user, samples)| (*user, &samples[..]));
+            together.denoise(given, false);
+            for (at, (user, samples)) in frames.iter().enumerate() {
+                let alone = &mut alone[at];
+                // The second is bypassed once its frame was given.
+                if index == 20 && *user == 2 {
+                    alone.denoise([(*user, &samples[..])].into_iter(), false);
+                } else {
+                    // The first is here twice, while the others wait.
+                    let times = if index == 30 && *user == 1 { 2 } else { 1 };
+                    for _ in 0..times {
+                        together.add(*user, samples, gain, &chosen, &mut heard[at]);
+                        alone.add(*user, samples, gain, &chosen, &mut expected[at]);
+                    }
+                }
+                alone.end_frame();
+            }
+            together.end_frame();
+            assert!(heard == expected, "at {index}");
+        }
+        assert!(together.denoisers.values().all(|one| !one.low_latency));
     }
 
     /// A voice in one ear and hiss in the other: neither takes the other's

@@ -161,13 +161,13 @@ pub(crate) fn declick() -> bool {
 }
 
 #[cfg(feature = "discord")]
-pub(crate) use denoise::{BLOCK, Denoiser, PAIR, Sent};
+pub(crate) use denoise::{BLOCK, Denoiser, Ears, PAIR, Sent, ears_together};
 
 #[cfg(feature = "discord")]
 mod denoise {
     use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-    use df::tract::{DfParams, DfTract, Networks, RuntimeParams};
+    use df::tract::{DfParams, DfTract, Networks, Pass, RuntimeParams, process_together};
     use ndarray::{ArrayView2, ArrayViewMut2};
 
     use super::Suppressor;
@@ -273,6 +273,9 @@ mod denoise {
     /// The pairs of silence that push out all a suppressor holds.
     const HELD_PAIRS: usize = 4;
 
+    /// A pair of blocks of a stereo sound's two ears, left and right.
+    pub(crate) type Ears = [[[f32; BLOCK]; PAIR]; 2];
+
     enum Network {
         DeepFilterNet(Box<DfTract>),
         RNNoise(Box<nnnoiseless::DenoiseState<'static>>),
@@ -371,39 +374,47 @@ mod denoise {
             self.run(std::array::from_mut(pair), sent, lightly)
         }
 
-        /// As [`Self::pair`], of a stereo sound's two ears, left and right, by
-        /// one decision: one network hears both, and what it takes out of
-        /// each frequency at a moment it takes out of both alike, so neither
-        /// ear goes quiet while the other plays and nothing moves between
-        /// them. Ears that are the same cost what one does; when they start
-        /// to differ both go on from the one there was, so nothing jumps.
-        pub(crate) fn ears(
-            &mut self,
-            ears: &mut [[[f32; BLOCK]; PAIR]; 2],
-            sent: Sent,
-        ) -> [bool; PAIR] {
+        /// [`ears_together`] of one sound.
+        #[cfg(test)]
+        pub(crate) fn ears(&mut self, ears: &mut Ears, sent: Sent) {
+            ears_together([(self, ears)], sent);
+        }
+
+        /// Whether the ears, as they come next, are taken as one.
+        fn as_one(&mut self, ears: &Ears) -> bool {
             self.alike = if ears[0] == ears[1] {
                 self.alike.saturating_add(1)
             } else {
                 0
             };
-            if self.alike < ALIKE_PAIRS {
-                return self.run(ears, sent, false);
-            }
-            let [left, right] = ears;
-            let speech = self.run(std::array::from_mut(left), sent, false);
-            *right = *left;
-            speech
+            self.alike >= ALIKE_PAIRS
         }
 
-        /// What [`Self::pair`] does for one ear and [`Self::ears`] for two.
-        fn run<const EARS: usize>(
+        /// What [`Self::pair`] does for one ear and [`ears_together`] for two.
+        fn run(
             &mut self,
-            ears: &mut [[[f32; BLOCK]; PAIR]; EARS],
+            ears: &mut [[[f32; BLOCK]; PAIR]],
             sent: Sent,
             lightly: bool,
         ) -> [bool; PAIR] {
-            let two = EARS == 2;
+            let mut snr = [0.0; PAIR];
+            if let Some(mut pass) = self.start(ears, sent, lightly, &mut snr) {
+                let ran = process_together(std::slice::from_mut(&mut pass));
+                failed(ran.err(), &mut [pass]);
+            }
+            self.finish(ears, snr)
+        }
+
+        /// The first part of [`Self::run`]: what DeepFilterNet is to process,
+        /// which [`Self::finish`] follows; `None` with another suppressor.
+        fn start<'a>(
+            &'a mut self,
+            ears: &[[[f32; BLOCK]; PAIR]],
+            sent: Sent,
+            lightly: bool,
+            snr: &'a mut [f32; PAIR],
+        ) -> Option<Pass<'a>> {
+            let two = ears.len() == 2;
             if two && !self.two {
                 self.previous.copy_within(..BLOCK, BLOCK);
             }
@@ -420,18 +431,22 @@ mod denoise {
                             crate::declick::Declicker::new(DEEP_FILTER_NET_LAG)
                         });
                         for at in 0..PAIR {
-                            declicker.input(ears.each_ref().map(|ear| &ear[at][..]));
+                            match ears {
+                                [one] => declicker.input([&one[at][..]]),
+                                [left, right] => declicker.input([&left[at][..], &right[at][..]]),
+                                _ => {}
+                            }
                         }
                     } else {
                         self.declicker = None;
                     }
-                    let noisy = &mut self.noisy[..EARS * PAIR * BLOCK];
-                    let clean = &mut self.clean[..EARS * PAIR * BLOCK];
+                    let noisy = &mut self.noisy[..ears.len() * PAIR * BLOCK];
+                    let clean = &mut self.clean[..ears.len() * PAIR * BLOCK];
                     let samples = ears.as_flattened().as_flattened();
                     for (value, sample) in noisy.iter_mut().zip(samples) {
                         *value = sample / FULL_SCALE;
                     }
-                    let shape = (EARS, PAIR * BLOCK);
+                    let shape = (ears.len(), PAIR * BLOCK);
                     let noisy_ears = ArrayView2::from_shape(shape, &*noisy).unwrap();
                     let clean_ears = ArrayViewMut2::from_shape(shape, &mut *clean).unwrap();
                     // libDF skips its decoders below its lowest threshold,
@@ -448,19 +463,36 @@ mod denoise {
                     } else {
                         GAINS_UP_TO
                     };
-                    let mut snr = [0.0; PAIR];
-                    if let Err(error) = network.process_frames(noisy_ears, clean_ears, &mut snr) {
-                        tracing::warn!(%error, "DeepFilterNet failed on a pair of blocks");
-                        clean.copy_from_slice(noisy);
-                        snr = [f32::MIN; PAIR];
-                    }
+                    Some(Pass {
+                        network,
+                        noisy: noisy_ears,
+                        enh: clean_ears,
+                        lsnr: snr,
+                    })
+                }
+                Network::RNNoise(_) | Network::Off(_) => None,
+            }
+        }
+
+        /// The last part of [`Self::run`]: what's put out, and which blocks are
+        /// speech, by the `snr` DeepFilterNet gave where it runs.
+        fn finish(&mut self, ears: &mut [[[f32; BLOCK]; PAIR]], snr: [f32; PAIR]) -> [bool; PAIR] {
+            let maximum = self.maximum;
+            match &mut self.network {
+                Network::DeepFilterNet(_) => {
                     let samples = ears.as_flattened_mut().as_flattened_mut();
-                    for (sample, value) in samples.iter_mut().zip(clean) {
+                    for (sample, value) in samples.iter_mut().zip(&self.clean) {
                         *sample = *value * FULL_SCALE;
                     }
                     if let Some(declicker) = &mut self.declicker {
                         for at in 0..PAIR {
-                            declicker.output(ears.each_mut().map(|ear| &mut ear[at][..]));
+                            match ears {
+                                [one] => declicker.output([&mut one[at][..]]),
+                                [left, right] => {
+                                    declicker.output([&mut left[at][..], &mut right[at][..]]);
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     snr.map(|snr| {
@@ -473,13 +505,16 @@ mod denoise {
                     })
                 }
                 Network::RNNoise(network) => std::array::from_fn(|at| {
-                    let noisy = ears.each_ref().map(|ear| ear[at]);
-                    let mut blocks = ears.each_mut().map(|ear| &mut ear[at][..]);
-                    let probability = match (blocks.as_mut_slice(), noisy.as_slice()) {
-                        ([left, right], [noisy_left, noisy_right]) => {
-                            network.process_ears([left, right], [noisy_left, noisy_right])
-                        }
-                        ([one, ..], [noisy, ..]) => network.process_frame(one, noisy),
+                    let mut noisy = [[0.0; BLOCK]; 2];
+                    for (noisy, ear) in noisy.iter_mut().zip(ears.iter()) {
+                        *noisy = ear[at];
+                    }
+                    let probability = match ears {
+                        [left, right] => network.process_ears(
+                            [&mut left[at][..], &mut right[at][..]],
+                            [&noisy[0], &noisy[1]],
+                        ),
+                        [one] => network.process_frame(&mut one[at], &noisy[0]),
                         _ => 0.0,
                     };
                     // At Max, what RNNoise leaves outside speech, which it
@@ -497,17 +532,17 @@ mod denoise {
                                 DUCK_DOWN
                             };
                             self.duck += (target - self.duck) * rate;
-                            for block in &mut blocks {
-                                block[index] *= self.duck;
+                            for ear in ears.iter_mut() {
+                                ear[at][index] *= self.duck;
                             }
                         }
                     } else {
                         self.duck = 1.0;
                     }
                     let previous = self.previous.chunks_exact_mut(BLOCK);
-                    for ((block, noisy), previous) in blocks.iter_mut().zip(&noisy).zip(previous) {
+                    for ((ear, noisy), previous) in ears.iter_mut().zip(&noisy).zip(previous) {
                         if self.mix > 0.0 {
-                            for (sample, noisy) in block.iter_mut().zip(previous.iter()) {
+                            for (sample, noisy) in ear[at].iter_mut().zip(previous.iter()) {
                                 *sample += (noisy - *sample) * self.mix;
                             }
                         }
@@ -520,6 +555,57 @@ mod denoise {
                         >= SPEECH_PROBABILITY
                 }),
             }
+        }
+    }
+
+    /// [`Denoiser::pair`] of several stereo sounds' two ears, left and right,
+    /// each by its own denoiser and by one decision for both ears: one network
+    /// hears both, and what it takes out of each frequency at a moment it takes
+    /// out of both alike, so neither ear goes quiet while the other plays and
+    /// nothing moves between them. Ears that are the same cost what one does;
+    /// when they start to differ both go on from the one there was, so nothing
+    /// jumps. Each sound comes out as it would alone; side by side
+    /// DeepFilterNet's weights are read once for all of them
+    /// ([`process_together`]).
+    pub(crate) fn ears_together<'a>(
+        sounds: impl IntoIterator<Item = (&'a mut Denoiser, &'a mut Ears)>,
+        sent: Sent,
+    ) {
+        let mut sounds: Vec<_> = sounds
+            .into_iter()
+            .map(|(denoiser, ears)| {
+                let count = if denoiser.as_one(ears) { 1 } else { 2 };
+                (denoiser, ears, count, [0.0; PAIR])
+            })
+            .collect();
+        let mut passes: Vec<Pass<'_>> = sounds
+            .iter_mut()
+            .filter_map(|(denoiser, ears, count, snr)| {
+                denoiser.start(&ears[..*count], sent, false, snr)
+            })
+            .collect();
+        if !passes.is_empty() {
+            let ran = process_together(&mut passes);
+            failed(ran.err(), &mut passes);
+        }
+        drop(passes);
+        for (denoiser, ears, count, snr) in sounds {
+            denoiser.finish(&mut ears[..count], snr);
+            if count == 1 {
+                ears[1] = ears[0];
+            }
+        }
+    }
+
+    /// Where DeepFilterNet failed, the sounds pass as they came.
+    fn failed(error: Option<anyhow::Error>, passes: &mut [Pass<'_>]) {
+        let Some(error) = error else {
+            return;
+        };
+        tracing::warn!(%error, "DeepFilterNet failed on a pair of blocks");
+        for pass in passes {
+            pass.enh.assign(&pass.noisy);
+            pass.lsnr.fill(f32::MIN);
         }
     }
 
@@ -639,6 +725,89 @@ mod tests {
                 assert!(ears[0] == mono, "{suppressor:?}, the left at {index}");
                 assert!(ears[1] == mono, "{suppressor:?}, the right at {index}");
             }
+        }
+    }
+
+    /// Sounds that go together come out as each does alone, to the bit: up to
+    /// six, more than a matrix is read once for, mono and stereo, in pauses
+    /// and not, by either network.
+    #[test]
+    fn sounds_together_come_out_as_alone() {
+        let kinds = [
+            Suppressor::DeepFilterNet,
+            Suppressor::DeepFilterNet,
+            Suppressor::RNNoise,
+            Suppressor::DeepFilterNet,
+            Suppressor::DeepFilterNet,
+            Suppressor::DeepFilterNet,
+        ];
+        for count in 1..=kinds.len() {
+            let [mut alone, mut together] = [(); 2].map(|()| {
+                kinds[..count]
+                    .iter()
+                    .map(|kind| Denoiser::new(*kind, Strength::Light.limit()))
+                    .collect::<Vec<_>>()
+            });
+            let mut seeds: Vec<u32> = (1..=count as u32).collect();
+            for index in 0..90 {
+                let mut heard: Vec<Ears> = seeds
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(at, seed)| {
+                        let left = hum(seed, index + at * 7);
+                        let mut ears = [left, if at % 2 == 0 { left } else { hum(seed, index) }];
+                        // Each goes nearly quiet for a while of its own.
+                        if (20 + at * 5..70).contains(&index) {
+                            for sample in ears.as_flattened_mut().as_flattened_mut() {
+                                *sample *= 0.01;
+                            }
+                        }
+                        ears
+                    })
+                    .collect();
+                let mut expected = heard.clone();
+                for (denoiser, ears) in alone.iter_mut().zip(&mut expected) {
+                    denoiser.ears(ears, Sent::Gated);
+                }
+                ears_together(together.iter_mut().zip(&mut heard), Sent::Gated);
+                assert!(heard == expected, "{count} sounds, at {index}");
+            }
+        }
+    }
+
+    /// What voices cost side by side, at a call's pace: other work between
+    /// two frames takes the weights out of the processor's caches.
+    #[test]
+    #[ignore = "measures time, for a quiet machine"]
+    fn voices_together_cost() {
+        let mut other = vec![0u8; 24 << 20];
+        for count in 1..=4 {
+            let mut voices: Vec<_> = (0..count)
+                .map(|_| Denoiser::new(Suppressor::DeepFilterNet, Strength::Light.limit()))
+                .collect();
+            let mut seed = 3;
+            let mut times = [Vec::new(), Vec::new()];
+            for index in 0..200 {
+                let mut heard: Vec<Ears> = (0..count).map(|_| [hum(&mut seed, index); 2]).collect();
+                for byte in other.iter_mut().step_by(64) {
+                    *byte = byte.wrapping_add(1);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let started = Instant::now();
+                if index % 2 == 0 {
+                    for (voice, ears) in voices.iter_mut().zip(&mut heard) {
+                        voice.ears(ears, Sent::Always);
+                    }
+                } else {
+                    ears_together(voices.iter_mut().zip(&mut heard), Sent::Always);
+                }
+                times[index % 2].push(started.elapsed());
+            }
+            let [alone, together] = times.map(|mut times| {
+                times.sort();
+                times[times.len() / 2]
+            });
+            eprintln!("{count} voices: {alone:?} one by one, {together:?} together");
         }
     }
 

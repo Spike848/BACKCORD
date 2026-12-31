@@ -89,5 +89,17 @@ Two ears by one decision, marked `BACKCORD:` too:
   and `join_ears` go on from what the other held. One channel's output is
   unchanged to the bit.
 
+Several sounds side by side, marked `BACKCORD:` too:
+
+- `process_together` is `process_frames` for several sounds (`Pass`), each its
+  output unchanged to the bit; `process_frames` is it with one. Every sound's
+  features come first (`analyse`), then the networks, then what they made goes
+  on each (`enhance`). Sounds on the same `Networks`, written out, go through
+  the recurrent units four at a time (`gru`): their weights don't fit the
+  processor's nearer caches beside a call's other work, and reading them is
+  most of the time, so each matrix is read once for all (`by_all`).
+- A matrix's columns whose inputs are all 0 are left out, a quarter to under a
+  half of them after a rectifier.
+
 Update by copying a newer commit's `libDF` over these and porting the changes
 again.

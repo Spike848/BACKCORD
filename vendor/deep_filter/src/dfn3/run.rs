@@ -102,24 +102,52 @@ macro_rules! networks {
                 }
             }
 
-            /// The matrix by each of `x`, reading it once.
+            /// The matrix by each of `x`, reading it once. A column that all of them
+            /// have 0 for is left out: it adds nothing.
             #[$features]
-            fn by_two(matrix: &Matrix, x: [&[f32; HIDDEN]; 2], out: &mut [Rows; 2]) {
+            fn by_each<const N: usize>(
+                matrix: &Matrix,
+                x: [&[f32; HIDDEN]; N],
+                out: [&mut Rows; N],
+            ) {
+                let mut cols = [0u8; HIDDEN];
+                let mut count = 0;
+                for col in 0..HIDDEN {
+                    cols[count] = col as u8;
+                    count += usize::from(x.iter().any(|x| x[col] != 0.0));
+                }
                 for panel in 0..PANELS {
                     let weights = &matrix.0[panel];
-                    let mut a = [zero(); 4];
-                    let mut b = [zero(); 4];
-                    for col in 0..HIDDEN {
-                        let (x, y) = (splat(x[0][col]), splat(x[1][col]));
+                    let mut sums = [[zero(); 4]; N];
+                    for &col in &cols[..count] {
+                        let col = usize::from(col);
+                        let x: [Eight; N] = std::array::from_fn(|n| splat(x[n][col]));
                         for at in 0..4 {
                             let weights = load(&weights[col].0, at);
-                            a[at] = by_add(weights, x, a[at]);
-                            b[at] = by_add(weights, y, b[at]);
+                            for n in 0..N {
+                                sums[n][at] = by_add(weights, x[n], sums[n][at]);
+                            }
                         }
                     }
-                    for at in 0..4 {
-                        store(&mut out[0][panel], at, a[at]);
-                        store(&mut out[1][panel], at, b[at]);
+                    for n in 0..N {
+                        for at in 0..4 {
+                            store(&mut out[n][panel], at, sums[n][at]);
+                        }
+                    }
+                }
+            }
+
+            /// The matrix by each of `x`, as many at once as [`TOGETHER`].
+            #[$features]
+            fn by_all(matrix: &Matrix, x: &[[f32; HIDDEN]], out: &mut [Rows]) {
+                let out = &mut out[..x.len()];
+                for (x, out) in x.chunks(TOGETHER).zip(out.chunks_mut(TOGETHER)) {
+                    match (x, out) {
+                        ([a], [o]) => by_one(matrix, a, o),
+                        ([a, b], [o, p]) => by_each(matrix, [a, b], [o, p]),
+                        ([a, b, c], [o, p, q]) => by_each(matrix, [a, b, c], [o, p, q]),
+                        ([a, b, c, d], [o, p, q, r]) => by_each(matrix, [a, b, c, d], [o, p, q, r]),
+                        _ => unreachable!("up to four, as many of each"),
                     }
                 }
             }
@@ -286,33 +314,54 @@ macro_rules! networks {
                 each::<true>(values);
             }
 
-            /// Takes each hop of `x` in place, leaving the state after it.
+            /// Takes each hop of each sound's `hidden` in place, leaving the state
+            /// `which` gives after it. The sounds, up to [`SOUNDS`], go side by side, so
+            /// the weights, which come from slow memory, are read once for all.
             #[$features]
-            fn gru(unit: &Gru, x: &mut [[f32; HIDDEN]], state: &mut [f32; HIDDEN]) {
-                let mut hop = 0;
-                while hop < x.len() {
-                    let mut inputs = [[[0f32; ROWS]; PANELS]; 2];
-                    let hops = (x.len() - hop).min(2);
-                    if hops == 2 {
-                        by_two(&unit.input, [&x[hop], &x[hop + 1]], &mut inputs);
-                    } else {
-                        by_one(&unit.input, &x[hop], &mut inputs[0]);
+            fn gru(
+                unit: &Gru,
+                kept: &mut [&mut State],
+                which: impl Fn(&mut State) -> (&mut [[f32; HIDDEN]], &mut [f32; HIDDEN]),
+            ) {
+                let sounds = kept.len();
+                let hops = which(kept[0]).0.len();
+                let mut room = std::mem::take(&mut kept[0].room);
+                room.fit(sounds);
+                let Room {
+                    x,
+                    inputs,
+                    states,
+                    from_states,
+                } = &mut room;
+                for first in (0..hops).step_by(2) {
+                    let pair = (hops - first).min(2);
+                    for (at, kept) in kept.iter_mut().enumerate() {
+                        let (hidden, _) = which(kept);
+                        x[at * pair..][..pair].copy_from_slice(&hidden[first..][..pair]);
                     }
-                    for input in &mut inputs[..hops] {
-                        step(unit, input.as_flattened_mut(), state);
-                        x[hop] = *state;
-                        hop += 1;
+                    by_all(&unit.input, &x[..sounds * pair], inputs);
+                    for hop in 0..pair {
+                        for (at, kept) in kept.iter_mut().enumerate() {
+                            states[at] = *which(kept).1;
+                        }
+                        by_all(&unit.state, &states[..sounds], from_states);
+                        for (at, kept) in kept.iter_mut().enumerate() {
+                            let (hidden, state) = which(kept);
+                            let input = inputs[at * pair + hop].as_flattened_mut();
+                            step(unit, input, from_states[at].as_flattened(), state);
+                            hidden[first + hop] = *state;
+                        }
                     }
                 }
+                kept[0].room = room;
             }
 
-            /// Moves `state` on by a hop, whose `input` is through its matrix.
+            /// Moves `state` on by a hop, whose `input` and which itself, `from_state`, are
+            /// through their matrices.
             #[$features]
-            fn step(unit: &Gru, input: &mut [f32], state: &mut [f32; HIDDEN]) {
-                let mut from_state = [[0f32; ROWS]; PANELS];
-                by_one(&unit.state, state, &mut from_state);
+            fn step(unit: &Gru, input: &mut [f32], from_state: &[f32], state: &mut [f32; HIDDEN]) {
                 let (gates, new) = input.split_at_mut(2 * HIDDEN);
-                let (from_gates, from_new) = from_state.as_flattened().split_at(2 * HIDDEN);
+                let (from_gates, from_new) = from_state.split_at(2 * HIDDEN);
                 for at in 0..2 * HIDDEN {
                     gates[at] += from_gates[at] + unit.bias[at];
                 }
@@ -329,13 +378,7 @@ macro_rules! networks {
             }
 
             #[$features]
-            pub(super) fn encode(
-                kept: &mut State,
-                weights: &Weights,
-                erb: &[f32],
-                spec: &[f32],
-                lsnr: &mut [f32],
-            ) {
+            pub(super) fn hear(kept: &mut State, weights: &Weights, erb: &[f32], spec: &[f32]) {
                 let enc = &weights.enc;
                 let frames = kept.features.len();
                 kept.erb.copy_within(frames.., 0);
@@ -387,7 +430,18 @@ macro_rules! networks {
                     }
                     grouped_relu(&enc.linear_in, &emb, &mut kept.hidden[hop]);
                 }
-                gru(&enc.gru, &mut kept.hidden, &mut kept.enc_gru);
+            }
+
+            #[$features]
+            pub(super) fn remember(kept: &mut [&mut State], weights: &Weights) {
+                gru(&weights.enc.gru, kept, |kept| {
+                    (&mut kept.hidden, &mut kept.enc_gru)
+                });
+            }
+
+            #[$features]
+            pub(super) fn estimate(kept: &mut State, weights: &Weights, lsnr: &mut [f32]) {
+                let enc = &weights.enc;
                 let hops = kept.features.iter_mut().zip(&kept.hidden).zip(lsnr);
                 for ((features, hidden), lsnr) in hops {
                     grouped_relu(&enc.linear_out, hidden, &mut features.emb);
@@ -398,14 +452,26 @@ macro_rules! networks {
             }
 
             #[$features]
-            pub(super) fn make_gains(kept: &mut State, weights: &Weights) {
+            pub(super) fn make_gains(kept: &mut [&mut State], weights: &Weights) {
                 let dec = &weights.erb;
-                for (features, hidden) in kept.features.iter().zip(&mut kept.hidden) {
-                    grouped_relu(&dec.linear_in, &features.emb, hidden);
+                for kept in kept.iter_mut() {
+                    for (features, hidden) in kept.features.iter().zip(&mut kept.hidden) {
+                        grouped_relu(&dec.linear_in, &features.emb, hidden);
+                    }
                 }
-                for (unit, state) in dec.grus.iter().zip(&mut kept.erb_grus) {
-                    gru(unit, &mut kept.hidden, state);
+                for (at, unit) in dec.grus.iter().enumerate() {
+                    gru(unit, kept, |kept| {
+                        (&mut kept.hidden, &mut kept.erb_grus[at])
+                    });
                 }
+                for kept in kept.iter_mut() {
+                    gains(kept, weights);
+                }
+            }
+
+            #[$features]
+            fn gains(kept: &mut State, weights: &Weights) {
+                let dec = &weights.erb;
                 let hops = kept.features.iter().zip(&kept.hidden).zip(&mut kept.gains);
                 for ((features, hidden), gains) in hops {
                     let mut d3 = [ZERO; ERB / 4];
@@ -431,14 +497,24 @@ macro_rules! networks {
             }
 
             #[$features]
-            pub(super) fn make_coefs(kept: &mut State, weights: &Weights) {
+            pub(super) fn make_coefs(kept: &mut [&mut State], weights: &Weights) {
                 let dec = &weights.df;
-                for (features, hidden) in kept.features.iter().zip(&mut kept.hidden) {
-                    grouped_relu(&dec.linear_in, &features.emb, hidden);
+                for kept in kept.iter_mut() {
+                    for (features, hidden) in kept.features.iter().zip(&mut kept.hidden) {
+                        grouped_relu(&dec.linear_in, &features.emb, hidden);
+                    }
                 }
-                for (unit, state) in dec.grus.iter().zip(&mut kept.df_grus) {
-                    gru(unit, &mut kept.hidden, state);
+                for (at, unit) in dec.grus.iter().enumerate() {
+                    gru(unit, kept, |kept| (&mut kept.hidden, &mut kept.df_grus[at]));
                 }
+                for kept in kept.iter_mut() {
+                    coefs(kept, weights);
+                }
+            }
+
+            #[$features]
+            fn coefs(kept: &mut State, weights: &Weights) {
+                let dec = &weights.df;
                 for (hop, coefs) in kept.coefs.iter_mut().enumerate() {
                     let mut skip = [0f32; HIDDEN];
                     grouped(&dec.skip, &kept.features[hop].emb, &mut skip);

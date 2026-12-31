@@ -4,7 +4,7 @@
 /// AVX, a product and its sum rounded once together, as FMA does.
 pub mod fused {
     pub use super::apart::{
-        add, add_up, div, greater, lesser, mul, read, settled, splat, write, zero, Eight,
+        add, add_up, div, greater, lesser, mul, read, settled, splat, write, zero, Eight, TOGETHER,
     };
     pub use std::arch::x86_64::_mm256_fmadd_ps as by_add;
 }
@@ -12,6 +12,10 @@ pub mod fused {
 /// AVX, a product rounded before it's added.
 pub mod apart {
     use std::arch::x86_64::*;
+
+    /// How many sums a matrix is read once for: more than fit the registers,
+    /// yet reading it is what takes the time.
+    pub const TOGETHER: usize = 4;
 
     // `greater` and `lesser` give their second where the first is no number.
     pub use std::arch::x86_64::{
@@ -53,6 +57,7 @@ pub mod halves {
     use std::arch::x86_64::*;
 
     pub type Eight = [__m128; 2];
+    pub const TOGETHER: usize = 2;
 
     #[target_feature(enable = "sse2")]
     #[inline]

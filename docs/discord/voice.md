@@ -664,7 +664,7 @@ networks (`noise.rs`): Low latency's RNNoise (`voice_denoise_low_latency`),
 the default, limited to 20 dB as Light strength is, so a little of the room
 stays and the voice itself isn't thinned. It never makes
 stereo mono, and never moves a voice between the ears: one network hears both
-channels together (`Denoiser::ears`), and the gains, the deep filter and the
+channels together (`noise::ears_together`), and the gains, the deep filter and the
 click removal it decides on go on each channel's own sound alike, at the same
 instant. A network for each channel let one ear through while it closed the
 other, so people were heard in one ear for a moment. What the network hears is,
@@ -678,7 +678,11 @@ never wait on it; in DeepFilterNet's pauses of noise alone, half a second
 of it, only its encoder runs, a third of its work. DeepFilterNet's weights,
 8 MiB, are read once for the microphone and every voice (`noise::Loaded`):
 each runs on them with a state of its own, 0.3 MiB, and they go
-with the last one. Each voice's network is kept a minute after it was last heard,
+with the last one. Reading the weights is most of what a voice costs, so the
+voices of a frame go through the networks side by side
+(`noise::ears_together`), each weight read once for up to four: at a call's
+pace two voices take about 0.7 ms rather than 0.9, four 1.1 rather than 1.4,
+each the same to the bit as alone. Each voice's network is kept a minute after it was last heard,
 since Discord sends nothing while someone is quiet.
 
 Past eight DeepFilterNet networks, a new voice gets RNNoise's. It does sooner

@@ -287,6 +287,9 @@ enum States {
         enc: Box<TractModel>,
         erb_dec: Box<TractModel>,
         df_dec: Box<TractModel>,
+        /// What the last call made.
+        gains: Vec<f32>,
+        coefs: Vec<f32>,
     },
     #[cfg(target_arch = "x86_64")]
     WrittenOut(Box<crate::dfn3::State>),
@@ -532,6 +535,8 @@ impl DfTract {
                 enc: Box::new(SimpleState::new(enc)?),
                 erb_dec: Box::new(SimpleState::new(erb_dec)?),
                 df_dec: Box::new(SimpleState::new(df_dec)?),
+                gains: Vec::new(),
+                coefs: Vec::new(),
             },
             #[cfg(target_arch = "x86_64")]
             Plans::WrittenOut(_) => States::WrittenOut(Box::new(crate::dfn3::State::new(frames))),
@@ -777,6 +782,7 @@ impl DfTract {
             enc,
             erb_dec,
             df_dec,
+            ..
         } = &mut self.states
         else {
             bail!("process_raw runs by tract");
@@ -878,9 +884,25 @@ impl DfTract {
     pub fn process_frames(
         &mut self,
         noisy: ArrayView2<f32>,
-        mut enh: ArrayViewMut2<f32>,
+        enh: ArrayViewMut2<f32>,
         lsnr: &mut [f32],
     ) -> Result<()> {
+        process_together(&mut [Pass {
+            network: self,
+            noisy,
+            enh,
+            lsnr,
+        }])
+    }
+
+    /// The first part of [`Self::process_frames`]: the features the networks
+    /// take. False where the sound needs none of them, and is done.
+    fn analyse(
+        &mut self,
+        noisy: ArrayView2<f32>,
+        enh: &mut ArrayViewMut2<f32>,
+        lsnr: &mut [f32],
+    ) -> Result<bool> {
         let (frames, hop) = (self.frames, self.hop_size);
         ensure!(
             noisy.dim() == enh.dim(),
@@ -914,7 +936,7 @@ impl DfTract {
         if silent {
             enh.fill(0.);
             lsnr.fill(-15.);
-            return Ok(());
+            return Ok(false);
         }
 
         for f in 0..frames {
@@ -955,7 +977,7 @@ impl DfTract {
             }
             enh.assign(&noisy);
             lsnr.fill(35.);
-            return Ok(());
+            return Ok(false);
         }
 
         for (f, spec) in self.specs.iter().enumerate() {
@@ -975,75 +997,71 @@ impl DfTract {
                 );
             }
         }
+        Ok(true)
+    }
+
+    /// Tract's networks on the features, kept with their states: each hop's
+    /// gains and coefficients, made when any hop needs them.
+    #[cfg(feature = "tract")]
+    fn run_tract(&mut self, lsnr: &mut [f32]) -> Result<()> {
+        let (frames, limits) = (self.frames, self.limits());
+        #[allow(irrefutable_let_patterns)] // the only kind elsewhere
+        let States::Tract {
+            enc,
+            erb_dec,
+            df_dec,
+            gains,
+            coefs,
+        } = &mut self.states
+        else {
+            return Ok(());
+        };
+        let mut enc_emb = enc.run(tvec!(
+            TValue::from(tensor(&self.erb_buf)?),
+            TValue::from(tensor(&self.cplx_buf)?.permute_axes(&[0, 3, 1, 2])?)
+        ))?;
+        let estimates = enc_emb.pop().unwrap();
+        let estimates = estimates.try_as_plain_ram()?.as_slice::<f32>()?;
+        ensure!(
+            estimates.len() == frames,
+            "{} SNR estimates for {frames} hops",
+            estimates.len()
+        );
+        lsnr.copy_from_slice(estimates);
+        let c0 = enc_emb.pop().unwrap();
+        let emb = enc_emb.pop().unwrap();
+        gains.clear();
+        if lsnr.iter().any(|&lsnr| stages(lsnr, limits).0) {
+            let dec_input = tvec!(
+                emb.clone(),
+                enc_emb.pop().unwrap(), // e3
+                enc_emb.pop().unwrap(), // e2
+                enc_emb.pop().unwrap(), // e1
+                enc_emb.pop().unwrap(), // e0
+            );
+            let made = erb_dec.run(dec_input)?.pop().unwrap();
+            gains.extend_from_slice(made.try_as_plain_ram()?.as_slice::<f32>()?);
+        }
+        coefs.clear();
+        if lsnr.iter().any(|&lsnr| stages(lsnr, limits).2) {
+            let made = df_dec.run(tvec!(emb, c0))?.pop().unwrap();
+            coefs.extend_from_slice(made.try_as_plain_ram()?.as_slice::<f32>()?);
+        }
+        Ok(())
+    }
+
+    /// The last part of [`Self::process_frames`]: what the networks made goes on
+    /// each hop.
+    fn enhance(&mut self, enh: &mut ArrayViewMut2<f32>, lsnr: &[f32]) -> Result<()> {
+        let (frames, hop) = (self.frames, self.hop_size);
         let limits = self.limits();
-        #[cfg(feature = "tract")]
-        let (made_gains, made_coefs);
         // Gains of shape [n_ch or 1, 1, frames, nb_erb], and coefficients of
-        // shape [n_ch, frames, nb_df, df_order, 2], each made when any hop
-        // needs them.
-        let (gains, coefs): (&[f32], &[f32]) = match &mut self.states {
+        // shape [n_ch, frames, nb_df, df_order, 2].
+        let (gains, coefs): (&[f32], &[f32]) = match &self.states {
             #[cfg(feature = "tract")]
-            States::Tract {
-                enc,
-                erb_dec,
-                df_dec,
-            } => {
-                let mut enc_emb = enc.run(tvec!(
-                    TValue::from(tensor(&self.erb_buf)?),
-                    TValue::from(tensor(&self.cplx_buf)?.permute_axes(&[0, 3, 1, 2])?)
-                ))?;
-                let estimates = enc_emb.pop().unwrap();
-                let estimates = estimates.try_as_plain_ram()?.as_slice::<f32>()?;
-                ensure!(
-                    estimates.len() == frames,
-                    "{} SNR estimates for {frames} hops",
-                    estimates.len()
-                );
-                lsnr.copy_from_slice(estimates);
-                let c0 = enc_emb.pop().unwrap();
-                let emb = enc_emb.pop().unwrap();
-                let gains = if lsnr.iter().any(|&lsnr| stages(lsnr, limits).0) {
-                    let dec_input = tvec!(
-                        emb.clone(),
-                        enc_emb.pop().unwrap(), // e3
-                        enc_emb.pop().unwrap(), // e2
-                        enc_emb.pop().unwrap(), // e1
-                        enc_emb.pop().unwrap(), // e0
-                    );
-                    made_gains = erb_dec.run(dec_input)?.pop().unwrap();
-                    made_gains.try_as_plain_ram()?.as_slice::<f32>()?
-                } else {
-                    &[]
-                };
-                let coefs = if lsnr.iter().any(|&lsnr| stages(lsnr, limits).2) {
-                    made_coefs = df_dec.run(tvec!(emb, c0))?.pop().unwrap();
-                    made_coefs.try_as_plain_ram()?.as_slice::<f32>()?
-                } else {
-                    &[]
-                };
-                (gains, coefs)
-            }
+            States::Tract { gains, coefs, .. } => (gains, coefs),
             #[cfg(target_arch = "x86_64")]
-            States::WrittenOut(state) => {
-                #[allow(irrefutable_let_patterns)] // the only kind without tract
-                let Plans::WrittenOut(weights) = &self.networks.plans
-                else {
-                    bail!("the networks written out have no weights");
-                };
-                state.encode(
-                    weights,
-                    self.erb_buf.as_slice().unwrap(),
-                    self.cplx_buf.as_slice().unwrap(),
-                    lsnr,
-                );
-                if lsnr.iter().any(|&lsnr| stages(lsnr, limits).0) {
-                    state.make_gains(weights);
-                }
-                if lsnr.iter().any(|&lsnr| stages(lsnr, limits).2) {
-                    state.make_coefs(weights);
-                }
-                (state.gains(), state.coefs())
-            }
+            States::WrittenOut(state) => (state.gains(), state.coefs()),
         };
         log::trace!("Enhancing frames with lsnr {lsnr:?}.");
 
@@ -1255,6 +1273,103 @@ impl DfTract {
             .into_dimensionality::<Ix2>()
             .unwrap()
     }
+}
+
+/// BACKCORD: a sound for [`process_together`], as [`DfTract::process_frames`]
+/// takes it.
+pub struct Pass<'a> {
+    pub network: &'a mut DfTract,
+    pub noisy: ArrayView2<'a, f32>,
+    pub enh: ArrayViewMut2<'a, f32>,
+    pub lsnr: &'a mut [f32],
+}
+
+/// BACKCORD: [`DfTract::process_frames`] for several sounds, each as it comes out
+/// alone, to the bit. Those on the same networks, written out, run them side
+/// by side: reading the weights is most of the time a sound takes, and
+/// they're read once for all.
+pub fn process_together(passes: &mut [Pass]) -> Result<()> {
+    let mut left = Vec::with_capacity(passes.len());
+    for pass in passes {
+        if pass
+            .network
+            .analyse(pass.noisy.view(), &mut pass.enh, pass.lsnr)?
+        {
+            left.push(pass);
+        }
+    }
+    #[cfg(feature = "tract")]
+    for pass in &mut left {
+        pass.network.run_tract(pass.lsnr)?;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // The sounds of the same networks in a row.
+        left.sort_by_key(|pass| Arc::as_ptr(&pass.network.networks));
+        for passes in
+            left.chunk_by_mut(|a, b| Arc::ptr_eq(&a.network.networks, &b.network.networks))
+        {
+            let networks = passes[0].network.networks.clone();
+            #[allow(irrefutable_let_patterns)] // the only kind without tract
+            if let Plans::WrittenOut(weights) = &networks.plans {
+                run_written_out(weights, passes);
+            }
+        }
+    }
+    for pass in left {
+        pass.network.enhance(&mut pass.enh, pass.lsnr)?;
+    }
+    Ok(())
+}
+
+/// The networks written out, on the features of each of `passes`: each hop's
+/// gains and coefficients, made when any hop of the sound needs them.
+#[cfg(target_arch = "x86_64")]
+fn run_written_out(weights: &crate::dfn3::Weights, passes: &mut [&mut Pass]) {
+    use crate::dfn3::{make_coefs, make_gains, remember, State};
+    fn state<'a>(pass: &'a mut Pass) -> Option<&'a mut State> {
+        match &mut pass.network.states {
+            States::WrittenOut(state) => Some(state),
+            #[cfg(feature = "tract")]
+            States::Tract { .. } => None,
+        }
+    }
+    for pass in passes.iter_mut() {
+        let network = &mut *pass.network;
+        #[allow(irrefutable_let_patterns)] // the only kind without tract
+        if let States::WrittenOut(state) = &mut network.states {
+            state.hear(
+                weights,
+                network.erb_buf.as_slice().unwrap(),
+                network.cplx_buf.as_slice().unwrap(),
+            );
+        }
+    }
+    let mut states: Vec<&mut State> = passes.iter_mut().filter_map(|pass| state(pass)).collect();
+    remember(weights, &mut states);
+    for pass in passes.iter_mut() {
+        #[allow(irrefutable_let_patterns)] // the only kind without tract
+        if let States::WrittenOut(state) = &mut pass.network.states {
+            state.estimate(weights, pass.lsnr);
+        }
+    }
+    // The sounds with a hop that needs a stage.
+    let needs = |pass: &Pass, stage: fn((bool, bool, bool)) -> bool| {
+        let limits = pass.network.limits();
+        pass.lsnr.iter().any(|&lsnr| stage(stages(lsnr, limits)))
+    };
+    let mut states: Vec<&mut State> = passes
+        .iter_mut()
+        .filter(|pass| needs(pass, |stages| stages.0))
+        .filter_map(|pass| state(pass))
+        .collect();
+    make_gains(weights, &mut states);
+    let mut states: Vec<&mut State> = passes
+        .iter_mut()
+        .filter(|pass| needs(pass, |stages| stages.2))
+        .filter_map(|pass| state(pass))
+        .collect();
+    make_coefs(weights, &mut states);
 }
 
 /// BACKCORD: moves a hop's noisy spectrum into both rolling buffers, in the

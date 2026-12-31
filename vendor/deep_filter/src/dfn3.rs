@@ -494,6 +494,28 @@ pub struct State {
     hidden: Vec<[f32; HIDDEN]>,
     gains: Vec<[f32; ERB]>,
     coefs: Vec<[[f32; COEFS]; DF]>,
+    room: Room,
+}
+
+/// The recurrent units' room for their work: the first of the sounds going
+/// side by side lends its own, kept as zeroing one anew takes a while.
+#[derive(Clone, Default)]
+struct Room {
+    x: Vec<[f32; HIDDEN]>,
+    inputs: Vec<Rows>,
+    states: Vec<[f32; HIDDEN]>,
+    from_states: Vec<Rows>,
+}
+
+impl Room {
+    fn fit(&mut self, sounds: usize) {
+        if self.states.len() < sounds {
+            self.x.resize(2 * sounds, [0.0; HIDDEN]);
+            self.inputs.resize(2 * sounds, [[0.0; ROWS]; PANELS]);
+            self.states.resize(sounds, [0.0; HIDDEN]);
+            self.from_states.resize(sounds, [[0.0; ROWS]; PANELS]);
+        }
+    }
 }
 
 impl State {
@@ -516,27 +538,22 @@ impl State {
             hidden: vec![[0.0; HIDDEN]; frames],
             gains: vec![[0.0; ERB]; frames],
             coefs: vec![[[0.0; COEFS]; DF]; frames],
+            room: Room::default(),
         }
     }
 
-    /// Runs the encoder on each hop's features: `erb`, 32 a hop, and `spec`,
-    /// 96 pairs a hop. `lsnr` gets each hop's speech-to-noise estimate.
-    pub fn encode(&mut self, weights: &Weights, erb: &[f32], spec: &[f32], lsnr: &mut [f32]) {
+    /// The encoder's first part, on each hop's features: `erb`, 32 a hop, and
+    /// `spec`, 96 pairs a hop. [`remember`] and [`Self::estimate`] follow.
+    pub fn hear(&mut self, weights: &Weights, erb: &[f32], spec: &[f32]) {
         // SAFETY: there are weights of a kind only where the processor has it.
-        unsafe { by_kind!(weights.kind, encode(self, weights, erb, spec, lsnr)) }
+        unsafe { by_kind!(weights.kind, hear(self, weights, erb, spec)) }
     }
 
-    /// Each hop's gains, 32 a hop, from what [`Self::encode`] left.
-    pub fn make_gains(&mut self, weights: &Weights) {
-        // SAFETY: as in `encode`.
-        unsafe { by_kind!(weights.kind, make_gains(self, weights)) }
-    }
-
-    /// Each hop's coefficients, 96 times 5 pairs a hop, from what
-    /// [`Self::encode`] left.
-    pub fn make_coefs(&mut self, weights: &Weights) {
-        // SAFETY: as in `encode`.
-        unsafe { by_kind!(weights.kind, make_coefs(self, weights)) }
+    /// The encoder's last part: `lsnr` gets each hop's speech-to-noise
+    /// estimate.
+    pub fn estimate(&mut self, weights: &Weights, lsnr: &mut [f32]) {
+        // SAFETY: as in `hear`.
+        unsafe { by_kind!(weights.kind, estimate(self, weights, lsnr)) }
     }
 
     /// The gains last made.
@@ -547,6 +564,36 @@ impl State {
     /// The coefficients last made.
     pub fn coefs(&self) -> &[f32] {
         self.coefs.as_flattened().as_flattened()
+    }
+}
+
+/// The sounds whose recurrent units run side by side; more go in turns.
+const SOUNDS: usize = 4;
+
+/// The encoder's recurrent unit, for each of `states`, all of as many hops:
+/// between [`State::hear`] and [`State::estimate`].
+pub fn remember(weights: &Weights, states: &mut [&mut State]) {
+    for states in states.chunks_mut(SOUNDS) {
+        // SAFETY: as in `State::hear`.
+        unsafe { by_kind!(weights.kind, remember(states, weights)) }
+    }
+}
+
+/// Each hop's gains, 32 a hop, for each of `states`, from what
+/// [`State::estimate`] left.
+pub fn make_gains(weights: &Weights, states: &mut [&mut State]) {
+    for states in states.chunks_mut(SOUNDS) {
+        // SAFETY: as in `State::hear`.
+        unsafe { by_kind!(weights.kind, make_gains(states, weights)) }
+    }
+}
+
+/// Each hop's coefficients, 96 times 5 pairs a hop, for each of `states`, from
+/// what [`State::estimate`] left.
+pub fn make_coefs(weights: &Weights, states: &mut [&mut State]) {
+    for states in states.chunks_mut(SOUNDS) {
+        // SAFETY: as in `State::hear`.
+        unsafe { by_kind!(weights.kind, make_coefs(states, weights)) }
     }
 }
 
