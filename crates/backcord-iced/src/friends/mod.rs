@@ -1635,7 +1635,8 @@ fn friend_row<'a>(
         container(buttons).padding(Padding::ZERO.top(2))
     ]
     .spacing(12)
-    .padding(Padding::ZERO.right(20))
+    // As far in as the rule: at the list's edge a decoration was cut.
+    .padding(Padding::ZERO.left(6).right(20))
     .height(ROW)
     .align_y(Alignment::Center);
     let ground = theme.hover;

@@ -387,8 +387,11 @@ impl App {
                 self.update(Message::Call(crate::call::Event::Start(false)))
             }
             Shortcut::Help => self.update(Message::Bar(crate::window_bar::Event::Help)),
-            // Open already, they stay as they are.
-            Shortcut::Settings if self.win.settings.get().is_some() => Task::none(),
+            // Open already, they stay as they are; and they'd open behind a
+            // dialog.
+            Shortcut::Settings if self.win.settings.get().is_some() || self.dialog_holds_keys() => {
+                Task::none()
+            }
             Shortcut::Settings => self.update(Message::Settings(crate::settings::Event::Reopen)),
         }
     }

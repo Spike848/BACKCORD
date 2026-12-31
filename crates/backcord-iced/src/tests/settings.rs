@@ -900,3 +900,13 @@ fn ctrl_and_comma_opens_settings_and_leaves_them_open() {
     let settings = app.win.settings.get().expect("still open");
     assert_eq!(settings.section(), Section::Messages);
 }
+
+/// Settings would open behind it.
+#[test]
+fn ctrl_and_comma_does_nothing_under_a_dialog() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Switcher(crate::switcher::Event::Toggle));
+    assert!(app.dialog_holds_keys());
+    let _ = app.update(Message::Shortcut(crate::shortcuts::Shortcut::Settings));
+    assert!(app.win.settings.get().is_none());
+}

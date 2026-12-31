@@ -659,7 +659,7 @@ underlined. Under a dialog that takes the keys none fires.
 - Ctrl+Shift+M mutes or unmutes and Ctrl+Shift+D deafens or undeafens, in
   a call or for the next one; Ctrl+Shift+B opens or closes the soundboard
   in a call; Ctrl+' starts a call in the open DM; Ctrl+Shift+H opens Help; Ctrl+, opens
-  Settings where they were left.
+  Settings where they were left, but not under a dialog.
   They're heard wherever the keys are, once a press (`shortcuts::anywhere`),
   but not while a keybind is being recorded, and the first three not when
   a keybind of Settings does the same on the same letter, which would undo

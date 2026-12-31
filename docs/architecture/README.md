@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit 7ffcafdf with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit 63e18d5b with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -752,14 +752,14 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-iced
 
-481,947 lines 741 files
+482,000 lines 741 files
 
-- tests 88,289
-- settings 73,348
+- tests 88,312
+- settings 73,362
 - call 25,226
 - server_settings 23,695
 - profile 15,728
-- app 9,162
+- app 9,163
 - sidebar 7,638
 - server_dialogs 7,526
 - message 6,947
@@ -775,9 +775,9 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-iced-kit
 
-50,829 lines 77 files
+50,923 lines 77 files
 
-- widgets 28,683
+- widgets 28,777
 - field 3,872
 - icons 2,473
 - controls 2,040
@@ -798,7 +798,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-core
 
-362,630 lines 586 files
+362,790 lines 586 files
 
 - application 149,130
 - discord_text 43,078
@@ -809,13 +809,13 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 - discord_audio 4,850
 - discord 4,494
 - audio_io 4,467
-- decode 4,382
+- decode 4,407
 - clips 4,116
 - plugins 2,962
 - theme 2,913
 - emoji 2,865
 - voice 2,195
-- video_player 2,169
+- video_player 2,160
 - stalking 2,025
 - matrix_voice 1,939
 
@@ -1184,7 +1184,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [animated](../../crates/backcord-iced/src/animated.rs) | 1,478 | A moving picture drawn one to one (Animated): on each of the window's redraws while it's in view, the frame of the core's picture that has fallen due, from its Player. |
 | [anonli](../../crates/backcord-iced/src/anonli.rs) | 132 | Anon.li Drop, in Settings › Security: the composer's + offers Upload with Anon.li Drop, which uploads the chosen file encrypted end to end (backcord_discord::anonli) and writes its link in the message, the key after its #. |
 | [answer_tray](../../crates/backcord-iced/src/answer_tray.rs) | 613 | Answer Tray, in Plugins: Add to Answer Tray in a message's menu gathers it over its conversation's composer, where each message gathered has a line for its answer. |
-| [app](../../crates/backcord-iced/src/app/mod.rs) | 9,162 | The window's state and what each message does to it. Parts: layers 1,952, focus 1,517, view 1,300, subscription 685, message 532, screens 520, settle 510, unhurried 316, left 268, window 53 |
+| [app](../../crates/backcord-iced/src/app/mod.rs) | 9,163 | The window's state and what each message does to it. Parts: layers 1,952, focus 1,517, view 1,300, subscription 686, message 532, screens 520, settle 510, unhurried 316, left 268, window 53 |
 | [app_directory](../../crates/backcord-iced/src/app_directory.rs) | 457 | Discord's App Directory, a screen of the DM list: a search sent with Enter, the categories as chips, the apps a page at a time as cards (icon, name, short description, how many servers), and an app's page: its description, screenshots, popular commands and links, with Add to Server and Add to My Apps, which open the authorization dialog, or Add App, which opens an app's own install page. |
 | [app_launcher](../../crates/backcord-iced/src/app_launcher.rs) | 322 | The App Launcher, the composer's Apps button, as Discord's: the open channel's apps, each with its commands, and the Activities Discord offers there, in one list, searched by name. |
 | [app_lock](../../crates/backcord-iced/src/app_lock.rs) | 600 | App Lock, in Settings › Security: with a password set, BACKCORD starts locked, and locks again after the time without use chosen, or at once from Lock Now. |
@@ -1263,7 +1263,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [found](../../crates/backcord-iced/src/found.rs) | 324 | A message found: a pinned message, a search's result, or the message a thread starts from. |
 | [frame](../../crates/backcord-iced/src/frame.rs) | 57 | Whether the desktop gives windows a title bar, which decides whether BACKCORD draws its own until the person chooses in Appearance. |
 | [free_layout](../../crates/backcord-iced/src/free_layout.rs) | 343 | Free Layout: where the window's parts go, moved without breaking any: the server list (the rail) and the channel list (the sidebar, with the account panel under it) each at the window's left or right, the account panel at the channel list's foot or top, and the call's voice panel in the account panel or apart, floating at the other side of the chat. |
-| [friends](../../crates/backcord-iced/src/friends/mod.rs) | 3,307 | The Discord friends list and the requests screen, in place of a conversation on the DM home: the header's Online and All tabs and Add Friend; the friends with their presence, voice channel and status, a message button and their menu; friend and message requests with their answers, those sent, and spam folded away; the dialog that adds a friend by username; and the list's sections (sections.rs) and friend groups (groups.rs). Parts: sections 651, requests 510, lines 229, groups 138 |
+| [friends](../../crates/backcord-iced/src/friends/mod.rs) | 3,308 | The Discord friends list and the requests screen, in place of a conversation on the DM home: the header's Online and All tabs and Add Friend; the friends with their presence, voice channel and status, a message button and their menu; friend and message requests with their answers, those sent, and spam folded away; the dialog that adds a friend by username; and the list's sections (sections.rs) and friend groups (groups.rs). Parts: sections 651, requests 510, lines 229, groups 138 |
 | [fun](../../crates/backcord-iced/src/fun.rs) | 935 | The fun plug-ins, each off unless turned on in Settings → Plugins: Fun Commands and Chinese Whispers (/whispers) in the composer, Sent From My Uname's signature, Keyboard Sounds, Moyai, Sound Triggers and Animalese for the open conversation's new messages, Snowfall and Cursor Buddy over the window. |
 | [fun_extras](../../crates/backcord-iced/src/fun_extras.rs) | 352 | What the plug-ins of settings/pages/fun_extras_page.rs do, with their modules: Animated Background (shader_background.rs) draws under the window; Messenger Skin (messenger_skin.rs) lists buddies, opens their windows and sends and feels nudges; Retro Discord (retro_discord.rs) adds and chooses its theme; Idle Games (idle_games.rs) and Plugin Playground (plugin_playground.rs) are this dialog's two panels. |
 | [gallery](../../crates/backcord-iced/src/gallery.rs) | 129 | Channel Gallery, in Plugins: the pictures and videos of the channel or DM open, from its messages loaded, as a grid over the window; a click shows one in the viewer. |
@@ -1391,11 +1391,11 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [server_settings](../../crates/backcord-iced/src/server_settings/mod.rs) | 23,695 | A Discord server's settings: on the settings frame (sheet.rs), the pages this account may change down the left under Discord's groups, headed by the server's name, with Delete Server last for its owner; the open page on the right, and Discord's bar over its foot once its draft differs from what Discord has. Parts: moderation 2,023, profile 1,712, people 1,709, expressions 1,684, community/onboarding 1,300, community 1,283, automod 1,252, roles/editor 1,243, selection 1,176, webhooks 1,157, command_permissions 841, server_tag 773, roles/mod 723, roles/list 671, applications 572, soundboard 529 and 13 more |
 | [server_themes](../../crates/backcord-iced/src/server_themes.rs) | 196 | A theme for one server ("Theme here" in its menu): entering it, the window turns to that theme under the veil Auto Theme Switcher uses, and leaving it, back to the one chosen in Themes, which is never written over (Themes::here). |
 | [server_wallpapers](../../crates/backcord-iced/src/server_wallpapers.rs) | 200 | A wallpaper for one server ("Wallpaper here" in its menu): entering it, its picture takes the background's place, and leaving it the usual one comes back. |
-| [settings](../../crates/backcord-iced/src/settings/mod.rs) | 73,348 | Settings, with its Discord look: a card over the dimmed window, the sections down its left under the account and a search, in the groups and the order of Discord's own settings and BACKCORD's after them (Account folding its three pages under it, as Discord's own sidebar does), which build this is at their foot, and the chosen section's page on the right under its title and the close button. Parts: appearance 3,365, pages/mod 3,209, voice 2,884, search 2,642, backup 2,240, pages/tool_plugins 2,228, backup/copies 1,582, pages/extras/cards 1,496, backup/rules 1,432, pages/account_security 1,323, theme_preview 1,314, events 1,307, pages/billing 1,255, backup/shared 1,251, pages/extras 1,228, pages/risky_plugins 971 and 105 more |
+| [settings](../../crates/backcord-iced/src/settings/mod.rs) | 73,362 | Settings, with its Discord look: a card over the dimmed window, the sections down its left under the account and a search, in the groups and the order of Discord's own settings and BACKCORD's after them (Account folding its three pages under it, as Discord's own sidebar does), which build this is at their foot, and the chosen section's page on the right under its title and the close button. Parts: appearance 3,365, pages/mod 3,209, voice 2,884, search 2,642, backup 2,240, pages/tool_plugins 2,228, backup/copies 1,582, pages/extras/cards 1,496, backup/rules 1,432, pages/account_security 1,323, theme_preview 1,314, events 1,307, pages/billing 1,255, backup/shared 1,251, pages/extras 1,228, pages/risky_plugins 971 and 105 more |
 | [shader_background](../../crates/backcord-iced/src/shader_background.rs) | 1,346 | Animated Background (settings/pages/fun_extras_page.rs): a shader pack drawn by the GPU under the whole window, the window's grounds letting it through. |
 | [shell](../../crates/backcord-iced/src/shell.rs) | 2,561 | The window, which closing to the tray drops and opening makes again, and what keeps BACKCORD running meanwhile: the tray icon, notifications, a later start handing over its link, and zooming the window. |
 | [shop](../../crates/backcord-iced/src/shop.rs) | 2,232 | Discord's Shop, a screen of the DM list as in Discord's desktop client: a search, filters by kind and Orbs, an order, and the products by category as cards that preview each on this account's own avatar or name, with their price in money and Orbs and whether they're owned. |
-| [shortcuts](../../crates/backcord-iced/src/shortcuts.rs) | 1,192 | Discord's keyboard shortcuts in the window (docs/client/navigation.md#keyboard-shortcuts), with Discord's default keys: moving through channels, unread channels, channels with mentions and servers, marking read, the inbox, pins, the member list, the pickers, uploading, a voice message, a thread, and Keyboard Combos, the list of them all (Ctrl+/). |
+| [shortcuts](../../crates/backcord-iced/src/shortcuts.rs) | 1,206 | Discord's keyboard shortcuts in the window (docs/client/navigation.md#keyboard-shortcuts), with Discord's default keys: moving through channels, unread channels, channels with mentions and servers, marking read, the inbox, pins, the member list, the pickers, uploading, a voice message, a thread, and Keyboard Combos, the list of them all (Ctrl+/). |
 | [sidebar](../../crates/backcord-iced/src/sidebar/mod.rs) | 7,638 | The sidebar beside the rail, with its Discord look: on the DM home the search field, Friends and Requests, the "Direct Messages" heading and each DM with its person's presence and what they're up to; in a server its name (which opens its menu), then its channels under their categories, which fold, with who is in each voice channel under it. Parts: channels 1,474, rows 1,317, unfold 771, lead 540, voice 488, folders 470, dm_motion 388, dms 364, own_order 257, favorites 255, top 223 |
 | [signin](../../crates/backcord-iced/src/signin.rs) | 3,452 | Signing in: a centred card on the theme's ground. Parts: recover 661, register 362 |
 | [sleep_parts](../../crates/backcord-iced/src/sleep_parts.rs) | 138 | What wasn't used for ten minutes (UNUSED) goes, where it comes back by itself, from the disk or drawn again: the emoji picker's pictures, styled names nobody saw, the previews of messages of closed chats, and, once nobody used BACKCORD at all for that long, the avatars and icons off screen. |
@@ -1422,7 +1422,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [tabs](../../crates/backcord-iced/src/tabs.rs) | 828 | Channel tabs, as Discord's: several channels and DMs kept open in tabs across the title bar BACKCORD draws, each a reference to its room and nothing loaded for it until it's chosen. "Open in New Tab" in a channel's or DM's menu, a middle click on one in the sidebar, or Ctrl+T opens one; going somewhere puts it in the tab in front, or in a new tab after it when that one is pinned. |
 | [tag_card](../../crates/backcord-iced/src/tag_card.rs) | 503 | A server tag's card, as Discord's: a click on a tag beside a name in a message or on a profile opens the card of the server the tag is from, under the press. |
 | [terminal](../../crates/backcord-iced/src/terminal.rs) | 636 | The Terminal theme's layout: a terminal client's look drawn in the window. |
-| [tests](../../crates/backcord-iced/src/tests/mod.rs) | 88,289 | The window driven through iced_test's headless simulator, on the core's preview: each test builds the view, clicks and types into it as a person would, and hands the messages that came out to App::update, as iced's runtime does. Parts: timeline 3,373, writing 3,328, people 3,245, server 3,013, shell 2,686, calls 2,364, calls_tiles 2,334, menus 2,264, media 1,863, navigation 1,828, settings_themes 1,628, settings_voice 1,559, header 1,521, editor 1,391, flicker 1,379, calls_menus 1,284 and 141 more |
+| [tests](../../crates/backcord-iced/src/tests/mod.rs) | 88,312 | The window driven through iced_test's headless simulator, on the core's preview: each test builds the view, clicks and types into it as a person would, and hands the messages that came out to App::update, as iced's runtime does. Parts: timeline 3,373, writing 3,328, people 3,245, server 3,013, shell 2,686, calls 2,364, calls_tiles 2,334, menus 2,264, media 1,863, navigation 1,828, settings_themes 1,628, settings_voice 1,559, header 1,521, editor 1,391, flicker 1,379, calls_menus 1,284 and 141 more |
 | [text_extras](../../crates/backcord-iced/src/text_extras.rs) | 874 | The text side of the "text_extras" plug-ins (settings/pages/text_extras_page.rs): ANSI Colours, Greentext, Highlight Words, Script Badge, Bridge Names, Edit Messages Locally, Colour Text's command and Custom Quote's format. |
 | [text_tools](../../crates/backcord-iced/src/text_tools.rs) | 185 | View Raw, Decode Base64 and Unit Converter, in Plugins: each adds a row to a message's menu that shows, in a dialog, the message as written, the base64 in it decoded, or its measures in the other system, with Copy. |
 | [theme_kits](../../crates/backcord-iced/src/theme_kits.rs) | 950 | The era themes' looks beyond their colours (see "Era themes" in docs/themes.md): Y2K, Frutiger Aero, Windows XP and Windows 7 each lay a wallpaper under the window (a picture of one's own in the wallpapers folder, else the one built in, else one painted here from shapes and gradients) and let it through their grounds as glass; each has its emoji set, made of Twemoji's (emojiplus_packs::Style), and its icon pack (icon_pack). |
@@ -1489,7 +1489,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [timer](../../crates/backcord-iced-kit/src/timer.rs) | 13 | Messages that come later. |
 | [typography](../../crates/backcord-iced-kit/src/typography.rs) | 295 | The window's type scale: each text style's size, line height and weight, and the face it's set in. |
 | [viewer](../../crates/backcord-iced-kit/src/viewer.rs) | 186 | Something shown large over the whole window, the one piece the call's tile full screen and a message's video full screen are built of: a ground over everything, a bar along its top (a title and its buttons), what it shows fitted in the room left, and what goes under that (a video's controls). |
-| [widgets](../../crates/backcord-iced-kit/src/widgets/mod.rs) | 28,683 | The client's own widgets: pictures drawn one to one (still and moving), a virtualized list's rows kept by key, a member row with its nameplate behind it, overlays placed in the window, a long body folded, a colour pad, and the widgets around one child (a layer of its own, the timeline's presses, drags, the wheel with Ctrl, autoscroll). Parts: motion 2,783, ghost 1,483, rail_motion 1,266, flames 1,196, live 1,158, flight 1,028, level 1,005, marquee 1,003, come 1,002, smooth 997, press 985, pointer 969, near 901, sorted 875, drag 816, tile_motion 798 and 26 more |
+| [widgets](../../crates/backcord-iced-kit/src/widgets/mod.rs) | 28,777 | The client's own widgets: pictures drawn one to one (still and moving), a virtualized list's rows kept by key, a member row with its nameplate behind it, overlays placed in the window, a long body folded, a colour pad, and the widgets around one child (a layer of its own, the timeline's presses, drags, the wheel with Ctrl, autoscroll). Parts: motion 2,783, ghost 1,483, rail_motion 1,266, live 1,252, flames 1,196, flight 1,028, level 1,005, marquee 1,003, come 1,002, smooth 997, press 985, pointer 969, near 901, sorted 875, drag 816, tile_motion 798 and 26 more |
 
 ### backcord-core
 
@@ -1532,7 +1532,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [data_saver](../../crates/backcord-core/src/data_saver.rs) | 222 | Data Saver, one switch in Settings' Performance: while it's on, pictures in messages come smaller and moving ones as stills, a GIF or a video only once it's clicked, nothing is fetched ahead, and calls ask for cameras no taller than CAMERA_HEIGHT. |
 | [dearrow](../../crates/backcord-core/src/dearrow.rs) | 226 | DeArrow: YouTube links' previews show the title the DeArrow community voted for, less clickbaity than the original. |
 | [declick](../../crates/backcord-core/src/declick.rs) | 391 | Takes what DeepFilterNet leaves of a mouse click under speech. |
-| [decode](../../crates/backcord-core/src/decode.rs) | 4,382 | Decoding a watched Go Live stream: VP8 with libvpx and H264 with FFmpeg, both inside libwebrtc, through native/decode.c; AV1 with libwebrtc's dav1d, through native/av1.c; and H265 with the HEVC decoder of vendor/ffmpeg-src's FFmpeg, through native/hevc.c, where it's built. Parts: gpu 1,233, av1 452, proof 318, gpu_file 287, gpu_scale 186, gpu_av1 184, annex_b 164 |
+| [decode](../../crates/backcord-core/src/decode.rs) | 4,407 | Decoding a watched Go Live stream: VP8 with libvpx and H264 with FFmpeg, both inside libwebrtc, through native/decode.c; AV1 with libwebrtc's dav1d, through native/av1.c; and H265 with the HEVC decoder of vendor/ffmpeg-src's FFmpeg, through native/hevc.c, where it's built. Parts: gpu 1,243, av1 452, proof 318, gpu_file 299, gpu_scale 186, gpu_av1 184, annex_b 164 |
 | [decode_limits](../../crates/backcord-core/src/decode_limits.rs) | 45 | What a picture may claim before it's decoded, the same for every format: a file of a few hundred bytes can claim any size, and decoding takes that much memory. |
 | [dice](../../crates/backcord-core/src/dice.rs) | 97 | Discord's dice roll from the composer: /roll-dice, with how many dice and how many sides, as Discord's new client offers it among its built-in commands, sends an ordinary message saying what came up ("I rolled 2 D6 and got **9**!"). |
 | [discord](../../crates/backcord-core/src/discord.rs) | 4,494 | Discord servers, channels and DMs in BACKCORD's lists. |
@@ -1684,10 +1684,10 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [tts_mic](../../crates/backcord-core/src/tts_mic.rs) | 766 | Parla con Loquendo: what's typed in its panel, said by Loquendo's Roberto at the voice's own speed (not Voice Narrator's quicker one), into the call through the microphone as SoundPad's sounds go, even while the voice gate is closed, and heard here too, as SoundPad's are. |
 | [tweaks](../../crates/backcord-core/src/tweaks.rs) | 638 | Small plug-ins: local looks and tools, each off until Plugins turns it on. |
 | [udp_health](../../crates/backcord-core/src/udp_health.rs) | 93 | The whole system's UDP receive failures, as the operating system counts them: datagrams dropped on receipt (full buffers, bad checksums) and datagrams to a port nothing listens on, IPv4 and IPv6 together. |
-| [video](../../crates/backcord-core/src/video.rs) | 1,774 | Video files, through native/video.c: MP4, MOV, WebM and Matroska, with H264, VP8, VP9 or AV1 pictures, and HEVC where vendor/ffmpeg-src builds its decoder, and AAC, Opus, MP3, Vorbis or FLAC sound. |
+| [video](../../crates/backcord-core/src/video.rs) | 1,918 | Video files, through native/video.c: MP4, MOV, WebM and Matroska, with H264, VP8, VP9 or AV1 pictures, and HEVC where vendor/ffmpeg-src builds its decoder, and AAC, Opus, MP3, Vorbis or FLAC sound. |
 | [video_download](../../crates/backcord-core/src/video_download.rs) | 130 | Video Download: a link's video saved into Downloads by yt-dlp, found beside BACKCORD or on the PATH. |
 | [video_in](../../crates/backcord-core/src/video_in.rs) | 469 | What comes in of each camera and stream watched: its size as decoded, its frames a second and its kbit/s, measured each second, for the call's details to show beside Discord's. |
-| [video_player](../../crates/backcord-core/src/video_player.rs) | 2,169 | Plays a video file in the stream worker (crate::stream_worker::Job::Play), so FFmpeg reads files people sent outside BACKCORD's window, and its memory goes when playing stops. |
+| [video_player](../../crates/backcord-core/src/video_player.rs) | 2,160 | Plays a video file in the stream worker (crate::stream_worker::Job::Play), so FFmpeg reads files people sent outside BACKCORD's window, and its memory goes when playing stops. |
 | [vless_tunnel](../../crates/backcord-core/src/vless_tunnel.rs) | 519 | VLESS Tunnel (Settings → Plugins): BACKCORD reaches Discord through the person's own VLESS server, where their provider blocks Discord. |
 | [voice](../../crates/backcord-core/src/voice.rs) | 2,195 | One persistent voice connection, owned by a native thread rather than the UI. |
 | [voice_compressor](../../crates/backcord-core/src/voice_compressor.rs) | 314 | The voice compressor: Voice & video's Voice compressor evens out each person's voice in a Discord call, turning its loud parts down by a 4:1 ratio above -30 dBFS, so loud and quiet people play closer together. |
