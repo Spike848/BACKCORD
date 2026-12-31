@@ -701,6 +701,8 @@ BACKCORD is back, rather than showing an error.
   signature. After running out of what arrived, the clock waits for half a
   second of sound with a picture, or a full queue, so it doesn't stop again at
   once; pictures over 100 ms late aren't converted, three in a row at most.
+  The pixels of a picture shown are the next one's: 8 MB at 1080p, which
+  the system would else hand out and clear for each.
   Sound at another rate than 48 kHz goes through a windowed sinc filter
   (`video_player::Resampler`). Sound plays on the
   call's speakers through `audio_io.rs`, on Linux and Windows. Over the
@@ -1050,8 +1052,6 @@ BACKCORD is back, rather than showing an error.
     a restart only those to its first message, and to replies seen since,
     are known. No timer waits for an end: it's compared as messages come, and
     one more than a day off (a clock put back) is over too.
-  The pixels of a picture shown are the next one's: 8 MB at 1080p, which
-  the system would else hand out and clear for each.
 
   Blocked people, message requests and spam come first: nobody notifies
   through them. Nor does a message sent with `@silent` (flag `1 << 12`)
