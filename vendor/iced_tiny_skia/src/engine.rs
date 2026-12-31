@@ -1,7 +1,7 @@
 use crate::Primitive;
 use crate::core::renderer::Quad;
 use crate::core::{
-    Background, Color, Gradient, Rectangle, Size, Transformation, Vector,
+    Background, Color, Gradient, Rectangle, Size, Transformation,
 };
 use crate::graphics::{Image, Text};
 use crate::text;
@@ -246,7 +246,18 @@ impl Engine {
             // BACKCORD port (patch 28): its shape and its colour are kept
             // apart, so a glow whose colour moves is only coloured again.
             let reach_pixels = key.pixels;
-            if !bands.is_empty()
+            let falloff = Falloff::new(physical_bounds, origin, &radii, shadow, transformation);
+            if Sliced::size(physical_bounds, origin, reach_pixels, &radii, shadow, transformation)
+                > LARGE_SHADOW
+            {
+                // BACKCORD port (patch 39): worked out where it shows, as
+                // it's drawn, and not kept.
+                let color = into_color(shadow.color);
+                let origin = (origin.0 as i32, origin.1 as i32);
+                for band in bands {
+                    falloff.draw(color, origin, reach_pixels, band, pixels);
+                }
+            } else if !bands.is_empty()
                 && let Some((sliced, kept)) = self.shadows.get(key, shadow.color, || {
                     Sliced::new(
                         physical_bounds,
@@ -1022,14 +1033,17 @@ fn arc_to(
     }
 }
 
+#[inline(always)]
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let x = ((x - a) / (b - a)).clamp(0.0, 1.0);
 
     x * x * (3.0 - 2.0 * x)
 }
 
+/// The distance stock works out, which the tests compare with.
+#[cfg(test)]
 fn rounded_box_sdf(
-    to_center: Vector,
+    to_center: crate::core::Vector,
     size: tiny_skia::Size,
     radii: &[f32],
 ) -> f32 {
@@ -1126,6 +1140,12 @@ const TINTS_KEPT: usize = 4;
 /// The pixels kept of all shadows at most, four bytes each: a megabyte. One
 /// shadow takes a few thousand.
 const SHADOW_PIXELS_KEPT: usize = 256 * 1024;
+
+/// BACKCORD port (patch 39): a shadow with more pixels to keep than this, a
+/// wide glow round something small, isn't kept. A few of them were more than
+/// all the room there is, so each threw the others out and every one was
+/// worked out whole on every frame.
+const LARGE_SHADOW: usize = 16 * 1024;
 
 /// BACKCORD port (patch 28): the shadows worked out lately; the one drawn
 /// longest ago goes first.
@@ -1357,16 +1377,16 @@ struct Sliced {
 }
 
 impl Sliced {
-    /// Works the shadow out over its reach, `width` by `height` pixels
-    /// from `origin`, keeping one pixel of each straight stretch.
-    fn new(
+    /// The slices of a shadow's reach, `width` by `height` pixels from
+    /// `origin`.
+    fn slices(
         physical_bounds: Rectangle,
         origin: (f32, f32),
         (width, height): (u32, u32),
         radii: &[f32],
         shadow: crate::core::Shadow,
         transformation: Transformation,
-    ) -> Option<Self> {
+    ) -> (Slices, Slices) {
         let scale = transformation.scale_factor();
         let corner = radii.iter().fold(0.0f32, |most, radius| most.max(*radius));
         let (offset_x, offset_y) = (shadow.offset.x * scale, shadow.offset.y * scale);
@@ -1384,35 +1404,44 @@ impl Sliced {
             physical_bounds.y + offset_y + physical_bounds.height,
             corner,
         );
+        (x, y)
+    }
+
+    /// How many pixels it would keep.
+    fn size(
+        physical_bounds: Rectangle,
+        origin: (f32, f32),
+        (width, height): (u32, u32),
+        radii: &[f32],
+        shadow: crate::core::Shadow,
+        transformation: Transformation,
+    ) -> usize {
+        let (x, y) =
+            Self::slices(physical_bounds, origin, (width, height), radii, shadow, transformation);
+        x.kept(width) as usize * y.kept(height) as usize
+    }
+
+    /// Works the shadow out over its reach, `width` by `height` pixels
+    /// from `origin`, keeping one pixel of each straight stretch.
+    fn new(
+        physical_bounds: Rectangle,
+        origin: (f32, f32),
+        (width, height): (u32, u32),
+        radii: &[f32],
+        shadow: crate::core::Shadow,
+        transformation: Transformation,
+    ) -> Option<Self> {
+        let (x, y) = Self::slices(physical_bounds, origin, (width, height), radii, shadow, transformation);
         let (kept_width, kept_height) = (x.kept(width), y.kept(height));
         if kept_width == 0 || kept_height == 0 {
             return None;
         }
-        let half_width = physical_bounds.width / 2.0;
-        let half_height = physical_bounds.height / 2.0;
-        let size = tiny_skia::Size::from_wh(half_width, half_height)?;
-        let mut alphas = Vec::with_capacity((kept_width * kept_height) as usize);
-        for row in 0..kept_height {
-            let at_y = origin.1 + y.whole(row) as f32;
-            for column in 0..kept_width {
-                let at_x = origin.0 + x.whole(column) as f32;
-                let shadow_distance = rounded_box_sdf(
-                    Vector::new(
-                        at_x - physical_bounds.position().x - offset_x - half_width,
-                        at_y - physical_bounds.position().y - offset_y - half_height,
-                    ),
-                    size,
-                    radii,
-                )
-                .max(0.0);
-                let shadow_alpha = 1.0
-                    - smoothstep(
-                        -shadow.blur_radius * scale,
-                        shadow.blur_radius * scale,
-                        shadow_distance,
-                    );
-                alphas.push(shadow_alpha);
-            }
+        let _ = tiny_skia::Size::from_wh(physical_bounds.width / 2.0, physical_bounds.height / 2.0)?;
+        let falloff = Falloff::new(physical_bounds, origin, radii, shadow, transformation);
+        let columns: Vec<f32> = (0..kept_width).map(|column| x.whole(column) as f32).collect();
+        let mut alphas = vec![0.0; (kept_width * kept_height) as usize];
+        for (row, alphas) in alphas.chunks_exact_mut(kept_width as usize).enumerate() {
+            falloff.row(y.whole(row as u32) as f32, &columns, alphas);
         }
         Some(Self {
             alphas,
@@ -1427,17 +1456,8 @@ impl Sliced {
     /// where working the shape out takes a root and a curve.
     fn colour(&self, color: tiny_skia::Color, pixels: &mut Vec<u32>) {
         pixels.clear();
-        pixels.extend(self.alphas.iter().map(|alpha| {
-            let mut color = color;
-            color.apply_opacity(*alpha);
-            let pixel = color.to_color_u8().premultiply();
-            u32::from_le_bytes([
-                pixel.red(),
-                pixel.green(),
-                pixel.blue(),
-                pixel.alpha(),
-            ])
-        }));
+        pixels.resize(self.alphas.len(), 0);
+        colour(color, &self.alphas, pixels);
     }
 
     /// Lays the shadow, its reach's corner at `origin` and its pixels
@@ -1479,15 +1499,199 @@ impl Sliced {
                     let pixel = source[self.x.start as usize];
                     let from = (origin.0 + at as i32) as usize;
                     let to = (origin.0 + straight.1 as i32) as usize;
-                    for below in &mut target[from..to] {
-                        *below = crate::blit::over(pixel, *below);
-                    }
+                    crate::blit::over_run(pixel, &mut target[from..to]);
                     at = straight.1;
                     continue;
                 }
                 let target = &mut target[(origin.0 + at as i32) as usize];
                 *target = crate::blit::over(source[self.x.kept_at(at) as usize], *target);
                 at += 1;
+            }
+        }
+    }
+}
+
+/// BACKCORD port (patch 39): `color` at each of `alphas`, premultiplied in
+/// the frame's byte order, as tiny-skia makes it. The colour's own channels
+/// are made once, and what's left has no branch, so several pixels are worked
+/// out at a time.
+#[inline(always)]
+fn colour(color: tiny_skia::Color, alphas: &[f32], pixels: &mut [u32]) {
+    let whole = color.to_color_u8();
+    let [red, green, blue] = [whole.red(), whole.green(), whole.blue()].map(u32::from);
+    let opacity = color.alpha();
+    for (alpha, pixel) in alphas.iter().zip(pixels) {
+        // At most 255.5, so the lower bits are the byte.
+        let alpha = (opacity * alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as i32 as u32 & 0xff;
+        let times = |channel: u32| {
+            let product = channel * alpha + 128;
+            (product + (product >> 8)) >> 8
+        };
+        *pixel = (times(red) | times(green) << 8 | times(blue) << 16 | alpha << 24).to_le();
+    }
+}
+
+/// BACKCORD port (patch 39): how dark a shadow is at each pixel of its reach,
+/// counted from the reach's corner: stock's curve, its corners' radii picked
+/// with no branch, so a row is worked out several pixels at a time.
+#[derive(Debug, Clone, Copy)]
+struct Falloff {
+    origin: (f32, f32),
+    corner: (f32, f32),
+    offset: (f32, f32),
+    half: (f32, f32),
+    radii: [f32; 4],
+    blur: f32,
+}
+
+impl Falloff {
+    fn new(
+        physical_bounds: Rectangle,
+        origin: (f32, f32),
+        radii: &[f32],
+        shadow: crate::core::Shadow,
+        transformation: Transformation,
+    ) -> Self {
+        let scale = transformation.scale_factor();
+        Self {
+            origin,
+            corner: (physical_bounds.x, physical_bounds.y),
+            offset: (shadow.offset.x * scale, shadow.offset.y * scale),
+            half: (physical_bounds.width / 2.0, physical_bounds.height / 2.0),
+            radii: std::array::from_fn(|corner| radii[corner]),
+            blur: shadow.blur_radius * scale,
+        }
+    }
+
+    /// The alphas of the row `row` at `columns`.
+    #[inline(always)]
+    fn row(&self, row: f32, columns: &[f32], alphas: &mut [f32]) {
+        let y = self.origin.1 + row - self.corner.1 - self.offset.1 - self.half.1;
+        let [top_left, top_right, bottom_right, bottom_left] = self.radii;
+        let (left, right) =
+            if y > 0.0 { (bottom_left, bottom_right) } else { (top_left, top_right) };
+        for (column, alpha) in columns.iter().zip(alphas) {
+            let x = self.origin.0 + column - self.corner.0 - self.offset.0 - self.half.0;
+            let radius = if x > 0.0 { right } else { left };
+            let across = (x.abs() - self.half.0 + radius).max(0.0);
+            let down = (y.abs() - self.half.1 + radius).max(0.0);
+            let distance = ((across * across + down * down).sqrt() - radius).max(0.0);
+            *alpha = 1.0 - smoothstep(-self.blur, self.blur, distance);
+        }
+    }
+
+    /// How far from the box a shadow of `opacity` is dark enough to change a
+    /// pixel, and a little more. Its curve only falls, so what's further
+    /// changes none.
+    fn seen(&self, opacity: f32) -> f32 {
+        let (mut near, mut far) = (0.0, self.blur);
+        for _ in 0..12 {
+            let middle = (near + far) / 2.0;
+            let alpha = 1.0 - smoothstep(-self.blur, self.blur, middle);
+            if opacity * alpha * 255.0 + 0.5 < 0.999 {
+                far = middle;
+            } else {
+                near = middle;
+            }
+        }
+        far + 1.0
+    }
+
+    /// The first of `columns`, one after another, and the one past the last,
+    /// that are within `reach` of the box in the row `row`.
+    fn shows(&self, row: f32, columns: &[f32], reach: f32) -> (usize, usize) {
+        let y = self.origin.1 + row - self.corner.1 - self.offset.1 - self.half.1;
+        let down = (y.abs() - self.half.1).max(0.0);
+        let squared = reach * reach - down * down;
+        // The box's straight edges are nearer than its round corners.
+        if squared.is_nan() || squared < 0.0 {
+            return (0, 0);
+        }
+        let across = squared.sqrt() + self.half.0 + 1.0;
+        let middle = self.corner.0 + self.offset.0 + self.half.0 - self.origin.0;
+        let first = columns.partition_point(|column| *column < middle - across);
+        let last = columns.partition_point(|column| *column <= middle + across);
+        (first, last.max(first))
+    }
+
+    /// Lays the shadow in `color`, its reach's corner at `origin` and
+    /// `reach` pixels large, over `band` (whole pixels), source over.
+    fn draw(
+        &self,
+        color: tiny_skia::Color,
+        origin: (i32, i32),
+        reach: (u32, u32),
+        band: Rectangle,
+        pixels: &mut tiny_skia::PixmapMut<'_>,
+    ) {
+        let left = (band.x as i32).max(origin.0).max(0);
+        let top = (band.y as i32).max(origin.1).max(0);
+        let right = ((band.x + band.width) as i32)
+            .min(pixels.width() as i32)
+            .min(origin.0 + reach.0 as i32);
+        let bottom = ((band.y + band.height) as i32)
+            .min(pixels.height() as i32)
+            .min(origin.1 + reach.1 as i32);
+        if left >= right || top >= bottom {
+            return;
+        }
+        let stride = pixels.width() as usize;
+        let frame: &mut [u32] = bytemuck::cast_slice_mut(pixels.data_mut());
+        let columns: Vec<f32> = (left..right).map(|column| (column - origin.0) as f32).collect();
+        let part = (left as usize..right as usize, top..bottom);
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2, all `lay_wide` asks for.
+            #[allow(unsafe_code)]
+            unsafe { self.lay_wide(color, origin.1, &columns, part, stride, frame) };
+            return;
+        }
+        self.lay(color, origin.1, &columns, part, stride, frame, crate::blit::over_each);
+    }
+
+    /// [`Self::lay`], eight pixels at a time rather than four.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn lay_wide(
+        &self,
+        color: tiny_skia::Color,
+        from: i32,
+        columns: &[f32],
+        part: (std::ops::Range<usize>, std::ops::Range<i32>),
+        stride: usize,
+        frame: &mut [u32],
+    ) {
+        self.lay(color, from, columns, part, stride, frame, |kept, target| {
+            crate::blit::over_wide(kept, target);
+        });
+    }
+
+    /// Lays the shadow over the columns and rows `part` of `frame`,
+    /// `columns` being theirs from the reach's corner and `from` its row.
+    #[inline(always)]
+    fn lay(
+        &self,
+        color: tiny_skia::Color,
+        from: i32,
+        columns: &[f32],
+        (across, rows): (std::ops::Range<usize>, std::ops::Range<i32>),
+        stride: usize,
+        frame: &mut [u32],
+        over: impl Fn(&[u32], &mut [u32]),
+    ) {
+        const AT_ONCE: usize = 64;
+        let (mut alphas, mut kept) = ([0.0; AT_ONCE], [0; AT_ONCE]);
+        let reach = self.seen(color.alpha());
+        for row in rows {
+            let target = &mut frame[row as usize * stride..][across.clone()];
+            // Only as far as it's dark enough to change a pixel.
+            let (first, last) = self.shows((row - from) as f32, columns, reach);
+            let (columns, target) = (&columns[first..last], &mut target[first..last]);
+            for (columns, target) in columns.chunks(AT_ONCE).zip(target.chunks_mut(AT_ONCE)) {
+                let (alphas, kept) = (&mut alphas[..columns.len()], &mut kept[..columns.len()]);
+                self.row((row - from) as f32, columns, alphas);
+                colour(color, alphas, kept);
+                over(kept, target);
             }
         }
     }
@@ -1509,6 +1713,7 @@ pub(crate) fn shadow_reach(quad: &Quad) -> Option<Rectangle> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::Vector;
 
     /// Every pixel of a shadow's reach, worked out one by one as stock iced
     /// does, then laid over a dark ground.
@@ -1634,6 +1839,24 @@ mod tests {
         }
     }
 
+    /// BACKCORD port (patch 39): a glow far wider than what it's round, as a
+    /// theme's lights are, is the one worked out whole, and nothing is kept.
+    #[test]
+    fn a_wide_glow_drawn_as_it_shows_is_the_shadow_worked_out_whole() {
+        for (bounds, radii, blur, offset) in [
+            (Rectangle::new(crate::core::Point::new(210.38, 190.63), Size::new(42.6, 42.6)), [21.3; 4], 182.0, Vector::ZERO),
+            (Rectangle::new(crate::core::Point::new(90.0, 80.0), Size::new(60.0, 40.0)), [20.0, 3.0, 0.0, 11.5], 90.5, Vector::new(3.0, -7.5)),
+        ] {
+            for alpha in [0.001, 0.004, 0.02, 0.057, 0.123, 0.4, 1.0] {
+                let shadow = crate::core::Shadow { color: Color { r: 1.0, g: 0.13, b: 0.08, a: alpha }, offset, blur_radius: blur };
+                let size = (460, 430);
+                let (drawn, kept) = drawn_shadow(bounds, radii, shadow, size);
+                assert_eq!(kept, 0, "kept");
+                assert!(drawn == whole_shadow(bounds, radii, shadow, size), "{bounds:?} at {alpha}");
+            }
+        }
+    }
+
     /// Draws `count` neon glows, each round a face of its own size, as a
     /// frame would, in a colour that's `hue` red.
     fn glows(engine: &mut Engine, count: usize, hue: f32) -> Vec<u32> {
@@ -1677,6 +1900,34 @@ mod tests {
         }
         assert_eq!(engine.shadows.made, (12, 12 * 21));
         assert!(engine.shadows.shapes.iter().all(|shape| shape.tints.len() <= TINTS_KEPT));
+    }
+
+    /// BACKCORD port (patch 39): coloured several at a time, each pixel is
+    /// the one tiny-skia gives.
+    #[test]
+    fn a_shadow_coloured_at_once_is_the_one_coloured_pixel_by_pixel() {
+        let alphas: Vec<f32> = (0..=4096).map(|at| at as f32 / 4096.0).collect();
+        let axis = Slices { start: 0, end: 0 };
+        let sliced = Sliced { width: alphas.len() as u32, alphas, x: axis, y: axis };
+        let mut pixels = Vec::new();
+        for step in 0..=60_u8 {
+            let part = f32::from(step) / 60.0;
+            for color in [
+                tiny_skia::Color::from_rgba(part, 1.0 - part, 0.23, 1.0),
+                tiny_skia::Color::from_rgba(0.5, part, part * part, part),
+                tiny_skia::Color::from_rgba(1.0, 0.0, part, 0.37),
+            ] {
+                let color = color.expect("a colour");
+                sliced.colour(color, &mut pixels);
+                for (alpha, &pixel) in sliced.alphas.iter().zip(&pixels) {
+                    let mut one = color;
+                    one.apply_opacity(*alpha);
+                    let one = one.to_color_u8().premultiply();
+                    let one = u32::from_le_bytes([one.red(), one.green(), one.blue(), one.alpha()]);
+                    assert_eq!(pixel, one, "{alpha} of {color:?}");
+                }
+            }
+        }
     }
 
     /// BACKCORD port (patch 28): what's kept stays within its room, and the

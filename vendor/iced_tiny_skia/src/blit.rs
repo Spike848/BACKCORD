@@ -88,6 +88,18 @@ pub fn blit(
             target_row.copy_from_slice(source_row);
             continue;
         }
+        // BACKCORD port (patch 39): nor do the see-through rows clear of the
+        // corners look at each pixel by itself.
+        if left.is_none()
+            && right.is_none()
+            && opacity == 256
+            && let Ok(target_row) = bytemuck::try_cast_slice_mut(target_row)
+            && let Ok(source_row) = bytemuck::try_cast_slice(source_row)
+            && cfg!(target_endian = "little")
+        {
+            over_row(source_row, target_row);
+            continue;
+        }
         for index in 0..count {
             let at = index * 4;
             let mut pixel = u32::from_le_bytes(
@@ -301,9 +313,7 @@ pub fn fill(
         if replace || pixel >> 24 == 255 {
             row.fill(pixel);
         } else {
-            for below in row {
-                *below = over(pixel, *below);
-            }
+            over_run(pixel, row);
         }
     }
 }
@@ -317,7 +327,110 @@ pub fn over(pixel: u32, below: u32) -> u32 {
     }
 }
 
+/// BACKCORD port (patch 39): [`over`] for each pixel of a row, several at a
+/// time.
+pub fn over_row(source: &[u32], target: &mut [u32]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the processor has AVX2, all `over_wide` asks for.
+        #[allow(unsafe_code)]
+        unsafe {
+            over_wide(source, target);
+        };
+        return;
+    }
+    over_each(source, target);
+}
+
+/// [`over_row`] with no branch, for the compiler to do as many at a time as
+/// any processor can.
+#[inline(always)]
+pub(crate) fn over_each(source: &[u32], target: &mut [u32]) {
+    for (&pixel, below) in source.iter().zip(target) {
+        let laid = pixel.wrapping_add(times_255ths(*below, 255 - (pixel >> 24)));
+        *below = if pixel >> 24 == 0 { *below } else { laid };
+    }
+}
+
+/// [`over_row`], eight pixels at a time. Two channels' products fit side by
+/// side in 16 bits each, which is a quarter of the work of 32-bit ones.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+pub(crate) fn over_wide(source: &[u32], target: &mut [u32]) {
+    use std::arch::x86_64::{
+        __m256i, _mm256_add_epi8, _mm256_blendv_epi8, _mm256_cmpeq_epi32, _mm256_loadu_si256,
+        _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_srli_epi32, _mm256_storeu_si256,
+        _mm256_set1_epi32, _mm256_sub_epi16,
+    };
+    let count = source.len().min(target.len());
+    let (source, target) = (&source[..count], &mut target[..count]);
+    let (sources, source_rest) = source.as_chunks::<8>();
+    let (targets, target_rest) = target.as_chunks_mut::<8>();
+    // Each pixel's alpha in both of its 16-bit halves.
+    let both = _mm256_set1_epi32(0x0001_0001);
+    let spread = _mm256_add_epi8(
+        _mm256_set1_epi32(0x8003_8003_u32 as i32),
+        std::arch::x86_64::_mm256_setr_epi32(
+            0, 0x0004_0004, 0x0008_0008, 0x000c_000c, 0, 0x0004_0004, 0x0008_0008, 0x000c_000c,
+        ),
+    );
+    let whole = _mm256_sub_epi16(std::arch::x86_64::_mm256_slli_epi16::<8>(both), both);
+    for (source, target) in sources.iter().zip(targets) {
+        // SAFETY: eight pixels are 32 bytes, read and written unaligned.
+        #[allow(unsafe_code)]
+        let (pixels, below) = unsafe {
+            (
+                _mm256_loadu_si256(std::ptr::from_ref(source).cast::<__m256i>()),
+                _mm256_loadu_si256(std::ptr::from_ref(&*target).cast::<__m256i>()),
+            )
+        };
+        let left = _mm256_sub_epi16(whole, _mm256_shuffle_epi8(pixels, spread));
+        let laid = _mm256_add_epi8(pixels, times_wide(below, left));
+        let none = _mm256_cmpeq_epi32(_mm256_srli_epi32::<24>(pixels), _mm256_setzero_si256());
+        let laid = _mm256_blendv_epi8(laid, below, none);
+        // SAFETY: as above.
+        #[allow(unsafe_code)]
+        unsafe {
+            _mm256_storeu_si256(std::ptr::from_mut(target).cast::<__m256i>(), laid);
+        };
+    }
+    over_each(source_rest, target_rest);
+}
+
+/// [`times_255ths`] of eight pixels, each by its factor, which `factors`
+/// holds in both 16-bit halves.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn times_wide(
+    pixels: std::arch::x86_64::__m256i,
+    factors: std::arch::x86_64::__m256i,
+) -> std::arch::x86_64::__m256i {
+    use std::arch::x86_64::{
+        _mm256_add_epi16, _mm256_and_si256, _mm256_andnot_si256, _mm256_mullo_epi16,
+        _mm256_or_si256, _mm256_set1_epi16, _mm256_srli_epi16,
+    };
+    let low = _mm256_set1_epi16(0x00ff);
+    let half = _mm256_set1_epi16(0x0080);
+    // At most 255 * 255 + 128 + 254, inside 16 bits.
+    let even = _mm256_mullo_epi16(_mm256_and_si256(pixels, low), factors);
+    let odd = _mm256_mullo_epi16(_mm256_srli_epi16::<8>(pixels), factors);
+    let even = _mm256_add_epi16(_mm256_add_epi16(even, half), _mm256_srli_epi16::<8>(even));
+    let odd = _mm256_add_epi16(_mm256_add_epi16(odd, half), _mm256_srli_epi16::<8>(odd));
+    _mm256_or_si256(_mm256_srli_epi16::<8>(even), _mm256_andnot_si256(low, odd))
+}
+
+/// BACKCORD port (patch 39): one see-through `pixel` over each of a row.
+pub(crate) fn over_run(pixel: u32, target: &mut [u32]) {
+    let some = [pixel; 64];
+    for target in target.chunks_mut(some.len()) {
+        over_row(&some[..target.len()], target);
+    }
+}
+
 /// Each channel of a pixel times `factor` / 255, rounded.
+#[inline(always)]
 fn times_255ths(pixel: u32, factor: u32) -> u32 {
     let divide = |value: u32| ((value + 0x0080_0080 + ((value >> 8) & 0x00ff_00ff)) >> 8) & 0x00ff_00ff;
     let even = divide((pixel & 0x00ff_00ff) * factor);
@@ -436,6 +549,15 @@ pub fn gradient(
             target_row.copy_from_slice(bytemuck::cast_slice(&colors));
             continue;
         }
+        // Patch 39: a see-through one is laid several pixels at a time.
+        if left.is_none()
+            && right.is_none()
+            && cfg!(target_endian = "little")
+            && let Ok(target_row) = bytemuck::try_cast_slice_mut(target_row)
+        {
+            over_row(&colors, target_row);
+            continue;
+        }
         for (index, &pixel) in colors.iter().enumerate() {
             let mut pixel = pixel;
             let local_x = x0 - x + index as i32;
@@ -536,6 +658,30 @@ mod tests {
                     );
                     assert_eq!(drawn[(y * to_width + x) as usize], expected, "{x}, {y} of {to_width} by {to_height}");
                 }
+            }
+        }
+    }
+
+    /// BACKCORD port (patch 39): every alpha over every shade, as [`over`]
+    /// lays one, also what isn't premultiplied.
+    #[test]
+    fn a_row_laid_at_once_is_the_one_laid_pixel_by_pixel() {
+        for alpha in 0..=255_u32 {
+            let source: Vec<u32> = (0..256_u32)
+                .map(|at| alpha << 24 | (at * alpha / 255) * 0x0001_0101 ^ (at & 1) * 0x0000_0100 * u32::from(alpha == 0))
+                .collect();
+            let ground: Vec<u32> = (0..256_u32).map(|at| at.wrapping_mul(0x9e37_79b9) | 0xff00_0000).collect();
+            let mut target = ground.clone();
+            over_row(&source, &mut target);
+            let mut each = ground.clone();
+            over_each(&source, &mut each);
+            assert_eq!(each, target);
+            // A row too short, or one that ends within eight pixels.
+            let mut short = ground.clone();
+            over_row(&source[..13], &mut short);
+            assert_eq!((&short[..13], &short[13..]), (&target[..13], &ground[13..]));
+            for ((&pixel, &below), &laid) in source.iter().zip(&ground).zip(&target) {
+                assert_eq!(laid, over(pixel, below), "{pixel:08x} over {below:08x}");
             }
         }
     }

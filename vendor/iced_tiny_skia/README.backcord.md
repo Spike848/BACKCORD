@@ -247,3 +247,14 @@ iced_tiny_skia and carrying each marked change over.
    within a pixel the clear rounded them, and an anti-aliased or partly
    transparent quad had also drawn in the pixel past them, so a closed
    menu's bottom row stayed on the screen. A test in `lib.rs`.
+39. `engine.rs` `Falloff`, `LARGE_SHADOW`, `blit.rs` `over_row`: a shadow of
+   more than 16 Ki pixels to keep, a wide glow round something small, isn't
+   kept: it's worked out as it's drawn, only where it shows and is dark
+   enough to change a pixel. With patch 28 a theme's two glowing eyes took
+   more than all the room there is for shadows, so each threw the others out
+   and 730,000 pixels were worked out again on every frame. A shadow is worked
+   out and coloured, and a see-through row (a panel, a picture, a gradient)
+   laid, eight pixels at a time where the processor has AVX2, four elsewhere.
+   The pixels are the same. Tests in `engine.rs` compare a wide glow with the
+   shadow worked out whole and each colour with tiny-skia's, and one in
+   `blit.rs` every alpha with `over`.
