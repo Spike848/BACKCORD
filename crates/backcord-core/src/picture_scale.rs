@@ -22,6 +22,9 @@ use std::ops::Range;
 
 use crate::picture::{Colours, I420};
 
+#[cfg(target_arch = "x86_64")]
+mod wide;
+
 /// The most taps a pixel takes along an axis.
 const MOST_TAPS: u32 = 8;
 
@@ -392,6 +395,23 @@ pub fn i420_to_rgba(
     let chroma_columns = chroma_x.reach.start as usize..chroma_x.reach.end as usize;
     let out_width = width as usize;
     let luma_whole = luma_runs.is_identity();
+    let pixels = &mut rgba[..width as usize * height as usize * 4];
+    #[cfg(target_arch = "x86_64")]
+    if wide::able() && tests_allow_wide() {
+        let made_with = wide::Rows::of(&luma_runs, &chroma_runs, codes);
+        let [ys, us, vs] = picture.strides.map(|stride| stride as usize);
+        let planes = [(picture.y, ys), (picture.u, us), (picture.v, vs)];
+        let columns = [luma_columns, chroma_columns];
+        let rows = |band: Range<usize>, out: &mut [u8]| {
+            let samples = |row| [luma_y.span(row), chroma_y.span(row)];
+            // SAFETY: the processor has AVX2, as just checked.
+            unsafe { made_with.draw(band, out, out_width, planes, samples, columns.clone()) };
+        };
+        let read = picture.width as usize * picture.height as usize;
+        let most = read.max(pixels.len() / 4);
+        banded(pixels, width, height, most.div_ceil(WIDE_BAND), rows);
+        return;
+    }
     let rows = |band: Range<usize>, out: &mut [u8]| {
         // Blended rows, with room for a run past their end; Cb and Cr
         // interleaved, so one pass reads both.
@@ -458,30 +478,41 @@ pub fn i420_to_rgba(
             }
         }
     };
-    banded(
-        &mut rgba[..width as usize * height as usize * 4],
-        width,
-        height,
-        rows,
-    );
+    let bands = (pixels.len() / 4).div_ceil(BAND);
+    banded(pixels, width, height, bands, rows);
+}
+
+/// The most pixels a thread makes before another is worth starting, which each
+/// frame does anew: a quarter of a 720p picture. With AVX2, which needs a
+/// third of the time or less, the most it makes or reads: a 1440p picture.
+const BAND: usize = 1280 * 720 / 4;
+#[cfg(target_arch = "x86_64")]
+const WIDE_BAND: usize = 2560 * 1440;
+
+/// Whether [`wide`] may be used, which a test of the rest says no to.
+#[cfg(target_arch = "x86_64")]
+fn tests_allow_wide() -> bool {
+    #[cfg(test)]
+    return !tests::NARROW.get();
+    #[cfg(not(test))]
+    true
 }
 
 /// Runs `rows` over `pixels`' rows (`width` 4-byte pixels each), in bands
-/// on the processor's threads when there are enough of them to be worth it.
+/// on as many of the processor's threads, `bands` at the most.
 fn banded(
     pixels: &mut [u8],
     width: u32,
     height: u32,
+    bands: usize,
     rows: impl Fn(Range<usize>, &mut [u8]) + Sync,
 ) {
-    // Below about a 720p picture's worth, a thread costs more than it saves.
-    const ALONE: usize = 1280 * 720;
     let line = width as usize * 4;
-    let (width, height) = (width as usize, height as usize);
+    let height = height as usize;
     let threads = std::thread::available_parallelism()
         .map_or(1, std::num::NonZero::get)
         .clamp(1, 8)
-        .min((width * height).div_ceil(ALONE / 4));
+        .min(bands);
     #[cfg(test)]
     let threads = if tests::ONE_THREAD.load(std::sync::atomic::Ordering::Relaxed) {
         1
@@ -562,6 +593,60 @@ mod tests {
     /// Set by [`timing`] to measure one thread's work.
     pub(super) static ONE_THREAD: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
+
+    thread_local! {
+        /// Has this thread's pictures made without [`wide`].
+        pub(super) static NARROW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// With AVX2 a picture comes out the same to the byte, at every length a
+    /// pixel's run of texels has and at widths that end within a block.
+    #[test]
+    fn eight_pixels_at_a_time_are_the_same_to_the_byte() {
+        let pictures: [(u32, u32); 5] = [(1920, 1080), (442, 958), (97, 61), (16, 16), (3, 2)];
+        let drawn = |(width, height): (u32, u32)| {
+            let by =
+                |part: u32, of: u32| ((width * part).div_ceil(of), (height * part).div_ceil(of));
+            [
+                (width, height),
+                (width, height.div_ceil(3)),
+                by(1, 2),
+                by(2, 3),
+                by(5, 4),
+                by(9, 5),
+                by(2, 7),
+                by(1, 5),
+                by(1, 13),
+                (1, 1),
+                (203, 77),
+            ]
+        };
+        for picture in pictures {
+            let room = (picture.0 + 7, picture.1 + 3);
+            let room = (room.0.next_multiple_of(2), room.1.next_multiple_of(2));
+            let [y, u, v] = busy(picture, room);
+            let planes = I420 {
+                width: picture.0,
+                height: picture.1,
+                y: &y,
+                u: &u,
+                v: &v,
+                strides: [room.0, room.0 / 2, room.0 / 2],
+            };
+            for (width, height) in drawn(picture) {
+                for colours in [Colours::Bt601, Colours::Bt709] {
+                    let make = |narrow: bool| {
+                        NARROW.set(narrow);
+                        let mut rgba = vec![7u8; width as usize * height as usize * 4];
+                        i420_to_rgba(&planes, &mut rgba, width, height, colours);
+                        NARROW.set(false);
+                        rgba
+                    };
+                    assert!(make(true) == make(false), "{picture:?} at {width}x{height}");
+                }
+            }
+        }
+    }
 
     /// Discord's surface shader, as its HLSL and its renderer's CPU side
     /// work it out, in doubles: `texture` texels wide and high (the picture
@@ -937,13 +1022,21 @@ mod tests {
                     }
                 }
             });
+            NARROW.set(true);
+            let narrow = time(&mut || {
+                i420_to_rgba(&planes, &mut rgba, drawn.0, drawn.1, Colours::Bt709);
+            });
             ONE_THREAD.store(true, std::sync::atomic::Ordering::Relaxed);
+            let narrow_alone = time(&mut || {
+                i420_to_rgba(&planes, &mut rgba, drawn.0, drawn.1, Colours::Bt709);
+            });
+            NARROW.set(false);
             let alone = time(&mut || {
                 i420_to_rgba(&planes, &mut rgba, drawn.0, drawn.1, Colours::Bt709);
             });
             ONE_THREAD.store(false, std::sync::atomic::Ordering::Relaxed);
             println!(
-                "{name}: {picture:?} -> {drawn:?}: before {old:.2} ms, now {new:.2} ms ({alone:.2} ms on one thread)"
+                "{name}: {picture:?} -> {drawn:?}: before {old:.2} ms, now {new:.2} ms ({alone:.2} ms on one thread), without AVX2 {narrow:.2} ms ({narrow_alone:.2} ms)"
             );
         }
     }

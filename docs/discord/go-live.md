@@ -653,8 +653,15 @@ one worker for all of them, and one stream's crash would then end the others.
 
 Each picture is copied back to memory as I420 and goes on as the
 processor's do, so what the card saves is the decoding, not the copy or the
-scaling to RGBA. H265 also needs Windows' HEVC extension; AV1 needs none. Media Foundation
-loads when a decoder first opens, since Windows N has none.
+scaling to RGBA. The thread that waits for the copy sleeps half a millisecond
+between looks (`Card::map`), and the driver is told to start no thread of its
+own: left to wait, NVIDIA's spun on a core for all of it, about 2.4 ms of
+processor time a 1080p frame at 60 a second rather than 0.1 to 0.4, for a
+picture that came at most 0.5 ms sooner (RTX 4080 SUPER). The scaling
+(`picture_scale.rs`) makes eight pixels at a time on processors with AVX2
+(`picture_scale/wide.rs`), the same to the byte, in a quarter to just over half
+of the processor time; it runs on one thread, or up to three from 4K. H265 also
+needs Windows' HEVC extension; AV1 needs none. Media Foundation loads when a decoder first opens, since Windows N has none.
 
 The processor decodes a stream or camera instead when the card's decoder
 doesn't open, fails, takes more than 8 frames without a picture, or gives more

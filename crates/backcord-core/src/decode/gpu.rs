@@ -28,14 +28,16 @@ use windows::{
         Graphics::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{
-                D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ,
+                D3D11_CPU_ACCESS_READ,
+                D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ,
                 D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
                 D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
                 ID3D11Multithread, ID3D11Texture2D,
             },
             Dxgi::{
                 Common::{DXGI_FORMAT, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC},
-                IDXGIAdapter,
+                DXGI_ERROR_WAS_STILL_DRAWING, IDXGIAdapter,
             },
         },
         Media::MediaFoundation::{
@@ -85,6 +87,8 @@ const MOST_BEHIND: u32 = 30;
 /// While nobody wants the pictures, one is still read this often, which waits
 /// for the card: it can't fall behind unnoticed.
 const MOST_UNREAD: Duration = Duration::from_secs(2);
+/// How long the thread sleeps between two looks at whether a picture is there.
+const LOOK: Duration = Duration::from_micros(500);
 /// After the card failed or fell behind while decoding, no decoder opens on
 /// it for this long, so a camera doesn't go back and forth.
 const REST: Duration = Duration::from_secs(60);
@@ -787,14 +791,10 @@ impl GpuDecoder {
         let (width, height) = copied.size;
         let bytes = if shape.deep { 2 } else { 1 };
         self.read_at = Instant::now();
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: a live texture the processor may read, mapped once.
-        unsafe {
-            self.card
-                .context
-                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-        }
-        .context("could not read a picture from the graphics card")?;
+        let mapped = self
+            .card
+            .map(&staging)
+            .context("could not read a picture from the graphics card")?;
         let whole = !mapped.pData.is_null() && mapped.RowPitch >= copied.coded.0 * bytes;
         if whole {
             let luma = mapped.RowPitch as usize * copied.coded.1 as usize;
@@ -965,6 +965,36 @@ impl Card {
         *shared = Arc::downgrade(&card);
         Ok(card)
     }
+
+    /// Maps `staging` to be read, once the card is done with it. Asked to wait,
+    /// the driver spins on a core until then, about 2 ms a picture, and holds
+    /// the device from the other decoders: here the thread sleeps between looks.
+    fn map(&self, staging: &ID3D11Texture2D) -> windows::core::Result<D3D11_MAPPED_SUBRESOURCE> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // A look doesn't send the card what waits to be sent, as waiting does.
+        // SAFETY: a call on a live context.
+        unsafe { self.context.Flush() };
+        loop {
+            // SAFETY: a live texture the processor may read, mapped once: a
+            // look that fails maps nothing.
+            let looked = unsafe {
+                self.context.Map(
+                    staging,
+                    0,
+                    D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+                    Some(&mut mapped),
+                )
+            };
+            match looked {
+                // A card that hangs is taken away by Windows, another error.
+                Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => {
+                    std::thread::sleep(LOOK);
+                }
+                looked => return looked.map(|()| mapped),
+            }
+        }
+    }
 }
 
 /// Whether anything holds the card.
@@ -983,7 +1013,10 @@ fn open_card(mf: &MediaFoundation) -> Result<Card> {
             None::<&IDXGIAdapter>,
             D3D_DRIVER_TYPE_HARDWARE,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            // The driver's own thread would spin for as long as the decoders
+            // draw, and what they ask of it is little.
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT
+                | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
             None,
             D3D11_SDK_VERSION,
             Some(&mut device),

@@ -455,14 +455,14 @@
   "regex": "const SETTLES: Duration = Duration::from_millis\\(100\\)"
  },
  {
-  "name": "Unused parts go after 1 hour",
+  "name": "Unused parts go after 10 minutes",
   "file": "crates/backcord-iced/src/sleep_parts.rs",
-  "regex": "UNUSED: Duration = Duration::from_secs\\(60 \\* 60\\)"
+  "regex": "UNUSED: Duration = Duration::from_secs\\(10 \\* 60\\)"
  },
  {
-  "name": "A look every 30 minutes",
+  "name": "A look every 5 minutes",
   "file": "crates/backcord-iced/src/sleep_parts.rs",
-  "regex": "const LOOK: Duration = Duration::from_secs\\(30 \\* 60\\)"
+  "regex": "const LOOK: Duration = Duration::from_secs\\(5 \\* 60\\)"
  },
  {
   "name": "The still picture fades in 160 ms",
