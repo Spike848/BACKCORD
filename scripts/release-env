@@ -18,6 +18,21 @@ case "$backcord_release_target" in
   x86_64-pc-windows-msvc)
     # Match LiveKit's Windows runtime linkage, as .cargo/config.toml does.
     backcord_rust=(-Ctarget-feature=+crt-static "${backcord_rust[@]}")
+    if [[ -n ${BACKCORD_COUNT:-} ]]; then
+      # A program that counts what it runs, for new counts: docs/building.md.
+      backcord_rust+=(-Cprofile-generate)
+    else
+      # The counts of a tour of the app (docs/building.md, "What runs often"):
+      # what runs often is made fast, and what doesn't small.
+      backcord_counts="$backcord_root/packaging/windows/counts.profdata"
+      backcord_unpacked="$backcord_root/target/counts-$(cksum <"$backcord_counts.zst" | cut -d' ' -f1).profdata"
+      if [[ ! -s $backcord_unpacked ]]; then
+        mkdir -p "$backcord_root/target"
+        zstd -dqf "$backcord_counts.zst" -o "$backcord_unpacked.new" || return
+        mv "$backcord_unpacked.new" "$backcord_unpacked"
+      fi
+      backcord_rust+=("-Cprofile-use=$backcord_unpacked" -Cllvm-args=-pgso-lwss-only=false)
+    fi
     # cargo-xwin compiles C with clang-cl, which takes Clang's flags this way.
     backcord_c=("${backcord_c[@]/#//clang:}") ;;
   x86_64-unknown-linux-gnu) ;;
@@ -41,4 +56,5 @@ backcord_cflags="CFLAGS_$backcord_target_flags" backcord_cxxflags="CXXFLAGS_$bac
 export "$backcord_cflags=${!backcord_cflags:-} ${backcord_c[*]}"
 export "$backcord_cxxflags=${!backcord_cxxflags:-} ${backcord_c[*]}"
 unset backcord_release_target backcord_root backcord_maps backcord_rust backcord_c map \
-  backcord_target_flags backcord_cflags backcord_cxxflags backcord_bindgen
+  backcord_target_flags backcord_cflags backcord_cxxflags backcord_bindgen \
+  backcord_counts backcord_unpacked

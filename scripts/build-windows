@@ -21,5 +21,8 @@ source scripts/release-env x86_64-pc-windows-msvc
 # The release's own build: Settings and --version call it a stable release or
 # a nightly, by its version, and not a development build (src/build_info.rs).
 export BACKCORD_RELEASE=1
+# A counting program goes in a folder of its own, and isn't packaged.
+[[ -z ${BACKCORD_COUNT:-} ]] || export CARGO_TARGET_DIR="$PWD/target/counting"
 cargo build --locked --release --target x86_64-pc-windows-msvc "${features[@]}"
+[[ -z ${BACKCORD_COUNT:-} ]] || exit 0
 python3 scripts/package-windows.py --flavour "$flavour" "$@"

@@ -115,6 +115,34 @@ the root: an example builds with the root's dev-dependencies, which turn on
 `backcord-core/test-fixtures`. Tests do build with that feature, so `cargo
 test` compiles those crates once more, apart from these.
 
+### What runs often
+
+The Windows release is compiled with counts of what ran in a tour of the app
+(profile-guided optimization): `packaging/windows/counts.profdata.zst`, which
+`scripts/release-env` unpacks into `target/` and gives to rustc. What ran often
+is made fast and everything else small (`-pgso-lwss-only=false`). Going through
+servers, channels, messages and settings against the fake Discord, that took
+7.9% fewer processor cycles than the same code without it, for a program of
+184.2 MB instead of 178.7; without the small part, 7.4% and 189.7 MB. The
+counts fit the functions they were made from: one changed since is compiled as
+without them, so old counts cost speed, never correctness. Linux builds have
+none.
+
+Make them again before a release that changed a lot, or when
+`rust-toolchain.toml` changes:
+
+1. `BACKCORD_COUNT=1 scripts/build-windows` leaves a program that counts in
+   `target/counting/x86_64-pc-windows-msvc/release/`.
+2. On Windows, run it on the fake Discord (`testing/fake_discord.ts`), never on
+   an account, with `BACKCORD_DISCORD_TEST_SERVER` set to its address,
+   `--data-dir` an empty folder and `LLVM_PROFILE_FILE` a path ending in
+   `%p.profraw`. Go through what people do every day for some minutes: servers,
+   channels, scrolling, typing, pictures, settings. Close it from its own
+   menu: a program that's stopped writes no counts.
+3. With the toolchain's `llvm-tools` component, `llvm-profdata merge --sparse -o
+   counts.profdata *.profraw`, then `zstd -19 counts.profdata`, into
+   `packaging/windows/`.
+
 ### Dependency sources
 
 BACKCORD patches these crates in `vendor/`, through `[patch.crates-io]` or a path
@@ -196,6 +224,14 @@ every symbol prefixed, apart from the FFmpeg in libwebrtc, and it loads
 libva, NVIDIA's driver and AMD's AMF runtime only when an encoder opens.
 Its `README.backcord.md` explains the rest. Targets without a `gen/` folder build without hardware
 encoding or H265 decoding.
+
+`vendor/blood-pictures` is the picture decoders of
+[Blood](https://blood-lang.org)'s standard library behind a C interface, built
+ahead as `backcord_pictures.lib`: still JPEG, PNG and WebP pictures are read
+with them on Windows, on a processor with AVX2, and with the `image` crate
+anywhere else and for what they refuse (`crates/backcord-core/src/still.rs`).
+Blood's compiler isn't needed to build BACKCORD; `scripts/build-blood.ps1`
+makes the library again, on Windows.
 
 Each has a `README.backcord.md` with its changes.
 

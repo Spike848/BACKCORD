@@ -2,3 +2,4 @@
 # never changes their line endings, as core.autocrlf on Windows would.
 /src/update/testdata/** -text
 /vendor/blood-pictures/backcord_pictures.lib binary
+/packaging/windows/counts.profdata.zst binary
