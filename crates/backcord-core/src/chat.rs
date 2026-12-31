@@ -53,6 +53,7 @@ pub use typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
 
 mod averaged;
 mod billing;
+mod moving;
 pub use billing::*;
 mod community;
 pub use community::*;

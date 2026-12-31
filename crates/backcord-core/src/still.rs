@@ -108,6 +108,26 @@ fn faster(data: &[u8], decoder: &impl image::ImageDecoder) -> Option<RgbaImage> 
     RgbaImage::from_raw(width, height, rgba)
 }
 
+/// The still picture in `data`, `width` by `height`, as its file has it: a
+/// moving picture's frame, in a file of its own (`chat/moving.rs`).
+pub(crate) fn pixels(data: &[u8], width: u32, height: u32) -> Option<RgbaImage> {
+    let size = u64::from(width) * u64::from(height);
+    // Blood sets up more for a lossless one than a small one takes.
+    let small = size < 64 * 64 && data.get(12..16) == Some(b"VP8L");
+    if !small
+        && size * 4 <= LARGE
+        && let Some(rgba) = blood_pictures::picture(data, width, height)
+    {
+        return RgbaImage::from_raw(width, height, rgba);
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(decode_limits::sent());
+    let picture = reader.decode().ok()?.into_rgba8();
+    (picture.dimensions() == (width, height)).then_some(picture)
+}
+
 /// Whether `turn` is by a quarter, which swaps a picture's sides.
 fn on_its_side(turn: &Orientation) -> bool {
     matches!(

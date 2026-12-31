@@ -230,6 +230,8 @@ encoding or H265 decoding.
 ahead as `backcord_pictures.lib`: still JPEG, PNG and WebP pictures are read
 with them on Windows, on a processor with AVX2, and with the `image` crate
 anywhere else and for what they refuse (`crates/backcord-core/src/still.rs`).
+A moving GIF's or WebP's frames go through them too, each wrapped in a file of
+its own and put on the canvas by `crates/backcord-core/src/chat/moving.rs`.
 Blood's compiler isn't needed to build BACKCORD; `scripts/build-blood.ps1`
 makes the library again, on Windows.
 

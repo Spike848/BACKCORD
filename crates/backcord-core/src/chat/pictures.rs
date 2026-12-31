@@ -833,6 +833,9 @@ pub(crate) fn moving_frames(data: &[u8]) -> Option<((u32, u32), Vec<u32>, image:
     Some((size, delays, frames))
 }
 
+/// The most pixels an animation's canvas, or one of its frames, has.
+pub(super) const MAX_CANVAS: u64 = 4096 * 4096;
+
 /// An animated GIF, PNG or WebP's size and frames, which decode as they're
 /// taken; none for a still picture.
 pub(super) fn image_frames<'a>(
@@ -844,17 +847,15 @@ pub(super) fn image_frames<'a>(
     // can claim a huge one: these keep a sent animation from taking
     // gigabytes.
     use crate::decode_limits::SIDE;
-    const MAX_PIXELS: u64 = 4096 * 4096;
     let fits = |(w, h): (u32, u32)| {
-        (w <= SIDE && h <= SIDE && u64::from(w) * u64::from(h) <= MAX_PIXELS).then_some((w, h))
+        (w <= SIDE && h <= SIDE && u64::from(w) * u64::from(h) <= MAX_CANVAS).then_some((w, h))
     };
     let limits = crate::decode_limits::sent();
     match format {
         AnimationFormat::Gif => {
-            let mut decoder = codecs::gif::GifDecoder::new(cursor).ok()?;
-            let size = fits(decoder.dimensions())?;
-            decoder.set_limits(limits).ok()?;
-            Some((size, decoder.into_frames()))
+            let frames = super::moving::Gif::new(cursor)?;
+            let size = fits(frames.dimensions())?;
+            Some((size, image::Frames::new(Box::new(frames))))
         }
         AnimationFormat::Png => {
             let decoder = codecs::png::PngDecoder::with_limits(cursor, limits).ok()?;
@@ -863,11 +864,9 @@ pub(super) fn image_frames<'a>(
             Some((size, decoder.apng().ok()?.into_frames()))
         }
         AnimationFormat::WebP => {
-            let mut decoder = codecs::webp::WebPDecoder::new(cursor).ok()?;
-            decoder.has_animation().then_some(())?;
-            let size = fits(decoder.dimensions())?;
-            decoder.set_limits(limits).ok()?;
-            Some((size, decoder.into_frames()))
+            let frames = super::moving::WebP::new(cursor)?;
+            let size = fits(frames.dimensions())?;
+            Some((size, image::Frames::new(Box::new(frames))))
         }
         #[cfg(feature = "discord")]
         AnimationFormat::Video | AnimationFormat::Lottie => None,
