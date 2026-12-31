@@ -90,7 +90,8 @@ impl Still {
 }
 
 /// The picture in `data`, which `decoder` has read the head of, from Blood's
-/// decoders: the same pixels, a WebP's in half the time. None for what they
+/// decoders: the same pixels, a JPEG's as libjpeg-turbo's, which the image
+/// crate's are within 3 of, and a WebP's in half the time. None for what they
 /// don't take, which `decoder` then decodes, and for a [`LARGE`] picture,
 /// as they hold it twice for a moment.
 fn faster(data: &[u8], decoder: &impl image::ImageDecoder) -> Option<RgbaImage> {
@@ -325,7 +326,9 @@ pub(crate) mod tests {
     }
 
     /// Blood's decoders, where they're built, against the image crate's: a
-    /// JPEG, a PNG and a WebP of see-through and of opaque pixels.
+    /// JPEG, a PNG and a WebP of see-through and of opaque pixels. Blood's
+    /// JPEGs are libjpeg-turbo's to the byte, from which zune-jpeg 0.5.15
+    /// rounds up to 3 away.
     #[test]
     fn bloods_decoders_give_the_same_pixels() {
         let clear = RgbaImage::from_fn(97, 61, |x, y| {
@@ -350,11 +353,16 @@ pub(crate) mod tests {
             let blood = faster(&data, &decoder);
             let ours = DynamicImage::from_decoder(decoder).expect("decoded");
             if let Some(blood) = blood {
-                assert!(
-                    blood == ours.into_rgba8(),
-                    "{:?}",
-                    image::guess_format(&data)
-                );
+                let format = image::guess_format(&data).expect("known");
+                let most = if format == image::ImageFormat::Jpeg {
+                    3
+                } else {
+                    0
+                };
+                let ours = ours.into_rgba8();
+                let apart = blood.iter().zip(ours.iter());
+                let apart = apart.map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(apart <= Some(most), "{format:?}: {apart:?}");
             }
         }
     }

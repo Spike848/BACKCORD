@@ -1,5 +1,6 @@
 //! Pictures decoded by the Blood language's own decoders (<https://blood-lang.org>):
-//! the same pixels as the `image` crate's, a WebP's in about half the time.
+//! the same pixels as the `image` crate's (a JPEG's as libjpeg-turbo's, up to 3
+//! from it), a WebP's in about half the time.
 //! They're on Windows alone, need a processor with AVX2 (2013 and later) and
 //! refuse what they don't know; the caller has its own decoder for the rest.
 
