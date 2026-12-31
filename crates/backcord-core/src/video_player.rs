@@ -381,6 +381,9 @@ struct State {
     /// Bumped by each move, so what was queued before it goes.
     generation: u64,
     pictures: VecDeque<Picture>,
+    /// The pixels of a picture shown, for the next one decoded: 8 MB at
+    /// 1080p, which the system would else hand out and clear for each.
+    spare: Option<Vec<u8>>,
     sound: VecDeque<Sound>,
     /// Frames of sound queued.
     sound_frames: usize,
@@ -435,6 +438,7 @@ impl Shared {
             state: Mutex::new(State {
                 generation: 0,
                 pictures: VecDeque::new(),
+                spare: None,
                 sound: VecDeque::new(),
                 sound_frames: 0,
                 ended: false,
@@ -680,6 +684,8 @@ fn show(
                     pixels.copy_from_slice(&picture.rgba);
                 });
             }
+            // Nothing more is drawn once the file ended.
+            state.spare = (!state.ended).then_some(picture.rgba);
         }
         if shown {
             shared.changed.notify_all();
@@ -975,9 +981,14 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
                     continue;
                 }
                 late = 0;
+                let spare = state.spare.take();
                 drop(state);
                 let (width, height) = fit(video.width, video.height, size.0, size.1);
-                let mut rgba = vec![0; width as usize * height as usize * 4];
+                // The picture covers all of it, whatever it held.
+                let bytes = width as usize * height as usize * 4;
+                let mut rgba = spare
+                    .filter(|spare| spare.len() == bytes)
+                    .unwrap_or_else(|| vec![0; bytes]);
                 if let Err(error) = video.picture(&mut rgba, width, height) {
                     tracing::debug!(
                         error = format!("{error:#}"),

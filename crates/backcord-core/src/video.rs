@@ -1391,6 +1391,42 @@ mod tests {
         assert!(on_card > 0, "the card took none of them");
     }
 
+    /// The player gives the pixels of a picture shown to the next one
+    /// (`video_player.rs`): nothing of what they held may stay.
+    #[test]
+    fn a_picture_covers_whatever_its_pixels_held() {
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures");
+        let mut drawn = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let video = ["mp4", "webm", "avif", "mov", "mkv"];
+            if !path
+                .extension()
+                .is_some_and(|kind| video.iter().any(|video| kind == *video))
+            {
+                continue;
+            }
+            let data = std::fs::read(&path).unwrap();
+            // Without the decoder a build leaves out, or not a whole file.
+            let Some(mut video) = Video::open(std::io::Cursor::new(&data[..]), false) else {
+                continue;
+            };
+            if !matches!(video.decode(), Ok(Next::Picture(_))) {
+                continue;
+            }
+            for (width, height) in [(video.width, video.height), (48, 26), (131, 77)] {
+                let pixels = width as usize * height as usize * 4;
+                let (mut clean, mut held) = (vec![0; pixels], vec![0xa5; pixels]);
+                video.picture(&mut clean, width, height).unwrap();
+                video.picture(&mut held, width, height).unwrap();
+                assert!(clean == held, "{} at {width}x{height}", path.display());
+                drawn += 1;
+            }
+        }
+        assert!(drawn >= 30, "only {drawn} drawn");
+    }
+
     #[test]
     fn shows_deeper_and_less_subsampled_pictures() {
         let frames = |name: &str| -> Vec<Vec<u8>> {

@@ -2,7 +2,7 @@
 
 ![The overview of section 2: the ten steps of one action, from the window to Discord and back](../../docs/images/readme/schema.png)
 
-Version 1.9.9, commit 9476123f with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
+Version 1.9.9, commit e1b358bb with changes, 31 December 2026. The same on one large sheet: [PDF](backcord-architecture.pdf), or
 [HTML](backcord-architecture.html), which has a search: download it and open it in a browser. How each part works in detail is in
 [the docs](../../docs/architecture.md). Made by [source/refresh.py](../../docs/architecture/source/refresh.py): don't edit it here.
 
@@ -798,7 +798,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 
 ### backcord-core
 
-362,583 lines 586 files
+362,630 lines 586 files
 
 - application 149,130
 - discord_text 43,078
@@ -815,7 +815,7 @@ Packages of the workspace with their largest modules, in lines of Rust, tests in
 - theme 2,913
 - emoji 2,865
 - voice 2,195
-- video_player 2,158
+- video_player 2,169
 - stalking 2,025
 - matrix_voice 1,939
 
@@ -1684,10 +1684,10 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 | [tts_mic](../../crates/backcord-core/src/tts_mic.rs) | 766 | Parla con Loquendo: what's typed in its panel, said by Loquendo's Roberto at the voice's own speed (not Voice Narrator's quicker one), into the call through the microphone as SoundPad's sounds go, even while the voice gate is closed, and heard here too, as SoundPad's are. |
 | [tweaks](../../crates/backcord-core/src/tweaks.rs) | 638 | Small plug-ins: local looks and tools, each off until Plugins turns it on. |
 | [udp_health](../../crates/backcord-core/src/udp_health.rs) | 93 | The whole system's UDP receive failures, as the operating system counts them: datagrams dropped on receipt (full buffers, bad checksums) and datagrams to a port nothing listens on, IPv4 and IPv6 together. |
-| [video](../../crates/backcord-core/src/video.rs) | 1,738 | Video files, through native/video.c: MP4, MOV, WebM and Matroska, with H264, VP8, VP9 or AV1 pictures, and HEVC where vendor/ffmpeg-src builds its decoder, and AAC, Opus, MP3, Vorbis or FLAC sound. |
+| [video](../../crates/backcord-core/src/video.rs) | 1,774 | Video files, through native/video.c: MP4, MOV, WebM and Matroska, with H264, VP8, VP9 or AV1 pictures, and HEVC where vendor/ffmpeg-src builds its decoder, and AAC, Opus, MP3, Vorbis or FLAC sound. |
 | [video_download](../../crates/backcord-core/src/video_download.rs) | 130 | Video Download: a link's video saved into Downloads by yt-dlp, found beside BACKCORD or on the PATH. |
 | [video_in](../../crates/backcord-core/src/video_in.rs) | 469 | What comes in of each camera and stream watched: its size as decoded, its frames a second and its kbit/s, measured each second, for the call's details to show beside Discord's. |
-| [video_player](../../crates/backcord-core/src/video_player.rs) | 2,158 | Plays a video file in the stream worker (crate::stream_worker::Job::Play), so FFmpeg reads files people sent outside BACKCORD's window, and its memory goes when playing stops. |
+| [video_player](../../crates/backcord-core/src/video_player.rs) | 2,169 | Plays a video file in the stream worker (crate::stream_worker::Job::Play), so FFmpeg reads files people sent outside BACKCORD's window, and its memory goes when playing stops. |
 | [vless_tunnel](../../crates/backcord-core/src/vless_tunnel.rs) | 519 | VLESS Tunnel (Settings → Plugins): BACKCORD reaches Discord through the person's own VLESS server, where their provider blocks Discord. |
 | [voice](../../crates/backcord-core/src/voice.rs) | 2,195 | One persistent voice connection, owned by a native thread rather than the UI. |
 | [voice_compressor](../../crates/backcord-core/src/voice_compressor.rs) | 314 | The voice compressor: Voice & video's Voice compressor evens out each person's voice in a Discord call, turning its loud parts down by a 4:1 ratio above -30 dBFS, so loud and quiet people play closer together. |

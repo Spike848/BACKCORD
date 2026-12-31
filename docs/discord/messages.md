@@ -1050,6 +1050,8 @@ BACKCORD is back, rather than showing an error.
     a restart only those to its first message, and to replies seen since,
     are known. No timer waits for an end: it's compared as messages come, and
     one more than a day off (a clock put back) is over too.
+  The pixels of a picture shown are the next one's: 8 MB at 1080p, which
+  the system would else hand out and clear for each.
 
   Blocked people, message requests and spam come first: nobody notifies
   through them. Nor does a message sent with `@silent` (flag `1 << 12`)
