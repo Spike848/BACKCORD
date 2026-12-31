@@ -33,7 +33,7 @@ use crate::{
     frames::Writer,
     stream_media::{Lane, Mix},
     stream_worker::{Control, Report},
-    video::{Next, Source, Unplayable, Video, fit},
+    video::{Next, Source, Undrawn, Unplayable, Video, fit},
     voice_message::Tempo,
 };
 
@@ -346,9 +346,20 @@ impl Clock {
 
 struct Picture {
     time: u64,
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+    pixels: Undrawn,
+}
+
+impl Picture {
+    /// Shows it, when a frame has room for it; whether it had. Its colours
+    /// are made here, straight into the frame.
+    fn show(&self, writer: &mut Writer) -> bool {
+        let (width, height) = (self.pixels.width, self.pixels.height);
+        let fits = writer.fits(width, height);
+        if fits {
+            writer.write_timed(width, height, self.time, |rgba| self.pixels.draw(rgba));
+        }
+        fits
+    }
 }
 
 /// Sound at [`RATE`] in [`CHANNELS`], from `time`; `at` frames of it played.
@@ -381,8 +392,8 @@ struct State {
     /// Bumped by each move, so what was queued before it goes.
     generation: u64,
     pictures: VecDeque<Picture>,
-    /// The pixels of a picture shown, for the next one decoded: 8 MB at
-    /// 1080p, which the system would else hand out and clear for each.
+    /// The room of a picture shown, for the next one decoded: 3 MB at 1080p,
+    /// which the system would else hand out and clear for each.
     spare: Option<Vec<u8>>,
     sound: VecDeque<Sound>,
     /// Frames of sound queued.
@@ -660,11 +671,8 @@ fn show(
         let now = state.clock.now();
         if let Some(picture) = state.glimpse.take()
             && state.pictures.is_empty()
-            && writer.fits(picture.width, picture.height)
         {
-            writer.write_timed(picture.width, picture.height, picture.time, |pixels| {
-                pixels.copy_from_slice(&picture.rgba);
-            });
+            picture.show(writer);
         }
         let mut shown = false;
         while let Some(picture) = state.pictures.front() {
@@ -677,15 +685,12 @@ fn show(
                 !state.show_next && state.pictures.get(1).is_some_and(|next| next.time <= now);
             let picture = state.pictures.pop_front().expect("a picture");
             shown = true;
-            if !late && writer.fits(picture.width, picture.height) {
+            if !late && picture.show(writer) {
                 state.show_next = false;
                 state.shown = Some(picture.time);
-                writer.write_timed(picture.width, picture.height, picture.time, |pixels| {
-                    pixels.copy_from_slice(&picture.rgba);
-                });
             }
             // Nothing more is drawn once the file ended.
-            state.spare = (!state.ended).then_some(picture.rgba);
+            state.spare = (!state.ended).then(|| picture.pixels.into_spare());
         }
         if shown {
             shared.changed.notify_all();
@@ -984,26 +989,19 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
                 let spare = state.spare.take();
                 drop(state);
                 let (width, height) = fit(video.width, video.height, size.0, size.1);
-                // The picture covers all of it, whatever it held.
-                let bytes = width as usize * height as usize * 4;
-                let mut rgba = spare
-                    .filter(|spare| spare.len() == bytes)
-                    .unwrap_or_else(|| vec![0; bytes]);
-                if let Err(error) = video.picture(&mut rgba, width, height) {
-                    tracing::debug!(
-                        error = format!("{error:#}"),
-                        "could not draw a video picture"
-                    );
-                    continue;
-                }
+                let pixels = match video.undrawn(spare, width, height) {
+                    Ok(pixels) => pixels,
+                    Err(error) => {
+                        tracing::debug!(
+                            error = format!("{error:#}"),
+                            "could not draw a video picture"
+                        );
+                        continue;
+                    }
+                };
                 let mut state = shared.lock();
                 if state.generation == generation {
-                    state.pictures.push_back(Picture {
-                        time,
-                        width,
-                        height,
-                        rgba,
-                    });
+                    state.pictures.push_back(Picture { time, pixels });
                 }
             }
             Ok(Next::Sound(time)) => {
@@ -1059,17 +1057,14 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
 /// Has the picture `video` decoded last show until the one moved to does.
 fn glimpse(video: &mut Video<'_>, size: (u32, u32), shared: &Shared) {
     let (width, height) = fit(video.width, video.height, size.0, size.1);
-    let mut rgba = vec![0; width as usize * height as usize * 4];
-    if video.picture(&mut rgba, width, height).is_err() {
+    let Ok(pixels) = video.undrawn(None, width, height) else {
         return;
-    }
+    };
     let mut state = shared.lock();
     state.glimpse = state.show_next.then(|| Picture {
         // Where the person moved to, which the seek bar follows.
         time: state.clock.now(),
-        width,
-        height,
-        rgba,
+        pixels,
     });
     drop(state);
     shared.changed.notify_all();
@@ -1959,9 +1954,7 @@ mod tests {
         let mut state = shared.lock();
         let picture = || Picture {
             time: 0,
-            width: 2,
-            height: 2,
-            rgba: vec![0; 16],
+            pixels: Undrawn::blank(2, 2),
         };
         state.playing = false;
         state.show_next = false;
@@ -1998,9 +1991,7 @@ mod tests {
         let mut state = shared.lock();
         let picture = || Picture {
             time: 0,
-            width: 2,
-            height: 2,
-            rgba: vec![0; 16],
+            pixels: Undrawn::blank(2, 2),
         };
         assert!(!refilled(&state));
         state.pictures.push_back(picture());

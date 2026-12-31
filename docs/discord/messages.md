@@ -701,8 +701,12 @@ BACKCORD is back, rather than showing an error.
   signature. After running out of what arrived, the clock waits for half a
   second of sound with a picture, or a full queue, so it doesn't stop again at
   once; pictures over 100 ms late aren't converted, three in a row at most.
-  The pixels of a picture shown are the next one's: 8 MB at 1080p, which
-  the system would else hand out and clear for each.
+  Pictures wait as their planes, 3 MB each at 1080p rather than the 8 MB of
+  their pixels, and get their colours as they're shown, straight into the
+  frame the window reads. The graphics card's planes are the ones that wait,
+  not a copy, and a shown picture's room is the next one's. A picture of
+  another kind (deeper than 8 bits, HDR, 4:2:2 or 4:4:4, transparent or
+  turned) waits as its pixels.
   Sound at another rate than 48 kHz goes through a windowed sinc filter
   (`video_player::Resampler`). Sound plays on the
   call's speakers through `audio_io.rs`, on Linux and Windows. Over the

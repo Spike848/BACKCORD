@@ -22,6 +22,7 @@
 #include "libavutil/mem.h"
 #include "libavutil/pixdesc.h"
 #include "libyuv/convert_argb.h"
+#include "libyuv/planar_functions.h"
 #include "libyuv/rotate_argb.h"
 #include "libyuv/scale.h"
 #include "vpx/vp8dx.h"
@@ -51,6 +52,7 @@ struct backcord_card_functions {
               int keyframe, int hidden);
   int (*receive)(void *card, struct backcord_card_planes *planes);
   void (*shown)(void *card, int width, int height);
+  int (*swap)(void *card, void *bytes);
   void (*flush)(void *card);
   void (*free)(void *card);
 };
@@ -1245,6 +1247,21 @@ static void tone_map(const struct tone *tone, unsigned char *rgba, size_t count)
   }
 }
 
+/* A picture's matrix and range as one number, for constants_of. */
+static int colours_of(const struct planes *planes) {
+  return planes->matrix * 2 + (planes->full_range ? 1 : 0);
+}
+
+/* libyuv's constants for R, G, B, A in memory: those with U and V swapped. */
+static const struct YuvConstants *constants_of(int colours) {
+  int full_range = colours & 1;
+  switch (colours >> 1) {
+    case MATRIX_709: return full_range ? &kYvuF709Constants : &kYvuH709Constants;
+    case MATRIX_2020: return full_range ? &kYvuV2020Constants : &kYvu2020Constants;
+    default: return full_range ? &kYvuJPEGConstants : &kYvuI601Constants;
+  }
+}
+
 /* The picture as it was filmed, before it turns or its HDR is pressed, as
  * backcord_video_picture writes it. */
 static int draw(struct backcord_video *video, unsigned char *rgba, int width, int height) {
@@ -1281,12 +1298,7 @@ static int draw(struct backcord_video *video, unsigned char *rgba, int width, in
     y = scaled_y, u = scaled_u, v = scaled_v;
     y_stride = width * bytes, u_stride = chroma_width * bytes, v_stride = chroma_width * bytes;
   }
-  const struct YuvConstants *matrix =
-      planes->matrix == MATRIX_709    ? (planes->full_range ? &kYvuF709Constants : &kYvuH709Constants)
-      : planes->matrix == MATRIX_2020 ? (planes->full_range ? &kYvuV2020Constants
-                                                            : &kYvu2020Constants)
-                                      : (planes->full_range ? &kYvuJPEGConstants
-                                                            : &kYvuI601Constants);
+  const struct YuvConstants *matrix = constants_of(colours_of(planes));
   /* libyuv's ABGR is R, G, B, A in memory: its ARGB with U and V swapped. */
   if (bytes == 1) {
     if (TO_ARGB_8[layout](y, y_stride, v, v_stride, u, u_stride, rgba, width * 4, matrix, width,
@@ -1328,6 +1340,60 @@ int backcord_video_picture(struct backcord_video *video, unsigned char *rgba, in
   if (!video->turn) return 0;
   return ARGBRotate(into, from_width * 4, rgba, width * 4, from_width, from_height,
                     (enum RotationMode)video->turn)
+             ? FAILED
+             : 0;
+}
+
+/* The colours of the picture backcord_video_next gave last, when it's a plain
+ * one: 8-bit 4:2:0, upright, with no HDR and no transparency, so its planes
+ * and backcord_video_colour give what backcord_video_picture does. FAILED for
+ * any other. */
+int backcord_video_plain(const struct backcord_video *video) {
+  const struct planes *planes = &video->planes;
+  int plain = planes->data[0] && planes->depth == 8 && planes->layout == LAYOUT_420 &&
+              !planes->alpha && !planes->transfer && !video->turn;
+  return plain ? colours_of(planes) : FAILED;
+}
+
+/* Swaps the plain picture's planes, when the graphics card's decoder has them
+ * at `width` by `height`, for `bytes`, a Rust Vec: 1 once done, after which
+ * the picture is the caller's alone, or 0. */
+int backcord_video_swap(struct backcord_video *video, void *bytes, int width, int height) {
+  if (!video->card || video->planes.width != width || video->planes.height != height) return 0;
+  if (!video->cards->swap(video->card, bytes)) return 0;
+  video->planes = (struct planes){0};
+  return 1;
+}
+
+/* Writes the plain picture's planes into `i420`, scaled to `width` by
+ * `height`: Y, then U and V, each half as wide and as high, rounded up. */
+int backcord_video_planes(struct backcord_video *video, uint8_t *i420, int width, int height) {
+  const struct planes *planes = &video->planes;
+  int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
+  uint8_t *u = i420 + (size_t)width * (size_t)height;
+  uint8_t *v = u + (size_t)chroma_width * (size_t)chroma_height;
+  if (width != planes->width || height != planes->height) {
+    return I420Scale(planes->data[0], planes->stride[0], planes->data[1], planes->stride[1],
+                     planes->data[2], planes->stride[2], planes->width, planes->height, i420, width,
+                     u, chroma_width, v, chroma_width, width, height, kFilterBox)
+               ? FAILED
+               : 0;
+  }
+  CopyPlane(planes->data[0], planes->stride[0], i420, width, width, height);
+  CopyPlane(planes->data[1], planes->stride[1], u, chroma_width, chroma_width, chroma_height);
+  CopyPlane(planes->data[2], planes->stride[2], v, chroma_width, chroma_width, chroma_height);
+  return 0;
+}
+
+/* Writes planes backcord_video_planes made, of a picture of `colours`
+ * (backcord_video_plain), into `rgba`, `width * 4` bytes a row. */
+int backcord_video_colour(const uint8_t *i420, int width, int height, int colours,
+                      unsigned char *rgba) {
+  int chroma_width = (width + 1) / 2, chroma_height = (height + 1) / 2;
+  const uint8_t *u = i420 + (size_t)width * (size_t)height;
+  const uint8_t *v = u + (size_t)chroma_width * (size_t)chroma_height;
+  return I420ToARGBMatrix(i420, width, v, chroma_width, u, chroma_width, rgba, width * 4,
+                          constants_of(colours), width, height)
              ? FAILED
              : 0;
 }

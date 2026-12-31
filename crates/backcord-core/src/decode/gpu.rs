@@ -844,6 +844,16 @@ impl GpuDecoder {
         Ok(())
     }
 
+    /// Swaps the planes of the picture read back last for `bytes`; whether it
+    /// did, as it doesn't for a deep one's.
+    pub(super) fn swap_planes(&mut self, bytes: &mut Vec<u8>) -> bool {
+        let swaps = !self.made_shape.deep;
+        if swaps {
+            std::mem::swap(&mut self.planes, bytes);
+        }
+        swaps
+    }
+
     /// The picture read back last, for native/video.c; `pts` is its time.
     pub(super) fn card_planes(&self, pts: i64) -> CardPlanes {
         let (width, height) = self.made;

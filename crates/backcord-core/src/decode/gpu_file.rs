@@ -34,6 +34,7 @@ pub(super) const ANY_SIZE: CardFunctions = CardFunctions {
     send,
     receive,
     shown,
+    swap,
     flush,
     free,
 };
@@ -269,6 +270,17 @@ unsafe extern "C" fn shown(card: *mut c_void, width: c_int, height: c_int) {
     // SAFETY: as in `send`.
     let decoder = unsafe { &mut *card.cast::<FileDecoder>() };
     decoder.shown = u32::try_from(width).ok().zip(u32::try_from(height).ok());
+}
+
+unsafe extern "C" fn swap(card: *mut c_void, bytes: *mut c_void) -> c_int {
+    // SAFETY: as in `send`; `bytes` is the Vec video.rs lends for this call.
+    let (decoder, bytes) = unsafe {
+        (
+            &mut *card.cast::<FileDecoder>(),
+            &mut *bytes.cast::<Vec<u8>>(),
+        )
+    };
+    c_int::from(decoder.decoder.swap_planes(bytes))
 }
 
 unsafe extern "C" fn flush(card: *mut c_void) {

@@ -59,6 +59,65 @@ impl Info {
     }
 }
 
+/// A picture waiting to be drawn: its planes, under half the bytes of its
+/// RGBA, or that when it's of a kind only [`Video::picture`] draws.
+pub struct Undrawn {
+    pub width: u32,
+    pub height: u32,
+    bytes: Vec<u8>,
+    /// video.c's number for its planes' colours; none for RGBA.
+    colours: Option<c_int>,
+}
+
+impl Undrawn {
+    /// The bytes of the planes of a picture: Y, then U and V, each half as
+    /// wide and as high, rounded up.
+    fn planes(width: u32, height: u32) -> usize {
+        let chroma = width.div_ceil(2) as usize * height.div_ceil(2) as usize;
+        width as usize * height as usize + 2 * chroma
+    }
+
+    /// Writes it as RGBA into `rgba`, which it fills.
+    pub fn draw(&self, rgba: &mut [u8]) {
+        assert_eq!(
+            rgba.len(),
+            self.width as usize * self.height as usize * 4,
+            "a picture's room"
+        );
+        let Some(colours) = self.colours else {
+            rgba.copy_from_slice(&self.bytes);
+            return;
+        };
+        assert_eq!(self.bytes.len(), Self::planes(self.width, self.height));
+        // SAFETY: both hold a picture of this size, as checked.
+        let done = unsafe {
+            backcord_video_colour(
+                self.bytes.as_ptr(),
+                self.width as c_int,
+                self.height as c_int,
+                colours,
+                rgba.as_mut_ptr(),
+            )
+        };
+        debug_assert_eq!(done, 0, "libyuv refuses only a picture with no size");
+    }
+
+    /// Its room, for another.
+    pub fn into_spare(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    #[cfg(test)]
+    pub fn blank(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            bytes: vec![0; width as usize * height as usize * 4],
+            colours: None,
+        }
+    }
+}
+
 /// Why a video can't play here, as Discord's own player words it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unplayable {
@@ -138,6 +197,26 @@ unsafe extern "C" {
         rgba: *mut c_uchar,
         width: c_int,
         height: c_int,
+    ) -> c_int;
+    fn backcord_video_plain(video: *const Raw) -> c_int;
+    fn backcord_video_swap(
+        video: *mut Raw,
+        bytes: *mut c_void,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
+    fn backcord_video_planes(
+        video: *mut Raw,
+        i420: *mut c_uchar,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
+    fn backcord_video_colour(
+        i420: *const c_uchar,
+        width: c_int,
+        height: c_int,
+        colours: c_int,
+        rgba: *mut c_uchar,
     ) -> c_int;
     fn backcord_video_sound(
         video: *const Raw,
@@ -547,6 +626,55 @@ impl<'a> Video<'a> {
             bail!("could not convert the video's picture");
         }
         Ok(())
+    }
+
+    /// The picture [`Self::decode`] gave last at `width` by `height`, to draw
+    /// later, in the room of `spare` when it fits. Asked for once a picture:
+    /// its planes may be the caller's from then on.
+    pub fn undrawn(&mut self, spare: Option<Vec<u8>>, width: u32, height: u32) -> Result<Undrawn> {
+        if width == 0 || height == 0 {
+            bail!("a {width}×{height} picture has no pixels");
+        }
+        let sized = |spare: Vec<u8>, length: usize| {
+            if spare.len() == length {
+                spare
+            } else {
+                vec![0; length]
+            }
+        };
+        let spare = spare.unwrap_or_default();
+        let made = |bytes, colours| Undrawn {
+            width,
+            height,
+            bytes,
+            colours,
+        };
+        // SAFETY: raw is a live video.
+        let colours = unsafe { backcord_video_plain(self.raw) };
+        if colours < 0 {
+            let mut bytes = sized(spare, width as usize * height as usize * 4);
+            self.picture(&mut bytes, width, height)?;
+            return Ok(made(bytes, None));
+        }
+        let length = Undrawn::planes(width, height);
+        let (across, down) = (width as c_int, height as c_int);
+        let mut bytes = spare;
+        // SAFETY: bytes is a Vec<u8>, which the card's decoder swaps its own
+        // with during the call.
+        let swapped =
+            unsafe { backcord_video_swap(self.raw, (&raw mut bytes).cast(), across, down) };
+        if swapped != 0 {
+            if bytes.len() != length {
+                bail!("the graphics card's picture isn't {width}×{height}");
+            }
+            return Ok(made(bytes, Some(colours)));
+        }
+        let mut bytes = sized(bytes, length);
+        // SAFETY: bytes holds the planes of a picture of this size.
+        if unsafe { backcord_video_planes(self.raw, bytes.as_mut_ptr(), across, down) } < 0 {
+            bail!("could not take the video's picture");
+        }
+        Ok(made(bytes, Some(colours)))
     }
 
     /// The sound [`Self::decode`] gave last. Its rate and channels can
@@ -1037,6 +1165,9 @@ mod tests {
             1
         }
         unsafe extern "C" fn shown(_: *mut c_void, _: c_int, _: c_int) {}
+        unsafe extern "C" fn swap(_: *mut c_void, _: *mut c_void) -> c_int {
+            0
+        }
         unsafe extern "C" fn flush(card: *mut c_void) {
             // SAFETY: as in `send`.
             let card = unsafe { &mut *card.cast::<GreyCard>() };
@@ -1053,6 +1184,7 @@ mod tests {
             send,
             receive,
             shown,
+            swap,
             flush,
             free,
         }
@@ -1397,7 +1529,7 @@ mod tests {
     fn a_picture_covers_whatever_its_pixels_held() {
         let folder =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures");
-        let mut drawn = 0;
+        let (mut drawn, mut plain, mut other) = (0, 0, 0);
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             let video = ["mp4", "webm", "avif", "mov", "mkv"];
@@ -1421,10 +1553,22 @@ mod tests {
                 video.picture(&mut clean, width, height).unwrap();
                 video.picture(&mut held, width, height).unwrap();
                 assert!(clean == held, "{} at {width}x{height}", path.display());
+                // Kept as planes and drawn later, it's the same.
+                let kept = video.undrawn(None, width, height).unwrap();
+                let spare = vec![0xa5; kept.bytes.len()];
+                let kept = [kept, video.undrawn(Some(spare), width, height).unwrap()];
+                for kept in kept {
+                    held.fill(0x5a);
+                    kept.draw(&mut held);
+                    assert!(clean == held, "{} kept", path.display());
+                    plain += u32::from(kept.colours.is_some());
+                    other += u32::from(kept.colours.is_none());
+                }
                 drawn += 1;
             }
         }
         assert!(drawn >= 30, "only {drawn} drawn");
+        assert!(plain >= 30 && other >= 6, "{plain} plain, {other} not");
     }
 
     #[test]

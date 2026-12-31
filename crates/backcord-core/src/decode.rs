@@ -148,6 +148,9 @@ pub(crate) struct CardFunctions {
     /// Says the size its pictures are drawn at: one much larger may come
     /// smaller, never under it.
     pub shown: unsafe extern "C" fn(*mut c_void, c_int, c_int),
+    /// Swaps the last picture's planes for the `Vec<u8>` given, whose room the
+    /// next is read into: 1 once done, 0 when they aren't 8-bit ones.
+    pub swap: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
     /// Forgets what it held, after the file moved.
     pub flush: unsafe extern "C" fn(*mut c_void),
     pub free: unsafe extern "C" fn(*mut c_void),
