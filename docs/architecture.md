@@ -291,7 +291,7 @@ with its reason (`LOOKS`); `tests/frame_guard.rs` lists the quick ones.
 | Update waiting for a chat window's call | 2 s | one waits |
 | Folder mirror | 2 s, 10 s when idle | on |
 | Window stops answering (`hang_watch.rs`) | 2 s | the window's thread has work; at rest its thread sleeps until woken |
-| Parts unused for an hour let go (`sleep_parts.rs`) | 30 min | someone uses BACKCORD, and until an hour after |
+| Parts unused for ten minutes let go (`sleep_parts.rs`) | 5 min | someone uses BACKCORD, then ten minutes and an hour after |
 | Settings' Memory (`memory_table.rs`) | 10 s | Settings' Performance and the window show |
 
 What another thread keeps for the window wakes it by itself, once a second at

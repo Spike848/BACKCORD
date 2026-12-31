@@ -1,14 +1,15 @@
-//! What wasn't used for an hour ([`UNUSED`]) goes, where it comes back by
+//! What wasn't used for ten minutes ([`UNUSED`]) goes, where it comes back by
 //! itself, from the disk or drawn again: the emoji picker's pictures, styled
-//! names nobody saw, the previews of messages of closed chats, the files of
-//! GIFs searched for (which may come from the network again), and, once
+//! names nobody saw, the previews of messages of closed chats, and, once
 //! nobody used BACKCORD at all for that long, the avatars and icons off
-//! screen. Drafts, scroll places, calls and what's on screen aren't touched.
+//! screen. The files of GIFs searched for, which may come from the network
+//! again, go after an hour ([`SEARCHED`]). Drafts, scroll places, calls and what's on screen aren't touched.
 //! What would come from Discord again (the Shop, quests, the GIFs found)
 //! stays, as does a closed chat's messages, which open where they were left.
 //!
 //! One timer looks, every [`LOOK`] while someone uses BACKCORD. Once nobody
-//! has for an hour it looks a last time, and none runs until the next use.
+//! has for ten minutes it looks, and an hour after the last use a last time:
+//! none runs then until the next use.
 
 use std::{
     collections::HashMap,
@@ -23,9 +24,11 @@ use crate::{
 };
 
 /// How long a part goes unused before it's let go.
-const UNUSED: Duration = Duration::from_secs(60 * 60);
+const UNUSED: Duration = Duration::from_secs(10 * 60);
+/// How long the files of GIFs searched for do.
+const SEARCHED: Duration = Duration::from_secs(60 * 60);
 /// How often a look is taken while someone uses BACKCORD.
-const LOOK: Duration = Duration::from_secs(30 * 60);
+const LOOK: Duration = Duration::from_secs(5 * 60);
 /// How long after a look what it freed goes back to the system.
 const SETTLES: Duration = Duration::from_secs(5);
 
@@ -38,33 +41,32 @@ pub fn watch(app: &mut App) -> Task<Message> {
     crate::after(LOOK, Message::Away(away::Event::Rest))
 }
 
-/// What a look does when nobody used BACKCORD for `quiet`: whether it's the
-/// last, and else when the next is, unless using it sets one.
+/// What a look does when nobody used BACKCORD for `quiet`: whether what's off
+/// screen goes, and when the next is, unless it's the last or using BACKCORD
+/// sets one.
 fn after_look(inactive: bool, quiet: Duration) -> (bool, Option<Duration>) {
     if !inactive {
         return (false, None);
     }
-    match UNUSED.checked_sub(quiet) {
-        Some(left) if !left.is_zero() => (false, Some(left)),
-        _ => (true, None),
-    }
+    let left = |until: Duration| until.checked_sub(quiet).filter(|left| !left.is_zero());
+    left(UNUSED).map_or_else(|| (true, left(SEARCHED)), |left| (false, Some(left)))
 }
 
 /// The look: lets go of what wasn't used.
 pub fn rest(app: &mut App) -> Task<Message> {
-    let (last, next) = after_look(app.away.inactive, away::quiet());
+    let (away, next) = after_look(app.away.inactive, away::quiet());
     crate::picker::rest_made(UNUSED);
     crate::people::rest_styled(UNUSED);
     app.client.rest_previews(UNUSED);
-    backcord_core::gif_files::rest(UNUSED);
+    backcord_core::gif_files::rest(SEARCHED);
     // In the tray or minimized, they went already.
-    if last && app.window_shows() {
+    if away && app.window_shows() {
         let shown = app.pictures_shown(false);
         app.client.app.window_went(shown);
         app.win.pictures.prune();
     }
     backcord_core::memory::free_unused(SETTLES);
-    tracing::debug!(last, "what wasn't used for an hour went");
+    tracing::debug!(away, "what wasn't used went");
     app.away.look_due = next.is_some();
     next.map_or_else(Task::none, |left| {
         crate::after(left, Message::Away(away::Event::Rest))
@@ -96,12 +98,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_timer_ends_once_nobody_used_it_for_an_hour() {
+    fn off_screen_goes_in_ten_minutes_and_the_timer_ends_in_an_hour() {
         let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
         // In use, the next check of whether anyone is there sets it.
         assert_eq!(after_look(false, minutes(0)), (false, None));
         assert_eq!(after_look(false, minutes(90)), (false, None));
-        assert_eq!(after_look(true, minutes(20)), (false, Some(minutes(40))));
+        assert_eq!(after_look(true, minutes(6)), (false, Some(minutes(4))));
+        assert_eq!(after_look(true, minutes(10)), (true, Some(minutes(50))));
         assert_eq!(after_look(true, minutes(60)), (true, None));
         assert_eq!(after_look(true, minutes(300)), (true, None));
     }
@@ -122,7 +125,7 @@ mod tests {
         let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
         let mut kept = HashMap::from([
             ("left", (10_usize, at(0))),
-            ("lately", (20, at(50))),
+            ("lately", (20, at(55))),
             ("shown", (30, at(60))),
         ]);
         let mut bytes = 60;
