@@ -248,6 +248,14 @@ impl Pipeline {
         );
     }
 
+    /// Whether `handle`'s picture is opaque all over, as far as that's known
+    /// without decoding it.
+    pub fn opaque(&self, handle: &raster::Handle) -> bool {
+        native(handle).is_some_and(|image| {
+            self.opaque.borrow_mut().of(handle.id(), image.data())
+        })
+    }
+
     /// After a frame: `shown` are the pictures in its layers, each by its
     /// handle and the size it's drawn at ([`shown_at`]).
     pub fn trim_cache(&mut self, shown: &FxHashSet<Shown>) {
@@ -300,7 +308,7 @@ impl Opaque {
         *self
             .known
             .entry(id)
-            .or_insert_with(|| pixels.chunks_exact(4).all(|pixel| pixel[3] == 255))
+            .or_insert_with(|| opaque(pixels))
     }
 
     /// Forgets the pictures the frame neither drew nor holds in its layers
@@ -315,6 +323,17 @@ impl Opaque {
         });
         self.hits.clear();
     }
+}
+
+/// Whether every one of these pixels is opaque, many looked at at once: a
+/// video's picture is a new one each frame.
+fn opaque(pixels: &[u8]) -> bool {
+    pixels.chunks(1024).all(|some| {
+        let all = some.chunks_exact(4).fold(u32::MAX, |all, pixel| {
+            all & u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]])
+        });
+        all >> 24 == 255
+    })
 }
 
 /// BACKCORD port (patch 24): pictures drawn at a size other than their own
@@ -352,7 +371,7 @@ pub fn unrotated(transform: tiny_skia::Transform) -> bool {
 /// its size rounded. Its size doesn't change with where it is, so a list
 /// scrolled by fractions of a pixel (any at 110%) neither scales it anew
 /// nor has its edges flicker by a pixel.
-fn whole_span(bounds: Rectangle, transform: tiny_skia::Transform) -> (i32, i32, i32, i32) {
+pub fn whole_span(bounds: Rectangle, transform: tiny_skia::Transform) -> (i32, i32, i32, i32) {
     let left = (bounds.x * transform.sx + transform.tx).round() as i32;
     let top = (bounds.y * transform.sy + transform.ty).round() as i32;
     (
@@ -476,6 +495,17 @@ struct Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_see_through_pixel_anywhere_is_found() {
+        let mut pixels = [7, 8, 9, 255].repeat(700);
+        assert!(super::opaque(&pixels) && super::opaque(&[]));
+        for at in [0, 1, 255, 256, 511, 512, 698, 699] {
+            pixels[at * 4 + 3] = 254;
+            assert!(!super::opaque(&pixels), "at {at}");
+            pixels[at * 4 + 3] = 255;
+        }
+    }
 
     #[test]
     fn a_picture_left_out_of_the_damage_but_in_the_layers_stays_known() {

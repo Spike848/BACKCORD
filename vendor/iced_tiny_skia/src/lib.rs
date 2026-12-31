@@ -4,6 +4,7 @@ pub mod window;
 
 mod blit;
 mod engine;
+mod hidden;
 mod layer;
 mod primitive;
 mod settings;
@@ -90,29 +91,28 @@ impl Renderer {
 
         self.layers.flush();
 
-        for &damage_bounds in damage {
+        let regions = damage.iter().filter_map(|region| {
             // BACKCORD port (patch 38): whole pixels are drawn again, each the
             // region reaches into. At a scale that leaves its edges within
             // a pixel, the clear and what was drawn after it didn't agree
             // on that pixel, so an old border's last row stayed.
-            let Some(damage_bounds) =
-                whole_region(damage_bounds * scale_factor, viewport.physical_size())
-            else {
-                continue;
-            };
+            whole_region(*region * scale_factor, viewport.physical_size())
+        });
+        // BACKCORD port (patches 20 and 40): what an opaque quad or picture
+        // hides isn't drawn; see hidden.rs.
+        let parts: Vec<_> = regions
+            .flat_map(|region| {
+                hidden::parts(self.layers.as_slice(), region, scale_factor, |image| {
+                    self.engine.opaque(image)
+                })
+            })
+            .collect();
 
-            // BACKCORD port (patch 20): what's under the last opaque quad
-            // that covers the whole region isn't drawn: the layers before
-            // its own, the quads before it in it, and the clear. A video
-            // under Settings' card was drawn, and the call round it, for
-            // every frame the card hid.
-            let (first_layer, first_quad) =
-                covered(self.layers.as_slice(), damage_bounds, scale_factor);
-
+        for hidden::Part { region: damage_bounds, first_layer, first } in parts {
             // BACKCORD port (patch 19): the region is cleared to the
             // background directly, as its rasterized path covered it:
             // the pixels whose centres are inside.
-            if first_layer == 0 && first_quad == 0 {
+            if first == hidden::First::Ground {
                 crate::blit::fill(
                     (
                         damage_bounds.x.round() as i32,
@@ -133,10 +133,20 @@ impl Renderer {
                     continue;
                 };
 
+                let (first_quad, first_image) = match first {
+                    hidden::First::Quad(quad) if index == first_layer => (quad, 0),
+                    // The meshes before the layer's pictures are under it too.
+                    hidden::First::Image(image) if index == first_layer => {
+                        (layer.quads.len(), image)
+                    }
+                    _ => (0, 0),
+                };
+                let under_image =
+                    index == first_layer && matches!(first, hidden::First::Image(_));
+
                 if !layer.quads.is_empty() {
                     let render_span = debug::render(debug::Primitive::Quad);
-                    let skipped = if index == first_layer { first_quad } else { 0 };
-                    for (quad, background) in &layer.quads[skipped..] {
+                    for (quad, background) in &layer.quads[first_quad..] {
                         self.engine.draw_quad(
                             quad,
                             background,
@@ -148,7 +158,7 @@ impl Renderer {
                     render_span.finish();
                 }
 
-                if !layer.primitives.is_empty() {
+                if !layer.primitives.is_empty() && !under_image {
                     let render_span = debug::render(debug::Primitive::Triangle);
 
                     for group in &layer.primitives {
@@ -176,7 +186,7 @@ impl Renderer {
                 if !layer.images.is_empty() {
                     let render_span = debug::render(debug::Primitive::Image);
 
-                    for image in &layer.images {
+                    for image in &layer.images[first_image..] {
                         self.engine.draw_image(
                             image,
                             Transformation::scale(scale_factor),
@@ -225,62 +235,6 @@ fn whole_region(region: Rectangle, size: Size<u32>) -> Option<Rectangle> {
         width: right - left,
         height: bottom - top,
     })
-}
-
-/// BACKCORD port (patch 20): the first layer and its first quad to draw in
-/// `region` (physical pixels): those of the last opaque quad that covers
-/// the whole of it, inside its corners and its layer, or (0, 0).
-fn covered(layers: &[Layer], region: Rectangle, scale_factor: f32) -> (usize, usize) {
-    for (index, layer) in layers.iter().enumerate().rev() {
-        // A layer clips what's in it: one that leaves part of the region
-        // out can't cover it.
-        if !region.is_within(&(layer.bounds * scale_factor)) {
-            continue;
-        }
-        let found = layer.quads.iter().rposition(|(quad, background)| {
-            opaque(background)
-                && within_corners(
-                    region,
-                    quad.bounds * scale_factor,
-                    <[f32; 4]>::from(quad.border.radius).map(|radius| radius * scale_factor),
-                )
-        });
-        if let Some(quad) = found {
-            return (index, quad);
-        }
-    }
-    (0, 0)
-}
-
-/// Opaque all over inside its corners, whatever its border (drawn over
-/// its edge) and its shadow (drawn outside it).
-fn opaque(background: &Background) -> bool {
-    match background {
-        Background::Color(color) => color.a >= 1.0,
-        Background::Gradient(core::Gradient::Linear(linear)) => {
-            linear.stops.iter().flatten().all(|stop| stop.color.a >= 1.0)
-        }
-    }
-}
-
-/// Whether `region` is inside `bounds` and clear of its rounded corners,
-/// each a square of its radius (`[top left, top right, bottom right,
-/// bottom left]`): a region along an edge, between its corners, is covered.
-fn within_corners(region: Rectangle, bounds: Rectangle, radii: [f32; 4]) -> bool {
-    let (right, bottom) = (bounds.x + bounds.width, bounds.y + bounds.height);
-    let corners = [
-        (bounds.x, bounds.y),
-        (right - radii[1], bounds.y),
-        (right - radii[2], bottom - radii[2]),
-        (bounds.x, bottom - radii[3]),
-    ];
-    region.is_within(&bounds)
-        && corners.into_iter().zip(radii).all(|((x, y), radius)| {
-            radius <= 0.0
-                || region
-                    .intersection(&Rectangle { x, y, width: radius, height: radius })
-                    .is_none_or(|part| part.width <= 0.0 || part.height <= 0.0)
-        })
 }
 
 impl core::Renderer for Renderer {
@@ -575,7 +529,7 @@ impl renderer::Headless for Renderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rectangle, within_corners};
+    use super::Rectangle;
     use crate::core::{
         Background, Border, Color, Font, Pixels, Renderer as _, renderer::Quad,
     };
@@ -623,19 +577,5 @@ mod tests {
                 assert!(frame == fresh, "a line left at {scale} by {fill:?}");
             }
         }
-    }
-
-    #[test]
-    fn a_region_along_an_edge_between_the_corners_is_within_them() {
-        let card = rect(100.0, 100.0, 400.0, 300.0);
-        let radii = [12.0, 8.0, 16.0, 0.0];
-        // Along the right edge, clear of both right corners.
-        assert!(within_corners(rect(300.0, 108.0, 200.0, 276.0), card, radii));
-        // Into the top right corner's square, or the bottom right's.
-        assert!(!within_corners(rect(300.0, 107.0, 200.0, 50.0), card, radii));
-        assert!(!within_corners(rect(300.0, 300.0, 200.0, 85.0), card, radii));
-        // A square corner is no corner; outside the card isn't covered.
-        assert!(within_corners(rect(100.0, 300.0, 50.0, 100.0), card, radii));
-        assert!(!within_corners(rect(90.0, 200.0, 50.0, 50.0), card, radii));
     }
 }

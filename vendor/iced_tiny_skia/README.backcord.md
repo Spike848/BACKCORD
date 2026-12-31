@@ -258,3 +258,16 @@ iced_tiny_skia and carrying each marked change over.
    The pixels are the same. Tests in `engine.rs` compare a wide glow with the
    shadow worked out whole and each colour with tiny-skia's, and one in
    `blit.rs` every alpha with `over`.
+40. `hidden.rs` (new), `lib.rs` `Renderer::draw`: a region is cut round the
+   opaque pictures in it, and what's under one isn't drawn there, as patch
+   20 has it for an opaque quad over the whole region. A moving GIF had the
+   wallpaper, its glows and the see-through panels drawn again under each of
+   its frames, which hid them all. Only where that saves more pixels than
+   looking through the layers for the parts round it costs. Not where a
+   turned picture shows, whose pixels round otherwise with where it's cut. The pixels are
+   the same; a test compares them with everything drawn, at three scales.
+41. `engine.rs` `Glows`: a wide glow (patch 39) that was laid over four times
+   its own pixels, in the same place and colour, is worked out whole and kept,
+   two megabytes of them at most, so a picture moving over it copies its rows
+   in. One that breathes never gets there and is worked out as before.
+   Tests in `engine.rs`.

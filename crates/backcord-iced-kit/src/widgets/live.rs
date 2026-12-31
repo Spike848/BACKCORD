@@ -233,7 +233,8 @@ impl Gauge<'_> {
     }
 
     /// Drawn each `every` and no more, even one that moves: for what
-    /// changes so softly that every frame of the screen would be waste.
+    /// changes so softly that every frame of the screen would be waste. A
+    /// redraw something else asked for in between shows it as it was.
     pub fn timed(mut self) -> Self {
         self.timed = true;
         self
@@ -256,13 +257,34 @@ impl Gauge<'_> {
     }
 }
 
+/// What a [`Gauge`] keeps between redraws.
+#[derive(Default)]
+struct Beat {
+    key: parts::Key,
+    /// When a [`Gauge::timed`] one last changed.
+    at: Option<Instant>,
+}
+
+impl Beat {
+    /// At a redraw of `now`, when it changes next: `every` after it last
+    /// did, or after now if that has come.
+    fn next(&mut self, now: Instant, every: Duration) -> Instant {
+        let at = match self.at {
+            Some(at) if now < at + every => at,
+            _ => now,
+        };
+        self.at = Some(at);
+        at + every
+    }
+}
+
 impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<parts::Key>()
+        tree::Tag::of::<Beat>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(parts::Key::default())
+        tree::State::new(Beat::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -303,8 +325,15 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
             let moves = every < MOVES && !self.timed && !reduce_motion();
             match &self.paint {
                 Paint::Part(_) => {
-                    let due = if moves { *now } else { *now + every };
-                    let key = tree.state.downcast_ref::<parts::Key>();
+                    let beat = tree.state.downcast_mut::<Beat>();
+                    let due = if moves {
+                        *now
+                    } else if self.timed && !parts::alone() {
+                        beat.next(*now, every)
+                    } else {
+                        *now + every
+                    };
+                    let key = &beat.key;
                     let due = window::RedrawRequest::At(due);
                     // A clock's shows all it reads: nothing has the window
                     // drawn whole now and then for it.
@@ -334,8 +363,10 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
             Paint::Drawn(paint) => paint(renderer, layout.bounds()),
             Paint::Part(paint) => {
                 let paint = paint(layout.bounds());
-                let shapes = paint(Instant::now()).shapes;
-                let key = tree.state.downcast_ref::<parts::Key>();
+                let Beat { key, at } = tree.state.downcast_ref::<Beat>();
+                // One painted alone keeps its own time.
+                let at = at.filter(|_| self.timed && !parts::drawn_alone(key));
+                let shapes = paint(at.unwrap_or_else(Instant::now)).shapes;
                 parts::draw_as(self.who, key, renderer, shapes, || paint);
             }
         }
@@ -844,8 +875,8 @@ mod tests {
     };
 
     use super::{
-        GAME_FRAME, SPARED_FRAME, gauge, live_text, part_text, set_game_mode, set_sparing, spared,
-        told_text,
+        GAME_FRAME, SPARED_FRAME, gauge, live_text, part_gauge, part_text, parts, set_game_mode,
+        set_sparing, spared, told_text,
     };
     use crate::{
         testing::Message,
@@ -909,6 +940,69 @@ mod tests {
         let steady = meter().steady();
         assert_eq!(asks(steady.into(), now), RedrawRequest::NextFrame);
         set_game_mode(false);
+    }
+
+    /// Redraws that something else asked for, between a timed gauge's own,
+    /// show it as it was and don't put its next one off.
+    #[test]
+    fn a_timed_gauge_keeps_its_beat_whatever_else_is_drawn() {
+        let ms = std::time::Duration::from_millis;
+        crate::testing::install_fonts();
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let size = Size::new(200.0, 50.0);
+        let start = Instant::now();
+        let mut cache = Cache::default();
+        for (after, due) in [(0, 50), (6, 50), (48, 50), (53, 103), (60, 103), (400, 450)] {
+            let shown = shown.clone();
+            let glow: Element<'_, Message> = part_gauge(ms(50), move |_| -> parts::Paint {
+                let shown = shown.clone();
+                Rc::new(move |at| {
+                    shown.borrow_mut().push(at);
+                    parts::Painted {
+                        shapes: Vec::new(),
+                        due: None,
+                    }
+                })
+            })
+            .timed()
+            .height(10)
+            .into();
+            let mut ui = UserInterface::build(glow, size, cache, &mut renderer);
+            let redraw = window::Event::RedrawRequested(start + ms(after));
+            let (state, _) = ui.update(
+                &[iced::Event::Window(redraw)],
+                iced::mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut Vec::new(),
+            );
+            let State::Updated { redraw_request, .. } = state else {
+                panic!("laid out as it was");
+            };
+            assert_eq!(
+                redraw_request,
+                RedrawRequest::At(start + ms(due)),
+                "at {after}"
+            );
+            let style = iced::advanced::renderer::Style {
+                text_color: Color::WHITE,
+            };
+            let cursor = iced::mouse::Cursor::Unavailable;
+            ui.draw(&mut renderer, &iced::Theme::Dark, &style, cursor);
+            cache = ui.into_cache();
+        }
+        let shown: Vec<_> = shown
+            .borrow()
+            .iter()
+            .map(|at| (*at - start).as_millis())
+            .collect();
+        assert_eq!(shown, [0, 0, 0, 53, 53, 400]);
     }
 
     /// Battery mode has decorations move at thirty frames a second, never

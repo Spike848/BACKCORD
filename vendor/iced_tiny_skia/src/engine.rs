@@ -12,6 +12,7 @@ pub struct Engine {
     /// BACKCORD port (patches 17, 18 and 28): shadows worked out lately, by
     /// their shape, each as its nine slices, in the colours drawn lately.
     shadows: Shadows,
+    glows: Glows,
     /// BACKCORD port (patch 32): where `clipped` draws a part of the frame.
     scratch: Vec<u32>,
 
@@ -26,6 +27,7 @@ impl Engine {
         Self {
             text_pipeline: text::Pipeline::new(),
             shadows: Shadows::default(),
+            glows: Glows::default(),
             scratch: Vec::new(),
             #[cfg(feature = "image")]
             raster_pipeline: crate::raster::Pipeline::new(),
@@ -250,12 +252,12 @@ impl Engine {
             if Sliced::size(physical_bounds, origin, reach_pixels, &radii, shadow, transformation)
                 > LARGE_SHADOW
             {
-                // BACKCORD port (patch 39): worked out where it shows, as
-                // it's drawn, and not kept.
-                let color = into_color(shadow.color);
-                let origin = (origin.0 as i32, origin.1 as i32);
-                for band in bands {
-                    falloff.draw(color, origin, reach_pixels, band, pixels);
+                // BACKCORD port (patches 39 and 41): worked out where it
+                // shows, as it's drawn, and kept once that pays.
+                if !bands.is_empty() {
+                    let color = into_color(shadow.color);
+                    let origin = (origin.0 as i32, origin.1 as i32);
+                    self.glows.draw(key, color, &falloff, origin, &bands, pixels);
                 }
             } else if !bands.is_empty()
                 && let Some((sliced, kept)) = self.shadows.get(key, shadow.color, || {
@@ -821,8 +823,17 @@ impl Engine {
     }
 
     /// After a frame of `layers` at `scale_factor`.
+    /// BACKCORD port (patch 40): whether a picture is opaque all over.
+    pub fn opaque(&self, _image: &crate::core::Image) -> bool {
+        #[cfg(feature = "image")]
+        return self.raster_pipeline.opaque(&_image.handle);
+        #[cfg(not(feature = "image"))]
+        false
+    }
+
     pub fn trim(&mut self, _layers: &[crate::Layer], _scale_factor: f32) {
         self.text_pipeline.trim_cache();
+        self.glows.trim();
 
         // BACKCORD port (patch 24): the pictures in the frame's layers keep
         // their scaled copies, drawn this time or not.
@@ -1274,7 +1285,7 @@ fn oldest(used: impl Iterator<Item = u64>) -> Option<usize> {
 
 /// A shadow's shape, which how dark each of its pixels is follows from
 /// wholly; its colour is kept apart (patch 28).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct ShadowKey {
     /// The quad's size, its place within its pixel from the shadow's
     /// corner, and the shadow's size in whole pixels.
@@ -1697,6 +1708,173 @@ impl Falloff {
     }
 }
 
+/// The pixels kept of all wide glows at most, four bytes each: two
+/// megabytes. A theme's two glowing eyes take 1.3.
+const GLOW_PIXELS_KEPT: usize = 512 * 1024;
+
+/// A glow is kept once it was laid over as many pixels as its own this many
+/// times over, looking the same: working it out whole, to copy it in from then
+/// on, pays by then.
+const GLOW_PAYS: usize = 4;
+
+/// After how many frames that didn't draw it a glow gives up its room to
+/// another, and after how many it goes in any case.
+const GLOW_RESTS: u64 = 60;
+const GLOW_GOES: u64 = 600;
+
+/// BACKCORD port (patch 41): the wide glows ([`LARGE_SHADOW`]) drawn again and
+/// again as they were: a still one's pixels are kept, coloured
+/// ([`GLOW_PAYS`]). One that moves or changes its colour is only worked out
+/// where it shows (patch 39), and so is one there's no room for: none in use
+/// goes for it.
+#[derive(Debug, Default)]
+struct Glows {
+    kept: Vec<Glow>,
+    /// Those drawn lately and not kept.
+    lately: Vec<Laid>,
+    frame: u64,
+    /// How many were worked out whole, for the tests.
+    #[cfg(test)]
+    made: usize,
+}
+
+/// A glow that isn't kept, and how many pixels it was laid over.
+#[derive(Debug)]
+struct Laid {
+    key: ShadowKey,
+    color: [u32; 4],
+    pixels: usize,
+    drawn: u64,
+}
+
+#[derive(Debug)]
+struct Glow {
+    key: ShadowKey,
+    color: [u32; 4],
+    /// Its reach's pixels, premultiplied, in the frame's byte order.
+    pixels: Vec<u32>,
+    drawn: u64,
+}
+
+impl Glows {
+    fn draw(
+        &mut self,
+        key: ShadowKey,
+        color: tiny_skia::Color,
+        falloff: &Falloff,
+        origin: (i32, i32),
+        bands: &[Rectangle],
+        pixels: &mut tiny_skia::PixmapMut<'_>,
+    ) {
+        let reach = key.pixels;
+        let bits = [color.red(), color.green(), color.blue(), color.alpha()].map(f32::to_bits);
+        let found = self.kept.iter().position(|glow| glow.key == key && glow.color == bits);
+        let Some(at) = found.or_else(|| self.keep(key, color, bits, falloff, bands)) else {
+            for band in bands {
+                falloff.draw(color, origin, reach, *band, pixels);
+            }
+            return;
+        };
+        let glow = &mut self.kept[at];
+        glow.drawn = self.frame;
+        for band in bands {
+            lay_kept(&glow.pixels, reach, origin, *band, pixels);
+        }
+    }
+
+    /// Works it out whole and keeps it, if that pays and there's room: where
+    /// it's kept.
+    fn keep(
+        &mut self,
+        key: ShadowKey,
+        color: tiny_skia::Color,
+        bits: [u32; 4],
+        falloff: &Falloff,
+        bands: &[Rectangle],
+    ) -> Option<usize> {
+        let (width, height) = key.pixels;
+        let size = width as usize * height as usize;
+        let frame = self.frame;
+        let area = bands.iter().map(|band| band.area() as usize).sum();
+        let same = |laid: &&mut Laid| laid.key == key && laid.color == bits;
+        let Some(laid) = self.lately.iter_mut().find(same) else {
+            self.lately.push(Laid { key, color: bits, pixels: area, drawn: frame });
+            return None;
+        };
+        laid.pixels = laid.pixels.saturating_add(area);
+        laid.drawn = frame;
+        if laid.pixels <= size * GLOW_PAYS {
+            return None;
+        }
+        let used = |kept: &[Glow]| -> usize { kept.iter().map(|glow| glow.pixels.len()).sum() };
+        if used(&self.kept) + size > GLOW_PIXELS_KEPT {
+            self.kept.retain(|glow| glow.drawn + GLOW_RESTS >= frame);
+        }
+        if used(&self.kept) + size > GLOW_PIXELS_KEPT {
+            return None;
+        }
+        let mut pixels = vec![0; size];
+        let whole = Rectangle::with_size(crate::core::Size::new(width as f32, height as f32));
+        falloff.draw(
+            color,
+            (0, 0),
+            key.pixels,
+            whole,
+            &mut tiny_skia::PixmapMut::from_bytes(
+                bytemuck::cast_slice_mut(&mut pixels),
+                width,
+                height,
+            )?,
+        );
+        self.kept.push(Glow { key, color: bits, pixels, drawn: frame });
+        self.lately.retain(|laid| !(laid.key == key && laid.color == bits));
+        #[cfg(test)]
+        {
+            self.made += 1;
+        }
+        Some(self.kept.len() - 1)
+    }
+
+    /// A frame ends.
+    fn trim(&mut self) {
+        self.frame += 1;
+        let frame = self.frame;
+        self.kept.retain(|glow| glow.drawn + GLOW_GOES >= frame);
+        self.lately.retain(|laid| laid.drawn + GLOW_RESTS >= frame);
+    }
+}
+
+/// Lays the `kept` pixels of a glow, its reach's corner at `origin` and
+/// `reach` pixels large, over `band` (whole pixels), source over.
+fn lay_kept(
+    kept: &[u32],
+    reach: (u32, u32),
+    origin: (i32, i32),
+    band: Rectangle,
+    pixels: &mut tiny_skia::PixmapMut<'_>,
+) {
+    let left = (band.x as i32).max(origin.0).max(0);
+    let top = (band.y as i32).max(origin.1).max(0);
+    let right = ((band.x + band.width) as i32)
+        .min(pixels.width() as i32)
+        .min(origin.0 + reach.0 as i32);
+    let bottom = ((band.y + band.height) as i32)
+        .min(pixels.height() as i32)
+        .min(origin.1 + reach.1 as i32);
+    if left >= right || top >= bottom {
+        return;
+    }
+    let stride = pixels.width() as usize;
+    let frame: &mut [u32] = bytemuck::cast_slice_mut(pixels.data_mut());
+    for row in top..bottom {
+        let source = &kept[(row - origin.1) as usize * reach.0 as usize..][..reach.0 as usize];
+        crate::blit::over_row(
+            &source[(left - origin.0) as usize..(right - origin.0) as usize],
+            &mut frame[row as usize * stride..][left as usize..right as usize],
+        );
+    }
+}
+
 /// BACKCORD port (patches 11 and 15): where a quad's shadow reaches, if it
 /// has one: the quad moved by the shadow's offset and grown by its blur.
 /// Drawing takes the shadow inside it; the layer's damage counts it too.
@@ -1859,6 +2037,62 @@ mod tests {
 
     /// Draws `count` neon glows, each round a face of its own size, as a
     /// frame would, in a colour that's `hue` red.
+    /// A wide glow drawn frame after frame, a part of it at a time, is what
+    /// it is worked out, and is worked out whole once; one whose colour moves
+    /// never is, nor one there's no room for.
+    #[test]
+    fn a_still_wide_glow_is_kept_once_that_pays() {
+        let size = (460_u32, 430_u32);
+        let quad = |hue: f32, side: f32| Quad {
+            bounds: Rectangle::new(crate::core::Point::new(210.38, 190.63), Size::new(side, side)),
+            border: crate::core::Border { radius: (side / 2.0).into(), ..Default::default() },
+            shadow: crate::core::Shadow {
+                color: Color { r: hue, g: 0.13, b: 0.08, a: 0.4 },
+                offset: Vector::new(2.0, -3.0),
+                blur_radius: 182.0,
+            },
+            ..Quad::default()
+        };
+        let clips = [
+            Rectangle::new(crate::core::Point::ORIGIN, Size::new(460.0, 430.0)),
+            Rectangle::new(crate::core::Point::new(33.0, 60.0), Size::new(181.0, 97.0)),
+        ];
+        let frame = |engine: &mut Engine, quads: &[Quad], clip: Rectangle| {
+            let mut frame = vec![0xff20_1d1c_u32; (size.0 * size.1) as usize];
+            let mut pixmap = tiny_skia::PixmapMut::from_bytes(bytemuck::cast_slice_mut(&mut frame), size.0, size.1).expect("pixmap");
+            for quad in quads {
+                engine.draw_quad(quad, &Background::Color(Color::TRANSPARENT), Transformation::IDENTITY, &mut pixmap, clip);
+            }
+            engine.trim(&[], 1.0);
+            frame
+        };
+        for clip in clips {
+            let fresh = frame(&mut Engine::new(), &[quad(1.0, 42.6)], clip);
+            let mut engine = Engine::new();
+            for step in 0..60 {
+                assert!(frame(&mut engine, &[quad(1.0, 42.6)], clip) == fresh);
+                assert!(step > 2 || engine.glows.made == 0, "too soon");
+            }
+            assert_eq!(engine.glows.made, 1);
+        }
+        let mut engine = Engine::new();
+        for step in 0..8_u8 {
+            let _ = frame(&mut engine, &[quad(f32::from(step) / 8.0, 42.6)], clips[0]);
+        }
+        assert_eq!(engine.glows.made, 0, "its colour moves");
+        let many: Vec<Quad> = (0..5_u8).map(|more| quad(1.0, 40.0 + f32::from(more))).collect();
+        for _ in 0..10 {
+            let _ = frame(&mut engine, &many, clips[0]);
+        }
+        let kept: usize = engine.glows.kept.iter().map(|glow| glow.pixels.len()).sum();
+        assert!(kept <= GLOW_PIXELS_KEPT);
+        assert_eq!(engine.glows.made, engine.glows.kept.len(), "none in use went");
+        for _ in 0..=GLOW_GOES {
+            engine.trim(&[], 1.0);
+        }
+        assert!(engine.glows.kept.is_empty(), "it stays past its time");
+    }
+
     fn glows(engine: &mut Engine, count: usize, hue: f32) -> Vec<u32> {
         let size = (120, 120);
         let mut frame = vec![0xff20_1d1c_u32; (size.0 * size.1) as usize];
