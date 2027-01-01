@@ -142,6 +142,45 @@ impl AppState {
         self.rooms.get(index)
     }
 
+    /// Forgets what `at` has of another list than the one there is, or too
+    /// much of.
+    fn renew(&self, at: &mut RoomsAt) {
+        let of = (
+            self.list_changes,
+            self.rooms.as_ptr().addr(),
+            self.rooms.len(),
+        );
+        if at.of != of || at.people.len() >= ROOMS_AT || at.none.len() >= ROOMS_AT {
+            at.people.clear();
+            at.none.clear();
+            at.of = of;
+        }
+    }
+
+    /// Whether `id` names a room, which is kept too while the list stays as
+    /// it is.
+    pub(crate) fn has_room(&self, id: &str) -> bool {
+        {
+            let mut at = self
+                .rooms_at
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.renew(&mut at);
+            if at.none.contains(id) {
+                return false;
+            }
+        }
+        let has = self.room(id).is_some();
+        if !has {
+            self.rooms_at
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .none
+                .insert(id.to_owned());
+        }
+        has
+    }
+
     /// The DM with `person`, by their id. That there's none is kept too, while
     /// the list stays as it is: most people of a call have none.
     pub fn dm_room(&self, person: &str) -> Option<&Arc<ChatRoom>> {
@@ -149,15 +188,7 @@ impl AppState {
             .rooms_at
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let of = (
-            self.list_changes,
-            self.rooms.as_ptr().addr(),
-            self.rooms.len(),
-        );
-        if at.of != of || at.people.len() >= ROOMS_AT {
-            at.people.clear();
-            at.of = of;
-        }
+        self.renew(&mut at);
         let is = |room: &&Arc<ChatRoom>| room.person.as_deref() == Some(person);
         match at.people.get(person) {
             Some(None) => return None,

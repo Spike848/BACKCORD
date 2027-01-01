@@ -493,14 +493,22 @@ impl Batch {
     /// BACKCORD port: the pixels its solid quads cover so that nothing under
     /// them shows, `scale` of them a unit, as the shader places them, each
     /// with its number among them. Of one with round corners, the box within
-    /// their arcs. Those with a shadow or a see-through colour aren't told.
+    /// their arcs. Those with a shadow or a see-through colour aren't told,
+    /// nor those sure to cover less than `least` pixels, which most are.
     pub(crate) fn opaque(
         &self,
         scale: f32,
+        least: u64,
     ) -> impl Iterator<Item = (usize, Rectangle<u32>)> + '_ {
         self.solids
             .iter()
             .enumerate()
+            .filter(move |(_, solid)| {
+                // Put on the nearest pixels, a side grows by one at most.
+                let [width, height] =
+                    solid.quad.size.map(|side| side * scale + 2.0);
+                width * height >= least as f32 * 0.99
+            })
             .filter(|(_, solid)| solid.hides())
             .filter_map(move |(number, solid)| {
                 let ([x, y], [width, height]) =

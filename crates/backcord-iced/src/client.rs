@@ -547,7 +547,7 @@ impl Client {
     pub fn want_pictures(&mut self, urls: Vec<String>) {
         let urls: Vec<String> = urls
             .into_iter()
-            .filter(|url| !url.is_empty() && !self.app.state.pictures.contains_key(url))
+            .filter(|url| !url.is_empty() && self.app.lacks_picture(url))
             .collect();
         if !urls.is_empty() {
             self.dispatch(Action::LoadPictures(urls));

@@ -1409,8 +1409,7 @@ impl App {
         let mut movers: Vec<String> = Vec::new();
         let lacks = |url: &str, wanted: &[String]| {
             !missing
-                || (!state.pictures.contains_key(url)
-                    && !self.client.app.picture_requested(url)
+                || (self.client.app.lacks_picture(url)
                     && !wanted.iter().any(|wanted| wanted == url))
         };
         let mut want = |url: Option<&str>| {
@@ -2027,11 +2026,8 @@ impl App {
     /// Whether a picture of `list`'s rows in view is neither here nor
     /// asked for, its moving one included, as in [`Self::wanted`].
     fn scrolled_lacks(&self, list: Scrolled) -> bool {
-        let state = self.client.state();
         let moving = self.moving_wanted();
-        let lacks = |url: &str| {
-            !state.pictures.contains_key(url) && !self.client.app.picture_requested(url)
-        };
+        let lacks = |url: &str| self.client.app.lacks_picture(url);
         let mut found = false;
         let mut want = |url: Option<&str>| {
             let Some(url) = url.filter(|url| !found && !url.is_empty()) else {

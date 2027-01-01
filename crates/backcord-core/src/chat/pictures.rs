@@ -106,7 +106,21 @@ pub struct Animation {
     pub plays: u32,
     pub(super) file: AnimationFile,
     pub(super) format: AnimationFormat,
+    lost: Lost,
 }
+
+/// Whether an animation's file was gone when its frames were asked for, which
+/// says nothing of the picture itself.
+#[derive(Debug, Default)]
+struct Lost(std::sync::atomic::AtomicBool);
+
+impl PartialEq for Lost {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Lost {}
 
 /// Where an animation's file is: in memory, or on disk, where BACKCORD keeps
 /// the pictures it downloaded, and where it takes no memory.
@@ -233,6 +247,10 @@ impl Picture {
         };
         let (width, height) = (self.width, self.height);
         let Some(file) = animation.file.open() else {
+            animation
+                .lost
+                .0
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             return Box::new(std::iter::empty());
         };
         let frames: Box<dyn Iterator<Item = Vec<u8>>> = match animation.format {
@@ -290,6 +308,24 @@ impl Picture {
         self.animation
             .as_ref()
             .is_some_and(|animation| animation.file.gone())
+    }
+
+    /// Whether its frames were asked for and its file was gone, pruned from
+    /// the cache while it played: it stands still until it's downloaded again.
+    pub fn lost(&self) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|animation| animation.lost.0.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// [`Self::lost`], once: whoever is told downloads it again.
+    pub(crate) fn take_lost(&self) -> bool {
+        self.animation.as_ref().is_some_and(|animation| {
+            animation
+                .lost
+                .0
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
     /// Plays from `data` from now on, the file it was decoded from, rather
@@ -390,6 +426,7 @@ fn decode_kept_lottie(
             plays: 0,
             file: AnimationFile::of(data, kept),
             format: AnimationFormat::Lottie,
+            lost: Lost::default(),
         }),
     })
 }
@@ -573,6 +610,7 @@ fn decode_animation(
             },
             file: AnimationFile::of(data, kept),
             format,
+            lost: Lost::default(),
         }),
     })
 }
@@ -842,7 +880,6 @@ pub(super) fn image_frames<'a>(
     cursor: impl std::io::BufRead + std::io::Seek + 'a,
     format: AnimationFormat,
 ) -> Option<((u32, u32), image::Frames<'a>)> {
-    use image::{AnimationDecoder, ImageDecoder, codecs};
     // Every frame is drawn on a canvas of the full size, and a tiny file
     // can claim a huge one: these keep a sent animation from taking
     // gigabytes.
@@ -850,7 +887,6 @@ pub(super) fn image_frames<'a>(
     let fits = |(w, h): (u32, u32)| {
         (w <= SIDE && h <= SIDE && u64::from(w) * u64::from(h) <= MAX_CANVAS).then_some((w, h))
     };
-    let limits = crate::decode_limits::sent();
     match format {
         AnimationFormat::Gif => {
             let frames = super::moving::Gif::new(cursor)?;
@@ -858,10 +894,9 @@ pub(super) fn image_frames<'a>(
             Some((size, image::Frames::new(Box::new(frames))))
         }
         AnimationFormat::Png => {
-            let decoder = codecs::png::PngDecoder::with_limits(cursor, limits).ok()?;
-            decoder.is_apng().ok()?.then_some(())?;
-            let size = fits(decoder.dimensions())?;
-            Some((size, decoder.apng().ok()?.into_frames()))
+            let frames = super::moving::Png::new(cursor)?;
+            let size = fits(frames.dimensions())?;
+            Some((size, image::Frames::new(Box::new(frames))))
         }
         AnimationFormat::WebP => {
             let frames = super::moving::WebP::new(cursor)?;
@@ -913,6 +948,7 @@ impl Animation {
             plays: 0,
             file: AnimationFile::of(data, kept),
             format: AnimationFormat::Video,
+            lost: Lost::default(),
         }
     }
 }

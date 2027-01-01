@@ -185,6 +185,10 @@ fn grounds(
     let mut grounds = Vec::new();
     for (solid, extent) in extents {
         let extent = extent * scale;
+        // Most are small: no place has more of one than all of it.
+        if extent.area() < least as f32 * 0.99 {
+            continue;
+        }
         // What of it is drawn in those places.
         let pixels = |places: &[Rectangle<u32>]| -> f32 {
             places
@@ -251,7 +255,7 @@ pub fn shown<'a>(
         }
         let quads = layer.quads.borrow();
         let solids: Vec<_> = quads
-            .opaque(scale)
+            .opaque(scale, least)
             .filter_map(|(solid, seen)| Some((solid, common(&seen, &at)?)))
             .filter(|(_, seen)| area(seen) >= least)
             .collect();

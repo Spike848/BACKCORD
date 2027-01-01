@@ -2,7 +2,14 @@
 //! `thumbnail` makes them between [`super::premultiply`] and
 //! [`super::unpremultiply`], in about two fifths of the time: a row of the
 //! source is added up at a time, with nothing asked for each pixel, and one
-//! that's opaque isn't multiplied by its alpha.
+//! that's opaque isn't multiplied by its alpha. With AVX2 (`wide.rs`) it
+//! takes a fraction of that again.
+
+#[cfg(target_arch = "x86_64")]
+mod wide;
+
+/// The pixels that go into each one of a side: its first, and past its last.
+type Windows<'a> = &'a [(usize, usize)];
 
 /// Which of `from` pixels each of `to` averages; none when one would have no
 /// whole pixel of its own, which `thumbnail` mixes from two.
@@ -37,31 +44,50 @@ pub(super) fn averaged<const N: usize>(
         return None;
     }
     let mut out = vec![0; width * height * 4];
+    #[cfg(target_arch = "x86_64")]
+    if wide::averages(pixels, wide, (&across, &down), &mut out) {
+        return Some(out);
+    }
+    one_by_one(pixels, wide, (&across, &down), &mut out);
+    Some(out)
+}
+
+/// `pixels`, `wide` a row, averaged by the windows across and down into `out`.
+fn one_by_one<const N: usize>(
+    pixels: &[[u8; N]],
+    wide: usize,
+    (across, down): (Windows<'_>, Windows<'_>),
+    out: &mut [u8],
+) {
+    let width = across.len();
     let mut sums = vec![[0u32; 4]; width];
     for (&(top, bottom), out) in down.iter().zip(out.chunks_exact_mut(width * 4)) {
         sums.fill([0; 4]);
         for row in pixels[top * wide..bottom * wide].chunks_exact(wide) {
-            add_row(row, &across, &mut sums);
+            add_row(row, across, &mut sums);
         }
         for ((&(first, end), sum), out) in across.iter().zip(&sums).zip(out.as_chunks_mut::<4>().0)
         {
             let count = ((end - first) * (bottom - top)) as u32;
-            let average = sum.map(|sum| (sum + count / 2) / count);
-            let alpha = average[3];
-            let straight = |value: u32| match alpha {
-                0 => 0,
-                255 => value as u8,
-                _ => ((value * 255 + alpha / 2) / alpha).min(255) as u8,
-            };
-            *out = [
-                straight(average[0]),
-                straight(average[1]),
-                straight(average[2]),
-                alpha as u8,
-            ];
+            *out = straight(sum.map(|sum| (sum + count / 2) / count));
         }
     }
-    Some(out)
+}
+
+/// A premultiplied pixel as a straight one.
+fn straight(pixel: [u32; 4]) -> [u8; 4] {
+    let alpha = pixel[3];
+    let straight = |value: u32| match alpha {
+        0 => 0,
+        255 => value as u8,
+        _ => ((value * 255 + alpha / 2) / alpha).min(255) as u8,
+    };
+    [
+        straight(pixel[0]),
+        straight(pixel[1]),
+        straight(pixel[2]),
+        alpha as u8,
+    ]
 }
 
 /// Adds the pixels each of `sums` has `across` a row, premultiplied.
@@ -156,6 +182,92 @@ mod tests {
                     let made = averaged::<4>(&rgba, from, to).expect("whole pixels");
                     assert!(made == expected.into_raw(), "{from:?} to {to:?}");
                 }
+            }
+        }
+    }
+
+    /// Without AVX2 they come out the same, also where more rows go into one
+    /// than the wide sums have room for.
+    #[test]
+    fn one_by_one_and_wide_are_the_same() {
+        fn same<const N: usize>(pixels: &[u8], from: (u32, u32), to: (u32, u32)) {
+            let windows = |from, to| super::windows(from, to).expect("whole pixels");
+            let (across, down) = (windows(from.0, to.0), windows(from.1, to.1));
+            let mut out = vec![0; (to.0 * to.1 * 4) as usize];
+            let pixels_of = pixels.as_chunks::<N>().0;
+            super::one_by_one(pixels_of, from.0 as usize, (&across, &down), &mut out);
+            assert!(
+                averaged::<N>(pixels, from, to) == Some(out),
+                "{from:?} to {to:?}"
+            );
+        }
+        for (from, to) in [
+            ((163, 97), (48, 29)),
+            ((64, 2000), (9, 3)),
+            ((5000, 7), (1, 2)),
+            ((31, 31), (30, 30)),
+        ] {
+            let mut pixels = noise((from.0 * from.1 * 4) as usize);
+            same::<3>(&pixels[..(from.0 * from.1 * 3) as usize], from, to);
+            same::<4>(&pixels, from, to);
+            // Every kind of run of eight: opaque, clear and both.
+            for (at, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+                if at / 16 % 3 < 2 {
+                    pixel[3] = [0, 255][at / 16 % 3];
+                }
+            }
+            same::<4>(&pixels, from, to);
+        }
+    }
+
+    /// Run it optimized, alone: `cargo test --release averaged_costs --
+    /// --ignored --nocapture`. `fast` splits the code in too many parts for
+    /// the vectors' small steps to go in one another: three times slower.
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    #[ignore = "measures time, for a quiet machine"]
+    fn averaged_costs() {
+        for (from, to) in [
+            ((320, 320), (160, 160)),
+            ((498, 280), (400, 225)),
+            ((128, 128), (48, 48)),
+        ] {
+            let (across, down) = (
+                super::windows(from.0, to.0).unwrap(),
+                super::windows(from.1, to.1).unwrap(),
+            );
+            let mut pixels = noise((from.0 * from.1 * 4) as usize);
+            for opaque in [false, true] {
+                if opaque {
+                    pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+                }
+                let mut out = vec![0; (to.0 * to.1 * 4) as usize];
+                let time = |run: &mut dyn FnMut()| {
+                    let mut times: Vec<_> = (0..200)
+                        .map(|_| {
+                            let started = std::time::Instant::now();
+                            run();
+                            started.elapsed()
+                        })
+                        .collect();
+                    times.sort();
+                    times[100]
+                };
+                let before = time(&mut || {
+                    let pixels = pixels.as_chunks::<4>().0;
+                    super::one_by_one(pixels, from.0 as usize, (&across, &down), &mut out);
+                });
+                let after = time(&mut || {
+                    let pixels = pixels.as_chunks::<4>().0;
+                    let wide = from.0 as usize;
+                    assert!(super::wide::averages(
+                        pixels,
+                        wide,
+                        (&across, &down),
+                        &mut out
+                    ));
+                });
+                eprintln!("{from:?} to {to:?}, opaque {opaque}: {before:?} -> {after:?}");
             }
         }
     }

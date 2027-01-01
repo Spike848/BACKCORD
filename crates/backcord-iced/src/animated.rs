@@ -1062,6 +1062,69 @@ mod tests {
         (ticks(11).unwrap_or(0) + ticks(12).unwrap_or(0)) * 10
     }
 
+    /// However a moving picture's place changes size, hides, comes back or
+    /// slows down, it never stops for good.
+    #[test]
+    fn a_moving_picture_never_stops_for_good() {
+        let mut seed = 7u64;
+        let mut pick = move |most: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % most
+        };
+        let viewport = Rectangle::new(Point::ORIGIN, Size::new(2000.0, 2000.0));
+        for name in ["hello.gif", "dance.webp", "party.webp", "spin.webp"] {
+            let file = format!(
+                "{}/../../testing/fixtures/gifs/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let picture =
+                backcord_core::chat::decode_picture_at(std::path::Path::new(&file), 160, 160)
+                    .expect("decoded");
+            let picture = Arc::new(picture);
+            let players = Players::default();
+            let mut now = Instant::now();
+            let (mut side, mut hidden, mut last, mut since) = (80.0, false, None, 0);
+            for turn in 0..6000 {
+                let what = pick(60);
+                match what {
+                    0 | 1 => side = [32.0, 48.0, 80.0, 96.0, 124.0, 140.0, 160.0][pick(7) as usize],
+                    2 => hidden = !hidden,
+                    _ => {}
+                }
+                let size = Size::new(side, side);
+                players.begin();
+                let shown = (!hidden).then(|| {
+                    players
+                        .animated(&picture, size, Rectangle::with_size(size), true)
+                        .forever()
+                });
+                players.end();
+                if what == 3 {
+                    let every = pick(5) as usize;
+                    for entry in players.playing.borrow_mut().values_mut() {
+                        if let Some(player) = &mut entry.player {
+                            player.show_every(every);
+                        }
+                    }
+                }
+                let Some(shown) = shown else {
+                    since = 0;
+                    continue;
+                };
+                let due = shown.step(Point::ORIGIN, &viewport, now);
+                let due = due.unwrap_or_else(|| panic!("{name} stopped at turn {turn}"));
+                let frame = shown.frame().map(|frame| frame.id());
+                since = if frame == last { since + 1 } else { 0 };
+                last = frame;
+                assert!(since < 400, "{name} stands still at turn {turn}");
+                if since > 2 {
+                    std::thread::sleep(Duration::from_micros(300));
+                }
+                now = due.max(now + Duration::from_millis(1 + pick(20)));
+            }
+        }
+    }
+
     /// Measures a pointed card's preview and the open details' playing as
     /// the window plays them, for `seconds`: redraws a second (frames due
     /// together cost one) and the CPU taken, decoding threads and all.

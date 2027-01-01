@@ -373,7 +373,7 @@ impl AppState {
                     .servers
                     .iter()
                     .any(|server| discord::parse_server(&server.id) == Some(guild))
-                && !self.rooms.iter().any(|room| room.id == id)
+                && !self.has_room(id)
         })
     }
 
@@ -1330,7 +1330,11 @@ impl Application {
     pub(super) fn load_pictures(&mut self, urls: Vec<String>) -> Vec<Effect> {
         let wanted: Vec<String> = urls
             .into_iter()
-            .filter(|url| self.requested_pictures.insert(url.clone()))
+            .filter(|url| {
+                let pictures = &self.state.pictures;
+                let lost = pictures.get(url).is_some_and(|picture| picture.take_lost());
+                self.requested_pictures.insert(url.clone()) || lost
+            })
             .collect();
         for url in &wanted {
             self.let_go_emoji.remove(url);

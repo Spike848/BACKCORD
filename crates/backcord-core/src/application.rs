@@ -445,6 +445,9 @@ struct RoomsAt {
     /// list `of` says: how many times it changed, and where and how long it is.
     people: HashMap<String, Option<usize>>,
     of: (u64, usize, usize),
+    /// Ids that name no room, while the list stays as it is: a category's,
+    /// asked for with each of its headings.
+    none: HashSet<String>,
 }
 
 #[derive(Default)]

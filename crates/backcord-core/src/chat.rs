@@ -3359,6 +3359,7 @@ mod tests {
         std::fs::remove_file(&kept).unwrap();
         assert!(picture.frames().next().is_none());
         assert!(picture.stuck(), "it's to be downloaded again");
+        assert!(picture.lost() && picture.take_lost() && !picture.take_lost());
     }
 
     #[test]

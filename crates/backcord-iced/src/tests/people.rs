@@ -1155,6 +1155,40 @@ fn what_moves_asks_for_its_moving_pictures_wherever_it_shows() {
     assert!(shown(&app, &moving));
 }
 
+/// An avatar that plays as the cache lets go of its file stood still from the
+/// next time its tile changed size: it's asked for again, once.
+#[test]
+fn a_moving_picture_whose_file_went_is_asked_for_again() {
+    let (mut app, folder) = preview();
+    let still = "https://cdn.discordapp.com/avatars/42/a_b.webp?size=128";
+    let moving = backcord_core::chat::moving_banner(still).expect("it moves");
+    let file = folder.path().join("avatar.gif");
+    let gif = "/../../testing/fixtures/gifs/hello.gif";
+    std::fs::copy(format!("{}{gif}", env!("CARGO_MANIFEST_DIR")), &file).expect("copied");
+    let picture = backcord_core::chat::decode_picture_at(&file, 128, 128).expect("decoded");
+    let (picture, url) = (Arc::new(picture), moving.clone());
+    let plays = picture.clone();
+    change(&mut app, move |state| {
+        state.discord_user = Some("42".into());
+        state.account_profile = Some(Arc::new(backcord_core::chat::Profile {
+            id: "42".into(),
+            name: "Me".into(),
+            avatar: Some(still.into()),
+            ..Default::default()
+        }));
+        state.pictures.insert(url, plays);
+    });
+    let _ = app.update(crate::app::Message::Status(crate::status::Event::Toggle));
+    let asks = |app: &App| app.pictures_shown(true).contains(&moving);
+    assert!(picture.frames().next().is_some() && !asks(&app));
+    std::fs::remove_file(&file).expect("pruned");
+    assert!(!asks(&app), "it may play on from what it has");
+    assert!(picture.frames().next().is_none());
+    assert!(asks(&app));
+    app.client.want_pictures(vec![moving.clone()]);
+    assert!(!asks(&app), "on its way");
+}
+
 /// This account's own popover plays its avatar and decoration too, with the
 /// window behind another and nothing pointed at: both moving pictures are
 /// asked for, and both play once they came.

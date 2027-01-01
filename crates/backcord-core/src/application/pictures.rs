@@ -24,6 +24,15 @@ impl Application {
         self.requested_pictures.contains(url)
     }
 
+    /// Whether the picture at `url` is to be asked for: it isn't here, nor on
+    /// its way, or it moves and its file went since, so it stands still.
+    pub fn lacks_picture(&self, url: &str) -> bool {
+        match self.state.pictures.get(url) {
+            Some(picture) => picture.lost(),
+            None => !self.picture_requested(url),
+        }
+    }
+
     /// Whether, with `coming` more, the pictures kept are so many that those
     /// off screen go: a window then says first what it shows
     /// ([`Self::window_shows`]).
