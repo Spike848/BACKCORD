@@ -538,9 +538,7 @@ struct Media {
     encoder: opus::Encoder,
     /// The microphone widened and panned, as Voice's settings set it.
     spatial: crate::spatial::Spatial,
-    /// Whether the encoder's held to stereo, as widening or panning wants;
-    /// and whether the last packet sent was stereo, to say when it changes.
-    stereo: bool,
+    /// Whether the last packet sent was stereo, to say when it changes.
     sent_stereo: Option<bool>,
     /// The frames sent in a row with the same sound in both channels, and
     /// whether the encoder sends one for both since; see [`ALIKE`].
@@ -734,10 +732,11 @@ impl Diagnostics {
 
 impl Media {
     fn new(video: VideoOut, stats: Arc<CallStats>) -> Result<Self> {
+        let mut encoder = opus::Encoder::new(2, opus::Application::Audio, BITRATE)?;
+        encoder.force_stereo();
         Ok(Self {
-            encoder: opus::Encoder::new(2, opus::Application::Audio, BITRATE)?,
+            encoder,
             spatial: crate::spatial::Spatial::new(),
-            stereo: false,
             sent_stereo: None,
             alike: 0,
             folded: false,
@@ -1256,19 +1255,16 @@ impl Media {
                 self.loss = loss;
                 self.encoder.tune(studio, bitrate, loss);
             }
-            // Widened or panned, the ears must stay apart all the way to
-            // the listeners: Opus would otherwise fold a quiet side into one.
-            let stereo = crate::spatial::wide() || crate::spatial::pan() != 0.0;
-            if stereo != self.stereo {
-                self.stereo = stereo;
-                self.encoder.force_stereo(stereo);
-            }
             let started = std::time::Instant::now();
             self.spatial.process(&mut self.pcm);
             // The speech is clean: the widener, the bit crusher and the
             // lower rate are the microphone's, so it goes in after them.
             crate::soundpad::add_spoken(&mut self.pcm, &self.speech);
-            self.alike = if !self.stereo && both_alike(&self.pcm) {
+            // Widened or panned, or with a stereo sound, the ears stay apart
+            // all the way to the listeners: left to itself, Opus folds them
+            // into one at a low bit rate.
+            let parted = crate::spatial::wide() || crate::spatial::pan() != 0.0;
+            self.alike = if !parted && both_alike(&self.pcm) {
                 self.alike.saturating_add(1)
             } else {
                 0
@@ -1279,7 +1275,7 @@ impl Media {
                 if folded {
                     self.encoder.fold();
                 } else {
-                    self.encoder.force_stereo(self.stereo);
+                    self.encoder.force_stereo();
                 }
             }
             let length = self.encoder.encode_float(&self.pcm, &mut self.packet)?;

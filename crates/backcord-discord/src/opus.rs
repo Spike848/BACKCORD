@@ -144,12 +144,11 @@ impl Encoder {
         Ok(encoder)
     }
 
-    /// Keeps both channels apart at any bitrate, or lets Opus fold them
-    /// into one when it judges them alike enough.
-    pub fn force_stereo(&mut self, on: bool) {
-        let channels = if on { 2 } else { AUTO };
+    /// Keeps both channels apart at any bit rate: left to itself, Opus folds
+    /// them into one at a low one.
+    pub fn force_stereo(&mut self) {
         // SAFETY: a request that takes one int, as libopus's macros pass it.
-        unsafe { opus_encoder_ctl(self.raw.as_ptr(), SET_FORCE_CHANNELS, channels) };
+        unsafe { opus_encoder_ctl(self.raw.as_ptr(), SET_FORCE_CHANNELS, 2 as c_int) };
     }
 
     /// Encodes both channels as one, for a sound that's the same in both,
@@ -312,7 +311,7 @@ mod tests {
         }
         assert!(pcm.iter().any(|sample| sample.unsigned_abs() > 8_000));
         assert!(pcm.chunks_exact(2).all(|pair| pair[0] == pair[1]));
-        encoder.force_stereo(true);
+        encoder.force_stereo();
         encoder.encode_float(&tone, &mut packet).unwrap();
         assert_eq!(packet[0] & 0x04, 0x04, "stereo");
     }

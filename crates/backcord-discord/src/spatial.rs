@@ -1,8 +1,9 @@
 //! Where the microphone sounds in the others' ears, as Discord calls send
 //! it in stereo: widened, so a voice from one microphone fills the space
 //! between their ears, and panned, from the left ear through the middle to
-//! the right. Both act on the voice as it goes out, whatever the microphone
-//! gave: its two channels are taken as one first.
+//! the right. Both act on all that goes out as the microphone's, SoundPad's
+//! sounds too: what the two channels share is widened, and what sets them
+//! apart, as in a stereo sound, stays as it came.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -207,6 +208,10 @@ impl Hilbert {
         }
     }
 
+    fn states(&mut self) -> impl Iterator<Item = &mut f32> {
+        self.inputs.iter_mut().chain(&mut self.outputs).flatten()
+    }
+
     fn run(&mut self, input: f32) -> f32 {
         let mut sound = input;
         for stage in 0..4 {
@@ -219,6 +224,54 @@ impl Hilbert {
         }
         sound
     }
+}
+
+/// What sets a stereo sound's ears apart, kept in step with the widened
+/// middle: through the all-passes its bands add up to, and the same half of
+/// the Hilbert pair.
+struct Apart {
+    passes: [Biquad; SPLITS],
+    real: Hilbert,
+    late: f32,
+}
+
+impl Apart {
+    fn new() -> Self {
+        Self {
+            passes: CROSSOVERS.map(|corner| Biquad::new(Shape::All, corner)),
+            real: Hilbert::new(HILBERT_REAL),
+            late: 0.0,
+        }
+    }
+
+    fn run(&mut self, input: f32) -> f32 {
+        let turned = self
+            .passes
+            .iter_mut()
+            .fold(input, |sound, pass| pass.run(sound));
+        std::mem::replace(&mut self.late, self.real.run(turned))
+    }
+
+    /// As [`Spatial::settle`].
+    fn settle(&mut self) -> bool {
+        let passes = self.passes.iter_mut().flat_map(|pass| &mut pass.state);
+        rest(passes.chain(self.real.states()).chain([&mut self.late]))
+    }
+}
+
+/// Whether any of a filter's `states` still rings. What's left is let go of
+/// 300 dB under full scale: in silence it would halve for ever into numbers
+/// so small that a processor takes a hundred times as long over each.
+fn rest<'a>(states: impl Iterator<Item = &'a mut f32>) -> bool {
+    let mut ringing = false;
+    for state in states {
+        if state.abs() < GONE {
+            *state = 0.0;
+        } else {
+            ringing = true;
+        }
+    }
+    ringing
 }
 
 /// One call's widening: the voice split into bands, each band's side, and
@@ -236,6 +289,8 @@ pub struct Spatial {
     quadrature: Hilbert,
     /// The real chain's output a sample late, as the pair wants.
     late: f32,
+    /// A stereo sound's own.
+    apart: Apart,
     /// The sample held down to a lower rate, and how far to the next.
     held: [f32; 2],
     hold: f32,
@@ -266,6 +321,7 @@ impl Spatial {
             real: Hilbert::new(HILBERT_REAL),
             quadrature: Hilbert::new(HILBERT_QUADRATURE),
             late: 0.0,
+            apart: Apart::new(),
             held: [0.0; 2],
             hold: 1.0,
         }
@@ -314,28 +370,20 @@ impl Spatial {
         (whole, side)
     }
 
-    /// Whether the filters still ring with what went through them. What's
-    /// left is let go of 300 dB under full scale: in silence it would halve
-    /// for ever into numbers so small that a processor takes a hundred times
-    /// as long over each.
+    /// Whether the filters still ring with what went through them; see
+    /// [`rest`].
     fn settle(&mut self) -> bool {
         let halves = self.lows.iter_mut().chain(&mut self.highs);
         let biquads = halves
             .flat_map(|riley| &mut riley.0)
             .chain(self.owed.iter_mut().flatten())
             .flat_map(|biquad| &mut biquad.state);
-        let pairs = [&mut self.real, &mut self.quadrature]
-            .into_iter()
-            .flat_map(|chain| chain.inputs.iter_mut().chain(&mut chain.outputs).flatten());
-        let mut ringing = false;
-        for state in biquads.chain(pairs).chain([&mut self.late]) {
-            if state.abs() < GONE {
-                *state = 0.0;
-            } else {
-                ringing = true;
-            }
-        }
-        ringing
+        rest(
+            biquads
+                .chain(self.real.states())
+                .chain(self.quadrature.states())
+                .chain([&mut self.late]),
+        )
     }
 
     fn apply(&mut self, pcm: &mut [f32], wide: bool, width: f32, pan: f32) {
@@ -344,9 +392,12 @@ impl Spatial {
         }
         // Nothing in, and nothing left ringing: nothing comes out.
         let ringing = wide && self.settle();
-        if !ringing && pcm.iter().all(|&sample| sample == 0.0) {
+        let parted = wide && self.apart.settle();
+        if !ringing && !parted && pcm.iter().all(|&sample| sample == 0.0) {
             return;
         }
+        // A microphone alone is the same in both channels.
+        let stereo = parted || (wide && pcm.chunks_exact(2).any(|frame| frame[0] != frame[1]));
         // Balance: the far side fades out, the near one stays as it is.
         let (left_gain, right_gain) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
         // Above the bass each ear's as loud as 1 + width² of the voice, the
@@ -358,6 +409,12 @@ impl Spatial {
                 let (whole, side) = self.bands(mid);
                 let middle = std::mem::replace(&mut self.late, self.real.run(whole));
                 let side = self.quadrature.run(side) * width;
+                // What sets the ears apart goes on beside that.
+                let side = if stereo {
+                    side + self.apart.run((frame[0] - frame[1]) * 0.5)
+                } else {
+                    side
+                };
                 ((middle + side) * loudness, (middle - side) * loudness)
             } else {
                 (frame[0], frame[1])
@@ -433,6 +490,53 @@ mod tests {
         assert!(louder.abs() < 1.0, "the voice changed by {louder} dB");
     }
 
+    /// A sound from SoundPad that comes in one ear, or has the two out of
+    /// step, stays so as the microphone is widened: once its two channels
+    /// were taken as one, and the others heard it in mono.
+    #[test]
+    fn widening_never_makes_stereo_mono() {
+        let before = voice();
+        for (left, right) in [(1.0, 0.0), (0.0, 1.0)] {
+            let mut pcm = before.clone();
+            for frame in pcm.chunks_exact_mut(2) {
+                frame[0] *= left;
+                frame[1] *= right;
+            }
+            Spatial::new().apply(&mut pcm, true, DEFAULT_WIDTH, 0.0);
+            let apart = 10.0 * (energy(&pcm, 0) / energy(&pcm, 1)).log10().abs();
+            assert!(apart > 15.0, "only {apart} dB between the ears");
+        }
+        // Each ear the other upside down: as one, they're nothing.
+        let mut pcm = before.clone();
+        for frame in pcm.chunks_exact_mut(2) {
+            frame[1] = -frame[1];
+        }
+        Spatial::new().apply(&mut pcm, true, DEFAULT_WIDTH, 0.0);
+        for ear in 0..2 {
+            let louder = 10.0 * (energy(&pcm, ear) / energy(&before, ear)).log10();
+            assert!(louder.abs() < 1.0, "ear {ear} changed by {louder} dB");
+        }
+    }
+
+    /// After a stereo sound ends, a voice is widened as if it never was.
+    #[test]
+    fn a_stereo_sound_leaves_nothing_behind() {
+        let voice = voice();
+        let (mut after, mut alone) = (Spatial::new(), Spatial::new());
+        let mut sound = voice[..96_000].to_vec();
+        sound.chunks_exact_mut(2).for_each(|frame| frame[1] = 0.0);
+        after.apply(&mut sound, true, DEFAULT_WIDTH, 0.0);
+        for spatial in [&mut after, &mut alone] {
+            for _ in 0..200 {
+                spatial.apply(&mut [0.0; 1920], true, DEFAULT_WIDTH, 0.0);
+            }
+        }
+        let (mut one, mut other) = (voice.clone(), voice);
+        after.apply(&mut one, true, DEFAULT_WIDTH, 0.0);
+        alone.apply(&mut other, true, DEFAULT_WIDTH, 0.0);
+        assert!(one == other);
+    }
+
     /// Every pitch, not just the voice's sum, is as loud in either ear.
     #[test]
     fn every_pitch_is_as_loud_in_either_ear() {
@@ -482,7 +586,7 @@ mod tests {
         let through = |pcm: &[f32]| -> Vec<i16> {
             let mut encoder =
                 crate::opus::Encoder::new(2, crate::opus::Application::Audio, 128_000).unwrap();
-            encoder.force_stereo(true);
+            encoder.force_stereo();
             let mut decoder = crate::opus::Decoder::new(2).unwrap();
             let mut heard = Vec::new();
             for frame in pcm.chunks_exact(960 * 2) {

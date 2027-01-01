@@ -3492,6 +3492,68 @@ mod tests {
         }
     }
 
+    /// Two voices that come in one ear, through all that can be done to
+    /// them at once: the pitch, every effect, both noise reductions, side by
+    /// side, and the mix. Nothing of them gets to the other ear, in either.
+    #[test]
+    fn nothing_done_to_a_voice_makes_stereo_mono() {
+        for (low_latency, level) in [(true, false), (false, false), (false, true)] {
+            let chosen = Chosen {
+                high_pass: true,
+                high_pass_cutoff: crate::voice_filters::HIGH_PASS,
+                gate: Some(-50.0),
+                expander: Some(-40.0),
+                compress: true,
+                compress_preset: crate::voice_compressor::Preset::Medium,
+                deess: true,
+                denoise: true,
+                denoise_low_latency: low_latency,
+                level,
+                limit: Some(0.5),
+            };
+            let users = [6_160_616_061u64, 6_160_616_062];
+            for ear in 0..2 {
+                let mut effects = VoiceEffects::default();
+                for user in users {
+                    effects.denoisers.insert(user, loaded_denoised(low_latency));
+                }
+                let mut shifter = crate::pitch::Shifter::default();
+                let mut energy = [0f64; 2];
+                for turn in 0..50 {
+                    let voice = |loud: f32| -> Vec<i16> {
+                        (0..FRAME)
+                            .flat_map(|at| {
+                                let sound = test_voice(turn * FRAME + at) * loud;
+                                let mut both = [0i16; 2];
+                                both[ear] = crate::voice_compressor::sample(sound);
+                                both
+                            })
+                            .collect()
+                    };
+                    let (mut one, other) = (voice(9000.0), voice(6000.0));
+                    shifter.process(&mut one, 3.0);
+                    let mut out = vec![0i16; FRAME_SAMPLES];
+                    mix(
+                        &[(users[0], &one), (users[1], &other)],
+                        |_| 1.0,
+                        Some((chosen, &mut effects)),
+                        &mut Vec::new(),
+                        1.0,
+                        &mut out,
+                    );
+                    for both in out.chunks_exact(2) {
+                        for (energy, sample) in energy.iter_mut().zip(both) {
+                            *energy += f64::from(*sample).powi(2);
+                        }
+                    }
+                }
+                let (here, there) = (energy[ear], energy[1 - ear]);
+                assert!(here > 1e9, "{chosen:?}: {here} where they speak");
+                assert!(here > there * 1e5, "{chosen:?}: {here}, and {there} across");
+            }
+        }
+    }
+
     /// Samples in each ear's 10 ms.
     const TEN_MS: usize = FRAME / 2;
 

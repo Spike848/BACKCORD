@@ -410,7 +410,8 @@ a packet, with five silent frames when the microphone pauses, as Discord's
 clients do. After a second in which both channels carried the same sound, as
 a microphone alone gives, it encodes the one for both, which sounds the same
 for less work, until a frame differs (`ALIKE` in `call_connection.rs`); the
-widener and panning set them apart, so it applies with both off.
+widener and panning set them apart, so it applies with both off. Otherwise the
+encoder is held to two channels, which at a low bit rate Opus would fold.
 
 While over 5% of the microphone's packets get lost, by the server's receiver
 reports, over 4 s of talking, the voice goes out for speech at 64 kbit/s with
@@ -1308,6 +1309,14 @@ have it too; with both off the microphone goes out as it came, at its volume.
 The microphone is captured mono, so its two channels are the same until the
 stereo widener, on at 20% unless turned off, sets them apart; the Studio
 profile has no widener, and turning it on there makes the profile Custom.
+A stereo sound from SoundPad keeps its left and right through the widener:
+what its ears share is widened, and what sets them apart goes on beside it
+(`Apart` in `spatial.rs`).
+
+Nothing makes stereo mono, neither in what's sent nor in what's heard, but
+Force Mono, which is off unless turned on. Tests hold each step to it, and all
+that a voice heard goes through at once
+(`nothing_done_to_a_voice_makes_stereo_mono`).
 
 Noise comes out first and echo after it, as Settings order them: the
 blocks go two at a time, a call's 20 ms frame (`PAIR` in `noise.rs`),
