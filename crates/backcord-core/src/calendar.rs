@@ -74,9 +74,15 @@ mod minute {
 /// A day as written, `YYYY-MM-DD` (or `DD/MM/YYYY`).
 pub fn parse_day(written: &str) -> Option<NaiveDate> {
     let written = written.trim();
-    NaiveDate::parse_from_str(written, "%Y-%m-%d")
+    let day = NaiveDate::parse_from_str(written, "%Y-%m-%d")
         .or_else(|_| NaiveDate::parse_from_str(written, "%d/%m/%Y"))
-        .ok()
+        .ok()?;
+    match day.year() {
+        // Written with two digits.
+        year @ 0..100 => day.with_year(2000 + year),
+        100..1000 => None,
+        _ => Some(day),
+    }
 }
 
 /// A time as written, `HH:MM`; none written is 9:00.
@@ -174,20 +180,26 @@ pub fn upcoming(
 }
 
 /// The events whose reminder, `before` minutes ahead of them, falls after
-/// `since` and by `now`, with the time of each.
-pub fn due(
-    events: &[Event],
+/// `since` and by `now`, with the time of each; and those still to come whose
+/// reminder's time had gone by as they were added, or as BACKCORD started.
+/// Those `told` of already are left out.
+pub fn due<'a>(
+    events: &'a [Event],
     since: NaiveDateTime,
     now: NaiveDateTime,
     before: i64,
-) -> Vec<(NaiveDateTime, &Event)> {
+    told: &[(u64, NaiveDateTime)],
+) -> Vec<(NaiveDateTime, &'a Event)> {
     // A year at most: more would be past what a date holds.
     let ahead = Duration::minutes(before.clamp(0, 366 * 24 * 60));
     events
         .iter()
         .filter_map(|event| {
-            let when = event.next(since + ahead + Duration::seconds(1))?;
-            (when - ahead <= now).then_some((when, event))
+            let due = |from: NaiveDateTime| {
+                let when = event.next(from + Duration::seconds(1))?;
+                (when - ahead <= now && !told.contains(&(event.id, when))).then_some((when, event))
+            };
+            due(since + ahead).or_else(|| due(since))
         })
         .collect()
 }
@@ -279,11 +291,19 @@ mod tests {
         let events = vec![event(1, at("2026-12-08", "10:00"), Repeat::Daily)];
         let before = at("2026-12-08", "09:49");
         let tick = at("2026-12-08", "09:50");
-        assert_eq!(due(&events, before, tick, 10).len(), 1, "ten minutes ahead");
-        assert!(due(&events, tick, at("2026-12-08", "09:51"), 10).is_empty());
-        assert_eq!(due(&events, tick, at("2026-12-08", "10:00"), 0).len(), 1);
+        assert_eq!(
+            due(&events, before, tick, 10, &[]).len(),
+            1,
+            "ten minutes ahead"
+        );
+        let told = [(1, at("2026-12-08", "10:00"))];
+        assert!(due(&events, tick, at("2026-12-08", "09:51"), 10, &told).is_empty());
+        assert_eq!(
+            due(&events, tick, at("2026-12-08", "10:00"), 0, &[]).len(),
+            1
+        );
         // However far ahead is asked, the dates hold.
-        let _ = due(&events, before, tick, i64::MAX);
+        let _ = due(&events, before, tick, i64::MAX, &[]);
     }
 
     /// As summer time ends the hour before three comes twice: its reminder
@@ -298,7 +318,7 @@ mod tests {
         ] {
             let now = at("2026-10-25", time);
             let (since, next) = looked(last, now);
-            told += due(&events, since, now, 0).len();
+            told += due(&events, since, now, 0, &[]).len();
             last = Some(next);
         }
         assert_eq!(told, 1);
@@ -328,5 +348,13 @@ mod tests {
         let ids: Vec<u64> = listed.iter().map(|(_, event)| event.id).collect();
         assert_eq!(ids, [2, 2, 1, 2]);
         assert_eq!(parse(&to_json(&events)), events);
+    }
+
+    #[test]
+    fn a_year_of_two_digits_is_this_centurys() {
+        let day = NaiveDate::from_ymd_opt(2027, 12, 8);
+        assert_eq!(parse_day("08/12/27"), day);
+        assert_eq!(parse_day("27-12-08"), day);
+        assert_eq!(parse_day("08/12/270"), None);
     }
 }

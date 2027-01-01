@@ -1576,7 +1576,11 @@ impl Session<'_> {
                 }
                 // Bot Accounts: the members a bot's list asked for, once
                 // the tracker learned them.
-                if *event == Event::GuildMembersChunk && data["nonce"] == "botlogin-list" {
+                if *event == Event::GuildMembersChunk
+                    && data["nonce"]
+                        .as_str()
+                        .is_some_and(|nonce| nonce.starts_with(super::botlogin_members::NONCE))
+                {
                     let changed = applied.unwrap_or_else(|| self.tracker.apply(event, data));
                     applied = Some(changed);
                     if self

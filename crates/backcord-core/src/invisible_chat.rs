@@ -55,6 +55,21 @@ fn getrandom(bytes: &mut [u8]) {
     rand::rng().fill_bytes(bytes);
 }
 
+/// How many of the messages hidden lately are remembered.
+const MOST_MADE: usize = 20;
+
+/// The hidden characters made lately, which Security's Invisible Characters
+/// leaves in what's sent.
+fn made() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static MADE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether `text` holds a message this BACKCORD hid.
+pub fn hid(text: &str) -> bool {
+    made().iter().any(|hidden| text.contains(hidden.as_str()))
+}
+
 /// [`hide`], with its salt and word chosen.
 pub fn hide_with(
     secret: &str,
@@ -92,6 +107,12 @@ pub fn hide_with(
         }
     }
     let hidden = shrink(&stream);
+    let mut made = made();
+    if made.len() == MOST_MADE {
+        made.remove(0);
+    }
+    made.push(hidden.clone());
+    drop(made);
     Ok(match cover {
         Some(cover) => {
             let mut words: Vec<String> = cover.split(' ').map(str::to_owned).collect();
@@ -143,10 +164,13 @@ fn detach(text: &str) -> Option<String> {
     for word in text.split(' ') {
         if word.chars().any(|c| ZWC.contains(&c)) {
             let run: String = word.chars().take_while(|c| ZWC.contains(c)).collect();
-            found = Some(run);
+            // A joined emoji has one inside, and hides nothing.
+            if !run.is_empty() {
+                found = Some(run);
+            }
         }
     }
-    found.filter(|run| !run.is_empty())
+    found
 }
 
 /// Whether `text` seems to hide a message, as Vencord tells: a hidden
@@ -452,5 +476,12 @@ mod tests {
         assert_eq!(unfolded, 1 + 12 * 4);
         assert!(!detected("just words, nothing hidden"));
         assert!(!detected("a \u{200c}\u{200b}"));
+    }
+
+    #[test]
+    fn a_joined_emoji_in_the_cover_hides_nothing() {
+        let cover = "hello my friend \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let text = hide_with("at six", "key", Some(cover), [7; 8], 0).unwrap();
+        assert_eq!(reveal(&text, "key").as_deref(), Some("at six"));
     }
 }

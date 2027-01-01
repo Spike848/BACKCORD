@@ -611,3 +611,75 @@ fn server_archive_takes_the_open_channel_and_offers_save_to_archive() {
     });
     assert_eq!(crate::server_archive::archive(&app.layout.prefs), None);
 }
+
+/// Forwarding opens the archive, which may be in another server: back to the
+/// conversation it was, and a voice channel's chat without joining its call.
+#[test]
+fn save_to_archive_comes_back_to_where_it_was() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, _folder) = preview();
+    let archive = app.client.state().selected.clone().expect("a channel");
+    let dm = app.client.state().rooms.iter();
+    let dm = dm
+        .filter(|room| room.direct && !room.request)
+        .map(|room| room.id.clone())
+        .next()
+        .expect("a DM");
+    set(&mut app, Setting::On(InspectTools::Archive, true));
+    set(
+        &mut app,
+        Setting::Text(crate::server_archive::ARCHIVE, archive),
+    );
+    app.client.dispatch(Action::Open(dm.clone()));
+    super::a_picture_shown(&mut app);
+    super::change(&mut app, |state| {
+        let mut messages = (*state.messages).clone();
+        std::sync::Arc::make_mut(&mut messages[0]).can_forward = true;
+        state.messages = std::sync::Arc::new(messages);
+    });
+    let _ = crate::server_archive::save(&mut app, "i0".into());
+    let state = app.client.state();
+    assert_eq!(state.notice.as_deref(), Some("Saved to the archive."));
+    assert_eq!(state.selected.as_deref(), Some(dm.as_str()));
+    assert_eq!(state.navigation, Navigation::DirectMessages);
+}
+
+/// Turned off while the connection was down, with a line left as the status:
+/// back online, the status before it is given back.
+#[test]
+fn a_lyric_left_as_the_status_offline_is_taken_back_though_its_turned_off() {
+    use backcord_core::chat::CustomStatus;
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(InspectTools::LyricStatus, true));
+    let own = CustomStatus {
+        text: "busy".into(),
+        ..Default::default()
+    };
+    super::change(&mut app, |state| {
+        state.discord_online = true;
+        state.discord_user = Some("1".into());
+        state.custom_status = Some(own);
+        state.discord_activities = vec![spotify("A Song")].into();
+    });
+    let _ = crate::lyrics_status::tick(&mut app, 1000);
+    let _ = app.update(Message::InspectTools(InspectToolsEvent::LyricsCame(
+        "A Song\nAn Artist".into(),
+        Ok(backcord_core::lyrics_status::parse("[00:01.00] la")),
+    )));
+    let _ = crate::lyrics_status::tick(&mut app, 3000);
+    let line = app.inspect_tools.lyrics.shown.clone().expect("a line");
+    super::change(&mut app, |state| {
+        state.discord_online = false;
+        state.custom_status = Some(CustomStatus {
+            text: line,
+            ..Default::default()
+        });
+    });
+    set(&mut app, Setting::On(InspectTools::LyricStatus, false));
+    crate::inspect_tools::sync(&mut app);
+    super::change(&mut app, |state| state.discord_online = true);
+    crate::inspect_tools::sync(&mut app);
+    // Given back to Discord, and so kept no more.
+    let mut kept = app.layout.prefs.mq5_text.values();
+    assert!(kept.all(|kept| !kept.contains("busy")));
+}

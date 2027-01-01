@@ -40,7 +40,7 @@ impl ApplicationIcons {
     pub(crate) async fn find<F: Future<Output = Result<Value>>>(
         &self,
         application: &str,
-        ask: impl FnOnce(Vec<String>) -> F,
+        ask: impl Fn(Vec<String>) -> F,
     ) -> Result<Option<String>> {
         let known = || lock(&self.known).get(application).cloned();
         if let Some(known) = known() {
@@ -60,8 +60,20 @@ impl ApplicationIcons {
                 .take(MOST_TOGETHER - 1)
                 .cloned(),
         );
-        // One that fails leaves them wanted, for the next to ask.
-        let answer = ask(ids.clone()).await?;
+        // One that fails leaves them wanted, for the next to ask, unless
+        // Discord refused one of them: then each is asked for alone, as
+        // the one it refuses would spoil every request it's in.
+        let answer = match ask(ids.clone()).await {
+            Err(error) if !crate::api::may_work_later(&error) => {
+                lock(&self.wanted).retain(|wanted| !ids.contains(wanted));
+                if ids.len() == 1 {
+                    return Err(error);
+                }
+                ids.truncate(1);
+                ask(ids.clone()).await?
+            }
+            answer => answer?,
+        };
         for id in &ids {
             let found = answer
                 .as_array()
@@ -122,5 +134,23 @@ mod tests {
             })
             .await;
         assert!(found.unwrap().is_some());
+    }
+
+    /// An id Discord refuses stayed among those wanted, and every icon
+    /// asked for after was refused with it.
+    #[tokio::test]
+    async fn one_application_refused_stops_no_other() {
+        let icons = ApplicationIcons::default();
+        let ask = |ids: Vec<String>| {
+            std::future::ready(if ids.iter().any(|id| id == "1") {
+                Err(anyhow::anyhow!("refused"))
+            } else {
+                Ok(json!([{"id": "942", "icon": "a"}]))
+            })
+        };
+        let (bad, good) = tokio::join!(icons.find("1", ask), icons.find("942", ask));
+        assert!(bad.is_err());
+        assert!(good.unwrap().is_some());
+        assert!(icons.find("942", ask).await.unwrap().is_some());
     }
 }

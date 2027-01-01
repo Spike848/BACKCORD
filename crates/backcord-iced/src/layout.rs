@@ -1516,6 +1516,8 @@ pub struct Prefs {
     /// its index in `Emulated::ALL` (none unless chosen). The
     /// `emulation_depth` an older BACKCORD kept is ignored.
     pub emulated_platform: Option<usize>,
+    /// The one chosen last, which its switch turns on again.
+    pub emulated_platform_last: Option<usize>,
     /// Anti-Disconnect (off unless turned on), and Follow in people's menus
     /// (on unless turned off).
     pub anti_disconnect: Option<bool>,

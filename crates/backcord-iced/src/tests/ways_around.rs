@@ -141,3 +141,14 @@ fn a_stroke_to_the_left_goes_back_and_only_while_its_on() {
     let _ = app.update(Message::WaysAround(Event::Drawn(Stroke::Right)));
     assert_eq!(app.client.state().selected, first);
 }
+
+/// Under Stream Proof the messages are hidden on this screen: the peek's too.
+#[test]
+fn a_peek_shows_nothing_while_stream_proof_hides_messages() {
+    let (mut app, _folder) = two_channels();
+    turn_on(&mut app, WaysAround::ChannelPeek);
+    app.stream_proof.active = true;
+    assert!(app.stream_hidden());
+    rest(&mut app);
+    assert_eq!(asked(&app), 0);
+}

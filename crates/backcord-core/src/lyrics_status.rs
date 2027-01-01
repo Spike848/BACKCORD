@@ -30,7 +30,7 @@ fn encoded(text: &str) -> String {
 /// Where lrclib is asked for a song: its title, its first artist and its
 /// length in seconds.
 pub fn address(title: &str, artists: &str, seconds: u64) -> String {
-    let artist = artists.split([';', ',']).next().unwrap_or_default().trim();
+    let artist = artists.split(';').next().unwrap_or_default().trim();
     format!(
         "{GET}?track_name={}&artist_name={}&duration={seconds}",
         encoded(title.trim()),
@@ -168,5 +168,14 @@ mod tests {
         let long = status("♪", &"è".repeat(300));
         assert_eq!(long.chars().count(), LONGEST);
         assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn an_artists_comma_is_part_of_the_name() {
+        let asked = address("See You Again", "Tyler, The Creator; Kali Uchis", 180);
+        assert!(
+            asked.contains("artist_name=Tyler%2C%20The%20Creator&"),
+            "{asked}"
+        );
     }
 }

@@ -117,7 +117,7 @@ impl Plugin {
                 "Changes the activity you show, by its name: its type (Playing, Listening, Watching, Competing), its name, details and state, as your rules say."
             }
             Plugin::RpcMirror => {
-                "The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own."
+                "The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own. Turn it on in each account's window."
             }
             Plugin::SpotifyToggle => {
                 "A Spotify button on your account card hides your Spotify song from your activity, or shows it again; your game and custom status stay."

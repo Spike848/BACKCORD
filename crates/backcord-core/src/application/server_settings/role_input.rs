@@ -645,6 +645,9 @@ impl Application {
     /// Discord made a role: it opens among those known. The others' list is
     /// still to come (`listing`), which Save waits for, or won't.
     pub(crate) fn role_made(&mut self, server: &str, role: RoleDetail, listing: bool) {
+        if self.left_answered(server) {
+            return;
+        }
         let Some(settings) = self
             .state
             .server_settings

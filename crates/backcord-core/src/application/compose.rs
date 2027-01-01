@@ -592,7 +592,12 @@ impl Application {
         let replaced = crate::text_replace::apply(text);
         let text = &*replaced;
         // Invisible Characters, in Security: before anything else reads it.
-        let text = if crate::security::strip_invisible() {
+        // A message hidden with Invisible Chat is made of them.
+        #[cfg(feature = "discord")]
+        let hid = crate::invisible_chat::hid(text);
+        #[cfg(not(feature = "discord"))]
+        let hid = false;
+        let text = if crate::security::strip_invisible() && !hid {
             crate::security::without_invisible(text)
         } else {
             std::borrow::Cow::Borrowed(text)

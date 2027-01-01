@@ -309,6 +309,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             match invisible_chat::hide(&hide.secret, &hide.password, cover) {
                 Ok(hidden) => {
                     more.hide = None;
+                    // After what was written, on a line of its own.
+                    let draft = app.client.state().draft();
+                    let hidden = if draft.trim().is_empty() {
+                        hidden
+                    } else {
+                        format!("{draft}\n{hidden}")
+                    };
                     let caret = hidden.len();
                     crate::composer::replace_text(
                         app,

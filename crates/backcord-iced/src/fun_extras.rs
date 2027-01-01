@@ -214,7 +214,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Some(room) if windows && crate::chatwin::offers(app) => {
                     return crate::chatwin::open(app, &room);
                 }
-                Some(room) => app.client.dispatch(Action::SelectRoom(room)),
+                Some(room) => app.client.dispatch(Action::Open(room)),
                 None => app.client.dispatch(Action::MessagePerson(user)),
             }
             app.sync()
@@ -223,8 +223,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !plugins::is_on(&app.layout.prefs, FunExtras::Messenger) {
                 return Task::none();
             }
-            app.client.dispatch(Action::SelectRoom(room.clone()));
-            crate::automation_extras::send_now(app, messenger_skin::nudge_words(), None);
+            let goes = app.client.state().send_refusal(&room).is_none();
+            app.client.dispatch(Action::Open(room.clone()));
+            // Its messages may still be on their way, which the composer would
+            // wait for. One that can't go says why.
+            app.client.dispatch(Action::ReplyFromNotification {
+                room: room.clone(),
+                text: messenger_skin::nudge_words(),
+            });
+            if !goes {
+                return app.sync();
+            }
             // Shaken here too, as the old messengers did, but once.
             let now = backcord_core::clock::now_ms() / 1000;
             app.fun_extras.nudges.may_shake(&room, now);

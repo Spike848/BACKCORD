@@ -704,7 +704,7 @@ pub struct Settings {
     pub mass_note: Option<String>,
     /// How many times each text kept from the channel or the servers it's
     /// for until the typing rests was changed, by [`Typing`].
-    pub typed: [u64; 2],
+    pub typed: [u64; 5],
     /// The clip whose editor was asked for last.
     pub clip_asked: Option<std::path::PathBuf>,
     /// The word typed to confirm Delete all DMs.
@@ -1327,6 +1327,12 @@ pub enum Typing {
     VoiceStatus,
     /// The media servers' addresses and keys.
     Presence,
+    /// Music Rich Presence's name and key.
+    MusicPresence,
+    /// Custom Activity's texts and pictures.
+    CustomActivity,
+    /// Mermaid Diagrams' server, which is sent the diagrams.
+    MermaidServer,
 }
 
 impl Event {

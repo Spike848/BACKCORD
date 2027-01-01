@@ -434,6 +434,7 @@ impl Application {
         {
             page.error = Some(STOPPED.into());
         }
+        self.saves_left.clear();
         self.feed_stopped();
         self.interactions_stopped(STOPPED);
         self.profile_editor_stopped();

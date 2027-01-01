@@ -1826,3 +1826,31 @@ fn the_server_icons_follow_both_roundness_sliders() {
     assert_eq!(corner, ground, "square with the icons' roundness at 0");
     backcord_iced_kit::renderer::set_corners(u32::from(crate::layout::CORNERS));
 }
+
+/// A mutual group is no room of the server open, nor is a channel of Voice
+/// Watch's of another one: both are gone to.
+#[test]
+fn a_group_or_a_watched_channel_opens_from_any_server() {
+    let (mut app, _folder) = preview();
+    let server = app.client.state().navigation.clone();
+    let channel = app.client.state().selected.clone().expect("a channel");
+    let rooms = app.client.state().rooms.iter();
+    let dm = rooms
+        .filter(|room| room.direct && !room.request)
+        .map(|room| room.id.clone())
+        .next()
+        .expect("a DM");
+    let _ = app.update(Message::Profile(crate::profile::Event::OpenGroup(
+        dm.clone(),
+    )));
+    assert_eq!(app.client.state().selected, Some(dm));
+    assert_eq!(app.client.state().navigation, Navigation::DirectMessages);
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let _ = app.update(Message::Settings(crate::settings::Event::OpenRoom(
+        channel.clone(),
+    )));
+    assert_eq!(app.client.state().selected, Some(channel));
+    assert_eq!(app.client.state().navigation, server);
+}

@@ -3326,3 +3326,62 @@ fn a_colon_word_tells_emoji_of_one_name_apart() {
         assert_eq!(app.client.state().draft(), becomes, "{written}");
     }
 }
+
+/// Hide a Message leaves what was written where it is.
+#[test]
+fn a_hidden_message_goes_after_what_was_written() {
+    use crate::{app::Message, look_more, look_plugins};
+    let (mut app, _folder) = in_general(0);
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        "half written".into(),
+        12,
+    );
+    app.look.more.hide = Some(look_more::Hide {
+        secret: "a secret".into(),
+        password: "PLACEHOLDER".into(),
+        no_cover: true,
+        ..Default::default()
+    });
+    let _ = app.update(Message::Look(look_plugins::Event::More(
+        look_more::Event::HideDone,
+    )));
+    let written = app.composer.draft.text();
+    assert!(written.starts_with("half written"), "{written:?}");
+    assert_eq!(
+        backcord_core::invisible_chat::reveal(&written, "PLACEHOLDER").as_deref(),
+        Some("a secret")
+    );
+}
+
+/// Enter pressed twice while Chinese Whispers works writes its answer once.
+#[test]
+fn an_answer_of_chinese_whispers_comes_once() {
+    use crate::{app::Message, fun::Event};
+    let (mut app, _folder) = in_general(0);
+    let room = app.client.state().selected.clone().expect("a channel");
+    app.layout.prefs.fun_commands = Some(true);
+    app.layout.prefs.translator = Some(3);
+    app.layout.prefs.google_translate_key = Some("PLACEHOLDER".into());
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Draft,
+        "/whispers hello".into(),
+        15,
+    );
+    let _ = app.sync();
+    let asked = app.client.state().draft().to_owned();
+    assert_eq!(asked, "/whispers hello");
+    for _ in 0..2 {
+        let _ = crate::fun::rewrite(&app, &mut asked.clone());
+    }
+    for _ in 0..2 {
+        let _ = app.update(Message::Fun(Event::Whispered(
+            room.clone(),
+            asked.clone(),
+            Ok("hallo".into()),
+        )));
+    }
+    assert_eq!(app.composer.draft.text(), "hallo");
+}

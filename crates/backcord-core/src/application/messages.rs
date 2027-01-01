@@ -430,15 +430,20 @@ impl Application {
     ) -> Vec<Effect> {
         // Save All Attachments asks for all of its files before any comes.
         self.save_error = None;
-        if self.state.preview
-            || !self
-                .state
-                .message(&item)
-                .is_some_and(|message| index < message.attachments.len())
-        {
+        if self.state.preview {
             return vec![];
         }
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let there = self
+            .state
+            .message(&item)
+            .is_some_and(|message| index < message.attachments.len());
+        // It went while the system's dialog was up, or another conversation
+        // was opened.
+        let Some(room) = self.state.room_of(&item).filter(|_| there).cloned() else {
+            self.state.notice = Some(
+                "Couldn't save the file: its message isn't loaded any more. Open its conversation and try again."
+                    .into(),
+            );
             return vec![];
         };
         vec![Effect::Backend(Command::SaveAttachment {

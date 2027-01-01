@@ -819,6 +819,13 @@ impl App {
         // sync, which may open chat windows again: they'd be told it's open.
         // An account's window may go by the main one's.
         crate::account_lock::start(&mut app);
+        if !crate::chatwin::is_child() {
+            let own = app.client.root().to_owned();
+            let main = backcord_core::app_lock_file::main_of(&own)
+                .unwrap_or(&own)
+                .to_owned();
+            backcord_core::backcord_discord::presence_editor::set_folders(own, main);
+        }
         let lock = crate::app_lock::shut(&mut app);
         if app.lock.locked {
             crate::account_lock::tell(&app, crate::account_lock::Told::Lock);

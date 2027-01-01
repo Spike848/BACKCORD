@@ -388,6 +388,9 @@ fn calendar_add(prefs: &mut Prefs) -> &'static str {
 
 /// When Calendar last looked for reminders due.
 static CALENDAR_LOOKED: Mutex<Option<chrono::NaiveDateTime>> = Mutex::new(None);
+/// The events it reminded of that are still to come, by id, with the time of
+/// each.
+static CALENDAR_TOLD: Mutex<Vec<(u64, chrono::NaiveDateTime)>> = Mutex::new(Vec::new());
 
 /// Whether a reminder of Calendar's `events` is due at `now`, for the window
 /// to be woken for ([`Job::Tick`]), looked for at `last`; with none, this was
@@ -397,9 +400,10 @@ fn calendar_due(
     events: &str,
     before: i64,
     now: chrono::NaiveDateTime,
+    told: &[(u64, chrono::NaiveDateTime)],
 ) -> bool {
     let (since, next) = calendar::looked(*last, now);
-    let due = !calendar::due(&calendar::parse(events), since, now, before).is_empty();
+    let due = !calendar::due(&calendar::parse(events), since, now, before, told).is_empty();
     if !due {
         *last = Some(next);
     }
@@ -497,7 +501,8 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
                 .with((events, before))
                 .filter_map(|((events, before), _)| {
                     let mut last = CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner());
-                    calendar_due(&mut last, &events, before, calendar::now())
+                    let told = CALENDAR_TOLD.lock().unwrap_or_else(|p| p.into_inner());
+                    calendar_due(&mut last, &events, before, calendar::now(), &told)
                         .then_some(Message::ToolJob(Job::Tick))
                 }),
         );
@@ -1126,7 +1131,14 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             };
             let events = calendar::parse(text_of(prefs, "calendar_events"));
             let before = number(prefs, "calendar_remind", 0) as i64;
-            for (when, event) in calendar::due(&events, since, now, before) {
+            let due = {
+                let mut told = CALENDAR_TOLD.lock().unwrap_or_else(|p| p.into_inner());
+                let due = calendar::due(&events, since, now, before, &told);
+                told.retain(|(_, when)| *when > since);
+                told.extend(due.iter().map(|(when, event)| (event.id, *when)));
+                due
+            };
+            for (when, event) in due {
                 let body = if event.note.is_empty() {
                     when.format("%Y-%m-%d %H:%M").to_string()
                 } else {
@@ -2071,14 +2083,21 @@ mod tests {
             repeat: calendar::Repeat::Once,
         }]);
         let mut last = None;
-        assert!(!calendar_due(&mut last, &events, 5, at(0)), "the first");
-        assert!(!calendar_due(&mut last, &events, 5, at(24)));
+        assert!(
+            !calendar_due(&mut last, &events, 5, at(0), &[]),
+            "the first"
+        );
+        assert!(!calendar_due(&mut last, &events, 5, at(24), &[]));
         assert_eq!(last, Some(at(24)), "looked");
-        assert!(calendar_due(&mut last, &events, 5, at(25)));
+        assert!(calendar_due(&mut last, &events, 5, at(25), &[]));
         assert_eq!(last, Some(at(24)), "the window's to take");
-        assert!(calendar_due(&mut last, &events, 5, at(26)));
+        assert!(calendar_due(&mut last, &events, 5, at(26), &[]));
         last = Some(at(26));
-        assert!(!calendar_due(&mut last, &events, 5, at(27)), "once");
+        let told = [(1, at(30))];
+        assert!(!calendar_due(&mut last, &events, 5, at(27), &told), "once");
+        // BACKCORD started, or the event added, with its reminder's time
+        // gone by: it's due at once.
+        assert!(calendar_due(&mut None, &events, 5, at(27), &[]));
     }
 
     #[test]

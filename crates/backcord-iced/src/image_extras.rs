@@ -366,7 +366,7 @@ pub fn image_asked(text: &str) -> Option<ImageAsk> {
                 .trim()
                 .split_once(|c: char| c == '|' || c.is_whitespace())
                 .unwrap_or((rest.trim(), ""));
-            let lines = lines(rest.trim_start_matches('|'));
+            let lines = lines(rest.trim_start().trim_start_matches('|'));
             let template: String = template
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c))
@@ -703,6 +703,14 @@ mod tests {
         assert_eq!(
             image_asked("/img overlay Wasted"),
             Some(ImageAsk::Overlay("wasted"))
+        );
+        assert_eq!(
+            image_asked("/img meme drake  | tabs | spaces"),
+            Some(ImageAsk::Meme(
+                "drake".into(),
+                "tabs".into(),
+                "spaces".into()
+            ))
         );
         assert_eq!(image_asked("/img overlay nope"), Some(ImageAsk::Unknown));
         assert_eq!(image_asked("/img"), Some(ImageAsk::Unknown));

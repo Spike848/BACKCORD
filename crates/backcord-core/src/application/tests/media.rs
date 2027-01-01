@@ -889,3 +889,22 @@ fn a_files_preview_keeps_its_start_and_refuses_what_isnt_text() {
     assert_eq!(chat::file_preview_text(b"\x00\x01binary"), None);
     assert_eq!(chat::file_preview_text(&[0xff, 0xfe]), None);
 }
+
+/// The system's dialog was up while another channel opened, or the message
+/// went: no file was written, and nothing said so.
+#[test]
+fn a_file_whose_message_went_is_said_not_to_be_saved() {
+    let mut app = connected();
+    let effects = app.dispatch(Action::SaveAttachment {
+        item: "e:gone".into(),
+        index: 0,
+        path: "a.png".into(),
+    });
+    assert!(effects.is_empty());
+    assert!(
+        app.state
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Couldn't save the file"))
+    );
+}

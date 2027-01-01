@@ -349,3 +349,42 @@ fn the_messenger_skin_lists_buddies_in_place_of_the_dms() {
     ));
     fun_extras(&mut app, FunExtrasEvent::Classic(false));
 }
+
+/// Quitting with the dialog open keeps the code as closing it does.
+#[test]
+fn the_playgrounds_code_is_kept_as_backcord_quits() {
+    use iced::widget::text_editor::{Action, Edit};
+    let (mut app, folder) = preview();
+    set(&mut app, Setting::On(FunExtras::Playground, true));
+    fun_extras(&mut app, FunExtrasEvent::Open(Panel::Playground));
+    let typed = Action::Edit(Edit::Paste(std::sync::Arc::new("-- mine".to_owned())));
+    fun_extras(&mut app, FunExtrasEvent::Play(Act::Edit(typed)));
+    let _ = app.quit();
+    let kept = stored(&folder)["mr3_text"]["play_code"].clone();
+    assert!(
+        kept.as_str().is_some_and(|code| code.contains("-- mine")),
+        "{kept}"
+    );
+}
+
+/// A buddy's DM that isn't loaded is sent the nudge all the same.
+#[test]
+fn a_nudge_goes_to_a_conversation_not_loaded_yet() {
+    use backcord_core::chat::Command;
+    let (mut app, _folder) = super::writing::in_general(0);
+    app.client
+        .dispatch(backcord_core::application::Action::Navigate(
+            backcord_core::application::Navigation::DirectMessages,
+        ));
+    app.client.app.state.room_ready = false;
+    app.client.sent.clear();
+    set(&mut app, Setting::On(FunExtras::Messenger, true));
+    app.client.app.state.selected = None;
+    fun_extras(&mut app, FunExtrasEvent::Nudge("discord:10:11".into()));
+    let sent = app.client.sent.iter();
+    assert_eq!(
+        sent.filter(|command| matches!(command, Command::Send { .. }))
+            .count(),
+        1
+    );
+}

@@ -2074,10 +2074,15 @@ impl OpenChannel {
             .to_owned();
         // The files that stay: all of them unless some are taken off, or
         // more added, when Discord is told the ids of those to keep.
-        let ids = self
-            .message(id.parse().unwrap_or_default())
+        let message = self.message(id.parse().unwrap_or_default());
+        let ids = message
             .map(|message| message.attachment_ids.clone())
             .unwrap_or_default();
+        // A sticker always stays, and Discord takes it without text.
+        let sticker = message.is_some_and(|message| {
+            let mut files = message.attachments.iter();
+            files.any(|file| file.shown == Shown::Sticker)
+        });
         let keep: Option<Vec<String>> = (!removed.is_empty() || !added.is_empty()).then(|| {
             ids.iter()
                 .enumerate()
@@ -2085,7 +2090,8 @@ impl OpenChannel {
                 .map(|(_, id)| id.clone())
                 .collect()
         });
-        let files_stay = !added.is_empty()
+        let files_stay = sticker
+            || !added.is_empty()
             || keep
                 .as_ref()
                 .map_or(!ids.is_empty(), |keep| !keep.is_empty());
@@ -3024,7 +3030,12 @@ impl OpenChannel {
             }
             Err(error) => {
                 tracing::debug!(%error, "a reply's original didn't load");
-                self.originals.insert(id.to_owned(), true);
+                // Closed meanwhile: opening it again asks again.
+                if self.visible.is_empty() {
+                    self.originals.remove(id);
+                } else {
+                    self.originals.insert(id.to_owned(), true);
+                }
                 None
             }
         };
@@ -3044,14 +3055,28 @@ impl OpenChannel {
         }
     }
 
-    /// A sent message's attachment at `index`.
+    /// A sent message's attachment at `index` of its row's, which leaves
+    /// out the pictures of links Fake Nitro shows as emoji.
     pub(super) fn attachment(
         &self,
         item: &str,
         index: usize,
     ) -> Option<&backcord_discord::message::Attachment> {
-        self.sent_message(item)
-            .and_then(|message| message.attachments.get(index))
+        let message = self.sent_message(item)?;
+        let Some(row) = crate::fake_nitro::shown_message(message) else {
+            return message.attachments.get(index);
+        };
+        // The row's are the message's, in order, less those left out.
+        let wanted = row.attachments.get(index)?;
+        let before = row.attachments[..index]
+            .iter()
+            .filter(|file| file.url == wanted.url)
+            .count();
+        message
+            .attachments
+            .iter()
+            .filter(|file| file.url == wanted.url)
+            .nth(before)
     }
 
     /// How long a sent voice message plays, when the attachment at `index` is

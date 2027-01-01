@@ -213,26 +213,46 @@ fn webp(bytes: &[u8], report: &mut Report) {
 }
 
 fn gif(bytes: &[u8], report: &mut Report) {
-    // Comment extensions anywhere: 0x21 0xFE, then sub-blocks.
-    let mut at = 13;
-    while let Some(found) = bytes
-        .get(at..)
-        .and_then(|rest| rest.windows(2).position(|pair| pair == [0x21, 0xfe]))
-    {
-        let mut from = at + found + 2;
-        let mut comment = Vec::new();
-        while let Some(&size) = bytes.get(from) {
+    /// How many bytes the colours that follow take, as these flags say.
+    fn colours(flags: u8) -> usize {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3 << ((flags & 7) + 1)
+        }
+    }
+    let Some(&flags) = bytes.get(10) else {
+        return;
+    };
+    let mut at = 13 + colours(flags);
+    // Block by block: a comment's first bytes may be anywhere in a picture's.
+    while let Some(&kind) = bytes.get(at) {
+        let comment = match kind {
+            0x21 => bytes.get(at + 1) == Some(&0xfe),
+            0x2c => false,
+            _ => return,
+        };
+        at += match kind {
+            0x21 => 2,
+            _ => 11 + colours(bytes.get(at + 9).copied().unwrap_or_default()),
+        };
+        let mut said = Vec::new();
+        while let Some(&size) = bytes.get(at) {
+            at += 1;
             if size == 0 {
                 break;
             }
-            let Some(part) = bytes.get(from + 1..from + 1 + usize::from(size)) else {
+            let Some(part) = bytes.get(at..at + usize::from(size)) else {
                 break;
             };
-            comment.extend_from_slice(part);
-            from += 1 + usize::from(size);
+            if comment {
+                said.extend_from_slice(part);
+            }
+            at += usize::from(size);
         }
-        push(report, "Comment", shown(&comment));
-        at = from + 1;
+        if comment {
+            push(report, "Comment", shown(&said));
+        }
     }
 }
 
@@ -341,16 +361,7 @@ fn tiff(data: &[u8], report: &mut Report) {
                 0xa430 => push(report, "Camera owner", tiff.ascii(&entry)),
                 0xa431 => push(report, "Camera serial number", tiff.ascii(&entry)),
                 0xa434 => push(report, "Lens", tiff.ascii(&entry)),
-                0x9286 => push(
-                    report,
-                    "Comment",
-                    shown(
-                        tiff.bytes(&entry)
-                            .unwrap_or_default()
-                            .get(8..)
-                            .unwrap_or_default(),
-                    ),
-                ),
+                0x9286 => push(report, "Comment", tiff.comment(&entry)),
                 _ => {}
             }
         }
@@ -443,6 +454,28 @@ impl Tiff<'_> {
     }
 
     /// An entry's value's bytes, wherever they are.
+    /// A comment after the eight bytes that say how it's written.
+    fn comment(&self, entry: &Entry) -> String {
+        let bytes = self.bytes(entry).unwrap_or_default();
+        let Some((written, text)) = bytes.split_at_checked(8) else {
+            return String::new();
+        };
+        if written != b"UNICODE\0" {
+            return shown(text);
+        }
+        let units = text.as_chunks::<2>().0.iter().map(|unit| {
+            if self.little {
+                u16::from_le_bytes(*unit)
+            } else {
+                u16::from_be_bytes(*unit)
+            }
+        });
+        let text: String = char::decode_utf16(units)
+            .map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+        shown(text.as_bytes())
+    }
+
     fn bytes(&self, entry: &Entry) -> Option<&[u8]> {
         let size = match entry.kind {
             1 | 2 | 6 | 7 => 1,
@@ -618,5 +651,66 @@ mod tests {
         assert_eq!(report.found, vec![("Software", "Lightroom".to_owned())]);
         let (lat, lon) = report.gps.unwrap();
         assert!((lat - 45.5).abs() < 1e-9 && (lon + 9.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_gifs_pictures_hold_no_comments() {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend([1, 0, 1, 0, 0x80, 0, 0]);
+        // Its colours, which may be any bytes.
+        gif.extend([0x21, 0xfe, 3, b'x', b'y', b'z']);
+        gif.extend([0x21, 0xf9, 4, 0, 0, 0, 0, 0]);
+        gif.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2]);
+        gif.extend([6, 0x21, 0xfe, 3, b'a', b'b', b'c', 0]);
+        let mut clean = gif.clone();
+        clean.push(0x3b);
+        assert!(scan(&clean).clean());
+        gif.extend([0x21, 0xfe, 5]);
+        gif.extend(b"hello");
+        gif.extend([0, 0x3b]);
+        assert_eq!(scan(&gif).found, vec![("Comment", "hello".to_owned())]);
+    }
+
+    #[test]
+    fn an_exif_comment_in_utf_16_reads_as_written() {
+        for little in [true, false] {
+            let two = |value: u16| {
+                if little {
+                    value.to_le_bytes()
+                } else {
+                    value.to_be_bytes()
+                }
+            };
+            let four = |value: u32| {
+                if little {
+                    value.to_le_bytes()
+                } else {
+                    value.to_be_bytes()
+                }
+            };
+            let mut comment = b"UNICODE\0".to_vec();
+            comment.extend("a cat".encode_utf16().flat_map(two));
+            let mut t = if little {
+                b"II".to_vec()
+            } else {
+                b"MM".to_vec()
+            };
+            t.extend(two(42));
+            t.extend(four(8));
+            for (tag, kind, count, value) in
+                [(0x8769, 4, 1, 26), (0x9286, 7, comment.len() as u32, 44)]
+            {
+                t.extend(two(1));
+                t.extend(two(tag));
+                t.extend(two(kind));
+                t.extend(four(count));
+                t.extend(four(value));
+                t.extend(four(0));
+            }
+            t.extend(&comment);
+            let mut report = Report::default();
+            super::tiff(&t, &mut report);
+            assert_eq!(report.found, vec![("Comment", "a cat".to_owned())]);
+        }
     }
 }

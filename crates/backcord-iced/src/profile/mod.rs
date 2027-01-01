@@ -557,7 +557,7 @@ impl Profiles {
             Event::OpenGroup(room) => {
                 self.save_note(cx);
                 cx.dispatch(Action::CloseProfile);
-                cx.dispatch(Action::SelectRoom(room));
+                cx.dispatch(Action::Open(room));
             }
             Event::More(user) => cx.request(Request::PersonMenu {
                 user,

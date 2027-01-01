@@ -142,11 +142,11 @@ impl Filters {
             month: (today.year(), today.month()),
             too_long: false,
         };
-        let mut words = Vec::new();
+        let mut words: Vec<String> = Vec::new();
         for token in &query.tokens {
             let typed = text[token.start..token.end].trim();
             match &token.kind {
-                search::Kind::Text => words.extend(typed.split_whitespace()),
+                search::Kind::Text => words.extend(typed.split_whitespace().map(str::to_owned)),
                 search::Kind::Key(_) => {}
                 search::Kind::Answer(filter, answer) => match filter {
                     Filter::From => filters.from.push(person(state, typed)),
@@ -155,6 +155,11 @@ impl Filters {
                     Filter::Has => filters.has.push(typed.to_owned()),
                     Filter::AuthorType => filters.authors.push(typed.to_owned()),
                     Filter::Pinned => filters.pinned = Some(typed.eq_ignore_ascii_case("true")),
+                    // A year, a month or a week has no one day to show:
+                    // kept with the words, as typed.
+                    Filter::During if spans_days(typed, answer) => {
+                        words.push(format!("{} {typed}", filter.key()));
+                    }
                     Filter::Before | Filter::After | Filter::During => {
                         if let Some(day) = day_of(*filter, typed, answer) {
                             filters.dates.push((*filter, day));
@@ -163,7 +168,7 @@ impl Filters {
                     // Typed only, which the dialog doesn't show: kept
                     // with the words.
                     Filter::LinkFrom | Filter::FileType | Filter::FileName => {
-                        words.push(&text[token.start - filter.key().len()..token.end]);
+                        words.push(text[token.start - filter.key().len()..token.end].to_owned());
                     }
                 },
             }
@@ -347,6 +352,28 @@ fn capitalized(word: &str) -> String {
     })
 }
 
+/// The day a date answer's snowflake is of, by this computer's clock.
+fn snowflake_day(snowflake: u64) -> Option<NaiveDate> {
+    let ms = (snowflake >> 22) + 1_420_070_400_000;
+    chrono::Local
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|at| at.date_naive())
+}
+
+/// Whether a `during:` answer is longer than a day.
+fn spans_days(typed: &str, answer: &search::Answer) -> bool {
+    if NaiveDate::parse_from_str(typed, "%Y-%m-%d").is_ok() {
+        return false;
+    }
+    let search::Answer::Dates { min, max } = answer else {
+        return false;
+    };
+    let (from, to) = (min.and_then(snowflake_day), max.and_then(snowflake_day));
+    from.zip(to)
+        .is_some_and(|(from, to)| (to - from).num_days() > 1)
+}
+
 /// A date answer as a day: as typed when it's one, else the day its
 /// snowflakes start (the day before an `after:`'s).
 fn day_of(filter: Filter, typed: &str, answer: &search::Answer) -> Option<NaiveDate> {
@@ -356,17 +383,10 @@ fn day_of(filter: Filter, typed: &str, answer: &search::Answer) -> Option<NaiveD
     let search::Answer::Dates { min, max } = answer else {
         return None;
     };
-    let day = |snowflake: u64| {
-        let ms = (snowflake >> 22) + 1_420_070_400_000;
-        chrono::Local
-            .timestamp_millis_opt(ms as i64)
-            .single()
-            .map(|at| at.date_naive())
-    };
     match filter {
-        Filter::Before => max.and_then(day),
-        Filter::After => min.and_then(day).and_then(|day| day.pred_opt()),
-        _ => min.and_then(day),
+        Filter::Before => max.and_then(snowflake_day),
+        Filter::After => min.and_then(snowflake_day).and_then(|day| day.pred_opt()),
+        _ => min.and_then(snowflake_day),
     }
 }
 
@@ -1088,5 +1108,21 @@ mod tests {
         );
         // Unchanged, Apply stays off.
         assert_eq!(filters.filters_text(true), filters.initial);
+    }
+
+    #[test]
+    fn a_span_of_days_stays_as_it_was_written() {
+        let state = AppState::default();
+        for span in ["2025", "week", "month", "october"] {
+            let text = format!("during: {span} cats");
+            let mut filters = Filters::of(&text, &state);
+            filters.has.push("image".into());
+            assert_eq!(
+                filters.search_text(false),
+                format!("has: image during: {span} cats")
+            );
+        }
+        let filters = Filters::of("during: 2025-10-13 cats", &state);
+        assert_eq!(filters.dates.len(), 1);
     }
 }

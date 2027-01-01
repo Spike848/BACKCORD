@@ -280,11 +280,18 @@ pub fn stop(app: &mut App) {
     }
 }
 
-/// After each change: turned off while following, it stops.
+/// After each change: turned off while following, it stops. Turned off
+/// offline, it gives the status back once online again.
 pub fn sync(app: &mut App) {
     let following =
         app.inspect_tools.lyrics.song.is_some() || app.inspect_tools.lyrics.before.is_some();
-    if following && !crate::inspect_tools::on(&app.layout.prefs, InspectTools::LyricStatus) {
+    if crate::inspect_tools::on(&app.layout.prefs, InspectTools::LyricStatus) {
+        return;
+    }
+    if following {
+        stop(app);
+    } else if !crate::chatwin::is_child() && kept_before(app).is_some() {
+        resume(app);
         stop(app);
     }
 }

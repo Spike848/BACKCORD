@@ -26,9 +26,7 @@ pub fn quote(app: &App, item: &str) -> Task<Message> {
     let Some(message) = state.message(item) else {
         return Task::none();
     };
-    let link = crate::theme::rgb(app.theme.mention);
-    let text =
-        crate::markdown::parse(&message.body, &message.mentions, link, item, |_| true).plain();
+    let text = crate::message_page::words(app.ctx(), message);
     let (author, color) = (message.author.clone(), message.color);
     let Some(room) = state.selected.clone() else {
         return Task::none();

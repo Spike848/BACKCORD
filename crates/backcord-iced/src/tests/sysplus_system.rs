@@ -372,3 +372,45 @@ fn keep_awake_in_calls_starts_off_and_keeps_its_settings() {
         Some(false)
     );
 }
+
+/// A search from Safe Mode, with another under way, starts from what was on
+/// before that one: what it had turned off comes back too.
+#[test]
+fn a_search_asked_in_safe_mode_takes_over_the_one_under_way() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::SendQueue(true));
+    set(&mut app, Pref::StereoGuard(true));
+    let before = on(&app);
+    safe(&mut app, Safe::FindCulprit);
+    assert!(on(&app).len() < before.len());
+    crate::layout::flush(folder.path());
+    drop(app);
+
+    let mut app = start(&folder, true);
+    let _ = sysplus_safe::enter(&mut app);
+    safe(&mut app, Safe::FindCulprit);
+    drop(app);
+
+    let mut app = start(&folder, true);
+    let _ = sysplus_safe::boot(&mut app);
+    safe(&mut app, Safe::Cancel);
+    assert_eq!(on(&app), before);
+}
+
+/// Emulate Platforms turned off and on again is on the platform chosen.
+#[test]
+fn emulate_platforms_comes_back_on_the_platform_chosen() {
+    let (mut app, folder) = preview();
+    set(&mut app, Pref::EmulatePlatforms(true));
+    let own = app.layout.prefs.emulated_platform;
+    let other = if own == Some(1) { 2 } else { 1 };
+    set(&mut app, Pref::EmulatedPlatform(other));
+    set(&mut app, Pref::EmulatePlatforms(false));
+    assert_eq!(app.layout.prefs.emulated_platform, Some(0));
+    crate::layout::flush(folder.path());
+    drop(app);
+    let mut app = start(&folder, true);
+    set(&mut app, Pref::EmulatePlatforms(true));
+    assert_eq!(app.layout.prefs.emulated_platform, Some(other));
+    set(&mut app, Pref::EmulatePlatforms(false));
+}

@@ -1713,6 +1713,10 @@ impl App {
         crate::call::popups::person::keep_left_volume(self);
         crate::call::popups::close_popup(self);
         crate::tunnel::give_up();
+        // Plugin Playground's code, kept as its dialog closes.
+        if self.fun_extras.panel == Some(crate::fun_extras::Panel::Playground) {
+            crate::plugin_playground::closed(self);
+        }
         // Undo Send: what it holds goes first, and has a moment to leave.
         if let Some(leaving) = crate::sendguard::quit(self) {
             return leaving;

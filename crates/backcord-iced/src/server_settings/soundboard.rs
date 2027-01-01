@@ -70,13 +70,19 @@ pub(super) enum Source {
 pub(super) fn play(source: Source, volume: u8, cx: &Cx<'_>) -> Task<Message> {
     let volume = cx.layout.audio_volume.unwrap_or(1.0) * f32::from(volume) / 100.0;
     let speaker = cx.state().voice.speaker.clone();
+    let choice = backcord_core::music_preview::choose();
     Task::perform(
         async move {
             let data = match source {
                 Source::Server(id) => plugin_fetch::get_up_to(file(&id), LARGEST).await?,
                 Source::File(path) => read(&path)?,
             };
-            backcord_core::music_preview::play(data.into(), volume, speaker.as_deref());
+            backcord_core::music_preview::play_chosen(
+                choice,
+                data.into(),
+                volume,
+                speaker.as_deref(),
+            );
             Ok::<(), String>(())
         },
         |played: Result<(), String>| match played {

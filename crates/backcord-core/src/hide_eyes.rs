@@ -135,6 +135,10 @@ pub fn picture_path() -> Option<std::path::PathBuf> {
 /// The picture shown in place of the camera's with no face: the file at
 /// `path`, or BACKCORD's mark for none. One that doesn't read is refused.
 pub fn set_picture(path: Option<&std::path::Path>) -> Result<(), String> {
+    // Asked with every setting beside it: the same one isn't read again.
+    if picture_path().as_deref() == path {
+        return Ok(());
+    }
     if let Some(path) = path {
         read_picture(path)?;
     }

@@ -121,6 +121,12 @@ pub fn whispers_asked(text: &str) -> Option<&str> {
         })
 }
 
+thread_local! {
+    /// The Chinese Whispers under way: the conversation and the command.
+    static WHISPERING: std::cell::RefCell<Option<(String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Enter in a Discord conversation's composer with Fun Commands on: the
 /// text rewritten as its command asks, or Chinese Whispers started,
 /// returning what waits for it (the result comes back into the composer,
@@ -143,6 +149,11 @@ pub fn rewrite(app: &App, text: &mut String) -> Option<Task<Message>> {
                 Err(note.to_owned()),
             ))));
         };
+        // Enter again, as nothing shows that it works.
+        let going = Some((room.clone(), asked.clone()));
+        if WHISPERING.replace(going.clone()) == going {
+            return Some(Task::none());
+        }
         let home = crate::translate::sent_target(prefs);
         let said = said.to_owned();
         return Some(Task::perform(
@@ -184,6 +195,18 @@ pub fn sign(app: &App, text: &mut String) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Whispered(room, asked, result) => {
+            let waited = WHISPERING.with_borrow_mut(|going| {
+                let waited = going
+                    .as_ref()
+                    .is_some_and(|(at, command)| *at == room && *command == asked);
+                if waited {
+                    *going = None;
+                }
+                waited
+            });
+            if result.is_ok() && !waited {
+                return Task::none();
+            }
             if app.client.state().selected.as_deref() != Some(room.as_str()) {
                 return Task::none();
             }

@@ -121,6 +121,12 @@ pub fn set_on(root: &Path, key: &str, on: bool) -> std::io::Result<()> {
             layout[TEXT] = Value::Object(serde_json::Map::new());
         }
         layout[TEXT][IRC_PASSWORD] = Value::String(new_password());
+        // As the window writes it: never in the clear, where a key is had.
+        #[cfg(all(feature = "discord", not(test)))]
+        {
+            backcord_discord::kept_secrets::ask();
+            backcord_discord::kept_secrets::seal(&mut layout);
+        }
     }
     let bytes = serde_json::to_vec(&layout).map_err(std::io::Error::other)?;
     crate::layout_file::write(root, &bytes)

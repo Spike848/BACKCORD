@@ -51,6 +51,14 @@ fn nick(nick: Option<&str>) -> Option<&str> {
     nick.filter(|nick| !nick.is_empty())
 }
 
+/// Whether `asked` is `shown` once Discord took its extra spaces out.
+fn same(asked: Option<&str>, shown: Option<&str>) -> bool {
+    match (asked, shown) {
+        (Some(asked), Some(shown)) => asked.split_whitespace().eq(shown.split_whitespace()),
+        (asked, shown) => asked == shown,
+    }
+}
+
 /// The nicknames BACKCORD is setting, and when it last restored one.
 pub(super) struct Keeper {
     /// By server: the nickname on its way, until Discord shows it.
@@ -97,7 +105,7 @@ impl Keeper {
         let own = self
             .expected
             .iter()
-            .position(|(known, wanted)| known == guild && wanted.as_deref() == after);
+            .position(|(known, wanted)| known == guild && same(wanted.as_deref(), after));
         if let Some(own) = own {
             self.expected.remove(own);
             return None;
@@ -182,5 +190,14 @@ mod tests {
                 .is_some(),
             "a minute later"
         );
+    }
+
+    /// Discord makes one space of several.
+    #[test]
+    fn its_own_nickname_with_the_spaces_discord_takes_out_stays() {
+        let mut keeper = Keeper::new();
+        keeper.expect("10", Some("Foo  Bar"));
+        let own = keeper.restore("10", Some("Old"), Some("Foo Bar"), true, 0);
+        assert_eq!(own, None);
     }
 }

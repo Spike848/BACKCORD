@@ -1741,14 +1741,19 @@ impl Settings {
                 cx.keep("show_platforms", on);
             }
             Pref::EmulatePlatforms(on) => {
-                let index = match (on, prefs.emulated_platform.unwrap_or(0)) {
-                    (false, _) => 0,
-                    (true, 0) => extras::own_platform(),
-                    (true, chosen) => chosen,
+                let chosen = prefs.emulated_platform.filter(|chosen| *chosen != 0);
+                // The one chosen is kept for when it's turned on again.
+                let last = chosen.or(prefs.emulated_platform_last);
+                let index = if on {
+                    last.unwrap_or_else(extras::own_platform)
+                } else {
+                    0
                 };
                 prefs.emulated_platform = Some(index);
+                prefs.emulated_platform_last = last;
                 crate::settings::emulate_platform(prefs);
                 cx.keep("emulated_platform", index);
+                cx.keep("emulated_platform_last", last);
             }
             Pref::EmulatedPlatform(index) => {
                 prefs.emulated_platform = Some(index);
@@ -2518,8 +2523,8 @@ impl Settings {
                 let data = prefs
                     .custom_activity_data
                     .get_or_insert_with(Default::default);
+                // Sent once the typing rests (`Typing::CustomActivity`).
                 extras::write_activity(data, field, text);
-                crate::settings::custom_activity(prefs);
                 let kept = prefs.custom_activity_data.clone();
                 cx.keep("custom_activity_data", kept);
             }
@@ -2540,6 +2545,8 @@ impl Settings {
             Pref::MusicPresenceService(_)
             | Pref::MusicPresenceText(..)
             | Pref::MusicPresenceSpotifyFirst(_) => {
+                // Its name and key go out once the typing rests.
+                let typing = matches!(pref, Pref::MusicPresenceText(..));
                 let data = prefs
                     .music_presence_data
                     .get_or_insert_with(Default::default);
@@ -2550,7 +2557,9 @@ impl Settings {
                     Pref::MusicPresenceSpotifyFirst(on) => data.spotify_first = on,
                     _ => {}
                 }
-                music_presence(prefs);
+                if !typing {
+                    music_presence(prefs);
+                }
                 let kept = prefs.music_presence_data.clone();
                 cx.keep("music_presence_data", kept);
             }

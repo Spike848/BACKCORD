@@ -1519,3 +1519,18 @@ fn tab_reaches_the_choices_of_the_filters_dialog() {
         "{met:?}"
     );
 }
+
+/// "See all pinned messages" opens them by the press, not at the window's
+/// left edge.
+#[test]
+fn the_pins_of_a_messages_link_open_where_it_was_pressed() {
+    let (mut app, _folder) = super::writing::in_general(0);
+    app.pressed.set(iced::Point::new(700.0, 400.0));
+    let _ = crate::links::follow_link(
+        &mut app,
+        crate::links::PINS_LINK,
+        iced::Point::new(700.0, 400.0),
+    );
+    assert!(app.client.state().pins.is_some());
+    assert!(app.popovers.right > 300.0, "{}", app.popovers.right);
+}

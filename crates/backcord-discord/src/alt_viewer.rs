@@ -166,9 +166,27 @@ fn join_wait(asked: u32) -> Duration {
 struct Asks {
     count: u32,
     last: Option<Instant>,
+    /// The channel they're for, and its server.
+    into: Option<(String, String)>,
 }
 
 impl Asks {
+    /// Starts over for another channel than they were for, and says so: one
+    /// full says nothing of the next.
+    fn aim(&mut self, guild: &str, channel: &str) -> bool {
+        let same = self
+            .into
+            .as_ref()
+            .is_some_and(|(at, in_it)| at == guild && in_it == channel);
+        if !same {
+            *self = Self {
+                into: Some((guild.to_owned(), channel.to_owned())),
+                ..Self::default()
+            };
+        }
+        !same
+    }
+
     /// Whether to ask to join again: none asked yet, or the wait after the
     /// last one has passed with no answer.
     fn due(&self, now: Instant) -> bool {
@@ -534,6 +552,17 @@ fn spot_at_ready(ready: &Value, streamer: &str) -> Option<Spot> {
         .find_map(|guild| spot_in(guild, streamer))
 }
 
+/// Where the person is once READY_SUPPLEMENTAL came, which says who is in
+/// voice. A place from before this session, `old`, goes when their server
+/// lists them nowhere in it.
+fn spot_after(spot: Option<Spot>, old: bool, supplemental: &Value, streamer: &str) -> Option<Spot> {
+    if !old {
+        return spot.or_else(|| spot_at_ready(supplemental, streamer));
+    }
+    spot_at_ready(supplemental, streamer)
+        .or_else(|| spot.filter(|spot| !guilds_at_ready(supplemental).contains(&spot.guild)))
+}
+
 /// The servers READY says the account is in.
 fn guilds_at_ready(ready: &Value) -> HashSet<String> {
     ready["guilds"]
@@ -850,6 +879,8 @@ async fn follow(
             streaming: true,
         })
         .or_else(|| spot_at_ready(&ready, streamer));
+    // Whether it's from a session before, until this one's voice is known.
+    let mut spot_old = false;
     let mut guilds = guilds_at_ready(&ready);
     let mut seen = Seen::at_ready(&ready, &me);
     log_sessions(&name, &session, &ready["sessions"]);
@@ -973,6 +1004,9 @@ async fn follow(
                         if let Err(error) = onboard(&api, &spot.guild, &spot.channel).await {
                             tracing::info!(error = format!("{error:#}"), "a henchman's onboarding wasn't answered");
                         }
+                    }
+                    if asks.aim(&spot.guild, &spot.channel) {
+                        refused = None;
                     }
                     // In: what it took is logged, and a refusal said
                     // before is over.
@@ -1200,7 +1234,9 @@ async fn follow(
                         }
                         me = data["user"]["id"].as_str().unwrap_or(&me).to_owned();
                         session = data["session_id"].as_str().unwrap_or(&session).to_owned();
-                        spot = spot_at_ready(data, streamer).or(spot.take());
+                        let now = spot_at_ready(data, streamer);
+                        spot_old = now.is_none();
+                        spot = now.or(spot.take());
                         guilds = guilds_at_ready(data);
                         seen = Seen::at_ready(data, &me);
                         here = None;
@@ -1217,9 +1253,8 @@ async fn follow(
                     Event::SessionsReplace => log_sessions(&name, &session, data),
                     Event::ReadySupplemental => {
                         seen.learn_guilds(data);
-                        if spot.is_none() {
-                            spot = spot_at_ready(data, streamer);
-                        }
+                        let old = std::mem::take(&mut spot_old);
+                        spot = spot_after(spot.take(), old, data, streamer);
                     }
                     Event::GuildCreate => {
                         if let Some(id) = data["id"].as_str() {
@@ -1479,5 +1514,37 @@ mod tests {
         );
         assert_eq!(spot_at_ready(&ready, "8"), None);
         assert_eq!(spot_at_ready(&ready, "7").unwrap().key("7"), "guild:3:4:7");
+    }
+
+    #[test]
+    fn a_new_session_looks_for_the_person_again() {
+        let spot = |guild: &str, channel: &str| {
+            Some(Spot {
+                guild: guild.into(),
+                channel: channel.into(),
+                streaming: false,
+            })
+        };
+        let moved = json!({"guilds": [
+            {"id": "1", "voice_states": [{"user_id": "7", "channel_id": "3"}]},
+        ]});
+        let left = json!({"guilds": [{"id": "1", "voice_states": []}]});
+        let after = |old: bool, data: &Value| spot_after(spot("1", "2"), old, data, "7");
+        assert_eq!(after(true, &moved).unwrap().channel, "3");
+        assert_eq!(after(true, &left), None);
+        assert_eq!(after(true, &json!({"guilds": []})), spot("1", "2"));
+        assert_eq!(after(false, &moved), spot("1", "2"), "told of its place");
+        assert_eq!(spot_after(None, false, &moved, "7").unwrap().channel, "3");
+    }
+
+    #[test]
+    fn a_channel_that_refuses_says_nothing_of_the_next() {
+        let mut asks = Asks::default();
+        assert!(asks.aim("1", "2"));
+        asks.count = JOIN_TRIES;
+        asks.last = Some(Instant::now());
+        assert!(!asks.aim("1", "2") && asks.given_up());
+        assert!(asks.aim("1", "3"));
+        assert!(!asks.given_up() && asks.due(Instant::now()));
     }
 }

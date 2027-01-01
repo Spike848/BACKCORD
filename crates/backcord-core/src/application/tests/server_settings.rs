@@ -488,8 +488,13 @@ fn an_icon_is_read_then_saved_and_an_animated_one_takes_level_1() {
 fn guild_page(section: SettingsSection, settings: GuildSettings) -> Application {
     let mut app = managing();
     app.state.discord_online = true;
+    open_guild_page(&mut app, section, settings);
+    app
+}
+
+fn open_guild_page(app: &mut Application, section: SettingsSection, settings: GuildSettings) {
     app.dispatch(Action::OpenServerSettings("discord:10".into()));
-    loaded(&mut app, "Test");
+    loaded(app, "Test");
     assert!(matches!(
         app.dispatch(Action::ServerSettingsSection(section)).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::ServerSettings { section: asked, .. }))]
@@ -500,7 +505,6 @@ fn guild_page(section: SettingsSection, settings: GuildSettings) -> Application 
         section,
         result: Ok(ServerSettingsPage::Guild(settings)),
     });
-    app
 }
 
 /// Engagement's fields of a save.
@@ -2128,4 +2132,75 @@ fn a_late_answer_for_another_page_leaves_the_one_open() {
     });
     let settings = app.state.server_settings.as_ref().unwrap();
     assert!(settings.page.is_some() && settings.saving);
+}
+
+/// The settings closed with a save on its way, and opened again: its answer
+/// was taken for the next save's, whose own was then ignored.
+#[test]
+fn a_save_left_behind_answers_for_no_later_one() {
+    let mut app = guild_page(SettingsSection::Engagement, GuildSettings::default());
+    let choose = |app: &mut Application, choice| {
+        app.dispatch(Action::ChooseServerSetting(SettingsChoice::Notifications(
+            choice,
+        )));
+        assert_eq!(app.dispatch(Action::SaveServerSettings).len(), 1);
+    };
+    let answer = |app: &mut Application, error: &str| {
+        app.apply(Event::ServerSettingsSaved {
+            server: "discord:10".into(),
+            result: Err(error.into()),
+        });
+    };
+    choose(&mut app, 1);
+    for _ in 0..3 {
+        app.dispatch(Action::CloseServerSettings);
+    }
+    assert!(app.state.server_settings.is_none());
+    open_guild_page(
+        &mut app,
+        SettingsSection::Engagement,
+        GuildSettings::default(),
+    );
+    choose(&mut app, 1);
+    answer(&mut app, "the first's");
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(settings.saving && settings.error.is_none());
+    answer(&mut app, "its own");
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving);
+    assert_eq!(settings.error.as_deref(), Some("its own"));
+}
+
+/// A role made says so otherwise than a save: left behind, it took the next
+/// save's answer for its own.
+#[test]
+fn a_role_left_in_the_making_answers_for_no_save() {
+    let role = crate::chat::RoleDetail {
+        id: "77".into(),
+        ..Default::default()
+    };
+    let mut app = guild_page(SettingsSection::Engagement, GuildSettings::default());
+    app.state.server_settings.as_mut().unwrap().saving = true;
+    for _ in 0..3 {
+        app.dispatch(Action::CloseServerSettings);
+    }
+    assert!(app.state.server_settings.is_none());
+    open_guild_page(
+        &mut app,
+        SettingsSection::Engagement,
+        GuildSettings::default(),
+    );
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::Notifications(
+        1,
+    )));
+    assert_eq!(app.dispatch(Action::SaveServerSettings).len(), 1);
+    app.role_made("discord:10", role, true);
+    assert!(app.state.server_settings.as_ref().unwrap().saving);
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Err("its own".into()),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving);
+    assert_eq!(settings.error.as_deref(), Some("its own"));
 }

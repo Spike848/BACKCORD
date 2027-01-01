@@ -12,6 +12,9 @@ fn typed(typing: Typing, cx: &mut Cx<'_>) {
             cx.dispatch(Action::AutoVoiceStatus(wanted));
         }
         Typing::Presence => pages::presence_plugins::apply(&cx.layout.prefs),
+        Typing::MusicPresence => crate::settings::music_presence(&cx.layout.prefs),
+        Typing::CustomActivity => crate::settings::custom_activity(&cx.layout.prefs),
+        Typing::MermaidServer => crate::mermaid::hold(false),
     }
 }
 
@@ -68,8 +71,10 @@ impl Settings {
         *count += 1;
         crate::after(
             match typing {
-                Typing::VoiceStatus => Duration::from_millis(1500),
-                Typing::Presence => Duration::from_secs(3),
+                Typing::VoiceStatus | Typing::CustomActivity | Typing::MermaidServer => {
+                    Duration::from_millis(1500)
+                }
+                Typing::Presence | Typing::MusicPresence => Duration::from_secs(3),
             },
             Message::Settings(Event::Typed(typing, *count)),
         )
@@ -808,6 +813,15 @@ impl Settings {
                     pages::Pref::Presence(pages::presence_plugins::Setting::Text(..)) => {
                         Some(Typing::Presence)
                     }
+                    pages::Pref::MusicPresenceText(..) => Some(Typing::MusicPresence),
+                    pages::Pref::CustomActivityText(..) => Some(Typing::CustomActivity),
+                    pages::Pref::ReplyExtras(pages::reply_extras_page::Setting::Text(
+                        pages::reply_extras_page::MERMAID_SERVER,
+                        _,
+                    )) => {
+                        crate::mermaid::hold(true);
+                        Some(Typing::MermaidServer)
+                    }
                     _ => None,
                 };
                 self.pref(pref, cx);
@@ -824,6 +838,12 @@ impl Settings {
                 let now = self.typed[typing as usize];
                 if now == count || now == 0 {
                     typed(typing, cx);
+                    if matches!(typing, Typing::CustomActivity)
+                        && self.extra == Some(pages::Extra::CustomActivity)
+                    {
+                        self.show_activity(cx);
+                        cx.touch();
+                    }
                 }
             }
             Event::PickSound(index) => {
@@ -979,7 +999,7 @@ impl Settings {
                 pages::apply_virtual_camera(cx);
             }
             Event::OpenRoom(room) => {
-                cx.dispatch(backcord_core::application::Action::SelectRoom(room));
+                cx.dispatch(backcord_core::application::Action::Open(room));
                 return Task::done(Message::Settings(Event::Close));
             }
             Event::FakeTypingTick => {

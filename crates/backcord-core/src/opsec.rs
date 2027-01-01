@@ -265,17 +265,25 @@ fn tidy(text: &str, sentence: &mut bool) -> String {
                 while i + 1 < chars.len() && matches!(chars[i + 1], ' ' | '\t') {
                     i += 1;
                 }
-                let next = chars.get(i + 1);
-                if !next.is_some_and(|next| ",.!?".contains(*next)) || out.is_empty() {
+                let mark = |c: &&char| ",.!?".contains(**c);
+                let marks = chars[i + 1..].iter().take_while(mark).count();
+                // A word may start with one, as .env and !help do.
+                let ends = chars
+                    .get(i + 1 + marks)
+                    .is_none_or(|after| after.is_whitespace());
+                if marks == 0 || !ends || out.is_empty() {
                     out.push(' ');
                 }
             }
             '!' | '?' | ',' => {
+                let apart = out.chars().next_back().is_none_or(char::is_whitespace);
                 out.push(c);
                 while chars.get(i + 1) == Some(&c) {
                     i += 1;
                 }
-                if c != ',' {
+                // One a word starts with, as in !help, ends no sentence.
+                let starts = apart && chars.get(i + 1).is_some_and(|next| next.is_alphanumeric());
+                if c != ',' && !starts {
                     *sentence = true;
                 }
             }
@@ -378,5 +386,12 @@ mod tests {
             corrected("Già fatto."),
             std::borrow::Cow::Borrowed(_)
         ));
+    }
+
+    #[test]
+    fn a_word_that_starts_with_a_mark_stays_apart() {
+        assert_eq!(corrected("open the .env file"), "Open the .env file");
+        assert_eq!(corrected("type !help now"), "Type !help now");
+        assert_eq!(corrected("wait ... what"), "Wait... what");
     }
 }

@@ -39,11 +39,16 @@ const KEPT: usize = 24;
 const AT_ONCE: usize = 4;
 const WIDEST: f32 = 520.0;
 const TALLEST: f32 = 640.0;
+/// How many times one that wasn't drawn is asked for again, and how long
+/// after the first time; twice as long after each.
+const TRIES: u8 = 4;
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 /// The largest side of a picture taken.
 const SIDE: u32 = 4096;
 
 enum Diagram {
-    Asking,
+    /// On its way, after this many that failed.
+    Asking(u8),
     Drawn {
         picture: Handle,
         width: u32,
@@ -51,7 +56,16 @@ enum Diagram {
         /// The picture's address, which a click opens.
         address: String,
     },
-    Failed(String),
+    /// Why, when, and how many times it failed.
+    Failed(String, std::time::Instant, u8),
+}
+
+impl Diagram {
+    /// Whether one that failed is to be asked for again.
+    fn due(&self) -> bool {
+        matches!(self, Diagram::Failed(_, at, times)
+            if *times <= TRIES && at.elapsed() >= AGAIN * (1 << (times - 1)))
+    }
 }
 
 #[derive(Default)]
@@ -60,10 +74,18 @@ struct Diagrams {
     known: VecDeque<(u64, Diagram)>,
     /// What the messages loaded were when they were last read for blocks.
     read: u64,
+    /// The server's address is being typed: nothing is asked of one half
+    /// written.
+    held: bool,
 }
 
 thread_local! {
     static DIAGRAMS: RefCell<Diagrams> = RefCell::default();
+}
+
+/// Holds what's asked for while the server's address is typed, or lets it go.
+pub fn hold(held: bool) {
+    DIAGRAMS.with_borrow_mut(|diagrams| diagrams.held = held);
 }
 
 /// The `mermaid` blocks' code in a message's text, each trimmed.
@@ -201,13 +223,21 @@ fn choose<'a>(
             }
             shown.push(key);
         }
-        if diagrams.known.iter().all(|(known, _)| *known != key)
+        let known = diagrams.known.iter();
+        if known
+            .filter(|(_, diagram)| !diagram.due())
+            .all(|(known, _)| *known != key)
             && wanted.iter().all(|(known, _)| *known != key)
         {
             wanted.push((key, code));
         }
     }
     for (key, _) in &wanted {
+        let failed = diagrams.known.iter().position(|(known, _)| known == key);
+        let times = match failed.and_then(|at| diagrams.known.remove(at)) {
+            Some((_, Diagram::Failed(_, _, times))) => times,
+            _ => 0,
+        };
         if diagrams.known.len() >= KEPT {
             // The oldest of those not kept: there's one, as fewer than
             // [KEPT] kept ones are known with this one not yet.
@@ -218,7 +248,7 @@ fn choose<'a>(
                 .unwrap_or(0);
             diagrams.known.remove(old);
         }
-        diagrams.known.push_back((*key, Diagram::Asking));
+        diagrams.known.push_back((*key, Diagram::Asking(times)));
     }
     wanted
 }
@@ -245,9 +275,10 @@ pub fn sync(app: &App) -> Task<Message> {
         let asking = diagrams
             .known
             .iter()
-            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking))
+            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking(_)))
             .count();
-        if diagrams.read == read && asking == 0 {
+        let due = diagrams.known.iter().any(|(_, diagram)| diagram.due());
+        if diagrams.held || diagrams.read == read && asking == 0 && !due {
             return Vec::new();
         }
         diagrams.read = read;
@@ -289,7 +320,13 @@ pub fn came(key: u64, address: String, came: Result<Frame, String>) {
                 height: frame.height,
                 address,
             },
-            Err(error) => Diagram::Failed(error),
+            Err(error) => {
+                let before = match diagram {
+                    Diagram::Asking(times) => *times,
+                    _ => 0,
+                };
+                Diagram::Failed(error, std::time::Instant::now(), before + 1)
+            }
         };
     });
 }
@@ -310,8 +347,8 @@ pub fn under<'a>(ctx: Ctx<'a>, message: &ChatMessage) -> Vec<Element<'a, Message
                 let key = key(prefs, code);
                 let (_, diagram) = diagrams.known.iter().find(|(known, _)| *known == key)?;
                 Some(match diagram {
-                    Diagram::Asking => small(tr("Drawing the diagram...").to_owned()),
-                    Diagram::Failed(error) => {
+                    Diagram::Asking(_) => small(tr("Drawing the diagram...").to_owned()),
+                    Diagram::Failed(error, ..) => {
                         small(t(format!("Diagram not drawn: {}", t(error.clone()))))
                     }
                     Diagram::Drawn {
@@ -360,7 +397,7 @@ pub fn asking() -> Vec<u64> {
         diagrams
             .known
             .iter()
-            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking))
+            .filter(|(_, diagram)| matches!(diagram, Diagram::Asking(_)))
             .map(|(key, _)| *key)
             .collect()
     })
@@ -383,7 +420,7 @@ mod tests {
     /// On the CPU, which the tests draw with, a picture is BGRA.
     #[test]
     fn a_diagram_keeps_its_colours() {
-        DIAGRAMS.with_borrow_mut(|diagrams| diagrams.known.push_back((7, Diagram::Asking)));
+        DIAGRAMS.with_borrow_mut(|diagrams| diagrams.known.push_back((7, Diagram::Asking(0))));
         let frame = Frame {
             width: 1,
             height: 1,
@@ -442,7 +479,7 @@ mod tests {
             asked.extend(wanted.iter().map(|(key, _)| *key));
             // Each answer comes before the next read.
             for (_, diagram) in &mut diagrams.known {
-                *diagram = Diagram::Failed(String::new());
+                *diagram = Diagram::Failed(String::new(), std::time::Instant::now(), 1);
             }
         }
         asked.sort_unstable();
@@ -464,5 +501,23 @@ mod tests {
         .expect("a PNG");
         let read = picture(&png).expect("read");
         assert_eq!((read.width, read.height, read.rgba.len()), (2, 1, 8));
+    }
+
+    #[test]
+    fn a_diagram_that_failed_is_asked_for_again_later_and_not_for_ever() {
+        let mut diagrams = Diagrams::default();
+        let asked = |diagrams: &mut Diagrams| choose(diagrams, 0, [(7, "pie")].into_iter()).len();
+        assert_eq!(asked(&mut diagrams), 1);
+        let Some(long_ago) = std::time::Instant::now().checked_sub(AGAIN * 2) else {
+            return;
+        };
+        diagrams.known[0].1 = Diagram::Failed("no".into(), std::time::Instant::now(), 1);
+        assert_eq!(asked(&mut diagrams), 0, "not at once");
+        diagrams.known[0].1 = Diagram::Failed("no".into(), long_ago, 1);
+        assert_eq!(asked(&mut diagrams), 1);
+        assert_eq!(diagrams.known.len(), 1);
+        assert!(matches!(diagrams.known[0].1, Diagram::Asking(1)));
+        diagrams.known[0].1 = Diagram::Failed("no".into(), long_ago, TRIES + 1);
+        assert_eq!(asked(&mut diagrams), 0, "given up");
     }
 }

@@ -25,8 +25,11 @@ use crate::{
     ready::{Access, Server},
 };
 
-/// The nonce of the chunks that answer a list's request.
-const NONCE: &str = "botlogin-list";
+/// What the nonce of the chunks that answer a list's request starts with,
+/// then the request's number.
+pub(super) const NONCE: &str = "botlogin-list";
+/// How many servers' lists are kept besides the one on screen.
+const PAST: usize = 3;
 /// The most members kept of a server: past it, only those around, as the
 /// list shows 300 rows and the offline come last.
 const MOST: usize = 2000;
@@ -43,10 +46,57 @@ pub(super) struct BotMembers {
     presences: HashMap<String, Value>,
     /// Every chunk arrived.
     whole: bool,
+    /// They came over HTTP, without presences, or none did.
+    over_http: bool,
     asked: Option<Instant>,
+    /// The nonce of the request under way, and how many were made.
+    nonce: String,
+    requests: u64,
+    /// The lists of the servers seen before, whole, newest first: asked for
+    /// again while Discord holds requests back, they'd come without
+    /// presences, everyone offline.
+    past: Vec<Self>,
 }
 
 impl BotMembers {
+    /// Goes to `guild`'s list, the one kept or a new one.
+    fn turn(&mut self, guild: &str) {
+        if self.guild.as_deref() == Some(guild) {
+            return;
+        }
+        let requests = self.requests;
+        let mut past = std::mem::take(&mut self.past);
+        let next = past
+            .iter()
+            .position(|kept| kept.guild.as_deref() == Some(guild))
+            .map(|at| past.remove(at))
+            .unwrap_or_else(|| Self {
+                guild: Some(guild.to_owned()),
+                ..Self::default()
+            });
+        let was = std::mem::replace(self, next);
+        if was.whole && !was.over_http {
+            past.insert(0, was);
+            past.truncate(PAST);
+        }
+        self.past = past;
+        self.requests = requests;
+    }
+
+    /// Numbers a request: an earlier one's chunks are then nobody's.
+    fn number(&mut self) -> String {
+        self.requests += 1;
+        self.nonce = format!("{NONCE}-{}", self.requests);
+        self.nonce.clone()
+    }
+
+    /// Whether a chunk is of the request under way.
+    fn awaits(&self, data: &Value) -> bool {
+        !self.whole
+            && data["guild_id"].as_str() == self.guild.as_deref()
+            && data["nonce"].as_str() == Some(&self.nonce)
+    }
+
     /// Shows the list on screen from the members kept, or asks for them.
     /// Chunks asked over HTTP come back through `answers`.
     pub(super) async fn show(
@@ -60,12 +110,7 @@ impl BotMembers {
         let Some((guild, channel, readers)) = lists.showing() else {
             return Ok(false);
         };
-        if self.guild.as_deref() != Some(guild.as_str()) {
-            *self = Self {
-                guild: Some(guild.clone()),
-                ..Self::default()
-            };
-        }
+        self.turn(&guild);
         if self.whole {
             return Ok(self.lay_out(tracker, lists, &guild, &channel, &readers));
         }
@@ -85,14 +130,15 @@ impl BotMembers {
         self.members.clear();
         self.presences.clear();
         let presences = intents & intent::GUILD_PRESENCES != 0;
+        let nonce = self.number();
         if !again
             && gateway
-                .request_all_members(&guild, presences, NONCE)
+                .request_all_members(&guild, presences, &nonce)
                 .await?
         {
             return Ok(false);
         }
-        tokio::spawn(over_http(api.clone(), guild, answers.clone()));
+        tokio::spawn(over_http(api.clone(), guild, nonce, answers.clone()));
         Ok(false)
     }
 
@@ -105,10 +151,10 @@ impl BotMembers {
         lists: &mut MemberLists,
         data: &Value,
     ) -> Option<bool> {
-        if data["nonce"] != NONCE {
+        if !data["nonce"].as_str()?.starts_with(NONCE) {
             return None;
         }
-        if data["guild_id"].as_str() != self.guild.as_deref() || self.whole {
+        if !self.awaits(data) {
             return Some(false);
         }
         for presence in data["presences"].as_array().into_iter().flatten() {
@@ -130,6 +176,7 @@ impl BotMembers {
             return Some(false);
         }
         self.whole = true;
+        self.over_http = data["over_http"] == true;
         let (guild, channel, readers) = lists.showing()?;
         Some(self.lay_out(tracker, lists, &guild, &channel, &readers))
     }
@@ -139,6 +186,9 @@ impl BotMembers {
     /// without, each view brought back the first fetch's statuses and left
     /// out who joined since.
     pub(super) fn note(&mut self, event: &Event, data: &Value) {
+        for kept in &mut self.past {
+            kept.note(event, data);
+        }
         if !self.whole || data["guild_id"].as_str() != self.guild.as_deref() {
             return;
         }
@@ -179,14 +229,15 @@ impl BotMembers {
         api: &Arc<Api>,
         answers: &mpsc::UnboundedSender<Value>,
     ) {
-        if data["meta"]["nonce"] != NONCE || self.whole {
+        if self.whole || data["meta"]["nonce"].as_str() != Some(&self.nonce) {
             return;
         }
         let Some(guild) = self.guild.clone() else {
             return;
         };
         self.asked = Some(Instant::now());
-        tokio::spawn(over_http(api.clone(), guild, answers.clone()));
+        let nonce = self.nonce.clone();
+        tokio::spawn(over_http(api.clone(), guild, nonce, answers.clone()));
     }
 
     fn around(&self, user: &str) -> bool {
@@ -222,7 +273,12 @@ impl BotMembers {
 
 /// A server's members over HTTP, a thousand a page up to [`MOST`], sent as
 /// one chunk; an empty one when Discord refuses, so the list stops waiting.
-async fn over_http(api: Arc<Api>, guild: String, answers: mpsc::UnboundedSender<Value>) {
+async fn over_http(
+    api: Arc<Api>,
+    guild: String,
+    nonce: String,
+    answers: mpsc::UnboundedSender<Value>,
+) {
     let mut members: Vec<Value> = Vec::new();
     loop {
         let after = members
@@ -246,13 +302,18 @@ async fn over_http(api: Arc<Api>, guild: String, answers: mpsc::UnboundedSender<
             break;
         }
     }
-    let _ = answers.send(json!({
+    let _ = answers.send(http_answer(&guild, &nonce, members));
+}
+
+fn http_answer(guild: &str, nonce: &str, members: Vec<Value>) -> Value {
+    json!({
         "guild_id": guild,
         "members": members,
         "chunk_index": 0,
         "chunk_count": 1,
-        "nonce": NONCE,
-    }));
+        "nonce": nonce,
+        "over_http": true,
+    })
 }
 
 /// The GUILD_MEMBER_LIST_UPDATE that syncs a channel's list from a
@@ -436,5 +497,55 @@ mod tests {
         let update = rows("1", "6", "staff", Some(&server), &members, &presences);
         assert_eq!(update["member_count"], 1);
         assert_eq!(update["ops"][0]["items"][1]["member"]["user"]["id"], "22");
+    }
+
+    #[test]
+    fn a_servers_list_is_kept_while_another_shows() {
+        let mut bot = BotMembers::default();
+        bot.turn("1");
+        bot.whole = true;
+        bot.presences
+            .insert("20".into(), json!({"status": "online"}));
+        bot.turn("2");
+        assert!(bot.presences.is_empty() && !bot.whole);
+        let gone = json!({"guild_id": "1", "user": {"id": "20"}, "status": "offline"});
+        bot.note(&Event::PresenceUpdate, &gone);
+        bot.turn("1");
+        assert!(bot.whole);
+        assert_eq!(bot.presences["20"]["status"], "offline", "kept current");
+    }
+
+    /// The end of a first request's chunks made the second's list whole.
+    #[test]
+    fn an_earlier_requests_chunks_are_not_taken() {
+        let mut bot = BotMembers::default();
+        bot.turn("1");
+        let first = bot.number();
+        bot.turn("2");
+        bot.number();
+        bot.turn("1");
+        let second = bot.number();
+        let chunk = |nonce: &str| json!({"guild_id": "1", "nonce": nonce});
+        assert!(!bot.awaits(&chunk(&first)));
+        assert!(bot.awaits(&chunk(&second)));
+    }
+
+    /// Over HTTP nobody has a status, and a refusal lists nobody: kept, such
+    /// a list showed everyone offline until the session ended.
+    #[tokio::test]
+    async fn a_list_got_over_http_is_asked_for_again() {
+        let mut bot = BotMembers::default();
+        bot.turn("1");
+        let nonce = bot.number();
+        let answer = http_answer("1", &nonce, vec![member("20", "amy", &[])]);
+        let tracker = Tracker::from_ready("1".into(), &json!({}), Default::default());
+        let live = tokio::sync::broadcast::channel(1).0;
+        let online = crate::member_list::Presence::Online;
+        let mut lists = MemberLists::new(vec![], live, Default::default(), online);
+        bot.chunk(&tracker, &mut lists, &answer);
+        assert!(bot.whole, "shown meanwhile");
+        bot.turn("2");
+        bot.turn("1");
+        assert!(!bot.whole);
     }
 }

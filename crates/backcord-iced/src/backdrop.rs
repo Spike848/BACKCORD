@@ -622,15 +622,19 @@ fn capture(app: &mut App) -> Task<Message> {
     if app.backdrop.capturing || crate::look_extras::made_clear() {
         return Task::none();
     }
-    app.backdrop.capturing = true;
     if backcord_iced_kit::renderer::gpu() {
+        app.backdrop.capturing = true;
         return capture_frame(app.shell.frame);
     }
+    // This one: the last opened may be a call's or a panel's.
+    let Some(window) = app.shell.window else {
+        return Task::none();
+    };
+    app.backdrop.capturing = true;
     // A frame later: the window drawn again without what's over it, or
     // something already open over it (Settings) would be taken in it.
     Task::perform(async { tokio::time::sleep(CAPTURE_AFTER).await }, |()| ())
-        .then(|()| iced::window::latest())
-        .and_then(iced::window::screenshot)
+        .then(move |()| iced::window::screenshot(window))
         .map(|shot| message(Event::Shot(shot)))
 }
 

@@ -10,11 +10,17 @@
 //! RPC Mirror shares the game one account shows with the others signed in
 //! here (Account Windows): an account showing none shows another's. The
 //! local RPC server only answers one of them, so a game's Rich Presence
-//! reaches them all.
+//! reaches them all. Each account's window is a BACKCORD of its own, so while
+//! it's on each leaves what it shows in its data folder ([`MIRROR`]), and looks
+//! for the others' there.
 
-use std::sync::{
-    Arc, LazyLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -125,6 +131,141 @@ type Shared = Vec<(u64, Arc<Value>)>;
 static SHARED: LazyLock<watch::Sender<Shared>> = LazyLock::new(|| watch::channel(Vec::new()).0);
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// The place in [`SHARED`] of what another BACKCORD on this computer shows.
+const ELSEWHERE: u64 = u64::MAX;
+/// What an account shows, in its window's data folder.
+const MIRROR: &str = "rpc-mirror.json";
+/// How often the others' are looked at, how often one's own is written again
+/// to say it still runs, and after how long one that wasn't is of a window
+/// that closed.
+const LOOK: Duration = Duration::from_secs(3);
+const ALIVE: Duration = Duration::from_secs(20);
+const GONE: Duration = Duration::from_secs(60);
+/// The largest taken.
+const LARGEST: u64 = 64 * 1024;
+
+/// This window's data folder, and the main window's, which holds those of
+/// the accounts' windows in `windows`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Folders {
+    own: PathBuf,
+    main: PathBuf,
+}
+
+static FOLDERS: LazyLock<watch::Sender<Option<Folders>>> = LazyLock::new(|| watch::channel(None).0);
+
+/// Says where RPC Mirror finds the other accounts' windows.
+pub fn set_folders(own: PathBuf, main: PathBuf) {
+    FOLDERS.send_replace(Some(Folders { own, main }));
+}
+
+impl Folders {
+    /// The other windows' folders, the main one's first.
+    fn others(&self) -> Vec<PathBuf> {
+        let windows = std::fs::read_dir(self.main.join("windows"));
+        let mut others: Vec<PathBuf> = windows
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        others.sort();
+        others.insert(0, self.main.clone());
+        others.retain(|folder| *folder != self.own);
+        others
+    }
+
+    /// Leaves `mine` for the others, or takes it away.
+    fn leave(&self, mine: Option<&Value>) {
+        let place = self.own.join(MIRROR);
+        let left = match mine {
+            // Whole or not there, for who reads it meanwhile.
+            Some(mine) => {
+                let beside = self.own.join("rpc-mirror.tmp");
+                std::fs::write(&beside, mine.to_string())
+                    .and_then(|()| std::fs::rename(&beside, &place))
+            }
+            None => std::fs::remove_file(&place),
+        };
+        if let Err(error) = left
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!(%error, "the other accounts won't show this one's activity");
+        }
+    }
+
+    /// What the first of the others that shows one does.
+    fn seen(&self) -> Option<Value> {
+        self.others().iter().find_map(|folder| shown_in(folder))
+    }
+}
+
+/// What the window on `folder` shows, while it runs.
+fn shown_in(folder: &Path) -> Option<Value> {
+    let place = folder.join(MIRROR);
+    let file = std::fs::metadata(&place).ok()?;
+    let old = file.modified().ok()?.elapsed().unwrap_or_default() >= GONE;
+    if old || file.len() > LARGEST {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&std::fs::read(&place).ok()?)
+        .ok()
+        .filter(Value::is_object)
+}
+
+/// While RPC Mirror is on, leaves what this BACKCORD's account shows for the
+/// others' windows and takes theirs in.
+async fn exchange() {
+    let mut editing = EDITING.subscribe();
+    let mut folders = FOLDERS.subscribe();
+    let mut shared = SHARED.subscribe();
+    // What's in the file, and since when.
+    let mut left: Option<(Folders, Arc<Value>, Instant)> = None;
+    loop {
+        let on = editing.borrow_and_update().mirror;
+        let among = folders.borrow_and_update().clone().filter(|_| on);
+        let mine = shared
+            .borrow_and_update()
+            .iter()
+            .find(|(place, _)| *place != ELSEWHERE)
+            .map(|(_, activity)| activity.clone());
+        let Some(among) = among else {
+            if let Some((before, ..)) = left.take() {
+                before.leave(None);
+            }
+            share(ELSEWHERE, None);
+            tokio::select! {
+                Ok(()) = editing.changed() => {}
+                Ok(()) = folders.changed() => {}
+                else => return,
+            }
+            continue;
+        };
+        let stands = match (&left, &mine) {
+            (Some((_, before, since)), Some(mine)) => before == mine && since.elapsed() < ALIVE,
+            (None, None) => true,
+            _ => false,
+        };
+        let (here, written) = (among.clone(), mine.clone());
+        let seen = tokio::task::spawn_blocking(move || {
+            if !stands {
+                here.leave(written.as_deref());
+            }
+            here.seen()
+        });
+        let seen = seen.await.ok().flatten().map(Arc::new);
+        if !stands {
+            left = mine.map(|mine| (among, mine, Instant::now()));
+        }
+        share(ELSEWHERE, seen.as_ref());
+        tokio::select! {
+            () = tokio::time::sleep(LOOK) => {}
+            Ok(()) = editing.changed() => {}
+            Ok(()) = shared.changed() => {}
+        }
+    }
+}
+
 fn share(place: u64, mine: Option<&Arc<Value>>) {
     SHARED.send_if_modified(|shared| {
         let at = shared.iter().position(|(kept, _)| *kept == place);
@@ -151,13 +292,19 @@ fn share(place: u64, mine: Option<&Arc<Value>>) {
 /// none and RPC Mirror is on, until the receiver goes.
 pub(crate) fn start(own: watch::Receiver<Activity>) -> watch::Receiver<Activity> {
     let (shown, receiver) = watch::channel(own.borrow().clone());
-    tokio::spawn(follow(
+    let follows = follow(
         own,
         EDITING.subscribe(),
         SHARED.subscribe(),
         NEXT.fetch_add(1, Ordering::Relaxed),
         shown,
-    ));
+    );
+    tokio::spawn(async {
+        tokio::select! {
+            () = follows => {}
+            () = exchange() => {}
+        }
+    });
     receiver
 }
 
@@ -268,5 +415,40 @@ mod tests {
         assert_eq!(out.borrow_and_update().as_ref(), Some(&mine));
         drop(out);
         worker.await.unwrap();
+    }
+
+    /// Each account's window is a program of its own: what one shows reaches
+    /// the others through its folder, until it shows none or closes.
+    #[test]
+    fn what_an_accounts_window_shows_reaches_the_others() {
+        let main = tempfile::tempdir().expect("a folder");
+        let folders = |own: PathBuf| {
+            std::fs::create_dir_all(&own).expect("its folder");
+            Folders {
+                own,
+                main: main.path().to_owned(),
+            }
+        };
+        let first = folders(main.path().to_owned());
+        let second = folders(main.path().join("windows").join("7"));
+        let third = folders(main.path().join("windows").join("8"));
+        let game = json!({"name": "Chess", "type": 0});
+        second.leave(Some(&game));
+        assert_eq!(first.seen(), Some(game.clone()));
+        assert_eq!(third.seen(), Some(game.clone()));
+        assert_eq!(second.seen(), None, "not its own");
+        // One that closed without taking it away.
+        let left = second.own.join(MIRROR);
+        let file = std::fs::File::options().write(true).open(&left);
+        let before = std::time::SystemTime::now() - GONE;
+        file.and_then(|file| file.set_modified(before))
+            .expect("made old");
+        assert_eq!(first.seen(), None);
+        second.leave(Some(&game));
+        assert_eq!(first.seen(), Some(game));
+        second.leave(None);
+        assert_eq!(first.seen(), None);
+        std::fs::write(&left, "[").expect("written");
+        assert_eq!(first.seen(), None);
     }
 }

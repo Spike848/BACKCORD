@@ -86,6 +86,7 @@ fn wanted(app: &App) -> Option<String> {
         || !app.shell.focused
         || !is_on(&app.layout.prefs, WaysAround::ChannelPeek)
         || !at_the_chats(app)
+        || app.stream_hidden()
     {
         return None;
     }

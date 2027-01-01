@@ -133,19 +133,24 @@ pub fn host(link: &str) -> &str {
 /// The web addresses written in Markdown, in order, but those in code,
 /// which Discord shows as typed.
 pub fn web_addresses(markdown: &str) -> Vec<&str> {
-    let urls = addresses(markdown);
-    if urls.is_empty() {
-        return Vec::new();
-    }
-    let code = crate::blocks::code_ranges(markdown);
-    urls.into_iter()
-        .filter(|url| {
+    outside_code(markdown)
+        .into_iter()
+        .map(|url| &markdown[url])
+        .collect()
+}
+
+/// Where the web addresses in `markdown` are, but those in code.
+fn outside_code(markdown: &str) -> Vec<Range<usize>> {
+    let mut urls = addresses(markdown);
+    if !urls.is_empty() {
+        let code = crate::blocks::code_ranges(markdown);
+        urls.retain(|url| {
             !code
                 .iter()
                 .any(|skip| skip.start < url.end && url.start < skip.end)
-        })
-        .map(|url| &markdown[url])
-        .collect()
+        });
+    }
+    urls
 }
 
 /// How long the web address at the start of `text` is, as Discord's client
@@ -385,7 +390,7 @@ pub fn sent(text: &str, untrack: bool, embed: bool) -> Cow<'_, str> {
 pub fn embeddable(text: &str) -> Cow<'_, str> {
     let mut changed = String::new();
     let mut copied = 0;
-    for range in addresses(text) {
+    for range in outside_code(text) {
         let Some(link) = embeddable_link(&text[range.clone()]) else {
             continue;
         };
@@ -431,7 +436,7 @@ fn embeddable_link(address: &str) -> Option<String> {
 pub fn without_tracking(text: &str) -> Cow<'_, str> {
     let mut clean = String::new();
     let mut copied = 0;
-    for range in addresses(text) {
+    for range in outside_code(text) {
         let Some(link) = untracked(&text[range.clone()]) else {
             continue;
         };
@@ -843,5 +848,22 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(plain_with_links(&text).unwrap().len(), text.len() * 2 - 6);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn links_in_code_go_as_typed() {
+        let link = "https://example.com/?utm_source=test";
+        for code in [
+            format!("```\ncurl {link}\n```"),
+            format!("use `curl {link}` then"),
+        ] {
+            assert_eq!(without_tracking(&code), code);
+        }
+        assert_eq!(
+            without_tracking(&format!("`{link}` {link}")),
+            format!("`{link}` https://example.com/")
+        );
+        let post = "`https://x.com/a/status/1`";
+        assert_eq!(embeddable(post), post);
     }
 }

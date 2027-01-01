@@ -248,3 +248,21 @@ fn a_day_written_in_the_search_box_is_jumped_to() {
     assert!(asked(&app));
     assert!(!app.searching.dating && !app.searching.jumping);
 }
+
+/// A picture of a message, and its page, leave its spoilers covered as the
+/// chat does.
+#[test]
+fn a_message_drawn_to_send_keeps_its_spoilers_covered() {
+    let (mut app, _folder) = super::preview();
+    let said = backcord_core::chat::ChatMessage {
+        item: "s0".into(),
+        body: "the killer is ||Bob||".into(),
+        ..Default::default()
+    };
+    let words = crate::message_page::words(app.ctx(), &said);
+    assert!(words.starts_with("the killer is "), "{words}");
+    assert!(!words.contains("Bob"), "{words}");
+    app.layout.prefs.spoilers = 2;
+    let words = crate::message_page::words(app.ctx(), &said);
+    assert_eq!(words, "the killer is Bob");
+}

@@ -71,8 +71,12 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         return Task::batch([iced::clipboard::write(copied.to_owned()), app.sync()]);
     }
     if link == PINS_LINK {
-        app.client.dispatch(Action::ShowPins(true));
-        return app.sync();
+        if crate::header_popovers::pins_open(app.client.state()) {
+            return Task::none();
+        }
+        let opened =
+            crate::header_popovers::popover_event(app, crate::header_popovers::Event::Pins);
+        return Task::batch([opened, app.sync()]);
     }
     if let Some(user) = link.strip_prefix(AUTHOR_LINK) {
         return app.open_card(user.to_owned(), iced::Point::new(at.x + 8.0, at.y));

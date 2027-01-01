@@ -492,11 +492,12 @@ impl App {
         }
     }
 
-    /// Neither panel hides its messages one by one.
+    /// None of these panels hides its messages one by one.
     fn close_panels(&mut self) {
         if self.stream_hidden() {
             self.missed = None;
             crate::media_wall::wall_sync(self);
+            crate::ways_around::let_go(self);
         }
     }
 

@@ -340,8 +340,8 @@ impl<'a, M> Piece<'a, M> {
     }
 
     /// The link under `at`, from the piece's top left.
-    fn link_at(&self, paragraph: &Paragraph, at: iced::Vector) -> Option<&str> {
-        let index = paragraph.hit_span(Point::new(at.x, at.y))?;
+    fn link_at(&self, state: &State, at: iced::Vector) -> Option<&str> {
+        let index = state.span_at(at)?;
         match self.spans.get(index)?.link {
             Some(link) => Some(link),
             None => self.leads.as_deref(),
@@ -352,7 +352,7 @@ impl<'a, M> Piece<'a, M> {
     /// for a link that's [`Self::unlined`].
     fn lined(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Lined> {
         let at = cursor.position_over(bounds)? - state.placed(bounds).position();
-        let index = state.paragraph.hit_span(Point::ORIGIN + at)?;
+        let index = state.span_at(at)?;
         match self.spans.get(index).and_then(|span| span.link) {
             Some(link) => self
                 .unlined
@@ -360,6 +360,27 @@ impl<'a, M> Piece<'a, M> {
                 .then_some(Lined::Link(index)),
             None => self.leads.is_some().then_some(Lined::Rest),
         }
+    }
+
+    /// The tip for what the pointer at `cursor` is over, of a piece at
+    /// `bounds`, and its span.
+    fn titled(
+        &self,
+        state: &State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) -> Option<(usize, String)> {
+        let (title, ..) = self.titles?;
+        let at = cursor
+            .position_over(bounds)
+            .filter(|at| viewport.contains(*at))?;
+        let index = state.span_at(at - state.placed(bounds).position())?;
+        if let Some((_, at, says)) = self.dated.filter(|(dated, ..)| *dated == index) {
+            return Some((index, says(at)));
+        }
+        let link = self.spans.get(index)?.link?;
+        Some((index, title(link)?))
     }
 
     /// The spans of the link that starts at `from`: those after it that lead
@@ -601,6 +622,21 @@ impl State {
             .flat_map(|index| self.regions(index))
             .find(|region| self.shows(bounds, *region))
             .and_then(|region| (region + placed).intersection(&self.seen(bounds)))
+    }
+
+    /// The span under `at`, from the piece's top left. The text answers the
+    /// last one of a line for the blank after it, which is none's.
+    fn span_at(&self, at: iced::Vector) -> Option<usize> {
+        /// Lines of one piece may stand a little apart.
+        const NEAR: f32 = 3.0;
+        let at = Point::ORIGIN + at;
+        let index = self.paragraph.hit_span(at)?;
+        self.regions(index)
+            .any(|region| {
+                (region.x..=region.x + region.width).contains(&at.x)
+                    && (region.y - NEAR..=region.y + region.height + NEAR).contains(&at.y)
+            })
+            .then_some(index)
     }
 
     /// Where the span at `index` is, from the piece's top left: a region
@@ -872,7 +908,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     && viewport.contains(at)
                 {
                     // A press on a link follows it.
-                    if let Some(link) = self.link_at(&state.paragraph, at - placed.position()) {
+                    if let Some(link) = self.link_at(state, at - placed.position()) {
                         // Where the pointer is in the window, for a card to open beside.
                         let window = cursor.land().position().unwrap_or(at);
                         if let Some(spot) = self.spot {
@@ -907,12 +943,21 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 if let Some(on) = self.on_link_menu
                     && let Some(at) = cursor.position_over(bounds)
                     && viewport.contains(at)
-                    && let Some(link) = self.link_at(&state.paragraph, at - placed.position())
+                    && let Some(link) = self.link_at(state, at - placed.position())
                 {
                     shell.publish(on(link.to_owned()));
                 }
             }
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                // Scrolled under a pointer that rests, the text moves and no
+                // move of the pointer comes.
+                if !self.dragging && self.titles.is_some() {
+                    let titled = self.titled(state, bounds, cursor, viewport);
+                    if state.titled != titled {
+                        state.titled = titled;
+                        shell.invalidate_layout();
+                    }
+                }
                 for (index, moving) in &self.moving {
                     for region in state.regions(*index) {
                         if !state.shows(bounds, region) {
@@ -928,19 +973,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
                 if !self.dragging && self.titles.is_some() =>
             {
-                let titled = self.titles.and_then(|(title, ..)| {
-                    let at = cursor
-                        .position_over(bounds)
-                        .filter(|at| viewport.contains(*at))?;
-                    let index = state
-                        .paragraph
-                        .hit_span(Point::ORIGIN + (at - placed.position()))?;
-                    if let Some((_, at, says)) = self.dated.filter(|(dated, ..)| *dated == index) {
-                        return Some((index, says(at)));
-                    }
-                    let link = self.spans.get(index)?.link?;
-                    Some((index, title(link)?))
-                });
+                let titled = self.titled(state, bounds, cursor, viewport);
                 if state.titled != titled {
                     state.titled = titled;
                     // The tooltip is an overlay, which iced makes again
@@ -1190,7 +1223,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let state = tree.state.downcast_ref::<State>();
         if let Some(at) = cursor.position_over(bounds)
             && self
-                .link_at(&state.paragraph, at - state.placed(bounds).position())
+                .link_at(state, at - state.placed(bounds).position())
                 .is_some()
         {
             return mouse::Interaction::Pointer;
@@ -1624,5 +1657,73 @@ mod tests {
                 assert_eq!(lost, None, "{text:?} in {room}");
             }
         }
+    }
+
+    /// The blank a link leaves at the end of a wrapped line is no part of it.
+    #[test]
+    fn a_wrapped_lines_blank_isnt_the_link_before_it() {
+        let wrapped = || {
+            let spans = vec![
+                Span::new("hello").link("https://example.com"),
+                Span::new(" pluricellularorganism"),
+            ];
+            Piece::new(spans, 0, 0, |_, _| (), |_| ())
+                .size(14.0, 20.0)
+                .fill()
+        };
+        let way = [Some(Point::new(165.0, 10.0)), Some(Point::new(8.0, 10.0))];
+        let asks = crate::testing::moves(wrapped(), Size::new(170.0, 60.0), &way);
+        assert_eq!(asks, [false, true]);
+    }
+
+    /// A list scrolled under a pointer that rests: the tip goes with no move.
+    #[test]
+    fn a_tip_goes_as_its_text_is_scrolled_away() {
+        use iced::mouse::{self, Cursor};
+        use iced_runtime::{
+            UserInterface,
+            core::clipboard,
+            user_interface::{Cache, State},
+        };
+        crate::testing::install_fonts();
+        let made = <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        );
+        let mut renderer = iced::futures::executor::block_on(made).expect("a headless renderer");
+        let titled = Piece::new(
+            vec![Span::new("hello").link("https://example.com")],
+            0,
+            0,
+            |_, _| (),
+            |_| (),
+        )
+        .fill()
+        .titles(|link| Some(link.to_owned()), Color::BLACK, Color::WHITE);
+        let size = Size::new(300.0, 40.0);
+        let mut ui: UserInterface<'_, (), Theme, iced::Renderer> =
+            UserInterface::build(titled, size, Cache::default(), &mut renderer);
+        let mut hears = |event, cursor| {
+            let null = &mut clipboard::Null;
+            let (state, _) = ui.update(&[event], cursor, &mut renderer, null, &mut Vec::new());
+            matches!(
+                state,
+                State::Updated {
+                    has_layout_changed: true,
+                    ..
+                }
+            )
+        };
+        let drawn = || {
+            Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))
+        };
+        let (on, beside) = (Point::new(8.0, 10.0), Point::new(290.0, 10.0));
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: on });
+        assert!(hears(moved, Cursor::Available(on)), "the tip shows");
+        assert!(!hears(drawn(), Cursor::Available(on)), "and stays");
+        assert!(hears(drawn(), Cursor::Available(beside)), "scrolled away");
     }
 }

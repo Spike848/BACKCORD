@@ -1294,6 +1294,9 @@ pub struct Application {
     emoji_at: std::sync::Mutex<emoji::EmojiAt>,
     /// Where status while playing stands.
     game_status: game_status::GameStatus,
+    /// The saves of a server's settings still on their way as its settings
+    /// were closed, by server: as many answers belong to no open page.
+    saves_left: HashMap<String, usize>,
     /// The status to give back to an account that isn't on now.
     game_kept: Option<GameBefore>,
     /// New Channel Alerts: the server channels already listed, once the

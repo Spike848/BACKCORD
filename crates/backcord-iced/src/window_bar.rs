@@ -1942,6 +1942,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             Ok(list) => list,
             Err(words) => note(words.to_owned()),
         }
+    } else if !alerts && app.stream_hidden() {
+        note(backcord_iced_kit::i18n::tr("Hidden by Stream Proof.").to_owned())
     } else if inbox.tab == Tab::ForYou {
         let items = &app.client.state().for_you;
         if let Some(cards) = crate::inbox_for_you::cards(app) {

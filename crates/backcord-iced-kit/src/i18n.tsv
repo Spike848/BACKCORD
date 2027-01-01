@@ -5451,6 +5451,7 @@ Shows the Discord messages a message links to in a card under it: who wrote them
 Another chat is being exported.	È già in corso l'esportazione di un'altra chat.
 Couldn't export {}: {}	Impossibile esportare {}: {}
 Couldn't save the file: {}	Impossibile salvare il file: {}
+Couldn't save the file: its message isn't loaded any more. Open its conversation and try again.	Impossibile salvare il file: il suo messaggio non è più caricato. Apri la conversazione e riprova.
 Export chat	Esporta chat
 Export chat…	Esporta chat…
 Export of {} stopped.	Esportazione di {} fermata.
@@ -9044,7 +9045,7 @@ The member list shows an icon beside someone's name for each of their activities
 RPC Editor	Editor RPC
 Changes the activity you show, by its name: its type (Playing, Listening, Watching, Competing), its name, details and state, as your rules say.	Modifica l'attività che mostri, in base al nome: tipo (Gioca, Ascolta, Guarda, Gareggia), nome, dettagli e stato, come dicono le tue regole.
 RPC Mirror	Specchio RPC
-The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own.	Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Account in più finestre) compaiono anche sugli altri, finché non ne mostrano una propria.
+The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own. Turn it on in each account's window.	Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Account in più finestre) compaiono anche sugli altri, finché non ne mostrano una propria. Attivalo nella finestra di ogni account.
 Spotify Activity Toggle	Interruttore attività Spotify
 A Spotify button on your account card hides your Spotify song from your activity, or shows it again; your game and custom status stay.	Un pulsante Spotify sulla scheda del tuo account nasconde il brano di Spotify dalla tua attività, o lo mostra di nuovo; gioco e stato personalizzato restano.
 Steam Status Sync	Sincronizza stato con Steam

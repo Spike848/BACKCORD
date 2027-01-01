@@ -237,6 +237,8 @@ impl<M> Hooks<M> for TabRow {
                     return;
                 }
             }
+            // Let go over another window, the release doesn't come here.
+            iced::Event::Window(window::Event::Unfocused) => state.held = None,
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let dragged = state.drags();
                 state.held = None;
@@ -415,5 +417,20 @@ mod tests {
             frames(&mut ui);
             assert_eq!(offset(&mut ui), at, "tab {chosen}");
         }
+    }
+
+    /// Let go over another window, the release never comes here.
+    #[test]
+    fn a_drag_ends_as_the_window_loses_the_keys() {
+        let mut ui = tabs(0);
+        frames(&mut ui);
+        point(&mut ui, 250.0);
+        ui.simulate([PRESS]);
+        point(&mut ui, 240.0);
+        point(&mut ui, 200.0);
+        let left = offset(&mut ui);
+        ui.simulate([Event::Window(window::Event::Unfocused)]);
+        point(&mut ui, 140.0);
+        assert_eq!(offset(&mut ui), left);
     }
 }

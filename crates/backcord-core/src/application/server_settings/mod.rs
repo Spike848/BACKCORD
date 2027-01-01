@@ -879,6 +879,11 @@ impl Application {
         {
             return vec![];
         }
+        // Its answer, still to come, isn't that of a save made after.
+        let left = settings.saving.then(|| settings.server.clone());
+        if let Some(server) = left {
+            *self.saves_left.entry(server).or_default() += 1;
+        }
         let effects = self.leave_expressions();
         self.state.server_settings = None;
         effects
@@ -1761,6 +1766,19 @@ impl Application {
         ))]
     }
 
+    /// Whether what Discord answered now is a save, or a role being made,
+    /// of settings closed since.
+    pub(super) fn left_answered(&mut self, server: &str) -> bool {
+        let Some(left) = self.saves_left.get_mut(server) else {
+            return false;
+        };
+        *left -= 1;
+        if *left == 0 {
+            self.saves_left.remove(server);
+        }
+        true
+    }
+
     /// Discord took the changes, giving the page as it now stands, or
     /// refused them; the draft stays to try again.
     pub(super) fn server_settings_saved(
@@ -1768,6 +1786,9 @@ impl Application {
         server: String,
         result: Result<ServerSettingsPage, String>,
     ) {
+        if self.left_answered(&server) {
+            return;
+        }
         let Some(settings) = self
             .state
             .server_settings

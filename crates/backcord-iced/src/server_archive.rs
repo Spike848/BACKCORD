@@ -65,9 +65,10 @@ pub fn save(app: &mut App, item: String) -> Task<Message> {
         return app.sync();
     }
     app.client.dispatch(Action::Forward(String::new()));
-    // Forwarding to one conversation opens it: back to where this was.
+    // Forwarding to one conversation opens it, in another server too: back to
+    // where this was, and to a voice channel's chat without joining it.
     if let Some(back) = back.filter(|back| *back != archive) {
-        app.client.dispatch(Action::SelectRoom(back));
+        app.client.dispatch(Action::OpenChat(back));
     }
     app.client
         .dispatch(Action::Notice(tr("Saved to the archive.").to_owned()));

@@ -307,6 +307,15 @@ fn music_rich_presence_starts_off_and_keeps_its_account() {
     let _ = app.update(set(Pref::MusicPresence(true)));
     let _ = app.update(set(Pref::MusicPresenceText(0, "someone".into())));
     let _ = app.update(set(Pref::MusicPresenceText(1, "key".into())));
+    let rests = |app: &mut App| {
+        let settings = app.win.settings.get_mut().expect("open");
+        settings.typed[crate::settings::Typing::MusicPresence as usize]
+    };
+    assert_eq!(
+        rests(&mut app),
+        2,
+        "sent once the typing rests, not each letter"
+    );
     let _ = app.update(set(Pref::MusicPresenceSpotifyFirst(false)));
     let data = app.layout.prefs.music_presence_data.clone().expect("kept");
     assert_eq!(
@@ -897,4 +906,19 @@ fn deleting_in_servers_finds_a_server_among_many() {
     let _ = app.update(Message::Settings(Event::ServersFind("NUMBER 137".into())));
     assert!(present(&app, "Guild number 137"));
     assert!(!present(&app, "Guild number 13"));
+}
+
+/// Custom Activity's texts are sent once the typing rests, not each letter.
+#[test]
+fn custom_activity_waits_for_the_typing_to_rest() {
+    use crate::settings::Pref;
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let set = |pref| Message::Settings(Event::Pref(pref));
+    let _ = app.update(set(Pref::CustomActivity(true)));
+    let _ = app.update(set(Pref::CustomActivityText(0, "Ch".into())));
+    let _ = app.update(set(Pref::CustomActivityText(0, "Chess".into())));
+    let settings = app.win.settings.get_mut().expect("open");
+    assert!(settings.typed.contains(&2), "{:?}", settings.typed);
+    let _ = app.update(set(Pref::CustomActivity(false)));
 }

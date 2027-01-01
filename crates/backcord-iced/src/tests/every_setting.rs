@@ -576,6 +576,7 @@ const PLUGINS: &[(&str, &[&str])] = &[
         ],
     ),
     ("custom_activity", &["custom_activity_data"]),
+    ("emulated_platform", &["emulated_platform_last"]),
     ("music_presence", &["music_presence_data"]),
     ("auto_delete", &["auto_delete_after", "auto_delete_since"]),
     (

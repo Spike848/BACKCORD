@@ -51,15 +51,21 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut part = |path: &str| -> Option<String> {
         let entry = archive.by_name(path).ok()?;
-        let mut text = String::new();
-        entry.take(PART_MOST).read_to_string(&mut text).ok()?;
-        Some(text)
+        let mut text = Vec::new();
+        entry.take(PART_MOST).read_to_end(&mut text).ok()?;
+        // Cut at that many bytes, it may end inside a letter.
+        let whole = text.utf8_chunks().next().map_or(0, |run| run.valid().len());
+        if whole + 4 <= text.len() {
+            return None;
+        }
+        text.truncate(whole);
+        String::from_utf8(text).ok()
     };
     let text = match kind {
         Kind::Word => words(
             &part("word/document.xml")?,
             &["w:t"],
-            &["w:p"],
+            &["w:p", "w:br", "w:cr"],
             &["w:tab"],
             most,
         ),
@@ -70,7 +76,7 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
             let lines: &[&str] = if sheet {
                 &["table:table-row"]
             } else {
-                &["text:p", "text:h"]
+                &["text:p", "text:h", "text:line-break"]
             };
             words(
                 &content,
@@ -90,7 +96,7 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
                     break;
                 };
                 writeln!(text, "--- {number} ---").ok();
-                text.push_str(words(&slide, &["a:t"], &["a:p"], &[], most).trim_end());
+                text.push_str(words(&slide, &["a:t"], &["a:p", "a:br"], &[], most).trim_end());
                 text.push_str("\n\n");
             }
             text
@@ -173,6 +179,9 @@ fn words(xml: &str, texts: &[&str], lines: &[&str], tabs: &[&str], most: usize) 
             && !out.is_empty()
         {
             out.push('\t');
+        } else if !closing && depth > 0 && name == "text:s" {
+            // An OpenDocument file's spaces after the first.
+            out.push(' ');
         }
         rest = &rest[open + close + 1..];
     }
@@ -383,5 +392,34 @@ mod tests {
             "<office:text><text:h>Head</text:h><text:p>Body <text:span>text</text:span></text:p></office:text>",
         )]);
         assert_eq!(office_text("notes.odt", &odt).unwrap().0, "Head\nBody text");
+    }
+
+    #[test]
+    fn a_line_break_in_a_paragraph_breaks_the_line() {
+        let docx = zipped(&[(
+            "word/document.xml",
+            "<w:p><w:r><w:t>first</w:t><w:br/><w:t>second</w:t></w:r></w:p>",
+        )]);
+        assert_eq!(office_text("a.docx", &docx).unwrap().0, "first\nsecond");
+        let odt = zipped(&[(
+            "content.xml",
+            "<text:p>one<text:s/>two<text:line-break/>three</text:p>",
+        )]);
+        assert_eq!(office_text("a.odt", &odt).unwrap().0, "one two\nthree");
+    }
+
+    #[test]
+    fn a_part_cut_inside_a_letter_still_reads() {
+        let long = format!(
+            "<w:p><w:t>aéé</w:t></w:p><w:p><w:t>{}</w:t></w:p>",
+            "é".repeat(PART_MOST as usize / 2)
+        );
+        let long = if long.is_char_boundary(PART_MOST as usize) {
+            format!(" {long}")
+        } else {
+            long
+        };
+        let docx = zipped(&[("word/document.xml", long.as_str())]);
+        assert!(office_text("a.docx", &docx).unwrap().0.starts_with("aéé"));
     }
 }

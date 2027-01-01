@@ -93,10 +93,16 @@ pub fn play(app: &App, id: &str, volume: u8) -> Task<Message> {
     let volume = app.layout.audio_volume.unwrap_or(1.0) * f32::from(volume) / 100.0;
     let speaker = app.client.state().voice.speaker.clone();
     let file = soundboard::file(id);
+    let choice = backcord_core::music_preview::choose();
     Task::perform(
         async move {
             let data = plugin_fetch::get_up_to(file, LARGEST).await?;
-            backcord_core::music_preview::play(data.into(), volume, speaker.as_deref());
+            backcord_core::music_preview::play_chosen(
+                choice,
+                data.into(),
+                volume,
+                speaker.as_deref(),
+            );
             Ok::<(), String>(())
         },
         |played: Result<(), String>| match played {

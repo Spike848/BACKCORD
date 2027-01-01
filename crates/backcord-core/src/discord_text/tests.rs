@@ -5046,3 +5046,54 @@ async fn a_chat_started_again_keeps_what_waited() {
     assert_eq!(sends_of(&waits).await, (1, 1), "it went once");
     assert_eq!(sends_of(&going).await, (1, 1), "it didn't go again");
 }
+
+/// The row leaves the emoji's picture out, and its places are the window's:
+/// Save on the cat's took the emoji.
+#[test]
+fn a_picture_after_an_emojis_link_is_the_one_acted_on() {
+    crate::extras::test_fake_nitro(crate::extras::FakeNitro {
+        on: true,
+        received: true,
+        ..crate::extras::FakeNitro::OFF
+    });
+    let link = "https://cdn.discordapp.com/emojis/5.webp?size=48&name=talk";
+    let emoji = "https://media.discordapp.net/emojis/5.webp?size=48&name=talk";
+    let cat = "https://example.com/cat.png";
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![Message {
+            content: format!("look {link} {cat}"),
+            attachments: vec![
+                attachment(emoji, Shown::Message),
+                attachment(cat, Shown::Message),
+            ],
+            ..message("1", None)
+        }]),
+    );
+    let url = |open: &OpenChannel, at| open.attachment("d:1", at).map(|file| file.url.clone());
+    assert_eq!(url(&open, 0).as_deref(), Some(cat));
+    assert_eq!(url(&open, 1), None);
+    crate::extras::test_fake_nitro(crate::extras::FakeNitro::OFF);
+    assert_eq!(url(&open, 0).as_deref(), Some(emoji));
+}
+
+/// Its failure came once the channel was closed: opened again, it's asked
+/// for again.
+#[test]
+fn an_original_that_failed_behind_a_closed_channel_is_asked_for_again() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![Message {
+            reply: Some(backcord_discord::message::Reply::Unknown { id: "1".into() }),
+            ..message("6", None)
+        }]),
+    );
+    open.visible(vec!["d:6".into()]);
+    assert_eq!(open.originals_wanted(), ["1"]);
+    open.shelve();
+    open.original("1", Err("the connection broke".into()));
+    open.visible(vec!["d:6".into()]);
+    assert_eq!(open.originals_wanted(), ["1"]);
+}

@@ -531,3 +531,18 @@ fn a_locked_server_has_nothing_today() {
     }
     app.layout.prefs.look_on.remove("password_protect");
 }
+
+/// Under Stream Proof each list of messages is hidden, as To Do's are.
+#[test]
+fn the_inboxs_messages_hide_under_stream_proof() {
+    use crate::window_bar::{Event, Tab};
+    let (mut app, _folder) = preview();
+    open(&mut app);
+    app.stream_proof.active = true;
+    for tab in [Tab::Unreads, Tab::Mentions, Tab::Bookmarks, Tab::ForYou] {
+        let _ = app.update(Message::Bar(Event::InboxTab(tab)));
+        assert!(shows(&app, "Hidden by Stream Proof."), "{tab:?}");
+    }
+    let _ = app.update(Message::Bar(Event::InboxTab(Tab::FriendAlerts)));
+    assert!(!shows(&app, "Hidden by Stream Proof."));
+}

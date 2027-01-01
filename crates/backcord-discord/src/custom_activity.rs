@@ -145,7 +145,7 @@ pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
 
 /// Whether `text` is a Discord id.
 fn snowflake(text: &str) -> bool {
-    !text.is_empty() && text.len() <= 20 && text.bytes().all(|b| b.is_ascii_digit())
+    text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<i64>().is_ok()
 }
 
 fn web_address(text: &str) -> bool {
@@ -344,10 +344,17 @@ fn plain(activity: &CustomActivity, since: u64, now: chrono::DateTime<chrono::Lo
             if let Some(start) = start {
                 times["start"] = json!(start);
             }
-            // An end before the start is tomorrow's.
+            // An end before the start is tomorrow's, or, until it has
+            // passed, the start was yesterday's.
             if let Some(mut end) = end {
-                if start.is_some_and(|start| end <= start) {
-                    end += 86_400_000;
+                const DAY: u64 = 86_400_000;
+                if let Some(start) = start.filter(|start| end <= *start) {
+                    let now = u64::try_from(now.timestamp_millis()).unwrap_or_default();
+                    if now < end {
+                        times["start"] = json!(start.saturating_sub(DAY));
+                    } else {
+                        end += DAY;
+                    }
                 }
                 times["end"] = json!(end);
             }
@@ -476,5 +483,32 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 29, 23, 59, 0)
             .unwrap();
         assert_eq!(until_tomorrow(late), std::time::Duration::from_secs(60 + 1));
+    }
+
+    /// Made again at midnight, or set after it, a night's times jumped to
+    /// the next night's.
+    #[test]
+    fn a_time_over_midnight_goes_on_past_it() {
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 11, 29, 0, 30, 0)
+            .unwrap();
+        let activity = CustomActivity {
+            name: "Night".into(),
+            times: 3,
+            start: "22:00".into(),
+            end: "02:00".into(),
+            ..Default::default()
+        };
+        let times = plain(&activity, 0, now)["timestamps"].clone();
+        let now = u64::try_from(now.timestamp_millis()).unwrap();
+        assert!(times["start"].as_u64().unwrap() <= now);
+        let end = times["end"].as_u64().unwrap();
+        assert!(now < end && end - now <= 90 * 60_000);
+    }
+
+    #[test]
+    fn a_number_too_large_is_no_id() {
+        assert!(snowflake("1234567890123456789"));
+        assert!(!snowflake("99999999999999999999"));
     }
 }

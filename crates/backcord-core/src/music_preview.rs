@@ -17,6 +17,22 @@ static TURN: AtomicU64 = AtomicU64::new(0);
 /// The turn of the preview playing, or 0 for none.
 static PLAYING: AtomicU64 = AtomicU64::new(0);
 
+/// The sound last chosen, which may still be on its way.
+static CHOSEN: AtomicU64 = AtomicU64::new(0);
+
+/// Chooses a sound before it's fetched, and gives the number to
+/// [`play_chosen`] it with.
+pub fn choose() -> u64 {
+    CHOSEN.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+/// [`play`], unless another was chosen after `choice`, or all was stopped.
+pub fn play_chosen(choice: u64, data: Arc<[u8]>, volume: f32, speaker: Option<&str>) {
+    if CHOSEN.load(Ordering::Acquire) == choice {
+        play(data, volume, speaker);
+    }
+}
+
 /// Plays the preview in `data` on `speaker`, a device id as in
 /// [`crate::voice::State`], or the default output, `volume` times as loud,
 /// on a thread of its own, in place of the one playing.
@@ -42,6 +58,7 @@ pub fn play(data: Arc<[u8]>, volume: f32, speaker: Option<&str>) {
 
 /// Stops the preview playing, if one is.
 pub fn stop() {
+    choose();
     TURN.fetch_add(1, Ordering::AcqRel);
     PLAYING.store(0, Ordering::Release);
 }

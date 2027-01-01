@@ -51,22 +51,47 @@ fn client() -> Option<&'static Client> {
 /// The http(s) links in a message's text, each once, at most [`MOST_LINKS`].
 pub fn links(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for word in text.split(|c: char| {
-        c.is_whitespace() || matches!(c, '<' | '>' | '"' | '(' | ')' | '[' | ']' | '|')
-    }) {
-        let lower = word.to_ascii_lowercase();
-        if !(lower.starts_with("https://") || lower.starts_with("http://")) {
-            continue;
-        }
-        let link = word.trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~', '\'']);
-        if Url::parse(link).is_ok() && !found.iter().any(|seen| seen == link) {
-            found.push(link.to_owned());
-        }
-        if found.len() == MOST_LINKS {
-            break;
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '|')) {
+        let mut rest = word;
+        while found.len() < MOST_LINKS {
+            let lower = rest.to_ascii_lowercase();
+            if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+                // One in brackets, as [name](address).
+                match rest.find(['(', ')', '[', ']']) {
+                    Some(at) => rest = &rest[at + 1..],
+                    None => break,
+                }
+                continue;
+            }
+            let end = end_of(rest);
+            let link =
+                rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_', '~', '\'']);
+            if Url::parse(link).is_ok() && !found.iter().any(|seen| seen == link) {
+                found.push(link.to_owned());
+            }
+            rest = &rest[end..];
         }
     }
     found
+}
+
+/// Where the link `text` starts with ends: at a bracket closed in it that
+/// it didn't open.
+fn end_of(text: &str) -> usize {
+    let (mut round, mut square) = (0_u32, 0_u32);
+    for (at, c) in text.char_indices() {
+        let open = match c {
+            '(' | ')' => &mut round,
+            '[' | ']' => &mut square,
+            _ => continue,
+        };
+        match c {
+            '(' | '[' => *open += 1,
+            _ if *open == 0 => return at,
+            _ => *open -= 1,
+        }
+    }
+    text.len()
 }
 
 /// What's worth saying of an address by itself.
@@ -173,6 +198,8 @@ pub async fn trace(link: &str) -> Report {
                     url: url.to_string(),
                     status: None,
                 });
+                // Its address may have any word in it.
+                let error = error.without_url();
                 let text = format!("{error:?}").to_ascii_lowercase();
                 report.failed = Some(
                     if text.contains("certificate") || text.contains("invalidcert") {
@@ -250,5 +277,17 @@ mod tests {
                 .contains(&"Goes to a bare IP address, not a domain.")
         );
         assert!(warnings_of(&Url::parse("https://discord.com/").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn a_links_own_brackets_stay_in_it() {
+        let wiki = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+        assert_eq!(links(&format!("see {wiki}, now")), [wiki]);
+        assert_eq!(links(&format!("({wiki})")), [wiki]);
+        assert_eq!(links("[x](https://a.b/c)"), ["https://a.b/c"]);
+        assert_eq!(
+            links("[https://a.b/c](https://d.e/f)"),
+            ["https://a.b/c", "https://d.e/f"]
+        );
     }
 }

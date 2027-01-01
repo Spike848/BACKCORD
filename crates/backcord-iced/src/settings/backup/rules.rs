@@ -1000,6 +1000,7 @@ const ASK: &[&str] = &[
     "soundpad_sounds",
     "discord_pages",
     "emulated_platform",
+    "emulated_platform_last",
     "text_replace",
     "text_replace_rules",
     "signature_on",

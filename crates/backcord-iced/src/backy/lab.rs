@@ -84,8 +84,8 @@ pub struct Lab {
     /// What the picker's offer was made from, and when.
     offered: Option<(Offered, Instant)>,
     query: String,
-    /// Whom the session written in is for, by their place among the people.
-    pub manual_for: usize,
+    /// Whom the session written in is for, by id.
+    pub manual_for: String,
     pub server: String,
     pub channel: String,
     /// When it started, as typed: `dd/mm/yyyy hh:mm`, or nothing for now.
@@ -145,10 +145,13 @@ impl Lab {
     }
 
     /// Whom the session written in is for, by their place among the
-    /// people: the one the Person choice shows, the last once fewer are
-    /// followed than [`Lab::manual_for`] counts.
+    /// people: the one the Person choice shows, the first until one is chosen
+    /// or once that one isn't followed.
     fn manual_index(&self) -> usize {
-        self.manual_for.min(self.people.len().saturating_sub(1))
+        let mut people = self.people.iter();
+        people
+            .position(|person| person.id == self.manual_for)
+            .unwrap_or_default()
     }
 
     /// Reads the lab again if it changed.
@@ -360,7 +363,11 @@ pub fn update(lab: &mut Lab, event: Event, cx: &Cx<'_>) -> Task<Message> {
             lab.query = query;
             lab.search();
         }
-        Event::ManualFor(index) => lab.manual_for = index,
+        Event::ManualFor(index) => {
+            if let Some(person) = lab.people.get(index) {
+                lab.manual_for.clone_from(&person.id);
+            }
+        }
         Event::Server(typed) => lab.server = typed,
         Event::Channel(typed) => lab.channel = typed,
         Event::Start(typed) => lab.start = typed,
@@ -570,17 +577,12 @@ fn overview(lab: &Lab, now: u64) -> Overview {
             if !seen.contains(&session.user.as_str()) {
                 seen.push(&session.user);
             }
-            let name = lab
-                .people
-                .iter()
-                .find(|person| person.id == session.user)
-                .map_or(session.user.as_str(), |person| person.name.as_str());
-            match top.iter_mut().find(|each| each.0 == name) {
+            match top.iter_mut().find(|each| each.0 == session.user) {
                 Some(each) => {
                     each.1 += 1;
                     each.2 += spent;
                 }
-                None => top.push((name, 1, spent)),
+                None => top.push((session.user.as_str(), 1, spent)),
             }
         }
     }
@@ -599,7 +601,12 @@ fn overview(lab: &Lab, now: u64) -> Overview {
         days,
         top: top
             .into_iter()
-            .map(|(name, sessions, minutes)| (name.to_owned(), sessions, minutes))
+            .map(|(user, sessions, minutes)| {
+                // Two may have the same name.
+                let person = lab.people.iter().find(|person| person.id == user);
+                let name = person.map_or(user, |person| person.name.as_str());
+                (name.to_owned(), sessions, minutes)
+            })
             .collect(),
     }
 }
@@ -1363,22 +1370,22 @@ mod tests {
                 }
             }
             if session.start + WEEK >= now {
-                let name = lab
-                    .people
-                    .iter()
-                    .find(|person| person.id == session.user)
-                    .map_or_else(|| session.user.clone(), |person| person.name.clone());
-                match top.iter_mut().find(|each| each.0 == name) {
+                match top.iter_mut().find(|each| each.0 == session.user) {
                     Some(each) => {
                         each.1 += 1;
                         each.2 += spent;
                     }
-                    None => top.push((name, 1, spent)),
+                    None => top.push((session.user.clone(), 1, spent)),
                 }
             }
         }
         top.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
         top.truncate(5);
+        for (user, ..) in &mut top {
+            if let Some(person) = lab.people.iter().find(|person| person.id == *user) {
+                user.clone_from(&person.name);
+            }
+        }
         let busiest = fortnight.iter().copied().max().unwrap_or(0);
         (days, fortnight[DAYS - 1], busiest, top)
     }
@@ -1390,7 +1397,7 @@ mod tests {
             people: (0..people)
                 .map(|at| Person {
                     id: at.to_string(),
-                    // Two of the same name count as one among those seen most.
+                    // Two of each name.
                     name: format!("Person {}", at / 2),
                     ..Person::default()
                 })
@@ -1492,5 +1499,51 @@ mod tests {
             assert_eq!(day_back(at, 1), today.pred_opt());
             at += DAY / 4;
         }
+    }
+
+    #[test]
+    fn two_people_of_one_name_are_two_among_those_seen_most() {
+        let now = 1_774_656_000_000;
+        let person = |id: &str| Person {
+            id: id.into(),
+            name: "Marco".into(),
+            ..Person::default()
+        };
+        let session = |id, user: &str, minutes: u64| Session {
+            id,
+            user: user.into(),
+            start: now - DAY,
+            duration: Some(minutes * 60_000),
+            ..Session::default()
+        };
+        let mut lab = Lab {
+            people: vec![person("1"), person("2")],
+            sessions: vec![session(1, "1", 30), session(2, "2", 10)],
+            ..Lab::default()
+        };
+        lab.date();
+        let top = overview(&lab, now).top;
+        assert_eq!(
+            top,
+            [("Marco".to_owned(), 1, 30), ("Marco".to_owned(), 1, 10)]
+        );
+    }
+
+    #[test]
+    fn who_a_session_is_for_stays_chosen_as_another_is_removed() {
+        let person = |id: &str| Person {
+            id: id.into(),
+            ..Person::default()
+        };
+        let mut lab = Lab {
+            people: vec![person("1"), person("2"), person("3")],
+            manual_for: "2".into(),
+            ..Lab::default()
+        };
+        assert_eq!(lab.manual_index(), 1);
+        lab.people.remove(0);
+        assert_eq!(lab.people[lab.manual_index()].id, "2");
+        lab.people.remove(0);
+        assert_eq!(lab.manual_index(), 0, "not followed any more");
     }
 }

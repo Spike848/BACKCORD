@@ -548,9 +548,9 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
         }
     }
 
-    // Past the last one followed, the Person choice shows the last, and
-    // the session is theirs.
-    lab(&mut app, Lab::ManualFor(7));
+    // The session is the chosen one's.
+    let last = followed(&app).len() - 1;
+    lab(&mut app, Lab::ManualFor(last));
     lab(&mut app, Lab::AddSession);
     assert!(shows(&app, "Session added for Dave."));
 

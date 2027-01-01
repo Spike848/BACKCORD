@@ -51,6 +51,9 @@ static STATUS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 /// When each watched person was last seen typing, so a long stretch of
 /// typing shows once.
 static TYPING: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+/// The voice channel each person was last seen in: a mute, or a camera,
+/// tells of them anew.
+static VOICE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 static COUNTS_SENT: AtomicBool = AtomicBool::new(false);
 static ON_SENT: RwLock<Option<fn()>> = RwLock::new(None);
 /// Stalking's ear for every event, while it stalks someone.
@@ -76,6 +79,7 @@ pub fn leave_account() {
     clear();
     *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = None;
     *TYPING.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *VOICE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// What happens with each message this account sends: none stops counting.
@@ -234,6 +238,13 @@ pub fn observe(watch: &Watch, name: &str, data: &Value, at: u64) -> Option<Seen>
             if user.is_empty() || !(person(user) || in_server) {
                 return None;
             }
+            let mut last = VOICE.lock().unwrap_or_else(|p| p.into_inner());
+            let last = last.get_or_insert_with(HashMap::new);
+            if channel.is_empty() {
+                last.remove(user);
+            } else if last.insert(user.to_owned(), channel.clone()).as_deref() == Some(&channel) {
+                return None;
+            }
             let who = data
                 .get("member")
                 .and_then(|member| member.get("user"))
@@ -358,5 +369,26 @@ mod tests {
             observe(&watch(), "VOICE_STATE_UPDATE", &left, 1).map(|seen| seen.what),
             Some("left voice")
         );
+    }
+
+    /// Each mute or camera said "is in voice" again, and pushed the rest out.
+    #[test]
+    fn a_mute_is_no_arrival_in_voice() {
+        let watch = Watch {
+            servers: vec!["77".into()],
+            ..Default::default()
+        };
+        let state = |channel: Option<&str>, mute: bool| {
+            let data = json!({ "user_id": "901", "channel_id": channel, "guild_id": "77", "self_mute": mute });
+            observe(&watch, "VOICE_STATE_UPDATE", &data, 1).map(|seen| seen.what)
+        };
+        assert_eq!(state(Some("4"), false), Some("is in voice"));
+        assert_eq!(state(Some("6"), false), Some("is in voice"), "moved");
+        assert_eq!(state(None, false), Some("left voice"));
+        assert_eq!(state(Some("4"), false), Some("is in voice"), "back");
+        // Another test may forget everything at any moment: of many, most
+        // say nothing.
+        let said = (0..20).filter(|at| state(Some("4"), at % 2 == 0).is_some());
+        assert!(said.count() < 10);
     }
 }

@@ -98,6 +98,23 @@ impl Kind {
     }
 }
 
+/// A message's words as a picture or a page of it has them: its spoilers
+/// stay covered while the chat covers them, and one covered whole says why.
+pub fn words(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage) -> String {
+    if let Some(line) = crate::message::covered_on_card(ctx, message) {
+        return line.to_owned();
+    }
+    let link = crate::theme::rgb(ctx.look.theme.mention);
+    let plain = |body: &str, mentions: &[_]| {
+        crate::markdown::parse(body, mentions, link, &message.item, |_| true).plain()
+    };
+    if ctx.spoilers_shown() {
+        return plain(&message.body, &message.mentions);
+    }
+    let (covered, mentions) = backcord_core::spoiler::hide_with(&message.body, &message.mentions);
+    plain(&covered, &mentions)
+}
+
 /// What the page has of `message`; none for one hidden, or with nothing.
 fn said(app: &App, message: &ChatMessage) -> Option<Said> {
     if message.blocked {
@@ -105,18 +122,7 @@ fn said(app: &App, message: &ChatMessage) -> Option<Said> {
     }
     let (state, ctx) = (app.client.state(), app.ctx());
     let hidden = crate::message::covered_on_card(ctx, message);
-    let link = crate::theme::rgb(app.theme.mention);
-    let text = match hidden {
-        Some(line) => line.to_owned(),
-        None => crate::markdown::parse(
-            &message.body,
-            &message.mentions,
-            link,
-            &message.item,
-            |_| true,
-        )
-        .plain(),
-    };
+    let text = words(ctx, message);
     let (mut pictures, mut files) = (Vec::new(), Vec::new());
     let shown = message.attachments.get(..).filter(|_| hidden.is_none());
     for (at, file) in shown.unwrap_or_default().iter().enumerate() {

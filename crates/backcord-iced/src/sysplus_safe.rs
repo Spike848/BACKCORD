@@ -286,7 +286,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.sysplus.culprit.is_some() {
                 return Task::none();
             }
-            let Some(mut culprit) = Culprit::begin(plugins_on(app)) else {
+            let mut on = plugins_on(app);
+            // One under way before this start turned some off: they were on
+            // too, and come back as this one ends.
+            if app.sysplus.safe
+                && let Some(going) = Culprit::read(&root).filter(|going| going.applied)
+            {
+                on.splice(0..0, going.original);
+            }
+            let Some(mut culprit) = Culprit::begin(on) else {
                 app.sysplus.note = Some(NOTHING_ON);
                 return Task::none();
             };

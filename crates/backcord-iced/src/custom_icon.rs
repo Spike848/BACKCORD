@@ -47,8 +47,11 @@ pub(crate) fn load(path: Option<&str>) {
 
 /// The picture at `path`, cut square about its centre and sized to [`SIDE`].
 pub(crate) fn read(path: &Path) -> Result<Icon, String> {
-    let picture =
-        image::open(path).map_err(|_| "BACKCORD couldn't read that picture.".to_owned())?;
+    // Upright, as a phone's photo says it's to be turned.
+    let picture = std::fs::read(path)
+        .ok()
+        .and_then(|data| backcord_core::still::upright(&data, image::Limits::default()).ok())
+        .ok_or_else(|| "BACKCORD couldn't read that picture.".to_owned())?;
     let side = picture.width().min(picture.height());
     if side == 0 {
         return Err("The picture is empty.".to_owned());
@@ -92,5 +95,33 @@ mod tests {
         assert_eq!(icon.pixels.len(), (super::SIDE * super::SIDE * 4) as usize);
         assert_eq!(&icon.pixels[..4], &[255, 0, 0, 255]);
         assert!(super::read(&folder.path().join("none.png")).is_err());
+    }
+
+    /// A phone's photo, lying on its side with a word that says so.
+    #[test]
+    fn a_turned_photo_becomes_an_upright_icon() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("photo.jpg");
+        let photo = image::RgbImage::from_fn(64, 64, |x, _| {
+            image::Rgb(if x < 32 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        let mut jpeg = Vec::new();
+        photo
+            .write_to(
+                &mut std::io::Cursor::new(&mut jpeg),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        // Orientation 6, a quarter turn clockwise: its left goes up.
+        let mut exif = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend(b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+        jpeg.splice(2..2, exif);
+        std::fs::write(&path, jpeg).unwrap();
+        let icon = super::read(&path).unwrap();
+        let side = super::SIDE as usize;
+        let last = (side - 1) * 4;
+        let (right, foot) = (&icon.pixels[last..], &icon.pixels[(side - 1) * side * 4..]);
+        assert!(right[0] > 200 && right[2] < 60, "{:?}", &right[..4]);
+        assert!(foot[2] > 200 && foot[0] < 60, "{:?}", &foot[..4]);
     }
 }

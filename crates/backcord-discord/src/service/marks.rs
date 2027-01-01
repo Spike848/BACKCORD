@@ -1,6 +1,8 @@
 //! What a published snapshot marks on each server for this account (see
 //! [`crate::marked`]), kept so unchanged servers and marks are shared.
 
+use std::collections::HashSet;
+
 use std::sync::{Arc, LazyLock};
 
 use crate::{
@@ -49,6 +51,21 @@ pub(super) fn as_before(listed: MarkedServer, known: MarkedServer) -> MarkedServ
     }
 }
 
+/// A thread's marks, muted with its channel, whose category may be what's
+/// muted; another channel's as they are.
+fn in_channel(
+    quieted: &HashSet<String>,
+    channel: &Channel,
+    (muted, unread, mentions): (bool, bool, u64),
+) -> (bool, bool, u64) {
+    let under = channel.thread.is_some()
+        && channel
+            .parent
+            .as_ref()
+            .is_some_and(|parent| quieted.contains(parent));
+    (muted || under, unread && !under, mentions)
+}
+
 impl ServerMarks {
     /// What [`super::tracker::Tracker::snapshot`] marks on `server` for
     /// this account, `me`, with `roles` there.
@@ -79,9 +96,21 @@ impl ServerMarks {
                 count: count(unreads, &channel.id, unread),
             });
         }
+        let quieted: HashSet<String> = server
+            .text_channels
+            .iter()
+            .chain(&server.voice_channels)
+            .zip(&channels)
+            .filter(|(_, marks)| marks.muted)
+            .map(|(channel, _)| channel.id.clone())
+            .collect();
         for thread in &server.threads {
             let access = server.access(thread, me, roles);
-            let (muted, unread, mentions) = unreads.channel_at(&server.id, thread, access, now);
+            let (muted, unread, mentions) = in_channel(
+                &quieted,
+                thread,
+                unreads.channel_at(&server.id, thread, access, now),
+            );
             channels.push(ChannelMarks {
                 access,
                 mention_everyone: server.may_mention_everyone(thread, me, roles),
@@ -119,10 +148,17 @@ impl ServerMarks {
             .chain(&server.threads)
             .zip(&self.channels)
             .enumerate();
+        let mut quieted = HashSet::new();
         for (at, (channel, was)) in channels {
             let mut marks = *was;
-            (marks.muted, marks.unread, marks.mentions) =
-                unreads.channel_at(&server.id, channel, was.access, now);
+            (marks.muted, marks.unread, marks.mentions) = in_channel(
+                &quieted,
+                channel,
+                unreads.channel_at(&server.id, channel, was.access, now),
+            );
+            if marks.muted && channel.thread.is_none() {
+                quieted.insert(channel.id.clone());
+            }
             marks.behind = behind(unreads, server, &channel.id, marks.muted, was.access);
             marks.last_read = unreads.last_read(&server.id, &channel.id);
             marks.quiet = quiet(channel, now);
@@ -197,5 +233,42 @@ mod tests {
         let read = unread.unread(&server, &unreads, 0).unwrap();
         assert_eq!(read, marks);
         assert_eq!(read.roles, ["20"]);
+    }
+
+    /// A thread in a channel of a muted category showed as unread.
+    #[test]
+    fn a_thread_under_a_muted_category_is_muted() {
+        let ready = serde_json::json!({
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "4", "type": 4, "position": 0},
+                {"id": "11", "type": 0, "last_message_id": "500", "parent_id": "4"},
+            ]}],
+            "read_state": {"entries": [
+                {"id": "30", "last_message_id": "400", "mention_count": 0},
+            ], "partial": false, "version": 1},
+            "user_guild_settings": {"entries": [
+                {"guild_id": "10", "muted": false,
+                 "channel_overrides": [{"channel_id": "4", "muted": true, "mute_config": null}]},
+            ]},
+        });
+        let mut unreads = Unreads::from_ready(&ready);
+        let mut server = crate::ready::servers(&ready).remove(0);
+        server.owner_id = Some("1".into());
+        server.threads = vec![Channel {
+            id: "30".into(),
+            parent: Some("11".into()),
+            thread: Some(Box::default()),
+            ..Default::default()
+        }];
+        unreads.apply(
+            &crate::event::Event::MessageCreate,
+            &serde_json::json!({"id": "900", "channel_id": "30", "guild_id": "10", "author": {"id": "2"}}),
+            "1",
+            &std::collections::HashMap::new(),
+        );
+        let marks = ServerMarks::new(&server, "1", &[], &unreads, 0);
+        let thread = marks.channels.last().unwrap();
+        assert!(thread.muted && !thread.unread);
+        assert_eq!(marks.unread(&server, &unreads, 0), None);
     }
 }

@@ -429,10 +429,12 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
             .style(move |_| crate::style::fill(dim)),
     )
     .on_press(message(Event::Badges(false)));
-    // Letting go anywhere ends a drag.
+    // Letting go anywhere ends a drag, and so does leaving the window, where
+    // it isn't heard.
     let card = crate::widgets::motion::grow(opaque(card));
-    let window =
-        mouse_area(container(card).center(Length::Fill)).on_release(message(Event::BadgeDrop));
+    let window = mouse_area(container(card).center(Length::Fill))
+        .on_release(message(Event::BadgeDrop))
+        .on_exit(message(Event::BadgeDrop));
     opaque(stack![opaque(backdrop), window])
 }
 
