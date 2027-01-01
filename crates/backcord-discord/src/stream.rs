@@ -8,6 +8,19 @@ use serde_json::Value;
 
 use crate::{event::Event, ready::PRIVATE};
 
+/// What a stream being opened ends with as the gateway session it was asked
+/// in gives way to a new one: it's asked for again there.
+#[derive(Debug)]
+pub struct SessionRenewed;
+
+impl std::fmt::Display for SessionRenewed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Discord disconnected while opening the stream.")
+    }
+}
+
+impl std::error::Error for SessionRenewed {}
+
 /// The key of `user`'s stream: in a server's voice channel, or with
 /// [`PRIVATE`] for the server, in a DM or group DM call.
 pub fn key(guild: &str, channel: &str, user: &str) -> String {

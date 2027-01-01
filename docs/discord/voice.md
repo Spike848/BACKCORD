@@ -92,6 +92,12 @@ To another server, a stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
 75 s for it when the old connection of a live stream ends (the gateway may
 need a new session first), and watching connects again.
+Discord refuses a server's streams (`STREAM_DELETE`, `unauthorized`) to some gateway
+sessions up for hours, even after the call is joined again, and gives them to a
+new session. A stream refused to a session up for 30 minutes or more
+(`STALE_AFTER`) starts a new one: the call goes on meanwhile, joins again there,
+and asks for its streams again. One refused to a newer session is refused, and
+the call says so.
 A stream's connection Discord only drops resumes or connects again on its
 own, for up to 30 s without one, as [Go Live](go-live.md#when-discord-drops-the-connection)
 says.

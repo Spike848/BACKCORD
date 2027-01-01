@@ -89,6 +89,25 @@ const UNSAID: Duration = Duration::from_secs(3);
 /// then, and short enough that its first heartbeat is seldom due before.
 const OPENS_AHEAD: Duration = Duration::from_secs(1);
 
+/// How long a session is up before a stream it may not watch is taken for the
+/// session's fault. Discord refuses a server's streams to some sessions up for
+/// hours, whatever the account may do there and even once it joins the call
+/// again, and gives them to a new session. One refused to a newer session is
+/// refused for good, which also keeps IDENTIFYs far from their limit.
+const STALE_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 30 * 60 });
+
+/// BACKCORD gave up a session Discord refuses streams to, for a new one.
+#[derive(Debug)]
+struct StaleSession;
+
+impl std::fmt::Display for StaleSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Discord refused a stream to an old session; starting a new one")
+    }
+}
+
+impl std::error::Error for StaleSession {}
+
 /// When, within the `wait` before connecting again after `error`, the next
 /// connection opens ahead: only after Discord ended the session, as what it
 /// asks to wait for is the new IDENTIFY. After any other failure it may be
@@ -198,6 +217,17 @@ pub(super) async fn run(
             lasted_s = up.map(|up| up.as_secs()),
             "Discord connection ended"
         );
+        // Nothing is wrong with the connection: the new session starts at once.
+        // Nobody is known to be in voice until it says.
+        if error.is::<StaleSession>() {
+            snapshots.send_modify(|snapshot| {
+                let snapshot = Arc::make_mut(snapshot);
+                snapshot.status = Status::Connecting;
+                snapshot.voice = VoiceMap::default();
+                snapshot.voice_unknown = true;
+            });
+            continue;
+        }
         // Bot Accounts: a bot refused for its privileged intents identifies
         // again without those its application lacks.
         if crate::botlogin::without_refused_intents(&shared.api, &token, &error).await {
@@ -581,6 +611,7 @@ async fn connected_session(
         )));
     let quiet = tracker.next_quiet(now_ms());
     let mut session = Session {
+        stale_from: Instant::now() + STALE_AFTER,
         losing: gateway.losing(),
         lost: None,
         network: crate::network::changes(),
@@ -663,6 +694,8 @@ fn trim_once_settled() {
 
 /// A connected session, and what it waits on.
 struct Session<'a> {
+    /// When it stops counting as new, for [`STALE_AFTER`].
+    stale_from: Instant,
     /// Tells as the connection is lost, and as its session resumed.
     losing: watch::Receiver<bool>,
     /// The connection is lost: the wait before the window says so.
@@ -1802,6 +1835,12 @@ impl Session<'_> {
         }
         self.shared.lists.group_event(&self.tracker, &dispatch);
         if self.streams.waiting() {
+            if self.streams.refused_watch(&self.tracker.me, &dispatch)
+                && Instant::now() >= self.stale_from
+            {
+                self.streams.renewed();
+                return Err(StaleSession.into());
+            }
             if event.is_stream() {
                 self.streams.apply(&self.tracker, &dispatch);
             } else if *event == Event::VoiceStateUpdate {
@@ -2835,5 +2874,105 @@ mod tests {
         timeout(WAIT, accounts.changed()).await.unwrap().unwrap();
 
         session.abort();
+    }
+
+    /// A session up for hours was refused a server's streams until BACKCORD
+    /// was restarted: it ends, and the stream waits for the next.
+    #[tokio::test]
+    async fn a_stream_refused_to_an_old_session_ends_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let presence = json!({"status": "online", "since": 0, "activities": [], "afk": false});
+        let ready = json!({
+            "session_id": "mine",
+            "user": {"id": "7", "username": "me"},
+            "guilds": [{
+                "id": "10", "properties": {"name": "Test"},
+                "channels": [{"id": "11", "name": "Lounge", "type": 2, "position": 0}],
+                "voice_states": [{"user_id": "7", "channel_id": "11", "session_id": "mine"}],
+            }],
+        });
+        let (connected, mut peer) =
+            tokio::join!(Gateway::connect_at(&url, presence.clone()), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = accept_async(stream).await.unwrap();
+                let hello = json!({"op": 10, "d": {"heartbeat_interval": 45_000}});
+                peer.send(Message::text(hello.to_string())).await.unwrap();
+                // The identify.
+                peer.next().await.unwrap().unwrap();
+                dispatch(&mut peer, 1, "READY", ready).await;
+                peer
+            });
+        let (gateway, ready) = connected.unwrap();
+        let mut api = Api::anonymous().unwrap();
+        // Nothing here asks Discord anything; nobody would answer.
+        api.base = "http://127.0.0.1:9".into();
+        let (live, _) = broadcast::channel(64);
+        let names = Arc::new(RwLock::new(Names::default()));
+        let (_game, activity) = watch::channel(None);
+        let (_music, music) = watch::channel(None);
+        let mut shared = Shared {
+            snapshots: watch::channel(Arc::new(Snapshot::default())).0,
+            live: live.clone(),
+            names: names.clone(),
+            notes: super::super::Notes::default(),
+            api: Arc::new(api),
+            lists: MemberLists::new(vec![], live, names, Presence::Online),
+            presence,
+            activity,
+            game_running: watch::channel(false).1,
+            show_game: watch::channel(true).0,
+            music,
+            spotify: watch::channel(Accounts::default()).0,
+            inactive: None,
+            viewing: None,
+            beside: None,
+            kept: None,
+            unsent_reads: UnsentReads::default(),
+            asked: mpsc::unbounded_channel().1,
+            last: None,
+        };
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let session = tokio::spawn(async move {
+            connected_session(gateway, ready, &mut received, &mut shared).await
+        });
+        dispatch(
+            &mut peer,
+            2,
+            "VOICE_STATE_UPDATE",
+            json!({"guild_id": "10", "user_id": "7", "channel_id": "11", "session_id": "mine"}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let key = "guild:10:11:2";
+        let (reply, answer) = oneshot::channel();
+        requests
+            .send(Request::Watch {
+                stream_key: key.into(),
+                reply,
+            })
+            .ok()
+            .unwrap();
+        loop {
+            let sent = timeout(WAIT, peer.next()).await.unwrap().unwrap().unwrap();
+            let sent: Value = serde_json::from_str(sent.to_text().unwrap()).unwrap();
+            if sent["op"] == 20 {
+                assert_eq!(sent["d"]["stream_key"], key);
+                break;
+            }
+        }
+        dispatch(
+            &mut peer,
+            3,
+            "STREAM_DELETE",
+            json!({"stream_key": key, "unavailable": true, "reason": "unauthorized"}),
+        )
+        .await;
+        let error = timeout(WAIT, answer).await.unwrap().unwrap().unwrap_err();
+        assert!(error.is::<crate::stream::SessionRenewed>(), "{error:#}");
+        let Ended::Failed(error) = timeout(WAIT, session).await.unwrap().unwrap() else {
+            panic!("the session goes on");
+        };
+        assert!(error.is::<StaleSession>(), "{error:#}");
     }
 }

@@ -159,6 +159,25 @@ impl StreamOpenings {
             .is_some_and(|key| self.waiting.contains_key(key))
     }
 
+    /// Whether Discord refuses, with this event, someone else's stream being
+    /// opened as one this account may not watch.
+    pub(super) fn refused_watch(&self, me: &str, event: &Dispatch) -> bool {
+        event.event == Event::StreamDelete
+            && event.data["reason"] == "unauthorized"
+            && self.awaits(&event.data)
+            && event.data["stream_key"]
+                .as_str()
+                .and_then(stream::parse)
+                .is_some_and(|(.., streamer)| streamer != me)
+    }
+
+    /// Ends every wait as the session gives way to a new one.
+    pub(super) fn renewed(&mut self) {
+        for (_, waiting) in self.waiting.drain() {
+            let _ = waiting.reply.send(Err(stream::SessionRenewed.into()));
+        }
+    }
+
     /// Passes a stream dispatch to the streams being opened, and answers those
     /// that are now ready or that Discord refused.
     pub(super) fn apply(&mut self, tracker: &Tracker, event: &Dispatch) {
@@ -261,6 +280,28 @@ mod tests {
         openings.wait(key.into(), "10".into(), reply, "replaced");
         openings.apply(&tracker, &ended("stream_full"));
         assert!(answer.try_recv().expect("answered").is_err());
+    }
+
+    #[tokio::test]
+    async fn only_a_watch_refused_as_unauthorized_asks_for_a_new_session() {
+        let mut openings = StreamOpenings::new();
+        let refused = |key: &str, reason: &str| Dispatch {
+            event: Event::StreamDelete,
+            data: json!({"stream_key": key, "reason": reason}),
+        };
+        let (theirs, mine) = ("guild:10:11:2", "guild:10:11:1");
+        assert!(!openings.refused_watch("1", &refused(theirs, "unauthorized")));
+        let (reply, mut answer) = oneshot::channel();
+        openings.wait(theirs.into(), "10".into(), reply, "replaced");
+        let (reply, _own) = oneshot::channel();
+        openings.wait(mine.into(), "10".into(), reply, "replaced");
+        assert!(openings.refused_watch("1", &refused(theirs, "unauthorized")));
+        assert!(!openings.refused_watch("1", &refused(theirs, "stream_full")));
+        assert!(!openings.refused_watch("1", &refused(mine, "unauthorized")));
+        openings.renewed();
+        let error = answer.try_recv().expect("answered").unwrap_err();
+        assert!(error.is::<stream::SessionRenewed>());
+        assert!(!openings.waiting());
     }
 
     #[tokio::test]

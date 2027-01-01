@@ -2816,7 +2816,7 @@ pub(crate) async fn call(
                             }
                         }
                         // Asked for again once the gateway is back.
-                        Err(error) if (gateway_away || renewing || following.is_some()) && share.is_some() => {
+                        Err(error) if (gateway_away || renewing || following.is_some() || error.is::<stream::SessionRenewed>()) && share.is_some() => {
                             tracing::info!(error = format!("{error:#}"), "the stream waits for the gateway");
                             if let Some(going) = share.as_mut() {
                                 going.interrupted = true;
@@ -2908,6 +2908,12 @@ pub(crate) async fn call(
                                 tracing::warn!(error = format!("{error:#}"), "could not watch the stream");
                                 stop = Some(Some(format!("{error:#}")));
                             }
+                        }
+                        // Refused to an old gateway session: it's asked for
+                        // again once the call is in the new one.
+                        WatchEvent::Opened(Err(error)) if error.is::<stream::SessionRenewed>() => {
+                            tracing::info!("a watched stream waits for a new gateway session");
+                            watches[index].interrupted(state);
                         }
                         WatchEvent::Opened(Err(error)) => {
                             tracing::warn!(error = format!("{error:#}"), kind = kind(guild), "could not watch the stream");
