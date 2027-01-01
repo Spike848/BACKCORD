@@ -1070,6 +1070,7 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
             cards: vec!["11".into()],
             near: shop.map(String::from).to_vec(),
             away: vec![],
+            rests: true,
         },
     );
     for url in shop
@@ -1095,6 +1096,7 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
             cards: vec![],
             near: vec![],
             away: vec![],
+            rests: true,
         },
     );
     app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
@@ -1149,6 +1151,7 @@ fn a_late_bundles_art_is_asked_for_again_with_what_shows_instead() {
             cards: vec!["21".into()],
             near: vec![art.clone()],
             away: vec![],
+            rests: true,
         },
     );
     let first = wanted(&effects);
@@ -1230,6 +1233,7 @@ fn the_next_cards_pictures_go_to_the_disk_cache_ahead_once() {
         cards: vec!["920".into(), "921".into()],
         near: vec![],
         away: vec![],
+        rests: true,
     };
     let after = prefetched(&input(&mut app, scrolled))
         .map(<[String]>::to_vec)
@@ -1270,6 +1274,49 @@ fn nothing_goes_ahead_while_a_call_is_on() {
     assert!(prefetched(&effects).is_some());
 }
 
+/// What a scroll leaves behind before it came is called off, and asked for
+/// again as it's scrolled back to; what came stays.
+#[test]
+fn what_is_scrolled_past_is_called_off() {
+    let mut app = connected();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(80)))));
+    let view = |card: &str, near: [&str; 2]| ShopInput::InView {
+        cards: vec![card.into()],
+        near: near.map(str::to_owned).to_vec(),
+        away: vec![],
+        rests: true,
+    };
+    input(&mut app, view("920", ["came.png", "coming.png"]));
+    let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/920/animated";
+    app.dispatch(Action::LoadPictures(
+        ["came.png", "coming.png", moving]
+            .map(str::to_owned)
+            .to_vec(),
+    ));
+    app.apply(Event::Picture {
+        url: "came.png".into(),
+        picture: Arc::default(),
+    });
+    let called_off = |effects: &[Effect]| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::CancelPictures(urls))) => {
+                Some(urls.clone())
+            }
+            _ => None,
+        })
+    };
+    let effects = input(&mut app, view("921", ["next.png", "last.png"]));
+    assert_eq!(
+        called_off(&effects).expect("called off"),
+        ["coming.png", moving]
+    );
+    assert!(app.state.pictures.contains_key("came.png"));
+    assert!(app.lacks_picture("coming.png"), "asked for again in view");
+    let effects = input(&mut app, view("921", ["next.png", "last.png"]));
+    assert_eq!(called_off(&effects), None);
+}
+
 /// The stills in view go first, then what plays there, then the stills a
 /// screen away.
 #[test]
@@ -1283,6 +1330,7 @@ fn the_shops_pictures_are_asked_for_in_the_order_theyre_needed() {
             cards: vec!["22".into()],
             near: vec!["view.png".into()],
             away: vec!["away.png".into()],
+            rests: true,
         },
     );
     let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/22/animated";
@@ -1304,6 +1352,7 @@ fn a_playing_previews_moving_picture_stays_while_it_plays() {
         cards: cards.iter().map(|sku| (*sku).to_owned()).collect(),
         near: vec![],
         away: vec![],
+        rests: true,
     };
     input(&mut app, in_view(&["22"]));
     assert!(

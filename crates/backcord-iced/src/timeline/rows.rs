@@ -501,7 +501,7 @@ impl Edge {
                     server
                         .channels
                         .iter()
-                        .filter_map(|channel| state.rooms.iter().find(|room| &room.id == channel))
+                        .filter_map(|channel| state.room(channel))
                         .find(|room| !room.voice && room.parent.is_none() && !room.forum)
                         .is_some_and(|first| first.id == room.id)
                 });

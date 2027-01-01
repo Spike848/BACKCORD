@@ -192,9 +192,7 @@ pub(super) fn pictures_on_screen<'a>(
         )
         .chain(
             state
-                .rooms
-                .iter()
-                .filter(|room| room.incoming)
+                .incoming_calls()
                 .filter_map(|room| room.avatar.as_deref()),
         )
         // The server dialogs': the people Invite lists, the server Join a

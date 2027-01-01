@@ -1938,13 +1938,12 @@ pub fn ringing(
 ) -> impl Iterator<Item = &backcord_core::chat::ChatRoom> {
     let voice = &state.voice;
     state
-        .rooms
-        .iter()
+        .incoming_calls()
         .map(Arc::as_ref)
         // Offline, nobody knows whether it still rings, and it can't be
         // answered.
         .filter(|_| state.discord_online || state.preview)
-        .filter(|room| room.incoming && !(voice.active() && voice.room.as_ref() == Some(&room.id)))
+        .filter(|room| !(voice.active() && voice.room.as_ref() == Some(&room.id)))
 }
 
 /// Who is in a call, in the place of `one`'s line for one person ("{} is

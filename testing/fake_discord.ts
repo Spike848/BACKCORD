@@ -5288,7 +5288,9 @@ function billingRoutes(req: Request, method: string, path: string, url: URL): Pr
 // asked for, always the same: stills as PNG, moving ones (/animated, a
 // bundle's fg_animated, an effect's layers) as APNG at 12 frames a second.
 // Discord's bundles have a WebM (fg_video) instead, which this has none of.
-// Each picture takes ?delay=MS (50 unless given), so the order they load in
+// ?times=N sells N times as many categories (6 is about what the real one
+// has) and ?frames=N gives each moving picture N times its frames, as many
+// real ones have. Each picture takes ?delay=MS (50 unless given), so the order they load in
 // can be seen. GET /_control/shop-pictures lists each one asked for since,
 // oldest first: its path, SKU and kind, whether it moves, and `at` and
 // `done`, when it was asked for and ready to send, in milliseconds since the
@@ -5378,8 +5380,17 @@ const LARGE_PICTURES: Record<ShopKind, Record<string, [number, number, number]>>
 };
 const LARGE_FRAMES_A_SECOND = 12;
 /** The large catalogue while it's sold: each picture's delay, and since when. */
-let shopLarge: { delay: number; since: number } | null = null;
-let shopPictures: { path: string; sku: string; kind: ShopKind; moving: boolean; at: number; done: number | null }[] = [];
+let shopLarge: { delay: number; since: number; times: number; frames: number } | null = null;
+/** Its pictures drawn so far, by path and frames: drawing one takes longer
+ *  than any download. */
+const largeDrawn = new Map<string, Promise<Uint8Array>>();
+function largeDrawnFile(path: string, picture: LargePicture): Promise<Uint8Array> {
+  const key = picture.frames + path;
+  let drawn = largeDrawn.get(key);
+  if (!drawn) largeDrawn.set(key, (drawn = largePictureFile(picture)));
+  return drawn;
+}
+let shopPictures: { path: string; sku: string; kind: ShopKind; moving: boolean; at: number; done: number | null; bytes: number }[] = [];
 
 type LargeProduct = {
   sku_id: string; type: number; name: string; prices: ReturnType<typeof shopPrices>; items: Record<string, unknown>[];
@@ -5389,11 +5400,11 @@ const largeSku = (category: number, index: number) => `1660000000000${String(cat
 /** What a SKU of the large catalogue is; nothing for any other. */
 function largeKind(sku: string): ShopKind | undefined {
   const found = sku.match(/^1660000000000(\d{4})(\d\d)$/);
-  return found && Number(found[1]) < LARGE_THEMES.length ? LARGE_ORDER[Number(found[2])] : undefined;
+  return found && Number(found[1]) < LARGE_THEMES.length * (shopLarge?.times ?? 1) ? LARGE_ORDER[Number(found[2])] : undefined;
 }
 
 function largeProduct(category: number, index: number, origin: string): LargeProduct {
-  const [theme, palette] = LARGE_THEMES[category]!;
+  const [theme, palette] = LARGE_THEMES[category % LARGE_THEMES.length]!;
   const kind = LARGE_ORDER[index]!;
   const sku = largeSku(category, index);
   const name = `${theme} ${LARGE_NAMES[index]}`;
@@ -5403,7 +5414,7 @@ function largeProduct(category: number, index: number, origin: string): LargePro
   const layer = (picture: string, loop: boolean, start: number, loopDelay: number, zIndex: number) => ({
     src: `${origin}/assets/profile_effects/${sku}/${picture}.png`, loop, width: 450, height: 880,
     // It shows for as long as its frames take.
-    duration: (LARGE_PICTURES.effect[picture]![2] * 1000) / LARGE_FRAMES_A_SECOND,
+    duration: (largeFrames(LARGE_PICTURES.effect[picture]![2]) * 1000) / LARGE_FRAMES_A_SECOND,
     start, loopDelay, position: { x: 0, y: 0 }, zIndex, randomizedSources: [],
   });
   const items: Record<ShopKind, () => Record<string, unknown>[]> = {
@@ -5443,7 +5454,7 @@ function largeProduct(category: number, index: number, origin: string): LargePro
     prices: shopPrices(euros, orbs, index % 3 === 0 ? euros - 100 : undefined),
   };
 }
-const largeCategories = (origin: string) => LARGE_THEMES.map(([theme], category) => ({
+const largeCategories = (origin: string) => Array.from({ length: LARGE_THEMES.length * (shopLarge?.times ?? 1) }, (_, category) => ({ category, theme: LARGE_THEMES[category % LARGE_THEMES.length]![0] })).map(({ theme, category }) => ({
   sku_id: largeSku(category, 99), store_listing_id: `2${largeSku(category, 99).slice(1)}`, name: theme,
   summary: `Everything ${theme.toLowerCase()}`, is_orbs_exclusive: category === LARGE_THEMES.length - 1,
   // One leaves the shop, though not soon.
@@ -5453,12 +5464,15 @@ const largeCategories = (origin: string) => LARGE_THEMES.map(([theme], category)
 const largeProducts = (origin: string) => (shopLarge ? largeCategories(origin).flatMap((category) => category.products) : []);
 
 type LargePicture = { sku: string; kind: ShopKind; part: string; width: number; height: number; frames: number };
+/** How many frames a moving picture of the large catalogue has. */
+const largeFrames = (frames: number) => Math.round(frames * (shopLarge?.frames ?? 1));
+
 /** The large catalogue's picture at a path, if it's one. */
 function largePicture(path: string): LargePicture | null {
   const found = path.match(/^\/(?:media\/v1\/collectibles-shop\/(?:bundle-)?|assets\/profile_effects\/)(\d+)\/([\w/]+)(?:\.png)?$/);
   const kind = found ? largeKind(found[1]!) : undefined;
   const size = kind && LARGE_PICTURES[kind][found![2]!];
-  return size ? { sku: found![1]!, kind: kind!, part: found![2]!, width: size[0], height: size[1], frames: size[2] } : null;
+  return size ? { sku: found![1]!, kind: kind!, part: found![2]!, width: size[0], height: size[1], frames: size[2] > 1 ? largeFrames(size[2]) : 1 } : null;
 }
 
 /** One frame of a picture as PNG's rows, `time` of the way through its loop,
@@ -13972,12 +13986,13 @@ const server = Bun.serve<SocketData>({
     if (shopLarge && large) {
       const { delay, since } = shopLarge;
       const asked: (typeof shopPictures)[number] = {
-        path, sku: large.sku, kind: large.kind, moving: large.frames > 1, at: Date.now() - since, done: null,
+        path, sku: large.sku, kind: large.kind, moving: large.frames > 1, at: Date.now() - since, done: null, bytes: 0,
       };
       shopPictures.push(asked);
       if (large.part === "animated") collectibleAnimations++;
-      const [made] = await Promise.all([largePictureFile(large), Bun.sleep(delay)]);
+      const [made] = await Promise.all([largeDrawnFile(path, large), Bun.sleep(delay)]);
       asked.done = Date.now() - since;
+      asked.bytes = made.length;
       return new Response(made, { headers: { "content-type": "image/png" } });
     }
     // Activities' pictures: games' icons and assets, and Spotify's covers.
@@ -14163,7 +14178,11 @@ const server = Bun.serve<SocketData>({
     if (req.method === "POST" && path === "/_control/shop-large") {
       shopLarge = url.searchParams.has("off")
         ? null
-        : { delay: Math.max(0, Number(url.searchParams.get("delay") ?? 50) || 0), since: Date.now() };
+        : {
+          delay: Math.max(0, Number(url.searchParams.get("delay") ?? 50) || 0), since: Date.now(),
+          times: Math.min(40, Math.max(1, Math.round(Number(url.searchParams.get("times"))) || 1)),
+          frames: Math.min(10, Math.max(1, Number(url.searchParams.get("frames")) || 1)),
+        };
       shopPictures = [];
       return new Response(shopLarge ? `the Shop sells its large catalogue, each picture after ${shopLarge.delay} ms\n` : "the Shop sells its few products\n");
     }

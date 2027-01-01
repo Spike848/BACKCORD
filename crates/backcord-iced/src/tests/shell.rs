@@ -2181,6 +2181,7 @@ fn a_calls_notification_goes_once_it_stops_ringing() {
             for room in state.rooms.iter_mut().filter(|room| room.id == "riley") {
                 Arc::make_mut(room).incoming = rings;
             }
+            state.list_changes += 1;
         });
     };
     ring(&mut app, true);

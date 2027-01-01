@@ -1246,7 +1246,10 @@ impl OpenChannel {
             }
         }
         let changed = self.apply_live(event) || unquoted;
-        self.dirty |= changed;
+        // A name learned changes how they're drawn, not what's kept on disk:
+        // every closed channel's file was written again, unchanged, at each
+        // member's change anywhere.
+        self.dirty |= changed && !matches!(event, Live::Names);
         changed
     }
 
@@ -1284,15 +1287,13 @@ impl OpenChannel {
 
     /// Whether a name, avatar or role its messages show changed since they
     /// were rendered, as a member list teaches them, or one of the switches
-    /// they're drawn with; it's dirty if so.
-    pub(super) fn names_changed(&mut self, discord: &Discord) -> bool {
+    /// they're drawn with. What's kept on disk has none of them.
+    pub(super) fn names_changed(&self, discord: &Discord) -> bool {
         let with = &self.rendered_with;
-        let changed = discord.names_version_in(&self.guild) != with.names
+        discord.names_version_in(&self.guild) != with.names
             || crate::security::scam_version() != with.scams
             || crate::security::secret_version() != with.secrets
-            || crate::extras::role_colors_everywhere() != with.role_colors;
-        self.dirty |= changed;
-        changed
+            || crate::extras::role_colors_everywhere() != with.role_colors
     }
 
     fn apply_live(&mut self, event: &Live) -> bool {

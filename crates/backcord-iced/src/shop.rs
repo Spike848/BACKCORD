@@ -9,12 +9,16 @@
 //! docs/discord/shop.md, docs/client/navigation.md and docs/client/dialogs.md.
 
 use std::{
-    collections::HashMap,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 use backcord_core::{
-    application::{AppState, Checkout, CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort},
+    application::{
+        AppState, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSort,
+    },
     chat::{
         ORBS, PaymentMethod, ProfileEffect, ShopCatalog, ShopCategory, ShopKind, ShopProduct,
         Wishlist,
@@ -107,6 +111,8 @@ pub enum Event {
     EffectTick(u64),
     /// The stills waited for longest may be late ([`late`]).
     Late,
+    /// The list may rest by now: what came into sight plays ([`follow`]).
+    Rested,
 }
 
 impl Event {
@@ -170,7 +176,7 @@ impl EffectClock {
 
 /// The layers of the product `sku`, when it's a profile effect.
 fn effect_of<'a>(state: &'a AppState, sku: &str) -> Option<&'a ProfileEffect> {
-    state.shop.catalog.value.as_ref()?.product(sku)?.1.effect()
+    state.shop.product(sku)?.effect()
 }
 
 /// The layers of the item `sku` on the open profile's wishlist, when it's a
@@ -252,6 +258,10 @@ fn retick(clock: &mut EffectClock, state: &AppState, plays: bool, changed: bool)
     effect_tick(clock, state, plays, clock.generation)
 }
 
+/// Products, and the counts of the catalogs and of the pictures' changes
+/// they were looked for at.
+type Stills = (u64, u64, Rc<[Place]>);
+
 /// The Shop's list, where it's scrolled to.
 #[derive(Debug, Default)]
 pub struct Shelf {
@@ -262,13 +272,67 @@ pub struct Shelf {
     /// An [`Event::Late`] is on its way: one at a time, none once every
     /// still came or was said to be late.
     waiting: bool,
+    /// The count of the pictures' changes the stills were last gone through
+    /// at: nothing came or went while it's the same.
+    gone_through: Option<u64>,
+    /// When the list last moved, and the cards in sight that don't play yet,
+    /// each with when it came into it ([`Shelf::plays`]).
+    moved: Option<Instant>,
+    arrived: HashMap<String, Instant>,
+    /// An [`Event::Rested`] is on its way.
+    resting: bool,
+    /// The list's lines as last worked out.
+    kept: RefCell<Option<Rc<Lines>>>,
+    /// The products whose stills are in memory ([`keep_stills`]).
+    stills: RefCell<Option<Stills>>,
 }
 
 impl Shelf {
     pub fn scrolled(&mut self, scroll: Scroll) {
         self.scroll = Some(scroll);
+        self.moved = Some(Instant::now());
+    }
+
+    /// The list rests: a test doesn't wait for it to.
+    #[cfg(test)]
+    pub fn at_rest(&mut self) {
+        self.moved = None;
+    }
+
+    /// The [`Event::Rested`] asked for came: another is, if the list moved
+    /// since.
+    pub fn rested(&mut self) {
+        self.resting = false;
+    }
+
+    fn rests(&self, now: Instant) -> bool {
+        self.moved
+            .is_none_or(|moved| now.saturating_duration_since(moved) >= RESTS)
+    }
+
+    /// Whether the card of `sku`, in sight at `now`, plays its preview: once
+    /// the list rests, or it stayed in sight for a while as it moves slowly.
+    /// Each card flown past began to, its pictures downloaded and a pass of
+    /// them decoded, for a glimpse of a blur.
+    fn plays(&mut self, sku: &str, now: Instant) -> bool {
+        if self.rests(now) {
+            return true;
+        }
+        let arrived = match self.arrived.get(sku) {
+            Some(arrived) => *arrived,
+            None => {
+                self.arrived.insert(sku.to_owned(), now);
+                now
+            }
+        };
+        now.saturating_duration_since(arrived) >= STAYS
     }
 }
+
+/// How long the list stays where it is before the cards in sight play, and
+/// how long one stays in sight before it plays while the list moves.
+const RESTS: Duration = Duration::from_millis(120);
+const STAYS: Duration = Duration::from_millis(600);
 
 /// The list of the Shop's cards.
 const LIST: &str = "shop-cards";
@@ -294,50 +358,85 @@ pub fn follow(app: &mut App) -> Task<Message> {
     let shop = &app.client.state().shop;
     let shown = app.client.state().shop_screen();
     if !shown && shop.in_view.is_empty() && app.pointed.shop_effect.cards.is_empty() {
-        app.pointed.shop.missing.clear();
+        // Closed, it keeps only where it was scrolled to.
+        if app.pointed.shop.gone_through.is_some() {
+            app.pointed.shop = Shelf {
+                scroll: app.pointed.shop.scroll,
+                waiting: app.pointed.shop.waiting,
+                resting: app.pointed.shop.resting,
+                ..Shelf::default()
+            };
+        }
         return Task::none();
     }
-    let mut cards = Vec::new();
-    let mut near = Vec::new();
-    let mut away = Vec::new();
-    if shown {
+    let now = Instant::now();
+    let (lines, window) = {
         let ctx = app.ctx();
-        let (lines, total) = lines(ctx);
-        let scroll = list_place(ctx, total);
+        (shown.then(|| lines(ctx)), ctx.look.window.height)
+    };
+    let mut shelf = std::mem::take(&mut app.pointed.shop);
+    let state = app.client.state();
+    let mut cards: Vec<&str> = Vec::new();
+    let mut near: Vec<&str> = Vec::new();
+    let mut away: Vec<&str> = Vec::new();
+    let rests = shelf.rests(now);
+    if let Some((lines, catalog)) = lines.as_ref().zip(state.shop.catalog.value.as_ref()) {
+        let scroll = place(shelf.scroll, window, lines.total);
         let end = scroll.offset + scroll.height;
-        for line in &lines {
-            let (products, banner): (&[&ShopProduct], Option<String>) = match &line.line {
-                Line::Heading(category) => (&[], category.banner.clone()),
-                Line::Cards(products) => (products, None),
-            };
-            let bottom = line.top + line.height;
-            let stills = products
-                .iter()
-                .filter_map(|product| product.preview_picture())
-                .map(str::to_owned)
-                .chain(banner);
-            if bottom > scroll.offset && line.top < end {
-                cards.extend(products.iter().map(|product| product.sku.clone()));
-                near.extend(stills);
-            } else if bottom > scroll.offset - scroll.height && line.top < end + scroll.height {
-                away.extend(stills);
+        for line in lines.between(scroll.offset - scroll.height, end + scroll.height) {
+            let in_sight = line.top + line.height > scroll.offset && line.top < end;
+            let stills = if in_sight { &mut near } else { &mut away };
+            match &line.line {
+                &Line::Heading(category) => {
+                    stills.extend(catalog.categories[category].banner.as_deref());
+                }
+                Line::Cards(places) => {
+                    for product in places.iter().map(|place| place.of(catalog)) {
+                        stills.extend(product.preview_picture());
+                        if !in_sight {
+                            continue;
+                        }
+                        let sku = product.sku.as_str();
+                        if state.shop.in_view.iter().any(|playing| playing == sku)
+                            || shelf.plays(sku, now)
+                        {
+                            cards.push(sku);
+                        }
+                    }
+                }
             }
         }
     }
+    if rests {
+        shelf.arrived.clear();
+    }
+    let moved = (!state.shop.shows(&cards, &near, &away, rests)).then(|| {
+        let owned = |list: Vec<&str>| list.into_iter().map(str::to_owned).collect();
+        ShopInput::InView {
+            cards: owned(cards),
+            near: owned(near),
+            away: owned(away),
+            rests,
+        }
+    });
     let mut ask = Task::none();
-    if !shop.shows(&cards, &near, &away) {
+    if !rests && !shelf.resting {
+        shelf.resting = true;
+        ask = crate::after(RESTS, Message::Shop(Event::Rested));
+    }
+    app.pointed.shop = shelf;
+    if let Some(moved) = moved {
+        app.pointed.shop.gone_through = None;
         app.client
-            .dispatch(backcord_core::application::Action::Shop(
-                ShopInput::InView { cards, near, away },
-            ));
+            .dispatch(backcord_core::application::Action::Shop(moved));
         // Asked here: this runs last, and a still pointer brings no other
         // message to ask after it.
-        ask = app.ask();
+        ask = Task::batch([ask, app.ask()]);
     }
     let plays = crate::pictures::plays(app);
     Task::batch([
         ask,
-        wait_for_stills(&mut app.pointed.shop, app.client.state(), Instant::now()),
+        wait_for_stills(&mut app.pointed.shop, app.client.state(), now),
         // The details open by themselves too, as a catalog that has the
         // product they wait for comes (`ShopInput::Open`).
         sync_dialog(&mut app.pointed.shop_effect, app.client.state(), plays),
@@ -350,15 +449,20 @@ pub fn follow(app: &mut App) -> Task<Message> {
 /// once at most while the Shop is open, so nothing falls due at rest.
 fn wait_for_stills(shelf: &mut Shelf, state: &AppState, now: Instant) -> Task<Message> {
     let shop = &state.shop;
-    let near: Vec<&String> = if state.shop_screen() {
+    // After every message: nothing came, went or was scrolled to since.
+    let same = shelf.gone_through.replace(state.picture_changes) == Some(state.picture_changes);
+    if same && (shelf.missing.is_empty() || shelf.waiting) {
+        return Task::none();
+    }
+    let near: HashSet<&String> = if state.shop_screen() {
         shop.stills().collect()
     } else {
-        Vec::new()
+        HashSet::new()
     };
     let waited = |url: &String| !state.pictures.contains_key(url) && !shop.is_late(url);
     shelf
         .missing
-        .retain(|url, _| waited(url) && near.contains(&url));
+        .retain(|url, _| waited(url) && near.contains(url));
     for url in near {
         if waited(url) {
             shelf.missing.entry(url.clone()).or_insert(now);
@@ -376,6 +480,7 @@ fn wait_for_stills(shelf: &mut Shelf, state: &AppState, now: Instant) -> Task<Me
 pub fn late(app: &mut App, now: Instant) {
     let shelf = &mut app.pointed.shop;
     shelf.waiting = false;
+    shelf.gone_through = None;
     let late: Vec<String> = shelf
         .missing
         .iter()
@@ -483,7 +588,11 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         Event::Copy(text) => iced::clipboard::write(text),
         // The window keeps where the list is and the effects' clocks, and
         // opens the profile (`app/mod.rs`).
-        Event::Scrolled(_) | Event::EffectTick(_) | Event::Late | Event::Wishlist => Task::none(),
+        Event::Scrolled(_)
+        | Event::EffectTick(_)
+        | Event::Late
+        | Event::Rested
+        | Event::Wishlist => Task::none(),
         Event::WearLocally(sku) => {
             let prefs = &mut cx.layout.prefs;
             prefs.local_decoration.clone_from(&sku);
@@ -732,12 +841,33 @@ pub(crate) fn still(
 /// copy comes. Only large pictures' copies need it; the rest are kept with
 /// their pictures anyway.
 fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
-    for product in catalog
-        .categories
-        .iter()
-        .flat_map(|category| &category.products)
-        .filter(|product| !matches!(product.kind, ShopKind::Decoration | ShopKind::Nameplate))
-    {
+    let now = (ctx.state.shop.catalogs, ctx.state.picture_changes);
+    let mut stills = ctx.pointed.shop.stills.borrow_mut();
+    let held = match &*stills {
+        Some((catalogs, changes, held)) if (*catalogs, *changes) == now => Rc::clone(held),
+        _ => {
+            let held: Rc<[Place]> = catalog
+                .categories
+                .iter()
+                .enumerate()
+                .flat_map(|(at, category)| {
+                    let products = category.products.iter().enumerate();
+                    products.map(move |(place, product)| (Place(at, place), product))
+                })
+                .filter(|(_, product)| {
+                    !matches!(product.kind, ShopKind::Decoration | ShopKind::Nameplate)
+                        && product
+                            .preview_picture()
+                            .is_some_and(|url| ctx.state.pictures.contains_key(url))
+                })
+                .map(|(place, _)| place)
+                .collect();
+            *stills = Some((now.0, now.1, Rc::clone(&held)));
+            held
+        }
+    };
+    for place in held.iter() {
+        let product = place.of(catalog);
         let Some(picture) = product
             .preview_picture()
             .and_then(|url| ctx.state.pictures.get(url))
@@ -1096,8 +1226,8 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
     let head = container(column![search, filters.wrap().vertical_spacing(6), sorts].spacing(12))
         .padding(PAD)
         .width(Length::Fill);
-    let (lines, total) = lines(ctx);
-    if lines.is_empty() {
+    let lines = lines(ctx);
+    if lines.lines.is_empty() {
         return column![
             head,
             container(text(tr("No results found")).size(14).color(theme.muted)).padding([8.0, PAD]),
@@ -1107,26 +1237,28 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
     }
     // Only the cards in view and a little beyond are built: a catalog's
     // hundreds, each with its picture, made every view slow.
-    let scroll = list_place(ctx, total);
+    let scroll = place(ctx.pointed.shop.scroll, ctx.look.window.height, lines.total);
     let (_, width) = columns(ctx);
-    let mut rows = Rows::new(total);
-    for (index, line) in lines.iter().enumerate() {
-        if line.top + line.height < scroll.offset - MARGIN
-            || line.top > scroll.offset + scroll.height + MARGIN
-        {
-            continue;
-        }
+    let mut rows = Rows::new(lines.total);
+    for line in lines.between(
+        scroll.offset - MARGIN,
+        scroll.offset + scroll.height + MARGIN,
+    ) {
         match &line.line {
-            Line::Heading(category) => rows.push(
-                crate::app::key(&format!("heading:{}", category.sku)),
-                line.top,
-                line.height,
-                heading(ctx, category),
-            ),
-            Line::Cards(products) => {
-                for (column, product) in products.iter().enumerate() {
+            &Line::Heading(at) => {
+                let category = &catalog.categories[at];
+                rows.push(
+                    crate::app::key(&format!("heading:{}", category.sku)),
+                    line.top,
+                    line.height,
+                    heading(ctx, category),
+                );
+            }
+            Line::Cards(places) => {
+                for (column, place) in places.iter().enumerate() {
+                    let product = place.of(catalog);
                     rows.place(
-                        crate::app::key(&format!("{index}:{}", product.sku)),
+                        crate::app::key(&format!("{}:{}", place.0, product.sku)),
                         Rectangle::new(
                             Point::new(PAD + column as f32 * (width + GAP), line.top),
                             Size::new(width, line.height),
@@ -1237,17 +1369,89 @@ fn heading<'a>(ctx: Ctx<'a>, category: &'a ShopCategory) -> Element<'a, Message>
         .into()
 }
 
-/// A line of the Shop's list: a category's heading, or a row of cards.
-enum Line<'a> {
-    Heading(&'a ShopCategory),
-    Cards(Vec<&'a ShopProduct>),
+/// A product by where it lies in the catalog: its category's place, and its
+/// own in it.
+#[derive(Clone, Copy, Debug)]
+struct Place(usize, usize);
+
+impl Place {
+    fn of(self, catalog: &ShopCatalog) -> &ShopProduct {
+        &catalog.categories[self.0].products[self.1]
+    }
+}
+
+/// A line of the Shop's list: a category's heading, by its place in the
+/// catalog, or a row of cards.
+#[derive(Debug)]
+enum Line {
+    Heading(usize),
+    Cards(Box<[Place]>),
 }
 
 /// A line where it goes in the list.
-struct Placed<'a> {
+#[derive(Debug)]
+struct Placed {
     top: f32,
     height: f32,
-    line: Line<'a>,
+    line: Line,
+}
+
+/// The list's lines, and its height in all.
+#[derive(Debug)]
+struct Lines {
+    made_from: MadeFrom,
+    lines: Vec<Placed>,
+    total: f32,
+}
+
+impl Lines {
+    /// Those with any part between `from` and `to`.
+    fn between(&self, from: f32, to: f32) -> &[Placed] {
+        let first = self
+            .lines
+            .partition_point(|line| line.top + line.height <= from);
+        let end = self.lines.partition_point(|line| line.top < to);
+        &self.lines[first..end.max(first)]
+    }
+}
+
+/// All the lines are made from: another makes others.
+#[derive(Debug, PartialEq)]
+struct MadeFrom {
+    /// The catalog, by the count of those shown and where it lies.
+    catalog: (u64, usize, usize),
+    columns: usize,
+    nitro: bool,
+    filter: ShopFilter,
+    sort: ShopSort,
+    search: String,
+    variants: HashMap<String, String>,
+}
+
+fn catalog_of(shop: &Shop) -> (u64, usize, usize) {
+    let categories = shop
+        .catalog
+        .value
+        .as_ref()
+        .map_or(&[][..], |catalog| catalog.categories.as_slice());
+    (
+        shop.catalogs,
+        categories.as_ptr() as usize,
+        categories.len(),
+    )
+}
+
+impl MadeFrom {
+    /// Whether nothing it's of changed since.
+    fn holds(&self, shop: &Shop, columns: usize, nitro: bool) -> bool {
+        self.catalog == catalog_of(shop)
+            && self.columns == columns
+            && self.nitro == nitro
+            && self.filter == shop.filter
+            && self.sort == shop.sort
+            && self.search == shop.search
+            && self.variants == shop.variants
+    }
 }
 
 /// How many cards go in a row, and how wide each is: as many as fit at
@@ -1262,13 +1466,47 @@ fn columns(ctx: Ctx<'_>) -> (usize, f32) {
 
 /// The list's lines, each in its place, and its height in all: worked out
 /// from the products shown alone, every card one height, so nothing out of
-/// view is built to know where it goes.
-fn lines(ctx: Ctx<'_>) -> (Vec<Placed<'_>>, f32) {
+/// view is built to know where it goes. Every view and every message need
+/// them, so they're made once for each catalog, search, order and width.
+fn lines(ctx: Ctx<'_>) -> Rc<Lines> {
+    let shop = &ctx.state.shop;
     let (columns, _) = columns(ctx);
+    let nitro = nitro(ctx);
+    let mut kept = ctx.pointed.shop.kept.borrow_mut();
+    if let Some(kept) = &*kept
+        && kept.made_from.holds(shop, columns, nitro)
+    {
+        return Rc::clone(kept);
+    }
+    let lines = Rc::new(made(shop, columns, nitro));
+    *kept = Some(Rc::clone(&lines));
+    lines
+}
+
+fn made(shop: &Shop, columns: usize, nitro: bool) -> Lines {
     let mut lines = Vec::new();
     let mut top = 0.0;
-    for section in ctx.state.shop.sections(nitro(ctx)) {
-        if let Some(category) = section.category {
+    let categories = shop
+        .catalog
+        .value
+        .as_ref()
+        .map_or(&[][..], |catalog| catalog.categories.as_slice());
+    // By where each lies: a product can be in two categories.
+    let places: HashMap<*const ShopProduct, Place> = categories
+        .iter()
+        .enumerate()
+        .flat_map(|(at, category)| {
+            let products = category.products.iter().enumerate();
+            products.map(move |(place, product)| (std::ptr::from_ref(product), Place(at, place)))
+        })
+        .collect();
+    for section in shop.sections(nitro) {
+        let category = section.category.and_then(|category| {
+            let same = |one: &ShopCategory| std::ptr::eq(one, category);
+            categories.iter().position(same)
+        });
+        if let Some(at) = category {
+            let category = &categories[at];
             let height = if category.banner.is_some() {
                 HEADING_BANNER
             } else if category.summary.is_empty() {
@@ -1279,7 +1517,7 @@ fn lines(ctx: Ctx<'_>) -> (Vec<Placed<'_>>, f32) {
             lines.push(Placed {
                 top,
                 height,
-                line: Line::Heading(category),
+                line: Line::Heading(at),
             });
             top += height + GAP;
         }
@@ -1287,22 +1525,34 @@ fn lines(ctx: Ctx<'_>) -> (Vec<Placed<'_>>, f32) {
             lines.push(Placed {
                 top,
                 height: CARD_HEIGHT,
-                line: Line::Cards(row.to_vec()),
+                line: Line::Cards(
+                    row.iter()
+                        .filter_map(|product| places.get(&std::ptr::from_ref(*product)).copied())
+                        .collect(),
+                ),
             });
             top += CARD_HEIGHT + GAP;
         }
     }
-    (lines, top + PAD - GAP)
+    Lines {
+        made_from: MadeFrom {
+            catalog: catalog_of(shop),
+            columns,
+            nitro,
+            filter: shop.filter,
+            sort: shop.sort,
+            search: shop.search.clone(),
+            variants: shop.variants.clone(),
+        },
+        lines,
+        total: top + PAD - GAP,
+    }
 }
 
 /// Where the list, `total` tall, is scrolled to: no further than its end,
 /// which comes nearer as a wider window fits more cards in a row.
-fn list_place(ctx: Ctx<'_>, total: f32) -> Scroll {
-    let mut scroll = ctx
-        .pointed
-        .shop
-        .scroll
-        .unwrap_or(Scroll::new(ctx.look.window.height));
+fn place(scroll: Option<Scroll>, window: f32, total: f32) -> Scroll {
+    let mut scroll = scroll.unwrap_or(Scroll::new(window));
     scroll.offset = scroll.offset.clamp(0.0, (total - scroll.height).max(0.0));
     scroll
 }

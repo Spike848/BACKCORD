@@ -1492,10 +1492,14 @@ impl Media {
         let now = std::time::Instant::now();
         self.speakers
             .retain(|_, speaker| now.duration_since(speaker.heard) < FORGET);
+        let listens = listener.listens();
         let voices: Vec<(u64, &[i16])> = self
             .speakers
             .values_mut()
-            .filter_map(|speaker| Some((speaker.user, speaker.next()?)))
+            .filter_map(|speaker| {
+                speaker.heard_here(listens);
+                Some((speaker.user, speaker.next()?))
+            })
             .collect();
         let decoded = std::time::Instant::now();
         crate::timing::record("decode voices", decoded - now);
@@ -1541,6 +1545,12 @@ struct Speaker {
     pcm: Vec<i16>,
     /// What of `pcm` is still to play, 20 ms a tick.
     left: std::ops::Range<usize>,
+    /// How many packets came since this account is deafened, of which one in
+    /// [`SAMPLED`] is decoded; none while it listens.
+    unheard: Option<usize>,
+    /// The first byte of the last packet decoded, which says how long its
+    /// frames are, and its samples per channel.
+    decoded: Option<(u8, usize)>,
     /// The samples per channel of the last packet, 20 ms at most: how much
     /// a missing one is concealed with.
     packet: usize,
@@ -1550,6 +1560,10 @@ struct Speaker {
     /// What it takes, in the memory table; see [`Speaker::weigh`].
     memory: crate::held::Held,
 }
+
+/// While deafened, one packet in how many is decoded, for who speaks: their
+/// light stays on for longer than these last.
+const SAMPLED: usize = 3;
 
 /// The most samples per channel an Opus packet decodes to: 120 ms.
 const LONGEST: usize = FRAME * 6;
@@ -1589,6 +1603,8 @@ impl Speaker {
             // And under 20 ms before it, from shorter ones.
             pcm: vec![0; (LONGEST + FRAME) * CHANNELS],
             left: 0..0,
+            unheard: None,
+            decoded: None,
             packet: FRAME,
             short: Vec::new(),
             heard: std::time::Instant::now(),
@@ -1875,12 +1891,46 @@ impl Speaker {
         }
     }
 
+    /// Whether this account `listens` to it. Back from deafened, the decoder
+    /// starts afresh: what it held is of packets long gone.
+    fn heard_here(&mut self, listens: bool) {
+        if !listens {
+            self.unheard.get_or_insert(0);
+        } else if self.unheard.take().is_some()
+            && let Ok(decoder) = opus::Decoder::new(crate::voice::CHANNELS)
+        {
+            self.decoder = decoder;
+        }
+    }
+
+    /// Whether the packet `opus` needs no decoding, and how long it is:
+    /// nobody hears it, and the last one decoded, of the same kind, tells
+    /// who speaks, and how loud, well enough.
+    fn passed_over(&mut self, opus: &[u8]) -> Option<usize> {
+        let count = self.unheard.as_mut()?;
+        let at = *count;
+        *count = count.wrapping_add(1);
+        let (kind, samples) = self.decoded?;
+        // The last two bits of the first byte being set, the packet says
+        // elsewhere how many frames it has.
+        let alike = opus.first() == Some(&kind) && kind & 3 != 3;
+        (alike && !at.is_multiple_of(SAMPLED)).then_some(samples)
+    }
+
     /// Decodes packet `sequence`, the first waiting, into `pcm`.
     fn decode(&mut self, sequence: u16) -> Result<usize> {
         let (_, timestamp, opus) = self.waiting.pop_front().expect("a waiting packet");
         self.next = Some(sequence.wrapping_add(1));
-        let room = &mut self.pcm[..LONGEST * CHANNELS];
-        let decoded = self.decoder.decode(&opus, room, false);
+        let decoded = match self.passed_over(&opus) {
+            Some(samples) => Ok(samples),
+            None => {
+                let room = &mut self.pcm[..LONGEST * CHANNELS];
+                let decoded = self.decoder.decode(&opus, room, false);
+                let samples = decoded.as_ref().ok().copied();
+                self.decoded = opus.first().copied().zip(samples);
+                decoded
+            }
+        };
         if let Ok(samples) = decoded {
             self.packet = samples.clamp(1, FRAME);
             self.follows = Some(timestamp.wrapping_add(samples as u32));
@@ -2047,6 +2097,35 @@ mod tests {
 
     /// A word shorter than the cushion waited for packets that never came,
     /// and played stuck to the next thing said, or never.
+    /// Deafened, a voice's packets go by as fast and say it speaks, one in
+    /// three decoded; listening again, it plays whole.
+    #[test]
+    fn a_voice_nobody_hears_is_decoded_now_and_then() {
+        let mut encoder = opus::Encoder::new(1, opus::Application::Voice, 64_000).unwrap();
+        let mut speaker = Speaker::new(7).unwrap();
+        let loud = |samples: &[i16]| samples.iter().any(|sample| sample.abs() > 3000);
+        let (mut played, mut spoke) = (0, 0);
+        for frame in 0..60u16 {
+            speaker.heard_here(!(20..40).contains(&frame));
+            speaker.push(frame, at(frame), tone(&mut encoder, usize::from(frame)));
+            if let Some(samples) = speaker.next() {
+                assert_eq!(samples.len(), FRAME * CHANNELS);
+                played += 1;
+                spoke += usize::from(loud(samples));
+            }
+        }
+        assert!(played >= 57 && spoke >= 55, "{played} played, {spoke} loud");
+        speaker.heard_here(false);
+        let kind = speaker.decoded.expect("decoded").0;
+        let decoded = (0..30)
+            .filter(|_| speaker.passed_over(&[kind]).is_none())
+            .count();
+        assert_eq!(decoded, 10);
+        assert_eq!(speaker.passed_over(&[kind ^ 0x80]), None, "another kind");
+        speaker.heard_here(true);
+        assert_eq!(speaker.passed_over(&[kind]), None, "heard, each is");
+    }
+
     #[test]
     fn a_word_too_short_to_fill_the_cushion_still_plays() {
         let mut encoder = opus::Encoder::new(1, opus::Application::Voice, BITRATE).unwrap();

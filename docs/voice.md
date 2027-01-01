@@ -13,7 +13,11 @@ way into the voice settings. The input menu adds the microphone's level, and
 with Discord linked, its noise suppression. Deafen also mutes the microphone,
 and undeafening leaves the mute as it was before, as Discord's client does:
 the microphone comes back unless you had muted it yourself. Unmuting when
-deafened undeafens too. A call joined deafened, by the account card's
+deafened undeafens too. While deafened, one packet in three of each voice is
+decoded, enough for who speaks and how loud (`Listener::listens`); the
+decoder starts afresh as it listens again. Muted for ten minutes, the call
+lets go of the noise suppressor, which loads again in about 30 ms. A call
+joined deafened, by the account card's
 toggle out of a call, undeafens to the microphone its other toggle asks for.
 The voice view shows the participants and their mute, deafen and speaking state:
 the channel list and their tile in the call both show the crossed-out

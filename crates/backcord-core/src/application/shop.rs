@@ -233,6 +233,8 @@ pub struct Shop {
     /// away, kept while they are.
     near: Vec<String>,
     away: Vec<String>,
+    /// The list of cards moves ([`ShopInput::InView`]).
+    moves: bool,
     /// The stills among those that were long in coming
     /// ([`ShopInput::Late`]), each with what shows in its place until it
     /// does ([`ShopProduct::stand_ins`]); none once the Shop closes.
@@ -253,6 +255,10 @@ pub struct Shop {
     unsure: Vec<Checkout>,
     /// The pictures sent to the disk cache ahead this session.
     sent_ahead: std::collections::HashSet<String>,
+    /// Where each product is in the catalog ([`Shop::product`]), and a count
+    /// of the catalogs shown, which says when what was made of one is old.
+    places: HashMap<String, (usize, usize)>,
+    pub catalogs: u64,
 }
 
 /// A run of products the Shop shows under a heading: a category's, or with
@@ -264,6 +270,36 @@ pub struct ShopSection<'a> {
 }
 
 impl Shop {
+    /// A product by its SKU. Each card in view asks after every message: it's
+    /// looked up, as comparing a large catalog's SKUs one by one for each was
+    /// most of what the Shop cost at rest.
+    pub fn product(&self, sku: &str) -> Option<&ShopProduct> {
+        let catalog = self.catalog.value.as_ref()?;
+        self.places
+            .get(sku)
+            .and_then(|(category, product)| {
+                catalog.categories.get(*category)?.products.get(*product)
+            })
+            .filter(|product| product.sku == sku)
+            .or_else(|| catalog.product(sku).map(|(_, product)| product))
+    }
+
+    /// Another catalog shows: where its products are, for [`Self::product`].
+    fn index(&mut self) {
+        self.catalogs += 1;
+        self.places.clear();
+        let Some(catalog) = &self.catalog.value else {
+            return;
+        };
+        for (at, category) in catalog.categories.iter().enumerate() {
+            for (place, product) in category.products.iter().enumerate() {
+                self.places
+                    .entry(product.sku.clone())
+                    .or_insert((at, place));
+            }
+        }
+    }
+
     /// The pictures the Shop shows while `shown`, which stay meanwhile: the
     /// stills of the cards in view, then what plays, then the stills a screen
     /// away, each late one with what stands in for it; and, shown or not, a
@@ -286,10 +322,10 @@ impl Shop {
         })
     }
 
-    /// Whether `cards`, `near` and `away` are what [`ShopInput::InView`]
+    /// Whether `cards`, `near`, `away` and `rests` are what [`ShopInput::InView`]
     /// said last.
-    pub fn shows(&self, cards: &[String], near: &[String], away: &[String]) -> bool {
-        self.in_view == cards && self.near == near && self.away == away
+    pub fn shows(&self, cards: &[&str], near: &[&str], away: &[&str], rests: bool) -> bool {
+        self.in_view == cards && self.near == near && self.away == away && self.moves != rests
     }
 
     /// The stills of the cards in view and a screen away, and their
@@ -353,7 +389,6 @@ impl Shop {
     /// The products whose previews play: the details' or the checkout's,
     /// and those of the cards in view.
     fn playing_products(&self) -> impl Iterator<Item = &ShopProduct> {
-        let catalog = self.catalog.value.as_ref();
         [
             self.details.as_deref(),
             self.checkout.as_ref().map(|checkout| checkout.sku.as_str()),
@@ -361,7 +396,7 @@ impl Shop {
         .into_iter()
         .flatten()
         .chain(self.in_view.iter().map(String::as_str))
-        .filter_map(move |sku| catalog?.product(sku).map(|(_, product)| product))
+        .filter_map(|sku| self.product(sku))
     }
 
     /// The products shown: those the search and the filter take, by
@@ -468,6 +503,9 @@ pub enum ShopInput {
         cards: Vec<String>,
         near: Vec<String>,
         away: Vec<String>,
+        /// The list rests: while it moves, what comes next isn't known, and
+        /// nothing is fetched ahead.
+        rests: bool,
     },
     /// These stills, of cards in view or near, didn't come in the time one
     /// takes: they're asked for once more, and what else shows their
@@ -550,9 +588,33 @@ fn kind_of(product: &ShopProduct) -> Option<CollectibleKind> {
 
 impl Application {
     pub(super) fn shop_input(&mut self, input: ShopInput) -> Vec<Effect> {
+        let scrolled = matches!(input, ShopInput::InView { .. });
+        let was: Vec<String> = if scrolled {
+            let shop = &self.state.shop;
+            shop.pictures(true).map(str::to_owned).collect()
+        } else {
+            Vec::new()
+        };
         let mut effects = self.shop_input_now(input);
         effects.extend(self.shop_moved());
+        effects.extend(self.call_off_scrolled_past(was));
         effects
+    }
+
+    /// Calls off the downloads of those of `was`, the Shop's pictures before
+    /// a scroll, whose cards it left behind before they came: a catalog
+    /// scrolled through had over a thousand on their way, each downloaded and
+    /// decoded whole for nobody, while those in view waited.
+    fn call_off_scrolled_past(&mut self, mut was: Vec<String>) -> Vec<Effect> {
+        was.retain(|url| {
+            self.requested_pictures.contains(url) && !self.state.pictures.contains_key(url)
+        });
+        if was.is_empty() {
+            return vec![];
+        }
+        let shown: std::collections::HashSet<&str> = self.state.shop.pictures(true).collect();
+        was.retain(|url| !shown.contains(url.as_str()));
+        self.let_go_or_call_off(was)
     }
 
     /// What the Shop plays may have changed: the moving pictures of the
@@ -571,25 +633,26 @@ impl Application {
             .playing_products()
             .flat_map(ShopProduct::moving_pictures)
             .collect();
-        let ahead: Vec<String> = if shown && !self.state.preview && !self.line_is_busy() {
-            let sections = shop.sections(nitro);
-            let products = || sections.iter().flat_map(|section| section.products.iter());
-            // From the first card in view on, or from the Shop's top.
-            let first = shop
-                .in_view
-                .first()
-                .and_then(|sku| products().position(|product| product.sku == *sku))
-                .unwrap_or(0);
-            let mut seen = std::collections::HashSet::new();
-            let next = |more: usize| products().skip(first).take(shop.in_view.len() + more);
-            next(PRECACHED_STILLS)
-                .filter_map(|product| product.preview_picture().map(str::to_owned))
-                .chain(next(PRECACHED_MOVING).flat_map(|product| product.moving_pictures()))
-                .filter(|url| !shop.sent_ahead.contains(url) && seen.insert(url.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let ahead: Vec<String> =
+            if shown && !self.state.preview && !self.line_is_busy() && !shop.moves {
+                let sections = shop.sections(nitro);
+                let products = || sections.iter().flat_map(|section| section.products.iter());
+                // From the first card in view on, or from the Shop's top.
+                let first = shop
+                    .in_view
+                    .first()
+                    .and_then(|sku| products().position(|product| product.sku == *sku))
+                    .unwrap_or(0);
+                let mut seen = std::collections::HashSet::new();
+                let next = |more: usize| products().skip(first).take(shop.in_view.len() + more);
+                next(PRECACHED_STILLS)
+                    .filter_map(|product| product.preview_picture().map(str::to_owned))
+                    .chain(next(PRECACHED_MOVING).flat_map(|product| product.moving_pictures()))
+                    .filter(|url| !shop.sent_ahead.contains(url) && seen.insert(url.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let shop = &mut self.state.shop;
         shop.playing = playing;
         if ahead.is_empty() {
@@ -663,7 +726,13 @@ impl Application {
                 self.let_go_unless_shown(gone);
                 vec![]
             }
-            ShopInput::InView { cards, near, away } => {
+            ShopInput::InView {
+                cards,
+                near,
+                away,
+                rests,
+            } => {
+                self.state.shop.moves = !rests;
                 self.state.shop.in_view = cards;
                 self.state.shop.near = near;
                 self.state.shop.away = away;
@@ -709,6 +778,7 @@ impl Application {
                 if self.state.preview {
                     let catalog = &mut self.state.shop.catalog;
                     catalog.value.get_or_insert_with(preview_catalog);
+                    self.state.shop.index();
                     return vec![];
                 }
                 let shop = &mut self.state.shop;
@@ -1078,6 +1148,7 @@ impl Application {
             .map(str::to_owned)
             .collect();
         shop.catalog.value = Some(catalog);
+        shop.index();
         shop.ahead_at = if ahead { crate::clock::now_ms() } else { 0 };
         if self.state.shop_shown() || urls.is_empty() || self.line_is_busy() {
             return vec![];
@@ -1133,6 +1204,7 @@ impl Application {
                 let ok = result.is_ok();
                 let shop = &mut self.state.shop;
                 shop.catalog.finish(result);
+                shop.index();
                 if ok {
                     shop.loaded_at = crate::clock::now_ms();
                 }

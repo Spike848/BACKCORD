@@ -405,9 +405,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let opens = app
                 .client
                 .state()
-                .rooms
-                .iter()
-                .any(|known| known.id == room && known.has_text());
+                .room(&room)
+                .is_some_and(|known| known.has_text());
             let tabs = &mut app.layout.channel_tabs;
             if !opens {
                 return Task::none();
@@ -502,7 +501,7 @@ fn full() -> String {
 
 /// A room's name as a tab shows it, and whether it's a conversation.
 fn name_of(app: &App, id: &str) -> (String, Icon, bool) {
-    match app.client.state().rooms.iter().find(|room| room.id == id) {
+    match app.client.state().room(id) {
         Some(room) => (
             room.name.clone(),
             crate::sidebar::room_icon(room),
@@ -609,9 +608,7 @@ fn tab_face<'a>(app: &'a App, index: usize, tab: &'a Tab, width: f32) -> Element
         let avatar = app
             .client
             .state()
-            .rooms
-            .iter()
-            .find(|room| room.id == tab.room)
+            .room(&tab.room)
             .and_then(|room| room.avatar.as_deref());
         app.ctx().avatar(avatar, &name, 16.0, 8.0, 1.0)
     } else {

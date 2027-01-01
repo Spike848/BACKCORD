@@ -393,9 +393,8 @@ impl App {
             .then(|| state.voice.room.clone())
             .flatten()
             .filter(|id| {
-                state.rooms.iter().any(|room| {
-                    room.id == *id
-                        && room.voice
+                state.room(id).is_some_and(|room| {
+                    room.voice
                         && !room.direct
                         && room.network == backcord_core::network::Network::Discord
                 })

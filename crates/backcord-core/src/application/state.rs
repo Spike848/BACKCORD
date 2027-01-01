@@ -153,8 +153,31 @@ impl AppState {
         if at.of != of || at.people.len() >= ROOMS_AT || at.none.len() >= ROOMS_AT {
             at.people.clear();
             at.none.clear();
+            at.ringing = None;
             at.of = of;
         }
+    }
+
+    /// The rooms whose call rings this account, looked for once in each list:
+    /// every view and every event ask, and there can be thousands.
+    pub fn incoming_calls(&self) -> impl Iterator<Item = &Arc<ChatRoom>> {
+        let mut at = self
+            .rooms_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.renew(&mut at);
+        let ringing = at.ringing.get_or_insert_with(|| {
+            let rooms = self.rooms.iter().enumerate();
+            rooms
+                .filter(|(_, room)| room.incoming)
+                .map(|(index, _)| index)
+                .collect()
+        });
+        ringing
+            .clone()
+            .into_iter()
+            .filter_map(|index| self.rooms.get(index))
+            .filter(|room| room.incoming)
     }
 
     /// Whether `id` names a room, which is kept too while the list stays as
@@ -1183,11 +1206,9 @@ impl AppState {
 
     pub fn can_join_voice(&self, id: &str) -> bool {
         !self.voice_busy()
-            && self.rooms.iter().any(|room| {
-                room.id == id
-                    // A Discord DM or group DM has a call; a request waits for an answer.
-                    && (room.voice
-                        || (room.direct && room.capabilities.dm_calls && !room.request))
+            && self.room(id).is_some_and(|room| {
+                // A Discord DM or group DM has a call; a request waits for an answer.
+                (room.voice || (room.direct && room.capabilities.dm_calls && !room.request))
                     && !room.locked
                     && !room.join_locked
                     && if room.network == Network::Discord {

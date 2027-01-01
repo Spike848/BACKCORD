@@ -1343,6 +1343,10 @@ impl App {
                 crate::shop::late(self, std::time::Instant::now());
                 Task::none()
             }
+            Message::Shop(crate::shop::Event::Rested) => {
+                self.pointed.shop.rested();
+                Task::none()
+            }
             Message::Shop(crate::shop::Event::Wishlist) => crate::profile::wishlist::open_own(self),
             Message::Shop(event) => {
                 let top = if event.reorders() {

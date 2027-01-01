@@ -60,6 +60,11 @@ pub trait Listener: Send + Sync + 'static {
     /// Every 20 ms: each speaking user's decoded audio, as interleaved stereo
     /// at 48 kHz, by Discord user id.
     fn tick(&self, voices: &[(u64, &[i16])]);
+    /// Whether anyone hears what [`Self::tick`] is given: while not, as
+    /// deafened, it's only asked who speaks, and how loud.
+    fn listens(&self) -> bool {
+        true
+    }
     /// The voice connection dropped.
     fn disconnected(&self, reason: &str);
     /// Once, on the call's thread, before it connects. The thread decodes

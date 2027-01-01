@@ -855,6 +855,9 @@ fn changes_render_again_only_the_messages_they_change() {
     assert_eq!(kept(&open), [3, 5, 7], "its preview arrived");
     open.live(&Live::Names);
     assert_eq!(kept(&open), [3, 5, 7], "publishing checks for new names");
+    open.take_changes();
+    open.live(&Live::Names);
+    assert!(!open.unsaved(), "its file says no names");
     open.shelve();
     assert!(open.rendered.is_empty(), "closed, it keeps fewer previews");
 }

@@ -164,7 +164,8 @@ pub fn role_stops(first: Color, (second, third): (u32, Option<u32>)) -> Vec<Colo
 /// their id: the channel's room id, its name, and its server's name, as the
 /// DMs and friends mark them.
 pub fn voice_spots(state: &AppState) -> HashMap<&str, (&str, &str, &str)> {
-    let rooms: HashMap<&str, &ChatRoom> = state
+    // Looked up for each channel of every server.
+    let rooms: rustc_hash::FxHashMap<&str, &ChatRoom> = state
         .rooms
         .iter()
         .filter(|room| room.voice && !room.people.is_empty())

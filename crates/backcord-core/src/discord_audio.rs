@@ -290,6 +290,10 @@ fn priority_ducks(audible: &[u64], is_priority: impl Fn(u64) -> bool) -> bool {
 }
 
 impl Listener for Hearing {
+    fn listens(&self) -> bool {
+        !self.deafened.load(Ordering::Relaxed)
+    }
+
     fn tick(&self, voices: &[(u64, &[i16])]) {
         let now = Instant::now();
         // Each voice's level, measured once for all that ask below.
@@ -1550,7 +1554,28 @@ impl MicrophoneThread {
                 let mut carried = warm.then(|| {
                     Carried::new(Denoiser::new(crate::noise::chosen(), crate::noise::limit()))
                 });
-                for request in waiting {
+                loop {
+                    // Muted for long, the call keeps what it learned of the
+                    // microphone but not the suppressor, which loads again in
+                    // about 30 ms.
+                    let held = carried.as_ref().is_some_and(|it| it.denoiser.is_some());
+                    let request = if held {
+                        match waiting.recv_timeout(SUPPRESSOR_KEPT) {
+                            Err(RecvTimeoutError::Timeout) => {
+                                if let Some(carried) = &mut carried {
+                                    carried.denoiser = None;
+                                }
+                                continue;
+                            }
+                            Ok(request) => request,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match waiting.recv() {
+                            Ok(request) => request,
+                            Err(_) => break,
+                        }
+                    };
                     carried = request.run(carried);
                 }
             })
@@ -1559,11 +1584,16 @@ impl MicrophoneThread {
     }
 }
 
+/// How long a muted call keeps the noise suppressor loaded, to unmute at
+/// once.
+const SUPPRESSOR_KEPT: Duration = Duration::from_secs(600);
+
 /// What one capture leaves the next, as after unmuting: the suppressor, and
 /// what it found of the microphone, for the same one.
 struct Carried {
     microphone: Option<String>,
-    denoiser: Denoiser,
+    /// None once it was muted for [`SUPPRESSOR_KEPT`].
+    denoiser: Option<Denoiser>,
     room_noise: RoomNoise,
     /// [`Quiet::returns`].
     returns: u32,
@@ -1573,7 +1603,7 @@ impl Carried {
     fn new(denoiser: Denoiser) -> Self {
         Self {
             microphone: None,
-            denoiser,
+            denoiser: Some(denoiser),
             room_noise: RoomNoise::default(),
             returns: 0,
         }
@@ -2684,10 +2714,10 @@ impl CaptureRequest {
         // The modules aren't Send, so they live on this thread.
         let (denoiser, room_noise, returns) = match carried {
             Some(carried) if carried.microphone == self.microphone => {
-                (Some(carried.denoiser), carried.room_noise, carried.returns)
+                (carried.denoiser, carried.room_noise, carried.returns)
             }
             carried => (
-                carried.map(|carried| carried.denoiser),
+                carried.and_then(|carried| carried.denoiser),
                 RoomNoise::default(),
                 0,
             ),
@@ -2803,7 +2833,7 @@ impl CaptureRequest {
         drop(stream);
         Some(Carried {
             microphone: self.microphone,
-            denoiser: processing.denoiser,
+            denoiser: Some(processing.denoiser),
             room_noise: processing.room_noise,
             returns: quiet.returns,
         })

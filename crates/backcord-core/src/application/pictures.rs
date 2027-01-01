@@ -190,15 +190,15 @@ impl Application {
     /// Lets go of the Shop's pictures, but those shown elsewhere, as soon as
     /// the Shop and its dialogs close, rather than with the next trim: a
     /// catalog holds hundreds, and each may have been scrolled past.
-    fn let_go_of_shop_pictures(&mut self) {
+    fn let_go_of_shop_pictures(&mut self) -> Vec<Effect> {
         let shown = self.state.shop_shown();
         let was = std::mem::replace(&mut self.shop_pictured, shown);
         if shown || !was {
-            return;
+            return vec![];
         }
         let gone = self.state.shop.every_picture().collect();
         self.state.shop.forget_late();
-        self.let_go_unless_shown(gone);
+        self.let_go_or_call_off(gone)
     }
 
     /// Lets go of the pictures at `urls` now, but those on screen.
@@ -227,15 +227,17 @@ impl Application {
     /// Lets go of the pictures at `urls` now, but those on screen, and calls
     /// off the downloads of those that haven't come: nothing will show them.
     pub(super) fn let_go_or_call_off(&mut self, urls: Vec<String>) -> Vec<Effect> {
-        let called_off: Vec<String> = urls
+        let mut called_off: Vec<String> = urls
             .iter()
             .filter(|url| {
                 self.requested_pictures.contains(*url) && !self.state.pictures.contains_key(*url)
             })
             .cloned()
             .collect();
-        self.let_go_emoji.extend(called_off.iter().cloned());
         self.let_go_unless_shown(urls);
+        // One shown elsewhere too is still waited for.
+        called_off.retain(|url| !self.requested_pictures.contains(url));
+        self.let_go_emoji.extend(called_off.iter().cloned());
         Self::call_off_pictures(called_off)
     }
 
@@ -256,9 +258,9 @@ impl Application {
     /// thousands of messages, and the rooms in scope, which can be thousands
     /// of channels, are gone through only when they changed: this runs on
     /// every event.
-    pub(super) fn request_pictures(&mut self) -> Option<Effect> {
+    pub(super) fn request_pictures(&mut self) -> Vec<Effect> {
         self.let_go_of_effect_pictures();
-        self.let_go_of_shop_pictures();
+        let mut effects = self.let_go_of_shop_pictures();
         let state = &self.state;
         let rooms_changed =
             !self
@@ -303,9 +305,12 @@ impl Application {
             pictures_on_screen(state, &aside.messages, false, false).for_each(&mut ask);
             self.pictured_aside = aside.messages.clone();
         }
-        (!wanted.is_empty()).then_some(Effect::Backend(Command::Discord(DiscordCommand::Pictures(
-            wanted,
-        ))))
+        if !wanted.is_empty() {
+            effects.push(Effect::Backend(Command::Discord(DiscordCommand::Pictures(
+                wanted,
+            ))));
+        }
+        effects
     }
 
     /// Lets go of the custom emoji pictures in memory, but those the messages

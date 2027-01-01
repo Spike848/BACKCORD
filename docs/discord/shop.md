@@ -93,6 +93,10 @@ Every card has one height (its name, kind and price a line each, ending in
 "…"; its tags lie over its preview), and a row holds as many as fit, so
 where each goes is known without building it (`shop::lines`): only the
 cards in view and 300 px beyond are built, however many the catalog has.
+The lines are kept until the catalog, the search, the filter, the order, a
+swatch or the width changes, and a product is found by its SKU through an
+index made with the catalog (`Shop::product`): every view and every message
+needs them, and going through a large catalog each time was felt.
 Another search, filter or order starts from the top.
 
 After each message `shop::follow` tells the core which cards are in view
@@ -104,7 +108,14 @@ and kept past the core's usual trim of pictures off screen. The stills of
 the 48 cards after (`PRECACHED_STILLS`) go to the disk cache through the
 background prefetch, so what's scrolled to finds them there; not the whole
 catalog's, some 270 MB, which left no room for what was looked at. What a
-filter or a search finds further on downloads as it shows.
+filter or a search finds further on downloads as it shows. Nothing is
+fetched ahead while the list moves.
+
+What a scroll leaves more than a screen behind before it came is called off
+(`call_off_scrolled_past`), and asked for again as it's scrolled back to:
+a catalog scrolled through otherwise went on downloading and decoding every
+card flown past for half a minute, ahead of none but taking the line and up
+to 200 MB of memory. Closing the Shop calls off the rest.
 
 Of the eight pictures downloading at once (`discord::Turns`), moving ones
 and those fetched ahead hold four at most, those ahead two
@@ -137,7 +148,9 @@ credit, keeps the glyph.
 
 ### Moving previews
 
-Every card in view plays its preview, with no need to point at it, and so
+Every card in view plays its preview, with no need to point at it (once the
+list rests for 120 ms, or the card stayed in view for 600 ms as it moves:
+`Shelf::plays`; those playing already go on), and so
 do the open details and checkout: a decoration's
 `/collectibles-shop/{sku}/animated` (an APNG) round the avatar (and the
 account's own moving avatar), a nameplate's behind the name, both looped

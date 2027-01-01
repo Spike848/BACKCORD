@@ -869,7 +869,7 @@ impl App {
                     crate::call::stage::place_videos(self);
                     let shown = self.pictures_shown(false);
                     self.client.app.window_went(shown);
-                    self.win.pictures.prune();
+                    crate::picker::keep_emoji(self, Vec::new(), Vec::new());
                     window::screenshot(id).discard()
                 }
                 _ => Task::none(),
@@ -1593,6 +1593,7 @@ impl App {
         }
         let shown = self.pictures_shown(false);
         self.client.app.window_went(shown);
+        crate::picker::keep_emoji(self, Vec::new(), Vec::new());
         self.shell.release_again = false;
         Task::batch([
             self.drop_window(),

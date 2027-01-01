@@ -12,8 +12,12 @@ use serde_json::Value;
 
 use crate::activity::Activities;
 
-/// The most people remembered; past it they're forgotten and seen again.
+/// The most people whose being online is remembered; past it they're
+/// forgotten and seen again.
 const MOST: usize = 20_000;
+/// The most whose activities are, each of which takes up to a kilobyte:
+/// strangers of large servers, whose profiles nobody opens, are most of them.
+const MOST_DOING: usize = 4_000;
 
 /// Someone's line under their name, and their activities.
 pub type Doing = (Option<String>, Activities);
@@ -141,7 +145,7 @@ pub(crate) fn saw(user: Option<&str>, presence: &Value) {
         return;
     }
     // Only someone new makes room.
-    if seen.len() >= MOST {
+    if seen.len() >= MOST_DOING {
         forget_older_half(&mut seen, |(when, _)| *when);
     }
     seen.insert(user.to_owned(), (when, (line, activities)));

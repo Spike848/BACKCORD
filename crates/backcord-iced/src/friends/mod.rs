@@ -1565,9 +1565,7 @@ fn friend_row<'a>(
     let typing = backcord_core::extras::typing_friends()
         && ctx
             .state
-            .rooms
-            .iter()
-            .find(|room| room.direct && room.person.as_deref() == Some(friend.id.as_str()))
+            .dm_room(&friend.id)
             .and_then(|room| ctx.state.typing.get(&room.id))
             .is_some_and(|names| !names.is_empty());
     let sub: Element<'a, Message> = match (spot, status.is_empty()) {

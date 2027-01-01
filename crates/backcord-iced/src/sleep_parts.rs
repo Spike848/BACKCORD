@@ -63,7 +63,7 @@ pub fn rest(app: &mut App) -> Task<Message> {
     if away && app.window_shows() {
         let shown = app.pictures_shown(false);
         app.client.app.window_went(shown);
-        app.win.pictures.prune();
+        crate::picker::keep_emoji(app, Vec::new(), Vec::new());
     }
     backcord_core::memory::free_unused(SETTLES);
     tracing::debug!(away, "what wasn't used went");

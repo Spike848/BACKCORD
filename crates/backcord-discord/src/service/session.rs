@@ -2069,7 +2069,11 @@ fn status_left(tracker: &Tracker) -> Duration {
 /// was.
 fn only_perhaps(event: &Event, data: &Value, me: &str) -> bool {
     match event {
-        Event::PassiveUpdateV1 | Event::PassiveUpdateV2 | Event::VoiceStateUpdate => true,
+        // Members asked for, most of whom show nowhere or are known already.
+        Event::PassiveUpdateV1
+        | Event::PassiveUpdateV2
+        | Event::VoiceStateUpdate
+        | Event::GuildMembersChunk => true,
         Event::GuildMemberUpdate => data["user"]["id"] != me,
         _ => false,
     }

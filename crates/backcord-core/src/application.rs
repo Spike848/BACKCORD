@@ -448,6 +448,8 @@ struct RoomsAt {
     /// Ids that name no room, while the list stays as it is: a category's,
     /// asked for with each of its headings.
     none: HashSet<String>,
+    /// Those whose call rings, once looked for in this list.
+    ringing: Option<Vec<usize>>,
 }
 
 #[derive(Default)]

@@ -132,6 +132,7 @@ fn a_cards_picture_is_made_once_each_time_it_shows() {
     const ART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/13/a/static";
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         for product in catalog
             .categories
@@ -204,6 +205,7 @@ fn a_bundles_card_shows_an_items_picture_while_its_art_is_late() {
     const PART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/131/static";
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         for product in catalog
             .categories
@@ -266,6 +268,7 @@ fn a_bundles_card_shows_an_items_picture_while_its_art_is_late() {
 fn the_checkouts_words_stay_inside_it_in_a_narrow_window() {
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         catalog.categories[0].products[0].name =
             "Ghost of the Haunted Mansion's Longest Corridor, Deluxe Collector's Edition".into();
@@ -421,6 +424,7 @@ fn a_profile_effects_preview_plays_its_layers_while_in_view() {
         loop_delay: 500,
     };
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         let glitter = catalog
             .categories
@@ -535,6 +539,7 @@ fn an_effects_details_play_it_until_they_close() {
     const LAYER: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/l#effect-preview";
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         let glitter = catalog.categories[1]
             .products
@@ -593,6 +598,7 @@ fn an_effects_details_play_it_until_they_close() {
 fn only_the_cards_in_view_are_built_and_play() {
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         let category = &mut catalog.categories[0];
         let made = category.products[0].clone();
@@ -634,6 +640,22 @@ fn only_the_cards_in_view_are_built_and_play() {
         height: 500.0,
     });
     let _ = app.sync();
+    let flown_past = app.client.state().shop.in_view.clone();
+    assert!(
+        flown_past.is_empty(),
+        "as it moves, none begins: {flown_past:?}"
+    );
+    let near = "https://cdn.discordapp.com/media/v1/collectibles-shop/";
+    assert!(
+        app.client
+            .state()
+            .shop
+            .pictures(true)
+            .any(|it| it.starts_with(near)),
+        "their stills are asked for"
+    );
+    app.pointed.shop.at_rest();
+    let _ = app.sync();
     let later = app.client.state().shop.in_view.clone();
     assert!(!later.is_empty() && !later.contains(&"m0".to_owned()));
     assert!(!shown(&app, moving), "out of view, it's let go of");
@@ -652,6 +674,7 @@ fn a_groups_card_has_swatches_and_a_category_its_banner() {
     const BANNER: &str = "https://cdn.discordapp.com/app-assets/banner.png";
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
+        state.shop.catalogs += 1;
         let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
         let category = &mut catalog.categories[0];
         category.banner = Some(BANNER.into());
