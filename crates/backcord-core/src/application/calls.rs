@@ -941,11 +941,11 @@ impl Application {
             self.state.notice = Some(why.to_owned());
             return vec![];
         }
-        // Nor a camera or a stream started where a stage takes none.
+        // Nor a camera or a stream started where the call takes none.
         if matches!(
             command,
             voice::Command::Video(true) | voice::Command::GoLive(..) | voice::Command::GoLiveBlank
-        ) && let Some(why) = self.stage_video_refused()
+        ) && let Some(why) = self.video_refused()
         {
             self.state.notice = Some(why.to_owned());
             return vec![];

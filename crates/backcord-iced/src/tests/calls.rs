@@ -1293,7 +1293,7 @@ fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
         state.voice.participants[0].audience = true;
     });
     assert_eq!(
-        app.client.app.stage_video_refused(),
+        app.client.app.video_refused(),
         Some("Only speakers can share video on a Stage.")
     );
     app.client

@@ -2771,8 +2771,11 @@ fn change_person(
                 DiscordCommand::SetNote { .. } | DiscordCommand::SetNickname { .. } => {
                     Event::PersonSaved(Err(why.into()))
                 }
-                DiscordCommand::Member { change, .. } if from_dialog(&change) => {
-                    Event::PersonSaved(Err(why.into()))
+                DiscordCommand::Member { user, change, .. } if from_dialog(&change) => {
+                    Event::MemberSaved {
+                        user,
+                        result: Err(why.into()),
+                    }
                 }
                 _ => match removed {
                     Some(place) => Event::Removed {
@@ -2855,7 +2858,7 @@ fn change_person(
                         tracing::warn!(error = format!("{error:#}"), "could not {what}");
                     }
                     let result = result.map_err(|error| format!("Could not {what}: {error}"));
-                    let _ = events.send(Event::PersonSaved(result));
+                    let _ = events.send(Event::MemberSaved { user, result });
                     return;
                 }
             }

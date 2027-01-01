@@ -1554,6 +1554,9 @@ pub fn call_sync(app: &mut App) {
         crate::call::popups::close_popup(app);
     }
     board::follow(app);
+    if app.call.popup == Some(Popup::Room) {
+        crate::call::popups::room::place_newcomers(app);
+    }
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
     microphone_notice::follow(app);

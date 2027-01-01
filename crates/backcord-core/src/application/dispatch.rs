@@ -268,6 +268,7 @@ impl Application {
                 Some(room) => self.send_beside_composer(room, text, reply, false),
                 None => vec![],
             },
+            Action::SendSlash { text, reply } => self.send_slash(text, reply),
             Action::RepeatMessage { item, reply } => self.repeat_message(item, reply),
             Action::SuperReact { item, key } => self.super_react(item, key),
             Action::RequestDelete(item) => self.request_delete(item),
@@ -1670,6 +1671,10 @@ impl Application {
                 self.state.strip_tracking = strip;
                 vec![]
             }
+            Action::GameBefore(kept) => {
+                self.game_kept = kept;
+                vec![]
+            }
             Action::StatusWhilePlaying(status) => {
                 self.state.status_while_playing = status;
                 self.follow_game().into_iter().collect()
@@ -1801,7 +1806,6 @@ impl Application {
             ))],
             Action::AutoVoiceStatus(status) => {
                 self.state.auto_voice_status = status.and_then(AutoVoiceStatus::tidy);
-                self.status_sets.clear();
                 self.status_seen = None;
                 let mut effects = self.keep_voice_status();
                 effects.extend(self.tell_henchmen_status());
@@ -1880,6 +1884,8 @@ impl Application {
                     return vec![];
                 }
                 self.state.show_hidden_channels = shown;
+                // Those it lists or leaves out aren't news.
+                self.known_channels = None;
                 self.list_discord()
             }
             Action::SyncDiscordReads(sync) => {

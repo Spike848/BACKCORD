@@ -459,6 +459,8 @@ pub fn answer(id: u64, said: Option<bool>) {
 
 /// The page's side of an Activity open in BACKCORD.
 pub struct Bridge {
+    /// Its number among those opened ([`OPENED`]).
+    number: u64,
     launch: Launch,
     frame: String,
     /// Its sign-ins under way ([`MOST_SIGN_INS`]).
@@ -478,7 +480,9 @@ impl Bridge {
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
+        let number = opened().open(&launch.instance);
         let bridge = Arc::new(Self {
+            number,
             launch,
             frame: uuid::Uuid::new_v4().to_string(),
             signing_in: AtomicUsize::new(0),
@@ -997,11 +1001,62 @@ impl Bridge {
     }
 }
 
+/// The Activities open, by number and instance: as one takes another's
+/// place, the one before closes after it opened.
+#[derive(Default)]
+struct Opened {
+    count: u64,
+    open: Vec<(u64, String)>,
+}
+
+/// How an Activity's window closing leaves the others.
+#[derive(Debug, PartialEq, Eq)]
+struct Left {
+    /// None opened after it: no Activity is played now.
+    last: bool,
+    /// The same instance shows in another window.
+    shown_still: bool,
+}
+
+impl Opened {
+    fn open(&mut self, instance: &str) -> u64 {
+        self.count += 1;
+        self.open.push((self.count, instance.to_owned()));
+        self.count
+    }
+
+    fn close(&mut self, number: u64, instance: &str) -> Left {
+        self.open.retain(|(open, _)| *open != number);
+        Left {
+            last: self.open.iter().all(|(open, _)| *open < number),
+            shown_still: self.open.iter().any(|(_, other)| other == instance),
+        }
+    }
+}
+
+static OPENED: Mutex<Opened> = Mutex::new(Opened {
+    count: 0,
+    open: Vec::new(),
+});
+
+fn opened() -> std::sync::MutexGuard<'static, Opened> {
+    OPENED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl Drop for Bridge {
-    /// Its window closed: this account leaves the Activity.
+    /// Its window closed: this account leaves the Activity, unless a newer
+    /// window shows it too.
     fn drop(&mut self) {
-        backcord_discord::own_activity::set_embedded(None);
         let launch = std::mem::take(&mut self.launch);
+        let left = opened().close(self.number, &launch.instance);
+        if left.last {
+            backcord_discord::own_activity::set_embedded(None);
+        }
+        if left.shown_still {
+            return;
+        }
         let Some(location) = location_of(&launch.instance).map(str::to_owned) else {
             return;
         };
@@ -1245,5 +1300,19 @@ mod tests {
         );
         assert!(heard[2].as_deref().unwrap().contains("4002"));
         assert_eq!(heard[3], None);
+    }
+
+    /// An Activity opened over another lost its presence as the first
+    /// window closed, and the same one opened again was left.
+    #[test]
+    fn an_activity_taking_anothers_place_stays() {
+        let mut opened = Opened::default();
+        let first = opened.open("i-1-gc-11-22");
+        let second = opened.open("i-2-gc-11-22");
+        let left = |last, shown_still| Left { last, shown_still };
+        assert_eq!(opened.close(first, "i-1-gc-11-22"), left(false, false));
+        let again = opened.open("i-2-gc-11-22");
+        assert_eq!(opened.close(second, "i-2-gc-11-22"), left(false, true));
+        assert_eq!(opened.close(again, "i-2-gc-11-22"), left(true, false));
     }
 }

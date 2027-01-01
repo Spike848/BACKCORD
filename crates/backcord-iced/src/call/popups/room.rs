@@ -49,7 +49,7 @@ fn others(
 /// As the popup opens: those not placed yet go in a row ahead, spread
 /// from left to right, and are kept there.
 /// Says whether it placed (and kept) anyone.
-pub(super) fn place_newcomers(app: &mut App) -> bool {
+pub(in crate::call) fn place_newcomers(app: &mut App) -> bool {
     let people: Vec<String> = others(&app.client.state().voice.participants)
         .map(|person| person.person.clone())
         .collect();
@@ -62,9 +62,21 @@ pub(super) fn place_newcomers(app: &mut App) -> bool {
         return false;
     }
     let count = new.len();
+    // Those of the call placed already, whom one newcomer keeps clear of.
+    let taken: Vec<(f32, f32)> = people
+        .iter()
+        .filter_map(|person| kept.get(person).copied())
+        .collect();
     for (index, person) in new.into_iter().enumerate() {
         let x = if count == 1 {
-            0.0
+            [0.0, 0.4, -0.4, 0.8, -0.8, 0.2, -0.2, 0.6, -0.6]
+                .into_iter()
+                .find(|x: &f32| {
+                    !taken
+                        .iter()
+                        .any(|at| (at.0 - x).abs() < 0.15 && (at.1 + 0.6).abs() < 0.15)
+                })
+                .unwrap_or_default()
         } else {
             -0.8 + 1.6 * index as f32 / (count - 1) as f32
         };

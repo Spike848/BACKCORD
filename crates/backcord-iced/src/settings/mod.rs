@@ -702,6 +702,11 @@ pub struct Settings {
     pub section: Option<Section>,
     /// How Bulk Actions' last friends list export or import went.
     pub mass_note: Option<String>,
+    /// How many times each text kept from the channel or the servers it's
+    /// for until the typing rests was changed, by [`Typing`].
+    pub typed: [u64; 2],
+    /// The clip whose editor was asked for last.
+    pub clip_asked: Option<std::path::PathBuf>,
     /// The word typed to confirm Delete all DMs.
     pub wipe_word: String,
     /// The word typed to confirm Delete my messages in servers.
@@ -1105,7 +1110,13 @@ pub enum Event {
     Remembered(std::sync::Arc<backcord_core::backcord_discord::people_plus::Memory>),
     FriendsPicked(Option<Vec<String>>),
     SoundPadStop,
-    SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
+    SoundPicked(
+        usize,
+        Option<(usize, String)>,
+        Option<Result<crate::layout::ChosenSound, String>>,
+    ),
+    /// The typing of one of these texts rested, at its change so numbered.
+    Typed(Typing, u64),
     /// One the sound maker saved, for the sound at a place, in the preset
     /// (its place and name) that played at the click.
     SoundMade(
@@ -1307,6 +1318,17 @@ pub struct Build {
     pub version: String,
 }
 
+/// A text that goes out of BACKCORD as it's typed, which waits for the
+/// typing to rest: a voice channel would get every letter, and a server
+/// at an address half typed the key meant for another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Typing {
+    /// Auto Voice Status's.
+    VoiceStatus,
+    /// The media servers' addresses and keys.
+    Presence,
+}
+
 impl Event {
     /// Whether it's what a file dialog or a download brought, which is kept
     /// though Settings closed meanwhile, or were never open.
@@ -1315,7 +1337,9 @@ impl Event {
             Self::VideoDownloaded(_) | Self::FriendsWritten(_) | Self::SoundMade(..) => true,
             Self::GifsExported(done) => done.is_some(),
             Self::GifsImported(done) => done.is_some(),
-            Self::SoundPicked(_, picked) => picked.is_some(),
+            Self::SoundPicked(_, _, picked) => picked.is_some(),
+            // What was typed goes where it's for all the same.
+            Self::Typed(..) => true,
             Self::SoundPack(pages::sound_pack::Event::Exported(done)) => done.is_some(),
             Self::SoundPack(pages::sound_pack::Event::Imported(read)) => read.is_some(),
             Self::AppIconPicked(picked) => picked.is_some(),

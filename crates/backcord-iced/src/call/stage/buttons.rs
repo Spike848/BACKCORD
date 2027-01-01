@@ -256,9 +256,9 @@ fn round_controls(app: &App) -> Vec<Control> {
             .when(ready),
         );
     }
-    // Why a stage takes no camera nor stream of this account's, as in the
+    // Why the call takes no camera nor stream of this account's, as in the
     // dock.
-    let refused = app.client.app.stage_video_refused().map(tr);
+    let refused = app.client.app.video_refused().map(tr);
     // As in the dock, the camera's button opens its menu: the camera, its
     // quality, on or off.
     if voice.can_film {

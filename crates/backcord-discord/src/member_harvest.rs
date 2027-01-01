@@ -408,10 +408,9 @@ pub(crate) async fn run(
                 let members = members.iter().filter_map(Found::parse).collect();
                 harvest.answered(&query, members);
             }
-            Asked::Held => {
-                harvest.unanswered(&query);
-                pause(options.held).await;
-            }
+            // Not asked at all: no try of its own is spent. Discord's hold
+            // ends, in five minutes at most.
+            Asked::Held => pause(options.held).await,
             Asked::Failed => {
                 harvest.unanswered(&query);
             }
@@ -579,7 +578,7 @@ mod tests {
         listed: usize,
         moderator: bool,
         queries: usize,
-        held_once: bool,
+        held: usize,
     }
 
     impl FakeServer {
@@ -625,7 +624,7 @@ mod tests {
                 listed: 300,
                 moderator: false,
                 queries: 0,
-                held_once: true,
+                held: 1,
             }
         }
     }
@@ -634,8 +633,8 @@ mod tests {
         async fn query(&mut self, query: &str) -> Asked {
             assert!(!query.is_empty(), "users can't ask for everyone");
             self.queries += 1;
-            if self.held_once {
-                self.held_once = false;
+            if self.held > 0 {
+                self.held -= 1;
                 return Asked::Held;
             }
             let matches = |name: &Value| {
@@ -708,6 +707,19 @@ mod tests {
         assert!(ids.contains("1007"), "Ωmega, by their nickname");
         assert_eq!(harvest.missed, 0);
         assert!(server.queries > FIRST.len(), "full queries were split");
+    }
+
+    /// Discord asking to wait, five times over, lost the query waiting.
+    #[tokio::test]
+    async fn a_long_hold_loses_no_query() {
+        let mut server = FakeServer::new(40);
+        server.held = 5;
+        let mut harvest = Harvest::new();
+        harvest.rows_from = None;
+        let stop = AtomicBool::new(false);
+        run(&mut server, &mut harvest, options(true), &stop, &|_| {}).await;
+        assert_eq!(harvest.missed, 0);
+        assert_eq!(harvest.len(), 40);
     }
 
     #[tokio::test]

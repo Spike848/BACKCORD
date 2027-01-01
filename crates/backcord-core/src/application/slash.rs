@@ -1664,8 +1664,10 @@ impl Application {
         }
         self.state.slash.pickers.remove(room);
         // The `/word` typed to find it is not a draft to keep; what waits
-        // behind a command it replaces is.
-        if !replaces {
+        // behind a command it replaces is, as what the App Launcher's was
+        // chosen over.
+        let query = self.state.draft_in(room).starts_with('/');
+        if !replaces && query {
             self.state.drafts.insert(room.to_owned(), String::new());
         }
         let body = self.state.draft_in(room).to_owned();

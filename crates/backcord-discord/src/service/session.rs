@@ -94,7 +94,18 @@ const OPENS_AHEAD: Duration = Duration::from_secs(1);
 /// hours, whatever the account may do there and even once it joins the call
 /// again, and gives them to a new session. One refused to a newer session is
 /// refused for good, which also keeps IDENTIFYs far from their limit.
-const STALE_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 30 * 60 });
+const STALE_AFTER: Duration = Duration::from_secs(30 * 60);
+
+/// [`STALE_AFTER`], which no test waits for.
+pub fn stale_after() -> Duration {
+    if cfg!(test) {
+        Duration::ZERO
+    } else if crate::client::test_server().is_some() {
+        Duration::from_secs(3)
+    } else {
+        STALE_AFTER
+    }
+}
 
 /// BACKCORD gave up a session Discord refuses streams to, for a new one.
 #[derive(Debug)]
@@ -611,7 +622,7 @@ async fn connected_session(
         )));
     let quiet = tracker.next_quiet(now_ms());
     let mut session = Session {
-        stale_from: Instant::now() + STALE_AFTER,
+        stale_from: Instant::now() + stale_after(),
         losing: gateway.losing(),
         lost: None,
         network: crate::network::changes(),
@@ -1584,6 +1595,10 @@ impl Session<'_> {
             .then(|| message::parse(data))
             .flatten()
             .map(Arc::new);
+        // A stream refused as it's opened never began: whoever asked for it
+        // gets the reason, and hears of no stream's end, which would take
+        // its tile away first.
+        let told = told || self.streams.refuses(&dispatch);
         let (me, session) = (&self.tracker.me, self.tracker.session.as_deref());
         for live in live_events(
             me,

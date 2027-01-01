@@ -531,6 +531,7 @@ impl Discord {
     /// Makes a change to the privacy and safety settings, everywhere this
     /// account is signed in; Discord's settings update brings it back.
     pub async fn set_privacy(&self, change: crate::privacy::Change) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&crate::privacy::write(&current, &change))

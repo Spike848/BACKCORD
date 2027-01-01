@@ -2112,3 +2112,20 @@ fn who_loses_what_is_asked_on_the_click_and_answered_for_it_alone() {
     app.dispatch(Action::Roles(RoleInput::Check(None)));
     assert_eq!(answered(&app), None);
 }
+
+/// The answer to a save made before the settings were closed blanked the
+/// page opened since, whose own save is still on its way.
+#[test]
+fn a_late_answer_for_another_page_leaves_the_one_open() {
+    let mut app = guild_page(SettingsSection::Engagement, GuildSettings::default());
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::Notifications(
+        1,
+    )));
+    assert_eq!(app.dispatch(Action::SaveServerSettings).len(), 1);
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Ok(ServerSettingsPage::Profile(profile("Test"))),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(settings.page.is_some() && settings.saving);
+}

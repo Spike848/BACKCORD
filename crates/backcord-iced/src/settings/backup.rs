@@ -68,6 +68,7 @@ pub const LEFT_OUT: &[&str] = &[
     "last_voice",
     "lost_call",
     "hushed",
+    "game_before",
     // What was already told of a boost's end.
     "boost_warned",
     "channel_tabs",

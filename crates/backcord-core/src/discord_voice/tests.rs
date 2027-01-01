@@ -1542,6 +1542,57 @@ async fn moved_while_live(discord: &Discord, how: &str) {
     assert_eq!(state.error, None);
 }
 
+/// A stream refused to a session gone stale keeps its tile while a new
+/// session starts and the call joins again there, and is asked for once more.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_stream_refused_to_a_stale_session_is_asked_for_in_the_next() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        control("/_control/stale-sessions").await;
+        tokio::time::sleep(backcord_discord::service::stale_after()).await;
+        let bob = states
+            .borrow()
+            .participants
+            .iter()
+            .find(|person| person.streaming)
+            .expect("Bob streams")
+            .id
+            .clone();
+        commands.send(Command::Watch(bob.clone())).unwrap();
+        reaches(&mut states, "watching", |state| !state.watching.is_empty()).await;
+        let asked = async {
+            loop {
+                let asks = control("/_control/watch-asks").await;
+                let sessions: Vec<_> = asks.split("\"session\":").skip(1).collect();
+                if sessions.len() > 1 {
+                    assert_ne!(sessions[0], sessions[1], "the same session asks");
+                    break;
+                }
+                let now = states.borrow().clone();
+                assert!(!now.watching.is_empty(), "the tile went: {:?}", now.error);
+                assert_eq!(now.error, None);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(40), asked)
+            .await
+            .expect("the stream is asked for again");
+        commands.send(Command::Leave).unwrap();
+    };
+    call_through(&discord, &mut received, (&mut state, &snapshots), steps)
+        .await
+        .unwrap();
+}
+
 /// The voice states asked of the fake since the first `before`, each muted
 /// or not.
 async fn asked_since(before: usize) -> Vec<bool> {

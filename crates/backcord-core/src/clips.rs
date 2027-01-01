@@ -196,9 +196,16 @@ pub fn screenshot_name(now: chrono::DateTime<chrono::Local>) -> String {
     format!("Screenshot {}.png", now.format("%Y-%m-%d %H-%M-%S"))
 }
 
+/// The names [`edited_name`] gave: an export's file takes its own only once
+/// whole.
+static NAMES_GIVEN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// An edited clip's file name beside `clip`: its own with " (edited)", and
-/// a number where that name is taken.
+/// a number where that name is taken, or was given to another export.
 pub fn edited_name(clip: &Path) -> PathBuf {
+    let mut given = NAMES_GIVEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let stem = clip
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -206,10 +213,11 @@ pub fn edited_name(clip: &Path) -> PathBuf {
     let folder = clip.parent().unwrap_or_else(|| Path::new(""));
     let mut name = folder.join(format!("{stem} (edited).mp4"));
     let mut number = 2;
-    while name.exists() {
+    while name.exists() || given.contains(&name) {
         name = folder.join(format!("{stem} (edited {number}).mp4"));
         number += 1;
     }
+    given.push(name.clone());
     name
 }
 
@@ -1474,10 +1482,15 @@ mod tests {
             edited_name(&clip),
             folder.path().join("Clip a (edited).mp4")
         );
-        std::fs::write(folder.path().join("Clip a (edited).mp4"), b"x").unwrap();
+        // The first may still be on its way to the disk.
         assert_eq!(
             edited_name(&clip),
             folder.path().join("Clip a (edited 2).mp4")
+        );
+        std::fs::write(folder.path().join("Clip a (edited 3).mp4"), b"x").unwrap();
+        assert_eq!(
+            edited_name(&clip),
+            folder.path().join("Clip a (edited 4).mp4")
         );
     }
 

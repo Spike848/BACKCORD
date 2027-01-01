@@ -217,6 +217,13 @@ pub enum Action {
         text: String,
         reply: Option<String>,
     },
+    /// Sends `text`, which starts with `/`, from the message box, where a
+    /// bot's command runs: its files and its reply stay out of it. The
+    /// text stays in the box while the channel's commands load.
+    SendSlash {
+        text: String,
+        reply: Option<String>,
+    },
     /// Repeat Message, in Plugins: the message's text sent again, with
     /// `reply` as a reply to it.
     RepeatMessage {
@@ -1564,6 +1571,8 @@ pub enum Action {
     StripTracking(bool),
     /// The status a game played sets, or none to turn that off.
     StatusWhilePlaying(Option<String>),
+    /// The status kept from before a game, as the last run left it.
+    GameBefore(Option<GameBefore>),
     /// Turns nameplates off, or on again.
     HideNameplates(bool),
     /// Settings' Message Link Previews is off: links to Discord messages

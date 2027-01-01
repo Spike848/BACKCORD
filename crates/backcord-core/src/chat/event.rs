@@ -440,6 +440,11 @@ pub enum Event {
     /// Whether [`DiscordCommand::SetNote`] or [`DiscordCommand::SetNickname`]
     /// saved it, or why not.
     PersonSaved(Result<(), String>),
+    /// As [`Event::PersonSaved`], for the member `user` a dialog changed.
+    MemberSaved {
+        user: String,
+        result: Result<(), String>,
+    },
     /// Whether [`DiscordCommand::SetCustomStatus`] changed it, or why not,
     /// for what asked for it.
     CustomStatusSet(StatusFrom, Result<(), String>),

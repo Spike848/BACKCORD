@@ -515,7 +515,11 @@ impl SignIn {
                         self.username = typed;
                         operation::focus(PASSWORD)
                     }
-                    None => operation::focus(USERNAME),
+                    // Not the account's pressed before this one.
+                    None => {
+                        self.username.clear();
+                        operation::focus(USERNAME)
+                    }
                 };
             }
             Event::ForgetSignedOut(id) => {

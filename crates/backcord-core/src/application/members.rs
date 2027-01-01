@@ -126,6 +126,14 @@ impl Application {
                 .any(|request| request.id == user)
         {
             choices = self.request_choices(user);
+            // Their own DM is where one writes to them.
+            let here = self
+                .state
+                .dm_with(user)
+                .is_some_and(|dm| self.state.selected.as_ref() == Some(&dm.id));
+            if here {
+                choices.retain(|choice| *choice != MenuChoice::Message);
+            }
         }
         self.offer_invite(user, &mut choices);
         self.offer_group(user, &mut choices);
@@ -790,6 +798,7 @@ impl Application {
                 length: String::new(),
                 others: Vec::new(),
                 pending: 0,
+                done: Vec::new(),
             });
         }
         #[cfg(not(feature = "discord"))]

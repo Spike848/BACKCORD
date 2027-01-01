@@ -1669,3 +1669,55 @@ fn what_a_command_was_used_with_is_asked_once() {
     let used = app.state.used_options("d:5").expect("kept");
     assert_eq!(*used, Some(Ok(vec![("who".into(), "@Bob".into())])));
 }
+
+/// A command chosen in the App Launcher, over a message being written,
+/// erased it, on disk too.
+#[test]
+fn a_command_from_the_launcher_keeps_the_message_being_written() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room: room.clone(),
+        index: Ok(command_index()),
+    });
+    let ping = app
+        .slash_commands(&room, "ping")
+        .into_iter()
+        .next()
+        .expect("the command");
+    app.dispatch(Action::SetDraft("hello everyone".into()));
+    let effects = app.dispatch(Action::LaunchCommand(ping));
+    assert!(app.state.command_draft().is_some());
+    assert!(!effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::SaveDraft { body, .. }) if body.is_empty()
+    )));
+    app.dispatch(Action::CloseCommand(true));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "hello everyone");
+}
+
+/// A custom menu's text that starts with a slash but is no command took the
+/// files waiting in the message box with it.
+#[test]
+fn words_with_a_slash_leave_the_composers_files_and_reply() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room: room.clone(),
+        index: Ok(command_index()),
+    });
+    app.dispatch(Action::SetDraft(String::new()));
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    app.dispatch(Action::Stage(vec![file.into()]));
+    let staged = app.state.staged[&room].len();
+    let effects = app.dispatch(Action::SendSlash {
+        text: "/notacommand".into(),
+        reply: None,
+    });
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Send { files, .. }) if files.is_empty()
+    )));
+    assert_eq!(app.state.staged[&room].len(), staged);
+}

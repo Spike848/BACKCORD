@@ -6,4 +6,37 @@ ignore = [
   # to time many decryptions; linking by QR code decrypts three messages per
   # attempt, with a key made for it (docs/discord/README.md).
   "RUSTSEC-2023-0071",
+
+  # crypto-bigint 0.5 (p256, which DAVE's calls sign and agree keys with):
+  # sums whose time varies with their numbers. It takes someone timing them on
+  # this computer; the fixed version needs a p256 not released yet.
+  "RUSTSEC-2026-0387",
+  # libcrux-sha3, through hpke-rs: SHAKE squeezed several times, and the
+  # four-at-once AVX2 SHAKE-256. hpke-rs calls neither: only the one-shot
+  # shake256, for the X-Wing and ML-KEM keys, which DAVE (P-256) never makes.
+  "RUSTSEC-2026-0207",
+  "RUSTSEC-2026-0208",
+  # libcrux-secrets: wrong on ARM alone; BACKCORD is built for x86-64, and
+  # what uses it is the SHA-3 above.
+  "RUSTSEC-2026-0212",
+  # libcrux-aesgcm, libcrux-chacha20poly1305 and libcrux-kem: in Cargo.lock as
+  # choices of hpke-rs's, built by no feature of BACKCORD's.
+  "RUSTSEC-2026-0209",
+  "RUSTSEC-2026-0211",
+  "RUSTSEC-2026-0124",
+  "RUSTSEC-2026-0330",
+  "RUSTSEC-2026-0331",
+  # zip 0.6: webrtc-sys-build's, as BACKCORD is built, for LiveKit's own
+  # archive of WebRTC. BACKCORD itself opens archives with a fixed zip.
+  "RUSTSEC-2026-0367",
+  "RUSTSEC-2026-0368",
+  "RUSTSEC-2026-0369",
+  "RUSTSEC-2026-0429",
+  "RUSTSEC-2026-0545",
+  "RUSTSEC-2026-0548",
+  # SQLite and ruma's identifiers: matrix-sdk's, in the builds with Matrix
+  # only, which aren't released.
+  "RUSTSEC-2026-0459",
+  "RUSTSEC-2026-0588",
+  "RUSTSEC-2026-0589",
 ]

@@ -116,7 +116,7 @@ pub struct Panels {
     menu: Option<window::Id>,
     cards: Option<window::Id>,
     /// Those out as App Lock shut, which come back as it opens.
-    back: Vec<Panel>,
+    pub(crate) back: Vec<Panel>,
     /// The account was left: they close at the next sync.
     leaving: bool,
     /// Whoever is dragged now was taken from one of them.

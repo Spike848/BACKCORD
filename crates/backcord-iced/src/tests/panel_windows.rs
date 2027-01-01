@@ -260,6 +260,21 @@ fn app_lock_takes_the_panels_and_gives_them_back() {
     assert_eq!(app.panels.shown(), [Panel::Members]);
 }
 
+/// The graphics card lost under App Lock forgot them.
+#[test]
+fn a_panel_under_app_lock_outlives_a_lost_gpu() {
+    let (mut app, _folder) = preview();
+    let _ = out(&mut app, Panel::Members);
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = crate::app_lock::shut(&mut app);
+    let _ = app.update(Message::Shell(shell::Event::CloseLost));
+    let _ = app.update(Message::Shell(shell::Event::OpenLost));
+    assert!(!app.panels.any(), "still locked");
+    let _ = crate::app_lock::open(&mut app);
+    assert_eq!(app.panels.shown(), [Panel::Members]);
+}
+
 #[test]
 fn a_panel_closes_as_the_account_is_left() {
     let (mut app, _folder) = preview();

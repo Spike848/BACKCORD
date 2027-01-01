@@ -107,6 +107,15 @@ fn switch_accounts_offers_a_signed_out_account_again_and_says_when_full() {
         ui.click("Log in again").expect("the account's row");
     });
     assert_eq!(app.sign_in.username, "robin@example.com");
+    // Another, whose name isn't known: the last one's doesn't stay.
+    change(&mut app, |state| {
+        state.signed_out_accounts[0].id = "8".into();
+        state.signed_out_accounts[0].sign_in_name = None;
+    });
+    let _ = app.update(Message::SignIn(crate::signin::Event::SignInAgain(
+        "8".into(),
+    )));
+    assert_eq!(app.sign_in.username, "");
 
     change(&mut app, |state| {
         state.busy = false;

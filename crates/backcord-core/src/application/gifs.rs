@@ -513,8 +513,8 @@ impl Application {
         effects
     }
 
-    /// A GIF clicked, by its page: sends it as a message on its own, keeping
-    /// a reply, or with `insert` puts it in the composer. The picker closes.
+    /// A GIF clicked, by its page: sends it as a message on its own, which
+    /// takes the composer's reply with it, or with `insert` puts it in the composer. The picker closes.
     pub(super) fn pick_gif(&mut self, url: String, insert: bool) -> Vec<Effect> {
         let Some(room) = self.state.selected.clone() else {
             return vec![];
@@ -544,10 +544,13 @@ impl Application {
             effects.extend(self.set_draft(body));
             return effects;
         }
-        let (reply, quiet_reply) = match self.state.compose.get(&room) {
+        let replied = self.state.compose.remove(&room);
+        let (reply, quiet_reply) = match &replied {
             Some(Compose::Reply { item, ping, .. }) => (Some(item.clone()), !ping),
             _ => (None, false),
         };
+        // It comes back should the GIF not go.
+        self.sent_reply = replied.map(|compose| (room.clone(), compose));
         let options = chat::SendOptions {
             quiet_reply,
             gif: true,

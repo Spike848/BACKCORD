@@ -70,6 +70,20 @@ impl Application {
         let mut now: HashMap<String, Seen> = HashMap::new();
         for (channel, members) in &snapshot.voice {
             for member in members {
+                // A bot may be in voice in several servers: it's followed
+                // in the channel it was seen in, else the first by id.
+                if let Some(other) = now.get(&member.user_id) {
+                    let was = self
+                        .voice_seen
+                        .as_ref()
+                        .and_then(|seen| seen.get(&member.user_id))
+                        .map(|seen| seen.channel.as_str());
+                    if was == Some(other.channel.as_str())
+                        || (was != Some(channel.as_str()) && other.channel < *channel)
+                    {
+                        continue;
+                    }
+                }
                 now.insert(
                     member.user_id.clone(),
                     Seen {
@@ -342,6 +356,32 @@ mod tests {
             voice_unknown,
             ..Default::default()
         })));
+    }
+
+    /// A bot in voice in two servers was logged as moving between them each
+    /// time anyone's voice changed.
+    #[test]
+    fn a_bot_in_two_servers_moves_in_neither() {
+        crate::extras::set_voice_watch(true);
+        let mut app = Application::default();
+        for round in 0..40 {
+            show(&mut app, Status::Online, false, &["bot"]);
+            let mut snapshot = Snapshot::clone(app.discord.as_ref().expect("a snapshot"));
+            let here = snapshot.voice["11"].clone();
+            let mut voice: HashMap<_, _> = HashMap::new();
+            voice.insert("11".to_owned(), here.clone());
+            voice.insert("21".to_owned(), here);
+            snapshot.voice = voice.into();
+            snapshot.user_id = Some(format!("{round}"));
+            app.apply(Event::Discord(Arc::new(snapshot)));
+        }
+        let moved = app
+            .state
+            .voice_log
+            .iter()
+            .filter(|entry| matches!(entry.change, VoiceChange::Moved(_)))
+            .count();
+        assert_eq!(moved, 0);
     }
 
     /// Three people listed tell once, as the last of them comes, and again

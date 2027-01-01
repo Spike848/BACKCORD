@@ -2,6 +2,18 @@
 //! and each [`Event`] of theirs.
 
 use super::*;
+use std::time::Duration;
+
+/// What `typing` wrote goes where it's for.
+fn typed(typing: Typing, cx: &mut Cx<'_>) {
+    match typing {
+        Typing::VoiceStatus => {
+            let wanted = crate::settings::auto_voice_status(&cx.layout.prefs);
+            cx.dispatch(Action::AutoVoiceStatus(wanted));
+        }
+        Typing::Presence => pages::presence_plugins::apply(&cx.layout.prefs),
+    }
+}
 
 impl Settings {
     /// Custom Activity's preview, from what's written now.
@@ -37,14 +49,30 @@ impl Settings {
             return;
         }
         self.auto_status.reset(&learned);
-        self.auto_status_written(learned, cx);
+        self.show_auto_status(&learned, cx);
+        self.pref(pages::Pref::AutoVoiceStatusText(learned), cx);
+        typed(Typing::VoiceStatus, cx);
     }
 
-    /// Auto Voice Status's status written anew: kept, handed the core, and
-    /// shown.
-    fn auto_status_written(&mut self, written: String, cx: &mut Cx<'_>) {
+    /// Auto Voice Status's status written anew: kept and shown, and handed
+    /// the core once the typing rests.
+    fn auto_status_written(&mut self, written: String, cx: &mut Cx<'_>) -> Task<Message> {
         self.show_auto_status(&written, cx);
         self.pref(pages::Pref::AutoVoiceStatusText(written), cx);
+        self.rest(Typing::VoiceStatus)
+    }
+
+    /// Tells once the typing of `typing` rests, unless it goes on.
+    fn rest(&mut self, typing: Typing) -> Task<Message> {
+        let count = &mut self.typed[typing as usize];
+        *count += 1;
+        crate::after(
+            match typing {
+                Typing::VoiceStatus => Duration::from_millis(1500),
+                Typing::Presence => Duration::from_secs(3),
+            },
+            Message::Settings(Event::Typed(typing, *count)),
+        )
     }
 
     /// Lays out how Auto Voice Status's status shows, its custom emoji, by
@@ -509,7 +537,7 @@ impl Settings {
                         self.auto_status.replace(&typed, caret);
                         written = typed;
                     }
-                    self.auto_status_written(written, cx);
+                    return self.auto_status_written(written, cx);
                 }
             }
             Event::AutoStatusInsert(inserted) => {
@@ -521,20 +549,20 @@ impl Settings {
                 });
                 let written = format!("{}{inserted}{}", &written[..at.start], &written[at.end..]);
                 draft.replace(&written, at.start + inserted.len());
-                self.auto_status_written(written, cx);
-                return iced::widget::operation::focus(iced::widget::Id::new(
-                    pages::AUTO_STATUS_FIELD,
-                ));
+                let rest = self.auto_status_written(written, cx);
+                let focus =
+                    iced::widget::operation::focus(iced::widget::Id::new(pages::AUTO_STATUS_FIELD));
+                return Task::batch([rest, focus]);
             }
             Event::AutoStatusFormat(style) => {
                 let draft = &self.auto_status;
                 let (written, selected) =
                     crate::format::apply(style, &draft.text(), draft.selected(), draft.caret());
                 draft.replace_selecting(&written, selected);
-                self.auto_status_written(written, cx);
-                return iced::widget::operation::focus(iced::widget::Id::new(
-                    pages::AUTO_STATUS_FIELD,
-                ));
+                let rest = self.auto_status_written(written, cx);
+                let focus =
+                    iced::widget::operation::focus(iced::widget::Id::new(pages::AUTO_STATUS_FIELD));
+                return Task::batch([rest, focus]);
             }
             Event::Family(event) => return pages::family_center::update(self, event, cx),
             Event::Linked(input) => {
@@ -775,13 +803,35 @@ impl Settings {
                 if let pages::Pref::LocalEdit(pages::localedit::Setting::PickFile(field)) = &pref {
                     return pages::localedit::pick_file(*field, &cx.layout.prefs);
                 }
+                let typing = match &pref {
+                    pages::Pref::AutoVoiceStatusPlain(_) => Some(Typing::VoiceStatus),
+                    pages::Pref::Presence(pages::presence_plugins::Setting::Text(..)) => {
+                        Some(Typing::Presence)
+                    }
+                    _ => None,
+                };
                 self.pref(pref, cx);
+                if let Some(typing) = typing {
+                    return self.rest(typing);
+                }
                 if self.extra == Some(pages::Extra::CustomActivity) {
                     self.show_activity(cx);
                     cx.touch();
                 }
             }
+            // Of a text that changed again, only the last counts.
+            Event::Typed(typing, count) => {
+                let now = self.typed[typing as usize];
+                if now == count || now == 0 {
+                    typed(typing, cx);
+                }
+            }
             Event::PickSound(index) => {
+                let voice = &cx.layout.voice;
+                let into = voice.sound_preset.and_then(|at| {
+                    let preset = voice.sound_presets.get(at)?;
+                    Some((at, preset.name.clone()))
+                });
                 let root = cx.client.root().to_owned();
                 return Task::perform(
                     async move {
@@ -797,7 +847,7 @@ impl Settings {
                                 .unwrap_or_else(|error| Err(error.to_string())),
                         )
                     },
-                    move |picked| Message::Settings(Event::SoundPicked(index, picked)),
+                    move |picked| Message::Settings(Event::SoundPicked(index, into, picked)),
                 );
             }
             Event::PickStreamPreview => {
@@ -1068,9 +1118,9 @@ impl Settings {
             }
             Event::Mass(input) => {
                 use backcord_core::application::MassInput;
-                // Only Close and the list's refresh go while it's off.
+                // Only Close, Stop and the list's refresh go while it's off.
                 let on = cx.layout.prefs.bulk_actions.unwrap_or(false);
-                if on || matches!(input, MassInput::Open | MassInput::Close) {
+                if on || matches!(input, MassInput::Open | MassInput::Close | MassInput::Stop) {
                     cx.dispatch(backcord_core::application::Action::MassActions(input));
                 }
             }
@@ -1106,8 +1156,10 @@ impl Settings {
                 cx.dispatch(Action::WipeServers(input));
             }
             Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),
-            Event::SoundPicked(_, None) => {}
-            Event::SoundPicked(index, Some(picked)) => self.sound_picked(index, picked, cx),
+            Event::SoundPicked(_, _, None) => {}
+            Event::SoundPicked(index, into, Some(picked)) => {
+                self.sound_picked(index, into, picked, cx);
+            }
             Event::SoundMade(index, into, made) => self.sound_made(index, into, made, cx),
             Event::SoundMaker(event) => return self.maker_event(event, cx),
             Event::SoundPack(event) => return self.sound_pack_event(event, cx),

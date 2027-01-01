@@ -703,15 +703,24 @@ impl Application {
             None if public || private => String::new(),
             None => return vec![],
         };
-        // What the form already open for the channel has written stays.
-        let mut body = self
+        // What the form already open for the channel has written stays;
+        // another channel's goes back to its composer.
+        let mut effects = vec![];
+        if self
+            .state
+            .new_thread
+            .as_ref()
+            .is_some_and(|form| form.room != room)
+        {
+            effects.extend(self.drop_new_thread());
+        }
+        let (name, mut body) = self
             .state
             .new_thread
             .take()
-            .filter(|form| form.room == room)
-            .map(|form| form.body)
+            .map(|form| (form.name, form.body))
             .unwrap_or_default();
-        let mut effects = self.close_threads();
+        effects.extend(self.close_threads());
         if self.state.selected.as_ref() != Some(&room) {
             effects.extend(self.open(room.clone(), false));
         }
@@ -739,6 +748,7 @@ impl Application {
             private: only_private,
             message,
             default_name,
+            name,
             body,
             location: from.location(),
             ..NewThread::default()

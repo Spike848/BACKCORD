@@ -598,9 +598,11 @@ pub fn settled(
 ) -> Option<Went> {
     let find = |id: &String| subscriptions.iter().find(|found| found.id == *id);
     let changed = match purpose {
-        Purpose::Subscribe { plan } => subscriptions
-            .iter()
-            .any(|found| found.has(plan) && !before.subscriptions.contains(&found.id)),
+        Purpose::Subscribe { plan } => subscriptions.iter().any(|found| {
+            found.has(plan)
+                && found.status != Status::Unpaid
+                && !before.subscriptions.contains(&found.id)
+        }),
         Purpose::Change { subscription, plan } => {
             find(subscription).is_some_and(|found| found.has(plan))
         }
@@ -759,6 +761,15 @@ mod tests {
         );
         assert!(matches!(
             settled(&order, &before, &[], &payment("6", 2)),
+            Some(Went::Refused(_))
+        ));
+        // One Discord lists unpaid wasn't bought: its payment decides.
+        let mut unpaid = wire();
+        unpaid["status"] = json!(0);
+        let unpaid = subscriptions(&json!([unpaid]));
+        assert_eq!(settled(&order, &before, &unpaid, &[]), None);
+        assert!(matches!(
+            settled(&order, &before, &unpaid, &payment("6", 2)),
             Some(Went::Refused(_))
         ));
         let resume = Purpose::Resume {

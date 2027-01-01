@@ -948,6 +948,20 @@ fn room_mode_places_people_where_they_are_dragged() {
     assert_eq!(app.call.popup, Some(Popup::Room));
     let (x, y) = app.layout.voice.room_places["room-bob"];
     assert!(x.abs() < 0.01 && y < 0.0, "alone, ahead in the middle");
+    // Those who join while it's open get places of their own.
+    for name in ["cy", "di"] {
+        super::change(&mut app, |state| {
+            let mut new = state.voice.participants[0].clone();
+            new.id = format!("preview-room-{name}");
+            new.person = format!("room-{name}");
+            new.local = false;
+            state.voice.participants.push(new);
+        });
+    }
+    let places = &app.layout.voice.room_places;
+    let (cy, di) = (places["room-cy"], places["room-di"]);
+    assert!(cy.1 < 0.0 && di.1 < 0.0, "ahead");
+    assert!(cy.0 != x && di.0 != x && cy.0 != di.0, "{cy:?} {di:?}");
     // Dragged to the square's left edge, halfway down.
     let _ = crate::call::update(&mut app, Event::Room(RoomEvent::Take("room-bob".into())));
     let _ = crate::call::update(

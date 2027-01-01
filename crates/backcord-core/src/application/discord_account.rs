@@ -743,6 +743,7 @@ impl Application {
             length: String::new(),
             others: Vec::new(),
             pending: 0,
+            done: Vec::new(),
         });
         if ask == PersonAsk::Note {
             vec![Effect::Backend(Command::Discord(DiscordCommand::Note {
@@ -850,6 +851,7 @@ impl Application {
                 // waiting for every answer.
                 let users: Vec<String> = std::iter::once(user)
                     .chain(dialog.others.iter().cloned())
+                    .filter(|user| !dialog.done.contains(user))
                     .collect();
                 dialog.saving = true;
                 dialog.error = None;
@@ -1621,6 +1623,7 @@ impl Application {
         self.starting_dm = false;
         self.pending_call = None;
         self.pending_message = None;
+        self.unsent_messages.clear();
     }
 }
 

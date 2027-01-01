@@ -165,15 +165,26 @@ impl Application {
     }
 
     /// Lets the question go without an answer; an Activity's waits for one,
-    /// so it hears that none comes.
+    /// and a program's about invites, so they hear that none comes.
     pub(super) fn forget_asked(&mut self) {
-        if let Some(Asked {
-            ask: MessageAsk::Activity(consent),
-            ..
-        }) = self.state.asked.take()
-        {
-            crate::discord::answer_activity(consent.id, None);
+        match self.state.asked.take().map(|asked| asked.ask) {
+            Some(MessageAsk::Activity(consent)) => {
+                crate::discord::answer_activity(consent.id, None);
+            }
+            Some(MessageAsk::GameInvites { id, .. }) => self.invites_unanswered.push(id),
+            _ => {}
         }
+    }
+
+    /// Tells the programs whose question went away that no answer comes.
+    pub(super) fn refuse_unanswered(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.invites_unanswered)
+            .into_iter()
+            .map(|id| {
+                let why = "The invites weren't answered in BACKCORD".to_owned();
+                super::oauth::rpc_answer(id, Err(why))
+            })
+            .collect()
     }
 
     /// The question's answer: what it asked done, or nothing.

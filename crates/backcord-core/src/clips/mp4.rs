@@ -1130,6 +1130,20 @@ impl Movie {
         ticks(&self.samples[..index.min(self.samples.len())]) * 1000 / u64::from(VIDEO_SCALE)
     }
 
+    /// The first picture from `from` on whose start ([`Self::ms_at`]) is as
+    /// `wanted` says, the clip's end counted as one more. The time is added up
+    /// once: asking [`Self::ms_at`] for each adds up all those before it.
+    pub fn first_at(&self, from: usize, wanted: impl Fn(u64) -> bool) -> Option<usize> {
+        let mut before = ticks(&self.samples[..from.min(self.samples.len())]);
+        (from..=self.samples.len()).find(|&index| {
+            let found = wanted(before * 1000 / u64::from(VIDEO_SCALE));
+            if let Some(sample) = self.samples.get(index) {
+                before += u64::from(sample.duration);
+            }
+            found
+        })
+    }
+
     /// The whole clip's length in milliseconds.
     pub fn length_ms(&self) -> u64 {
         self.ms_at(self.samples.len())

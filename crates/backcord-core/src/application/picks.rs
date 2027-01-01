@@ -772,6 +772,30 @@ mod tests {
         assert!(app.state.picked.is_empty(), "done, the picking ends");
     }
 
+    /// Pressed again after one of several failed, the button acted again on
+    /// those already done.
+    #[test]
+    fn trying_again_leaves_alone_those_already_done() {
+        let mut app = server(&["30"]);
+        pick(&mut app, GENERAL, "4");
+        pick(&mut app, GENERAL, "6");
+        app.dispatch(Action::AskPicked(PersonAsk::Kick));
+        assert_eq!(app.dispatch(Action::AnswerPerson(String::new())).len(), 2);
+        let saved = |user: &str, result| Event::MemberSaved {
+            user: user.into(),
+            result,
+        };
+        app.apply(saved("4", Ok(())));
+        app.apply(saved("6", Err("no".into())));
+        let again = app.dispatch(Action::AnswerPerson(String::new()));
+        assert!(matches!(
+            again.as_slice(),
+            [Effect::Backend(Command::Discord(DiscordCommand::Member { user, .. }))] if user == "6"
+        ));
+        app.apply(saved("6", Ok(())));
+        assert!(app.state.person_dialog.is_none());
+    }
+
     #[test]
     fn several_in_a_call_move_together_where_all_may_go() {
         let mut app = server(&["30"]);

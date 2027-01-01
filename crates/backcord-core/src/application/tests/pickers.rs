@@ -2162,3 +2162,37 @@ fn emoji_typing_cost() {
         eprintln!("  {what:<18} {was:>12?} {is:>12?}");
     }
 }
+
+/// A GIF sent as a reply left the reply in the composer, and the next
+/// message went as one too.
+#[cfg(feature = "discord")]
+#[test]
+fn a_gif_takes_the_reply_with_it() {
+    let (mut app, room) = super::slash_commands::in_discord_channel();
+    app.apply(Event::Timeline {
+        room: room.clone(),
+        messages: timeline(vec![message("d:500", false)]),
+    });
+    let pick = |insert| Action::PickGif {
+        url: "https://klipy.com/gifs/cat".into(),
+        insert,
+    };
+    app.dispatch(Action::Reply("d:500".into()));
+    app.dispatch(pick(true));
+    assert!(
+        app.state.compose.contains_key(&room),
+        "only put in the text"
+    );
+    let effects = app.dispatch(pick(false));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Send { reply: Some(item), .. }) if item == "d:500"
+    )));
+    assert!(!app.state.compose.contains_key(&room));
+    app.apply(Event::SendResult {
+        room: room.clone(),
+        body: "https://klipy.com/gifs/cat".into(),
+        result: Err("no"),
+    });
+    assert!(app.state.compose.contains_key(&room), "to try again");
+}

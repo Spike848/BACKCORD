@@ -697,11 +697,8 @@ pub(crate) fn send_now(app: &mut App, words: String, reply: Option<String>) {
         return;
     }
     let kept = app.client.state().draft().to_owned();
-    if let Some(item) = reply {
-        app.client.dispatch(Action::Reply(item));
-    }
-    app.client.dispatch(Action::SetDraft(words));
-    app.client.dispatch(Action::Send);
+    app.client
+        .dispatch(Action::SendSlash { text: words, reply });
     // Nothing went while the channel's commands load: it stays there for
     // Enter, unless something was written, which comes back.
     let state = app.client.state();

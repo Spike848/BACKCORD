@@ -9,6 +9,12 @@ impl Application {
         if self.state.command_draft().is_some() || self.state.slash_query().is_some() {
             return vec![];
         }
+        // An edit under way, changed, isn't thrown away for another.
+        if self.state.edit().is_some_and(|edit| {
+            edit.text != edit.original || !edit.added.is_empty() || !edit.removed.is_empty()
+        }) {
+            return vec![];
+        }
         match self.state.last_own_editable() {
             Some(item) => self.dispatch(Action::Edit(item)),
             None => vec![],
@@ -212,6 +218,15 @@ impl Application {
             return vec![];
         };
         if !message.can_edit || !self.state.can_write_in(&room) {
+            return vec![];
+        }
+        // Being edited already: what was written stays.
+        if self
+            .state
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.item == item)
+        {
             return vec![];
         }
         let (text, own_files) = (self.state.as_typed(message), message.own_files);
@@ -861,6 +876,29 @@ impl Application {
             notice: Some(chat::OwnNotice::Unsent),
             english_body: false,
         })]
+    }
+
+    /// [`Action::SendSlash`].
+    pub(super) fn send_slash(&mut self, text: String, reply: Option<String>) -> Vec<Effect> {
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        let compose = self.state.compose.remove(&room);
+        let staged = self.state.staged.remove(&room);
+        if let Some(item) = reply {
+            self.reply(item);
+        }
+        let mut effects = self.set_draft(text);
+        effects.extend(self.send());
+        self.sent_reply = None;
+        self.state.compose.remove(&room);
+        if let Some(compose) = compose {
+            self.state.compose.insert(room.clone(), compose);
+        }
+        if let Some(staged) = staged {
+            self.state.staged.insert(room, staged);
+        }
+        effects
     }
 
     /// Sends `text` in a room, as a reply to `reply` when given, leaving

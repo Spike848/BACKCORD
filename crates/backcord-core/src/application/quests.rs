@@ -733,6 +733,10 @@ impl Application {
                         page.claimed = Loaded::default();
                         let mut effects = ask(QuestAsk::Load);
                         page.list.loading = true;
+                        // On screen, they'd wait for the tab to open again.
+                        if page.tab == QuestTab::Claimed && page.claimed.start() {
+                            effects.extend(ask(QuestAsk::Claimed));
+                        }
                         if code {
                             effects.extend(ask(QuestAsk::Code(quest)));
                         }

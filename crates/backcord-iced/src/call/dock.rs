@@ -329,13 +329,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
-        // On a stage no camera or stream may start from the audience, or
-        // with more on it than its server's video stages take, as
-        // Discord's says.
-        let refused = ctx
-            .app
-            .stage_video_refused()
-            .map(backcord_iced_kit::i18n::tr);
+        // No camera or stream may start without the Video permission, nor on
+        // a stage from the audience, or with more on it than its server's
+        // video stages take, as Discord's says.
+        let refused = ctx.app.video_refused().map(backcord_iced_kit::i18n::tr);
         // With Flaming buttons, each in its fire, its icon light on the
         // dark ground; golden while on, crimson while it stops a stream.
         let flame = |tone, key| ctx.flames.map(|moving| Flame::new(tone, moving).seed(key));

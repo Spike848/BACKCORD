@@ -1776,10 +1776,15 @@ impl Application {
         else {
             return;
         };
-        settings.saving = false;
         match result {
             Ok(page) => {
                 let new = Page::new(settings.section, page);
+                // Another page's, saved before the settings were closed and
+                // opened again: this one's own answer is still to come.
+                if new.is_none() {
+                    return;
+                }
+                settings.saving = false;
                 settings.page = match (new, settings.page.take()) {
                     (Some(Page::Roles(new)), Some(Page::Roles(was))) => {
                         Some(Page::Roles(Box::new((*new).carry(*was))))
@@ -1807,6 +1812,7 @@ impl Application {
                 };
             }
             Err(error) => {
+                settings.saving = false;
                 if let Some(Page::Safety(page)) = &mut settings.page {
                     page.choosing = None;
                 }

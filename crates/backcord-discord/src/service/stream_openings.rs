@@ -159,6 +159,16 @@ impl StreamOpenings {
             .is_some_and(|key| self.waiting.contains_key(key))
     }
 
+    /// Whether Discord refuses, with this event, a stream being opened,
+    /// rather than saying that the one before under its key ended.
+    pub(super) fn refuses(&self, event: &Dispatch) -> bool {
+        event.event == Event::StreamDelete
+            && self.awaits(&event.data)
+            && event.data["reason"]
+                .as_str()
+                .is_some_and(|reason| reason != "user_requested")
+    }
+
     /// Whether Discord refuses, with this event, someone else's stream being
     /// opened as one this account may not watch.
     pub(super) fn refused_watch(&self, me: &str, event: &Dispatch) -> bool {

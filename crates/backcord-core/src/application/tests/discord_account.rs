@@ -1079,6 +1079,55 @@ fn the_status_chosen_while_playing_and_the_one_from_before_after() {
     assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
 }
 
+/// BACKCORD closed, or the account left, during a game: the account stayed
+/// on the status set for the game.
+#[test]
+#[cfg(feature = "discord")]
+fn the_status_from_before_a_game_comes_back_at_the_next_start() {
+    use backcord_discord::service::{Snapshot, Status};
+    let snapshot = |user: &str, presence: &str, game_running: bool| {
+        discord_event(Snapshot {
+            status: Status::Online,
+            user_id: Some(user.into()),
+            presence: presence.into(),
+            game_running,
+            ..Default::default()
+        })
+    };
+    let set = |effects: &[Effect], wanted: &str| {
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, _))) if status == wanted
+        ))
+    };
+    let mut app = Application::default();
+    app.dispatch(Action::StatusWhilePlaying(Some("dnd".into())));
+    assert!(set(&app.apply(snapshot("1", "online", true)), "dnd"));
+    app.apply(snapshot("1", "dnd", true));
+    let kept = app.game_before().cloned();
+    assert!(kept.is_some());
+    // Another account isn't touched, and the first's is still kept.
+    for playing in [true, false] {
+        let mut next = Application::default();
+        next.dispatch(Action::StatusWhilePlaying(Some("dnd".into())));
+        next.dispatch(Action::GameBefore(kept.clone()));
+        assert!(!set(&next.apply(snapshot("2", "dnd", false)), "online"));
+        assert_eq!(next.game_before(), kept.as_ref());
+        next.dispatch(Action::GameBefore(kept.clone()));
+        let mut next = Application::default();
+        next.dispatch(Action::GameBefore(kept.clone()));
+        let first = next.apply(snapshot("1", "dnd", playing));
+        assert_eq!(set(&first, "online"), !playing);
+        if playing {
+            assert!(set(&next.apply(snapshot("1", "dnd", false)), "online"));
+        }
+        assert_eq!(next.game_before(), None);
+    }
+    // Left for another account in the same run.
+    app.reset();
+    assert_eq!(app.game_before(), kept.as_ref());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_timed_status_keeps_its_end_after_a_game() {

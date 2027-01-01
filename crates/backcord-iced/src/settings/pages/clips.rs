@@ -132,11 +132,16 @@ impl Settings {
                 // Only a clip the gallery lists.
                 self.clip_note = None;
                 if self.clip_list.iter().any(|clip| clip.path == path) {
+                    self.clip_asked = Some(path.clone());
                     return Self::edit_clip(path);
                 }
                 return Task::none();
             }
             ClipsEvent::Opened(path, result) => {
+                // Another was asked for since, or none any more.
+                if self.clip_asked.take_if(|asked| *asked == path).is_none() {
+                    return Task::none();
+                }
                 match result {
                     Ok(clip) => self.clip_editor = Some(super::ClipEditor::open(path, clip)),
                     Err(why) => {
@@ -151,6 +156,7 @@ impl Settings {
             }
             ClipsEvent::CloseEditor => {
                 self.clip_editor = None;
+                self.clip_asked = None;
                 return self.list_clips(cx, None);
             }
             ClipsEvent::Editor(event) => return self.editor_event(event),

@@ -465,3 +465,32 @@ fn a_login_whose_start_failed_leaves_the_sign_in_usable() {
     app.stopped();
     assert!(app.state.discord_linked);
 }
+
+/// A sound being uploaded from the call, and a server's boosts, waited for
+/// good for an answer that couldn't come.
+#[test]
+fn a_stop_ends_what_the_call_sound_and_the_boosts_waited_for() {
+    use crate::application::{boosts::BoostsPage, call_sound::CallSound};
+    let mut app = connected();
+    app.state.call_sound = Some(CallSound {
+        server: Some("discord:10".into()),
+        servers: vec!["discord:10".into()],
+        page: Default::default(),
+    });
+    app.state.call_sound.as_mut().unwrap().page.busy = true;
+    app.state.boosts_page = Some(BoostsPage {
+        server: "discord:10".into(),
+        total: 0,
+        tier: 0,
+        loading: true,
+        error: None,
+        found: None,
+        opened: std::time::Instant::now(),
+        stale: false,
+    });
+    app.stopped();
+    let page = &app.state.call_sound.as_ref().unwrap().page;
+    assert!(!page.busy && page.error.is_some());
+    let boosts = app.state.boosts_page.as_ref().unwrap();
+    assert!(!boosts.loading && boosts.error.is_some());
+}

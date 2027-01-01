@@ -476,7 +476,7 @@ impl Application {
     /// Why this account may start no camera nor stream on the stage the
     /// call is on: only its speakers may, and none while more are on it than
     /// its server's video stages take.
-    pub fn stage_video_refused(&self) -> Option<&'static str> {
+    fn stage_video_refused(&self) -> Option<&'static str> {
         let stage = self.call_stage()?;
         if stage.role != StageRole::Speaker {
             Some("Only speakers can share video on a Stage.")
@@ -487,6 +487,31 @@ impl Application {
         } else {
             None
         }
+    }
+
+    /// Why this account may start no camera nor stream in the call: the
+    /// stage's reasons, or a server's channel that doesn't give it Video,
+    /// where Discord would only refuse once asked. A DM's call always takes
+    /// them, and so does a channel not known yet.
+    pub fn video_refused(&self) -> Option<&'static str> {
+        #[cfg(feature = "discord")]
+        {
+            use backcord_discord::ready::permission::STREAM;
+            let voice = &self.state.voice;
+            let held = voice
+                .room
+                .as_deref()
+                .filter(|_| voice.active())
+                .and_then(|room| self.discord_place(room))
+                .and_then(|(server, channel, me)| {
+                    let found = server.server.channel(channel?)?;
+                    Some(server.channel_permissions(found, me, &server.marks.roles))
+                });
+            if held.is_some_and(|held| held & STREAM == 0) {
+                return Some("You need the Video permission to use your camera or go live here.");
+            }
+        }
+        self.stage_video_refused()
     }
 
     /// What someone's menu offers on the stage `place` the call is on:

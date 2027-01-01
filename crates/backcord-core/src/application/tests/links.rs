@@ -35,6 +35,19 @@ fn a_programs_game_invites_wait_for_the_persons_answer() {
     asks(&mut app, 9);
     let effects = app.dispatch(Action::AnswerAboutMessage(true));
     assert!(answered(&effects, 9, true));
+    // Another conversation opening takes the question away: the program
+    // hears no, or its next invites were refused.
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    asks(&mut app, 10);
+    let effects = app.dispatch(Action::SelectRoom("discord:10:12".into()));
+    assert!(app.state.asked.is_none());
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::RpcAnswer {
+            id: 10,
+            answer: Err(_)
+        }))
+    )));
 }
 
 #[test]

@@ -223,7 +223,9 @@ pub fn replace_with(
     let fresh = beside(path, ".tmp");
     // Closed before it's renamed or deleted, which Windows asks for.
     let written = std::fs::File::create(&fresh)
-        .and_then(|mut file| fill(&mut file))
+        // On the disk before it takes the old one's place: a power cut right
+        // after could leave it empty.
+        .and_then(|mut file| fill(&mut file).and_then(|()| file.sync_all()))
         .and_then(|()| std::fs::rename(&fresh, path));
     if let Err(error) = &written {
         let _ = std::fs::remove_file(&fresh);

@@ -29,6 +29,8 @@ pub enum MassKind {
     LeaveServers,
     /// Wipe this account's messages in the closed DMs a data package listed.
     WipeDms,
+    /// Send friend requests to those a file listed.
+    AddFriends,
 }
 
 /// Bulk Actions' dialog, while it's open.
@@ -50,6 +52,8 @@ pub struct MassActions {
     pub ended: Option<(usize, usize)>,
     /// The closed DMs a data package listed, by channel id.
     pub package: Option<Vec<String>>,
+    /// Those a file listed who aren't friends yet, by user id.
+    pub to_add: Vec<String>,
     /// Searching those DMs: the words, whether it's going on, what it found.
     pub query: String,
     pub searching: bool,
@@ -82,8 +86,11 @@ pub enum MassInput {
     All(bool),
     /// A kind pressed: the first time asks, the second does it.
     Run(MassKind),
-    /// Send friend requests to these users, by id, as a file listed them.
+    /// The users a file listed, by id, to send friend requests to once
+    /// [`MassKind::AddFriends`] is pressed.
     AddFriends(Vec<String>),
+    /// Stop what is going on; what was done stays done.
+    Stop,
     /// A data package's DMs and groups.
     Package(Vec<crate::data_package::PackageDm>),
     /// The words to look for in the closed DMs, as typed.
@@ -177,20 +184,19 @@ impl Application {
                     .iter()
                     .map(|friend| friend.id.clone())
                     .collect();
-                let steps: Vec<MassStep> = users
+                dialog.to_add = users
                     .into_iter()
                     .filter(|user| !known.contains(user))
-                    .map(MassStep::AddFriend)
                     .collect();
-                if steps.is_empty() {
+                dialog.confirm = None;
+                if dialog.to_add.is_empty() {
                     dialog.ended = Some((0, 0));
-                    return vec![];
                 }
-                dialog.running = Some(steps.len());
-                dialog.ended = None;
-                return vec![Effect::Backend(Command::Discord(DiscordCommand::Mass {
-                    steps,
-                }))];
+            }
+            MassInput::Stop => {
+                if dialog.running.take().is_some() {
+                    return vec![Effect::Backend(Command::Discord(DiscordCommand::StopMass))];
+                }
             }
             MassInput::Close => {
                 if dialog.running.is_none() {
@@ -250,6 +256,10 @@ impl Application {
                         .unwrap_or_default()
                         .into_iter()
                         .map(MassStep::WipeDm)
+                        .collect(),
+                    MassKind::AddFriends => std::mem::take(&mut dialog.to_add)
+                        .into_iter()
+                        .map(MassStep::AddFriend)
                         .collect(),
                 };
                 if steps.is_empty() {

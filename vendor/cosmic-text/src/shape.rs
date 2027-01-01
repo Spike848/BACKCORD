@@ -919,7 +919,18 @@ impl ShapeLine {
         cached_spans.clear();
         cached_spans.extend(spans.drain(..).rev());
 
-        let bidi = unicode_bidi::BidiInfo::new(line, None);
+        let mut bidi = unicode_bidi::BidiInfo::new(line, None);
+        // BACKCORD port: a line may hold a paragraph's end that isn't a line
+        // break (U+2029, U+0085). All its parts take the first one's
+        // direction; stock, two that differed were a panic.
+        let first = bidi.paragraphs.first().map(|first| first.level);
+        let turns = bidi
+            .paragraphs
+            .iter()
+            .any(|other| first.is_some_and(|first| first.is_rtl() != other.level.is_rtl()));
+        if turns {
+            bidi = unicode_bidi::BidiInfo::new(line, first);
+        }
         let rtl = if bidi.paragraphs.is_empty() {
             false
         } else {

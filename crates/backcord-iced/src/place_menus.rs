@@ -815,7 +815,8 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::JoinThread | MenuChoice::LeaveThread => Action::JoinThread {
             room: place,
             join: choice == MenuChoice::JoinThread,
-            location: backcord_iced_kit::i18n::tr("Context Menu"),
+            // Discord's own word, whatever the language here.
+            location: "Context Menu",
         },
         MenuChoice::CloseThread(_)
         | MenuChoice::OpenThread(_)

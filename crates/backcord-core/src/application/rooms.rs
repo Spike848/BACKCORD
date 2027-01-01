@@ -1077,10 +1077,12 @@ impl Application {
     }
 
     /// Sends what [`Action::MessageFromProfile`] holds once its DM is open
-    /// and ready to send, or drops it once something else shows after it.
+    /// and ready to send. Once something else shows after it, or it can't
+    /// go, it waits in the DM's composer.
     pub(super) fn send_pending_message(&mut self) -> Vec<Effect> {
+        let mut effects = self.keep_unsent_messages();
         let Some(pending) = &mut self.pending_message else {
-            return vec![];
+            return effects;
         };
         let dm = self
             .state
@@ -1088,20 +1090,53 @@ impl Application {
             .map(|room| room.id.clone());
         let Some(room) = dm.filter(|dm| self.state.selected.as_ref() == Some(dm)) else {
             if pending.shown {
-                self.pending_message = None;
+                self.drop_pending_message();
+                effects.extend(self.keep_unsent_messages());
             }
-            return vec![];
+            return effects;
         };
         pending.shown = true;
         if !self.state.room_ready || self.state.sending.is_some() {
-            return vec![];
+            return effects;
         }
-        let text = self
-            .pending_message
-            .take()
-            .map(|pending| pending.text)
-            .unwrap_or_default();
-        self.send_text_in(room, text)
+        let Some(pending) = self.pending_message.take() else {
+            return effects;
+        };
+        let sent = self.send_text_in(room, pending.text.clone());
+        // Too long, say: the notice tells why.
+        if sent.is_empty() && self.state.sending.is_none() {
+            self.unsent_messages.push((pending.user, pending.text));
+            effects.extend(self.keep_unsent_messages());
+        }
+        effects.extend(sent);
+        effects
+    }
+
+    /// The message a profile's card was to send won't go: it's kept for the
+    /// composer of that person's DM.
+    pub(super) fn drop_pending_message(&mut self) {
+        if let Some(pending) = self.pending_message.take() {
+            self.unsent_messages.push((pending.user, pending.text));
+        }
+    }
+
+    /// Puts the messages that didn't go in their DMs' composers, after what
+    /// is written there; one without a DM waits for it.
+    fn keep_unsent_messages(&mut self) -> Vec<Effect> {
+        let mut effects = vec![];
+        for (user, text) in std::mem::take(&mut self.unsent_messages) {
+            let Some(room) = self.state.dm_with(&user).map(|room| room.id.clone()) else {
+                self.unsent_messages.push((user, text));
+                continue;
+            };
+            let body = match self.state.drafts.get(&room) {
+                Some(written) if !written.trim().is_empty() => format!("{written}\n{text}"),
+                _ => text,
+            };
+            self.state.drafts.insert(room.clone(), body.clone());
+            effects.push(Effect::Backend(Command::SaveDraft { room, body }));
+        }
+        effects
     }
 
     /// Marks a conversation read, or every conversation of a server, a

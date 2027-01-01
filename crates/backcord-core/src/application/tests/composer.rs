@@ -62,6 +62,26 @@ fn up_in_an_empty_composer_edits_the_newest_own_message() {
     assert_eq!(app.state.draft(), "", "the composer is left alone");
 }
 
+/// Up in the empty composer threw away what another edit had typed.
+#[test]
+fn up_in_an_empty_composer_keeps_an_edit_under_way() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![message("e:$old", true), message("e:$mine", true)]),
+    });
+    app.dispatch(Action::Edit("e:$old".into()));
+    app.dispatch(Action::SetEditText("half written".into()));
+    app.dispatch(Action::EditLast);
+    let editing = app.state.edit().expect("editing");
+    assert_eq!(editing.item, "e:$old");
+    assert_eq!(editing.text, "half written");
+    // With nothing changed, it goes to the newest, as before.
+    app.dispatch(Action::SetEditText("Body of e:$old".into()));
+    app.dispatch(Action::EditLast);
+    assert_eq!(app.state.edit().expect("editing").item, "e:$mine");
+}
+
 #[test]
 fn a_reply_mentions_its_author_unless_switched_off() {
     let mut app = connected();

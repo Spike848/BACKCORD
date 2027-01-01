@@ -120,12 +120,12 @@ impl ApplicationsPage {
             (None, _) => {}
         }
         // Another tab open, Pending's count follows by itself: one made
-        // waits, and one that came to this tab no longer does.
+        // waits, and one decided or taken back elsewhere no longer does.
         if self.status == ApplicationStatus::Pending {
             self.pending = self.total;
         } else if created && status == Some(ApplicationStatus::Pending) {
             self.pending += 1;
-        } else if at.is_none() && here {
+        } else if at.is_none() && !created && status != Some(ApplicationStatus::Pending) {
             self.pending = self.pending.saturating_sub(1);
         }
     }
@@ -231,6 +231,9 @@ mod tests {
         assert_eq!((page.requests.len(), page.pending), (1, 1));
         page.changed("3", None, None, false);
         assert!(page.requests.is_empty());
+        // One turned down or taken back while another tab shows.
+        page.changed("4", Some(Rejected), None, false);
+        assert_eq!(page.pending, 0);
     }
 
     #[test]

@@ -7719,6 +7719,8 @@ FRIENDS LIST	LISTA AMICI
 Save your friends to a file, or send friend requests to everyone a file lists, as from another account. Discord may ask for a captcha.	Salva i tuoi amici in un file, o manda richieste di amicizia a tutti quelli elencati in un file, per esempio da un altro account. Discord potrebbe chiedere un captcha.
 Export friends	Esporta amici
 Add friends from a file	Aggiungi amici da file
+Send the friend requests ({})	Manda le richieste di amicizia ({})
+Click again to send them ({})	Clicca di nuovo per mandarle ({})
 Saved {} friends to {}	{0#Salvato|Salvati} {0} {0#amico|amici} in {1}
 {} user ids found in the file.	{0} ID utente {0#trovato|trovati} nel file.
 Fake Typing	Scrittura finta
@@ -13748,6 +13750,7 @@ Dismiss request	Ignora richiesta
 Only people in this server see this Stage.	Solo chi è in questo server vede questo Stage.
 End this Stage?	Terminare questo Stage?
 It ends for everyone listening. Leave Quietly leaves it going for the others.	Finisce per tutti quelli che ascoltano. Esci in silenzio lo lascia continuare per gli altri.
+You need the Video permission to use your camera or go live here.	Ti serve il permesso Video per usare la videocamera o andare in diretta qui.
 Only speakers can share video on a Stage.	Solo chi parla può condividere video in uno Stage.
 You join its audience, muted.	Entri nel suo pubblico, con il microfono disattivato.
 Event: {}	Evento: {}

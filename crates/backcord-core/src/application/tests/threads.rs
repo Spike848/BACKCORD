@@ -1043,6 +1043,29 @@ fn a_thread_starts_from_discords_new_thread_form() {
     app.dispatch(Action::LeaveNewThread);
     assert!(app.state.new_thread.is_none());
 
+    // Opened again from a message, it keeps the name written. Another
+    // channel's gives this one's text back to its composer.
+    let plus = || Action::NewThread {
+        message: None,
+        from: ThreadFrom::PlusButton,
+    };
+    app.dispatch(plus());
+    app.dispatch(Action::WriteNewThread {
+        name: Some("Snacks".into()),
+        body: Some("Chips?".into()),
+    });
+    app.dispatch(Action::NewThread {
+        message: Some("d:500".into()),
+        from: ThreadFrom::Message,
+    });
+    assert_eq!(app.state.new_thread().unwrap().name, "Snacks");
+    app.dispatch(Action::CreateThread);
+    app.dispatch(Action::SelectRoom("discord:10:12".into()));
+    app.state.new_thread.as_mut().expect("on its way").starting = false;
+    app.dispatch(plus());
+    assert_eq!(app.state.drafts["discord:10:11"], "Chips?");
+    app.state.new_thread = None;
+
     // An announcement channel has no private threads; where only private
     // ones may start, the form starts one, and messages offer none.
     app.dispatch(Action::SelectRoom("discord:10:12".into()));

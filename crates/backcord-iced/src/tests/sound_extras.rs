@@ -188,6 +188,7 @@ fn a_preset_changed_leaves_the_files_of_place_sounds() {
     );
     let _ = app.update(Message::Settings(Event::SoundPicked(
         6,
+        None,
         Some(Ok(crate::layout::ChosenSound {
             file: "chosen-2.mp3".into(),
             name: "dong.mp3".into(),
@@ -270,6 +271,7 @@ fn a_words_sound_plays_for_a_message_that_says_it() {
     // A preset deleted leaves its file, in the same folder.
     let _ = app.update(Message::Settings(Event::SoundPicked(
         6,
+        None,
         Some(Ok(crate::layout::ChosenSound {
             file: "chosen-2.mp3".into(),
             name: "dong.mp3".into(),

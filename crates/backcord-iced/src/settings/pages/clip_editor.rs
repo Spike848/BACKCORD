@@ -85,10 +85,34 @@ pub struct ClipEditor {
     preview: Option<iced::advanced::image::Handle>,
     preview_size: (u32, u32),
     preview_note: Option<String>,
-    /// The picture asked for last, so a late one doesn't replace it.
-    asked: u64,
+    previews: Previews,
     exporting: bool,
     result: Option<Result<PathBuf, String>>,
+}
+
+/// The pictures of the edit asked for: one is made at a time, and what
+/// changed meanwhile asks for another once it's done.
+#[derive(Default)]
+struct Previews {
+    /// The number of the one wanted last.
+    asked: u64,
+    making: bool,
+}
+
+impl Previews {
+    /// The edit changed: the number of the picture to make now, unless one
+    /// is being made.
+    fn ask(&mut self) -> Option<u64> {
+        self.asked += 1;
+        (!std::mem::replace(&mut self.making, true)).then_some(self.asked)
+    }
+
+    /// Picture `number` came: whether it's the edit's as it stands, or
+    /// another is to be asked for.
+    fn came(&mut self, number: u64) -> bool {
+        self.making = false;
+        number == self.asked
+    }
 }
 
 /// A picture's width, height and RGBA pixels.
@@ -179,7 +203,7 @@ impl ClipEditor {
             preview: None,
             preview_size: (0, 0),
             preview_note: None,
-            asked: 0,
+            previews: Previews::default(),
             exporting: false,
             result: None,
         }
@@ -247,14 +271,11 @@ impl ClipEditor {
 
     /// Asks for the picture at the start, as the edit makes it.
     pub(super) fn refresh(&mut self) -> Task<Message> {
-        self.asked += 1;
-        let (id, number, clip, edit, at) = (
-            self.id,
-            self.asked,
-            self.clip.clone(),
-            self.edit(),
-            self.start,
-        );
+        let Some(number) = self.previews.ask() else {
+            return Task::none();
+        };
+        let (id, number, clip, edit, at) =
+            (self.id, number, self.clip.clone(), self.edit(), self.start);
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -472,7 +493,10 @@ impl Settings {
                 }
             }
             EditorEvent::Preview(_, number, result) => {
-                if number == editor.asked {
+                if !editor.previews.came(number) {
+                    return editor.refresh();
+                }
+                {
                     match &*result {
                         Ok((width, height, rgba)) => {
                             let mut pixels = rgba.clone();
@@ -847,5 +871,17 @@ mod tests {
         assert_eq!(trimmed_end(5, 1_000, 9_000), 1_100);
         assert_eq!(trimmed_end(500, 1_000, 9_000), 9_000);
         assert_eq!(trimmed_end(3, 0, 40), 40, "shorter than a step");
+    }
+
+    /// Each letter of a caption made a picture of its own, all at once.
+    #[test]
+    fn one_picture_of_the_edit_is_made_at_a_time() {
+        let mut previews = Previews::default();
+        let first = previews.ask().expect("made at once");
+        assert!((0..10).all(|_| previews.ask().is_none()));
+        assert!(!previews.came(first), "it changed since");
+        let last = previews.ask().expect("the edit as it stands");
+        assert!(previews.came(last));
+        assert!(previews.ask().is_some());
     }
 }

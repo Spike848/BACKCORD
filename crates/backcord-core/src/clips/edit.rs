@@ -109,9 +109,10 @@ impl Clip {
     /// keyframe at or before it.
     fn pictures_at(&self, ms: u64) -> (usize, usize) {
         let samples = &self.movie.samples;
-        let shown = (0..samples.len())
-            .find(|&index| self.movie.ms_at(index + 1) > ms)
-            .unwrap_or(samples.len().saturating_sub(1));
+        let shown = self
+            .movie
+            .first_at(1, |at| at > ms)
+            .map_or(samples.len().saturating_sub(1), |next| next - 1);
         let key = (0..=shown)
             .rev()
             .find(|&index| samples[index].keyframe)
@@ -123,8 +124,9 @@ impl Clip {
     /// shown at or after `end` (milliseconds), that one left out.
     fn part(&self, start: u64, end: u64) -> (usize, usize) {
         let (_, key) = self.pictures_at(start);
-        let stop = (key..self.movie.samples.len())
-            .find(|&index| self.movie.ms_at(index) >= end)
+        let stop = self
+            .movie
+            .first_at(key, |at| at >= end)
             .unwrap_or(self.movie.samples.len());
         (key, stop)
     }
@@ -490,7 +492,8 @@ fn bilinear(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> [f32; 4] 
 /// Turns a picture file's bytes (PNG, JPEG or WebP) into an overlay of
 /// at most 1920 pixels across, in the middle of the picture.
 pub fn image_overlay(data: &[u8]) -> Result<Overlay> {
-    let image = image::load_from_memory(data).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let image = crate::still::whole(data).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let image = image::DynamicImage::ImageRgba8(image);
     let image = if image.width() > 1920 {
         image.resize(1920, u32::MAX, image::imageops::FilterType::Triangle)
     } else {

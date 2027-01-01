@@ -2728,3 +2728,30 @@ fn a_dm_started_with_its_dialog_open_leaves_nothing_waiting() {
     assert!(app.state.new_dm.is_none());
     assert!(!app.starting_dm, "the next DM opened isn't taken for it");
 }
+
+/// A file of friends to add sent its requests as it was picked.
+#[test]
+#[cfg(feature = "discord")]
+fn friends_from_a_file_wait_for_a_second_press() {
+    use crate::application::{MassInput, MassKind, MassStep};
+    let mut app = discord_dms(vec![]);
+    app.dispatch(Action::MassActions(MassInput::Open));
+    let users = vec!["2".to_owned(), "80".to_owned(), "81".to_owned()];
+    assert!(
+        app.dispatch(Action::MassActions(MassInput::AddFriends(users)))
+            .is_empty()
+    );
+    let press = || Action::MassActions(MassInput::Run(MassKind::AddFriends));
+    assert!(app.dispatch(press()).is_empty(), "asks first");
+    let wanted = ["80", "81"].map(|user| MassStep::AddFriend(user.to_owned()));
+    assert!(matches!(
+        app.dispatch(press()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Mass { steps }))] if *steps == wanted
+    ));
+    assert!(matches!(
+        app.dispatch(Action::MassActions(MassInput::Stop))
+            .as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::StopMass))]
+    ));
+    assert_eq!(app.state.mass_actions.as_ref().unwrap().running, None);
+}

@@ -49,3 +49,8 @@ Changes, marked `BACKCORD port` in the source:
    letters held up the window. The glyphs are the same, one for one: the
    tests in `crates/backcord-iced-kit/src/swap_glyphs_tests.rs` compare the
    two ways.
+7. `src/shape.rs` `ShapeLine::build`: the parts of a line that holds a
+   paragraph's end other than a line break (U+2029, U+0085, U+001C to U+001E)
+   all take the first one's direction. Stock asserted that they have the same,
+   and a name or a title somebody else wrote ended BACKCORD. A test in
+   `crates/backcord-iced-kit/src/paragraph_breaks_tests.rs`.

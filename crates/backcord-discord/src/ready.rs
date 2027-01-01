@@ -52,6 +52,8 @@ pub mod permission {
     /// Speaking with priority in voice channels, which turns the others
     /// down while it lasts.
     pub const PRIORITY_SPEAKER: u64 = 1 << 8;
+    /// "Video": turn on a camera and share a screen in voice channels.
+    pub const STREAM: u64 = 1 << 9;
     /// Deleting others' messages and removing their reactions.
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     pub const VIEW_CHANNEL: u64 = 1 << 10;

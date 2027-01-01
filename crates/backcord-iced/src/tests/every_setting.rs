@@ -650,6 +650,7 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "last_voice",
             "lost_call",
             "hushed",
+            "game_before",
             "boost_warned",
             "channel_tabs",
             "split_chat_room",

@@ -55,7 +55,7 @@ mod for_you;
 mod forum;
 mod game_invites;
 mod game_status;
-pub use game_status::STATUSES_WHILE_PLAYING;
+pub use game_status::{GameBefore, STATUSES_WHILE_PLAYING};
 mod badge_farm;
 mod gifs;
 mod gift;
@@ -1294,6 +1294,8 @@ pub struct Application {
     emoji_at: std::sync::Mutex<emoji::EmojiAt>,
     /// Where status while playing stands.
     game_status: game_status::GameStatus,
+    /// The status to give back to an account that isn't on now.
+    game_kept: Option<GameBefore>,
     /// New Channel Alerts: the server channels already listed, once the
     /// first list filled it.
     known_channels: Option<std::collections::HashSet<String>>,
@@ -1486,6 +1488,10 @@ pub struct Application {
     pending_call: Option<String>,
     /// What [`Action::MessageFromProfile`] sends once its DM opens.
     pending_message: Option<PendingMessage>,
+    /// Those that couldn't go, by person, until their DM's composer has them.
+    unsent_messages: Vec<(String, String)>,
+    /// Programs' questions taken away unanswered, which still hear no.
+    invites_unanswered: Vec<u64>,
     /// The composer text of the message being sent, which `Event::SendResult` clears
     /// once sent; the backend has it with its mentions in the network's form.
     sent_draft: Option<String>,
@@ -1753,6 +1759,7 @@ impl Application {
         }
         effects.extend(self.settle_split());
         effects.extend(self.send_pending_message());
+        effects.extend(self.refuse_unanswered());
         effects.extend(self.show_panel_profile());
         if !composing {
             effects.extend(self.request_pictures());
@@ -1813,6 +1820,7 @@ impl Application {
         }
         effects.extend(self.settle_split());
         effects.extend(self.send_pending_message());
+        effects.extend(self.refuse_unanswered());
         effects.extend(self.show_panel_profile());
         effects.extend(self.refresh_profiles(profiles::REFRESH_AFTER));
         effects.extend(self.request_pictures());

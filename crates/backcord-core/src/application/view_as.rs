@@ -87,6 +87,8 @@ impl Application {
     fn show_viewed(&mut self) -> Vec<Effect> {
         #[cfg(feature = "discord")]
         if let Some(real) = self.discord_real.clone() {
+            // The channels that come and go with the view aren't news.
+            self.known_channels = None;
             let viewed = self.viewed_as(real);
             return self.show_snapshot(viewed);
         }

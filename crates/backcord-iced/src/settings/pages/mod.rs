@@ -2565,14 +2565,10 @@ impl Settings {
             }
             Pref::AutoVoiceStatusText(text) => {
                 prefs.auto_voice_status_text = Some(text.clone());
-                let wanted = crate::settings::auto_voice_status(prefs);
-                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
                 cx.keep("auto_voice_status_text", text);
             }
             Pref::AutoVoiceStatusPlain(text) => {
                 prefs.auto_voice_status_plain = Some(text.clone());
-                let wanted = crate::settings::auto_voice_status(prefs);
-                cx.dispatch(backcord_core::application::Action::AutoVoiceStatus(wanted));
                 cx.keep("auto_voice_status_plain", text);
             }
             Pref::AutoVoiceStatusLearn(on) => {
@@ -2886,18 +2882,26 @@ fn keep_sound(root: &std::path::Path, data: &[u8], extension: &str) -> Result<St
     Ok(file)
 }
 
+/// The preset `into`, its place and name, if it's still there.
+fn still_there(into: Option<(usize, String)>, cx: &Cx<'_>) -> Option<usize> {
+    let presets = &cx.layout.voice.sound_presets;
+    into.filter(|(at, name)| presets.get(*at).is_some_and(|preset| preset.name == *name))
+        .map(|(at, _)| at)
+}
+
 impl Settings {
     /// A file chosen for the sound at `index` in `Sound::ALL`, copied in:
-    /// it goes in the preset playing, or in a new one in place of
-    /// Discord's.
+    /// it goes in the preset `into` (its place and name) that played as the
+    /// file was asked for, or in a new one in place of Discord's.
     pub(in crate::settings) fn sound_picked(
         &mut self,
         index: usize,
+        into: Option<(usize, String)>,
         picked: Result<crate::layout::ChosenSound, String>,
         cx: &mut Cx<'_>,
     ) {
-        let playing = cx.layout.voice.sound_preset;
-        self.sound_into(index, playing, picked, cx);
+        let into = still_there(into, cx);
+        self.sound_into(index, into, picked, cx);
     }
 
     /// A sound made for the one at `index`, saved while the preset `into`
@@ -2911,10 +2915,7 @@ impl Settings {
         cx: &mut Cx<'_>,
     ) {
         self.maker_saved(index, made.is_ok());
-        let presets = &cx.layout.voice.sound_presets;
-        let into = into
-            .filter(|(at, name)| presets.get(*at).is_some_and(|preset| preset.name == *name))
-            .map(|(at, _)| at);
+        let into = still_there(into, cx);
         self.sound_into(index, into, made, cx);
     }
 

@@ -131,6 +131,7 @@ fn an_edit_adds_files_after_those_it_keeps() {
     }
     // One taken off again leaves nothing to save.
     app.state.saving.clear();
+    app.dispatch(Action::CancelEdit);
     app.dispatch(Action::Edit("d:6".into()));
     app.dispatch(Action::AddEditFiles(vec![added]));
     app.dispatch(Action::RemoveEditAdded(0));
@@ -323,6 +324,78 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     };
     assert!(!options.silent);
     assert!(app.state.silent_send, "the toggle stays lit");
+}
+
+/// One Discord refused kept its row in the channel once it was given another
+/// time or removed, and Retry there sent it all the same, or twice.
+#[test]
+fn a_refused_scheduled_message_leaves_no_row_to_retry() {
+    let refused = || {
+        let mut app = discord_channel();
+        app.state.scheduled.list.push(ScheduledMessage {
+            id: 7,
+            room: "discord:10:11".into(),
+            place: "general".into(),
+            text: "seven".into(),
+            wired: None,
+            silent: false,
+            due_ms: 1,
+            maybe_sent: false,
+        });
+        app.state.scheduled.missed.push(7);
+        app.state.unsent = Arc::new(vec![chat::UnsentMessage {
+            room: "discord:10:11".into(),
+            item: "d:pending".into(),
+            body: "seven".into(),
+            delivery: chat::Delivery::Failed,
+            kept: false,
+            editable: true,
+            report: Some(7),
+        }]);
+        app
+    };
+    let cancels = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Cancel { item, .. }) if item == "d:pending")
+        })
+    };
+    let mut app = refused();
+    assert!(cancels(
+        &app.dispatch(Action::Schedule(ScheduleAction::Remove(7)))
+    ));
+    let mut app = refused();
+    app.dispatch(Action::Schedule(ScheduleAction::Edit(7)));
+    app.dispatch(Action::Schedule(ScheduleAction::In(30)));
+    assert!(cancels(
+        &app.dispatch(Action::Schedule(ScheduleAction::Set))
+    ));
+    assert_eq!(app.state.scheduled.list.len(), 1);
+}
+
+/// Scheduled as silent, a text that began with @silent already was posted
+/// with it.
+#[test]
+fn a_silent_scheduled_message_says_silent_once() {
+    for (text, said) in [("@silent hi", "hi"), ("@silently hi", "@silently hi")] {
+        let mut app = discord_channel();
+        app.state.scheduled.list.push(ScheduledMessage {
+            id: 7,
+            room: "discord:10:11".into(),
+            place: "general".into(),
+            text: text.into(),
+            wired: None,
+            silent: true,
+            due_ms: 1,
+            maybe_sent: false,
+        });
+        let Command::Send { body, options, .. } =
+            send_command(app.dispatch(Action::Schedule(ScheduleAction::Due)))
+        else {
+            unreachable!()
+        };
+        assert_eq!(body, said);
+        assert!(options.silent);
+    }
 }
 
 /// In the hour that comes twice as summer time ends, a delay was refused as

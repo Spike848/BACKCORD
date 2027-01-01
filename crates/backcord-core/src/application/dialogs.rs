@@ -166,6 +166,8 @@ pub struct PersonDialog {
     pub others: Vec<String>,
     /// How many of a member change's answers are still to come.
     pub pending: usize,
+    /// Those of them already changed, whom trying again leaves alone.
+    pub done: Vec<String>,
 }
 
 /// What a [`PersonDialog`] asks for.

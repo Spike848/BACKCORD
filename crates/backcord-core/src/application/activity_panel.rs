@@ -113,6 +113,13 @@ impl Application {
         self.ask_activity()
     }
 
+    /// No feed asked for can come any more: it's asked for again.
+    pub(super) fn feed_stopped(&mut self) {
+        if std::mem::take(&mut self.feed_asks.fetching) {
+            self.feed_asks.due = true;
+        }
+    }
+
     pub(super) fn activity_feed_due(&mut self) -> Vec<Effect> {
         self.feed_asks.due = true;
         self.ask_activity()

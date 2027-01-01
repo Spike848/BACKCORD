@@ -197,11 +197,19 @@ pub fn quick_step(app: &mut App, down: bool, edit: bool) -> Task<Message> {
     };
     let item = messages[index].item.clone();
     if edit {
+        if app.client.state().edit().is_some_and(edit_changed) {
+            return Task::none();
+        }
         return crate::edit::begin_edit(app, item);
     }
     app.client.dispatch(Action::Reply(item));
     let reveal = crate::edit::reveal_row(app, index);
     Task::batch([app.sync(), reveal, crate::composer::refocus(app)])
+}
+
+/// Whether leaving the edit would lose something.
+fn edit_changed(edit: &backcord_core::application::Editing) -> bool {
+    edit.text != edit.original || !edit.removed.is_empty() || !edit.added.is_empty()
 }
 
 /// Message Click Actions' double click: an edit of one's own message,
@@ -216,6 +224,10 @@ fn double_click(app: &mut App, item: &str) -> Task<Message> {
     }
     let edits = message.own && message.can_edit;
     if !edits && !(message.can_reply && state.can_write()) {
+        return Task::none();
+    }
+    // Nor in place of an edit with something written in it.
+    if edits && state.edit().is_some_and(edit_changed) {
         return Task::none();
     }
     // The double click picked a word too: let go of it.

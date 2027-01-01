@@ -18,6 +18,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("last_voice", r#"{"user": "1", "room": "2"}"#),
     ("lost_call", r#"{"user": "1", "room": "2", "at": 3}"#),
     ("hushed", r#"{"1": {"muted": true}}"#),
+    (
+        "game_before",
+        r#"{"account": "1", "before": "online", "until": null, "set": "dnd"}"#,
+    ),
     ("channel_tabs", r#"{"open": [{"room": "1"}]}"#),
     ("mention_filters", r#"{"everyone": false}"#),
     ("dm_folders", r#"[{"id": "dm-folder:1"}]"#),

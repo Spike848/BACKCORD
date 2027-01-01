@@ -597,8 +597,10 @@ impl Application {
                 vec![]
             }
             ScheduleAction::Remove(id) => {
-                let mut effects = Vec::new();
-                if scheduled.went(id) {
+                let went = scheduled.went(id);
+                // Refused, its row goes too: Retry there would send it.
+                let mut effects = self.cancel_refused(&[id]);
+                if went {
                     // On its way: it's cancelled there first, if it still
                     // waits, or it would go all the same.
                     let parts: Vec<chat::Delivery> = self
@@ -783,10 +785,12 @@ impl Application {
         });
         scheduled.list.sort_by_key(|message| message.due_ms);
         self.keep_scheduled();
+        // Refused before, it goes at its new time alone, not by Retry too.
+        let mut effects = self.cancel_refused(&[id]);
         if from_composer {
-            return self.set_draft_in(dialog.room, String::new());
+            effects.extend(self.set_draft_in(dialog.room, String::new()));
         }
-        vec![]
+        effects
     }
 
     /// Sends the first message due by `now` that can go: not missed, in a
@@ -814,7 +818,10 @@ impl Application {
         };
         let message = self.state.scheduled.list[at].clone();
         let text = message.wired.unwrap_or(message.text);
-        let text = if message.silent {
+        let says_so = text
+            .strip_prefix("@silent")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+        let text = if message.silent && !says_so {
             format!("@silent {text}")
         } else {
             text

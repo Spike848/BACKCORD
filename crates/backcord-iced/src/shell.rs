@@ -425,7 +425,10 @@ impl App {
         self.overlay = self.overlay.fresh();
         // Minimized, its frame is nothing: the size it had stays.
         let size = self.shell.size;
+        // Those App Lock closed still come back as it opens.
+        let locked = std::mem::take(&mut self.panels.back);
         closing.push(self.drop_window_keeping(crate::app::Keep { settings: true }));
+        self.panels.back = locked;
         if minimized {
             self.shell.size = size;
         }

@@ -84,7 +84,37 @@ fn a_double_click_replies_to_others_and_edits_ones_own() {
     assert_eq!(app.client.state().message(&item).expect("it").body, RILEYS);
     let _ = app.update(Message::Write(crate::composer::Event::CancelReply));
     double(&mut app, OWN);
-    assert!(app.composer.editing.is_some(), "one's own is edited");
+    let edited = app.composer.editing.clone().expect("one's own is edited");
+    // A double click beside the field keeps what was written so far.
+    let _ = app.update(Message::Write(crate::composer::Event::Field(
+        crate::composer::Writing::Edit,
+        crate::field::Event::Edited("a long change".into(), 13),
+    )));
+    super::change(&mut app, |state| {
+        let messages = std::sync::Arc::make_mut(&mut state.messages);
+        let mut other = messages
+            .iter()
+            .find(|message| message.item == edited)
+            .expect("the one edited")
+            .clone();
+        std::sync::Arc::make_mut(&mut other).item = "another".into();
+        messages.push(other);
+    });
+    let own: Vec<String> = app
+        .timeline
+        .messages
+        .iter()
+        .filter(|message| message.own && message.can_edit)
+        .map(|message| message.item.clone())
+        .collect();
+    assert!(own.len() > 1, "another of one's own");
+    for item in own {
+        let _ = app.update(Message::Composing(crate::composing::Event::DoubleRow(
+            item.as_str().into(),
+        )));
+        let edit = app.client.state().edit().expect("the edit");
+        assert_eq!((&edit.item, edit.text.as_str()), (&edited, "a long change"));
+    }
     let _ = app.update(Message::Write(crate::composer::Event::CancelEdit));
 
     // Its double click turned off in its settings.

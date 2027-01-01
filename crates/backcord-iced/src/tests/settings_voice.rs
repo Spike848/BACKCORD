@@ -76,6 +76,7 @@ fn a_file_chosen_for_a_sound_makes_a_preset_that_deleting_lets_go() {
     assert!(copy.exists());
     let _ = app.update(Message::Settings(Event::SoundPicked(
         6,
+        None,
         Some(Ok(chosen.clone())),
     )));
     let voice = &app.layout.voice;
@@ -1447,9 +1448,15 @@ fn a_clip_opens_in_the_editor_and_back_returns_to_the_list() {
     open_clips(&mut app);
     assert!(shows(&app, "Edit Clip"), "the gallery's button");
     let clip = std::sync::Arc::new(Clip::open(&path).unwrap());
-    let _ = app.update(crate::app::Message::Settings(
-        crate::settings::Event::Clips(crate::settings::ClipsEvent::Opened(path, Ok(clip))),
-    ));
+    let late = clip.clone();
+    for event in [
+        crate::settings::ClipsEvent::Edit(path.clone()),
+        crate::settings::ClipsEvent::Opened(path, Ok(clip)),
+    ] {
+        let _ = app.update(crate::app::Message::Settings(
+            crate::settings::Event::Clips(event),
+        ));
+    }
     for words in [
         "Crop Start",
         "Crop End",
@@ -1472,6 +1479,14 @@ fn a_clip_opens_in_the_editor_and_back_returns_to_the_list() {
         ui.click("Add text").expect("the button");
     });
     assert!(shows(&app, "Text settings"));
+    // Another clip, asked for before this one, opens only now.
+    let _ = app.update(crate::app::Message::Settings(
+        crate::settings::Event::Clips(crate::settings::ClipsEvent::Opened(
+            folder.path().join("another.mp4"),
+            Ok(late),
+        )),
+    ));
+    assert!(shows(&app, "Text settings"), "its edit stays");
     interact(&mut app, |ui| {
         ui.click("Back").expect("the button");
     });
@@ -1556,4 +1571,54 @@ fn audio_and_video_extras_start_off() {
         (None, None, None, None, None),
         "off unless turned on"
     );
+}
+
+/// A sound's file went in the preset chosen while its dialog was open.
+#[test]
+fn a_sound_goes_in_the_preset_it_was_picked_for() {
+    use backcord_core::sounds::Sound;
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Notifications);
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures");
+    let chosen = crate::settings::copy_sound(folder.path(), &fixtures.join("soundboard-tone.mp3"))
+        .expect("an MP3 BACKCORD plays");
+    let pick = |app: &mut crate::app::App, index, into| {
+        let _ = app.update(Message::Settings(Event::SoundPicked(
+            index,
+            into,
+            Some(Ok(chosen.clone())),
+        )));
+    };
+    pick(&mut app, 6, None);
+    pick(&mut app, 6, None);
+    let first = app.layout.voice.sound_presets[0].name.clone();
+    app.layout.voice.sound_preset = Some(1);
+    pick(&mut app, 7, Some((0, first)));
+    let presets = &app.layout.voice.sound_presets;
+    assert!(presets[0].files.contains_key(&Sound::ALL[7]));
+    assert!(!presets[1].files.contains_key(&Sound::ALL[7]));
+}
+
+/// Auto Voice Status went to the voice channel letter by letter.
+#[test]
+fn auto_voice_status_waits_for_the_typing_to_rest() {
+    use crate::settings::Typing;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.auto_voice_status = Some(true);
+    open(&mut app, Section::Notifications);
+    let status = |app: &crate::app::App| {
+        let chosen = app.client.state().auto_voice_status.as_ref();
+        chosen.map(|chosen| chosen.status.clone())
+    };
+    let before = status(&app);
+    for (length, text) in ["H", "He", "Hey"].into_iter().enumerate() {
+        let _ = app.update(Message::Settings(Event::AutoStatus(
+            crate::field::Event::Edited(text.into(), length + 1),
+        )));
+    }
+    assert_eq!(status(&app), before);
+    let _ = app.update(Message::Settings(Event::Typed(Typing::VoiceStatus, 1)));
+    assert_eq!(status(&app), before, "typed on since");
+    let _ = app.update(Message::Settings(Event::Typed(Typing::VoiceStatus, 3)));
+    assert_eq!(status(&app).as_deref(), Some("Hey"));
 }

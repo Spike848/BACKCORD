@@ -529,6 +529,11 @@ impl App {
         if let Some(notice) = backcord_core::botlogin::take_notice() {
             self.client.app.state.notice = Some(backcord_iced_kit::i18n::t(notice));
         }
+        // The status to give back after a game, should BACKCORD close first.
+        if self.client.app.game_before() != self.layout.game_before.as_ref() {
+            self.layout.game_before = self.client.app.game_before().cloned();
+            crate::layout::store_now(self.client.root(), "game_before", &self.layout.game_before);
+        }
         let state = self.client.state();
         // The DM search's filter is the DM home's: it goes as the rail
         // goes to a server, or back home.

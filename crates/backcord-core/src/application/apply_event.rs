@@ -3,6 +3,42 @@
 use super::*;
 
 impl Application {
+    /// A person's dialog, or a change like one of its, was answered: with
+    /// several picked, for `member`.
+    fn person_saved(&mut self, member: Option<String>, result: Result<(), String>) -> Vec<Effect> {
+        // The dialog's own answer: a note saved on a profile's card,
+        // or a dialog closed since, answers the same way.
+        if let Some(dialog) = self
+            .state
+            .person_dialog
+            .as_mut()
+            .filter(|dialog| dialog.saving)
+        {
+            // Several picked: the dialog waits for every answer,
+            // and says why any failed.
+            dialog.pending = dialog.pending.saturating_sub(1);
+            match result {
+                Ok(()) => dialog.done.extend(member),
+                Err(error) => dialog.error = Some(error),
+            }
+            if dialog.pending == 0 {
+                if dialog.error.is_none() {
+                    // Members shows the change.
+                    if !dialog.others.is_empty() {
+                        self.state.picked.clear();
+                    }
+                    self.state.person_dialog = None;
+                    return self.members_again();
+                }
+                dialog.saving = false;
+            }
+        } else if let Err(error) = result {
+            // No dialog shows it, as Mod View's Reset Nickname.
+            self.state.notice = Some(error);
+        }
+        vec![]
+    }
+
     pub(super) fn apply_event(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::InteractionModal(modal) => self.open_interaction_modal(modal),
@@ -1172,37 +1208,8 @@ impl Application {
                     }
                 }
             }
-            Event::PersonSaved(result) => {
-                // The dialog's own answer: a note saved on a profile's card,
-                // or a dialog closed since, answers the same way.
-                if let Some(dialog) = self
-                    .state
-                    .person_dialog
-                    .as_mut()
-                    .filter(|dialog| dialog.saving)
-                {
-                    // Several picked: the dialog waits for every answer,
-                    // and says why any failed.
-                    dialog.pending = dialog.pending.saturating_sub(1);
-                    if let Err(error) = result {
-                        dialog.error = Some(error);
-                    }
-                    if dialog.pending == 0 {
-                        if dialog.error.is_none() {
-                            // Members shows the change.
-                            if !dialog.others.is_empty() {
-                                self.state.picked.clear();
-                            }
-                            self.state.person_dialog = None;
-                            return self.members_again();
-                        }
-                        dialog.saving = false;
-                    }
-                } else if let Err(error) = result {
-                    // No dialog shows it, as Mod View's Reset Nickname.
-                    self.state.notice = Some(error);
-                }
-            }
+            Event::PersonSaved(result) => return self.person_saved(None, result),
+            Event::MemberSaved { user, result } => return self.person_saved(Some(user), result),
             // Status Cycler, the lyrics and the like set it too: only the
             // dialog's own save closes it, not one still being written in.
             Event::CustomStatusSet(chat::StatusFrom::Dialog, Ok(())) => {
@@ -1295,7 +1302,7 @@ impl Application {
                     new_dm.error = Some(error);
                 } else if std::mem::take(&mut self.starting_dm) || self.pending_call.is_some() {
                     self.pending_call = None;
-                    self.pending_message = None;
+                    self.drop_pending_message();
                     self.state.notice = Some(error);
                 }
             }

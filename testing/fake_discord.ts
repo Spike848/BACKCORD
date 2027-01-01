@@ -2749,6 +2749,11 @@ type Stream = { viewers: Set<string>; paused: boolean; decodes?: Map<string, str
 const streamKey = (guild: string | null, channel: string, user: string) =>
   guild ? `guild:${guild}:${channel}:${user}` : `call:${channel}:${user}`;
 /** The channel and streamer a stream key names. */
+/** The gateway sessions every watched stream is refused to. */
+const staleSessions = new Set<string>();
+/** Each stream asked to be watched, and the session that asked. */
+const watchAsks: { key: string; session: string }[] = [];
+
 function streamOf(key: string): { channel?: string; user?: string } {
   const parts = key.split(":");
   return parts[0] === "call" ? { channel: parts[1], user: parts[2] } : { channel: parts[2], user: parts[3] };
@@ -6241,6 +6246,11 @@ function gatewayMessage(ws: Socket, text: string) {
     case 20: {
       // Watch: a running stream in the voice channel Alice is in.
       const key: string = d.stream_key ?? "";
+      watchAsks.push({ key, session: ws.data.session });
+      if (staleSessions.has(ws.data.session)) {
+        send(ws, 0, { stream_key: key, unavailable: true, reason: "unauthorized" }, "STREAM_DELETE");
+        break;
+      }
       const stream = streams.get(key);
       const { channel } = streamOf(key);
       if (!stream || voice.get(ALICE)?.channel !== channel) {
@@ -14652,6 +14662,13 @@ const server = Bun.serve<SocketData>({
       return new Response("asked gateways to reconnect\n");
     }
     if (path === "/_control/ready-kinds") return json(readyKinds);
+    if (req.method === "POST" && path === "/_control/stale-sessions") {
+      // As Discord does to some sessions up for hours: every stream is
+      // refused to them, and given to the next.
+      for (const ws of sockets) if (ws.data.identified) staleSessions.add(ws.data.session);
+      return new Response("the sessions there are now may watch no stream\n");
+    }
+    if (path === "/_control/watch-asks") return json(watchAsks);
     if (req.method === "POST" && path === "/_control/offline-changes") {
       channelEdits.set(FORUM, { ...channelEdits.get(FORUM), name: "ideas-renamed" });
       deletedChannels.add(CREATE_ROOM);

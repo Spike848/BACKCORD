@@ -203,6 +203,8 @@ pub struct Layout {
     /// Discord's client remembers it: its next call starts so, after a
     /// restart, a crash or a kill too ([`Layout::joins`]).
     pub hushed: BTreeMap<String, Hushed>,
+    /// The status a game's took the place of, while it does.
+    pub game_before: Option<backcord_core::application::GameBefore>,
     /// The last notice given of each boost about to end, by its id; see
     /// [`crate::boost_ends`].
     pub boost_warned: crate::boost_ends::Warned,
@@ -1850,6 +1852,7 @@ impl Layout {
             Action::SetCosmetics(self.prefs.cosmetics()),
             Action::StripTracking(self.prefs.strip_tracking.unwrap_or(true)),
             Action::StatusWhilePlaying(self.prefs.status_while_playing()),
+            Action::GameBefore(self.game_before.clone()),
             Action::HideNameplates(!self.prefs.nameplates.unwrap_or(true)),
             Action::AntiDisconnect(self.prefs.anti_disconnect.unwrap_or(false)),
             Action::AutoUnmute(self.prefs.auto_unmute.unwrap_or(false)),

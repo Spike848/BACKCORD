@@ -349,6 +349,7 @@ impl Discord {
     /// or `REACTIONS_NEVER`. The settings come back in
     /// USER_SETTINGS_PROTO_UPDATE.
     pub async fn set_reaction_notifications(&self, kind: u8) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&settings::write_reaction_notifications(&current, kind))
@@ -358,6 +359,7 @@ impl Discord {
     /// Sets how loud the soundboard plays, from 0 to 100, for every client
     /// of the account. The settings come back in USER_SETTINGS_PROTO_UPDATE.
     pub async fn set_soundboard_volume(&self, volume: f32) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&soundboard::write_volume(&current, volume))
@@ -368,6 +370,7 @@ impl Discord {
     /// client of the account (`disable_stream_previews`). The settings come
     /// back in USER_SETTINGS_PROTO_UPDATE.
     pub async fn set_stream_previews_hidden(&self, hidden: bool) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&settings::write_stream_previews_hidden(&current, hidden))
@@ -378,6 +381,7 @@ impl Discord {
     /// account (`clips.allow_voice_recording`). The settings come back in
     /// USER_SETTINGS_PROTO_UPDATE.
     pub async fn set_clips_voice_allowed(&self, allowed: bool) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&settings::write_clips_voice_allowed(&current, allowed))
@@ -392,6 +396,7 @@ impl Discord {
         server: Option<&str>,
         sound: Option<(&str, Option<&str>)>,
     ) -> Result<()> {
+        let _turn = self.settings_writes.lock().await;
         let current = self.api.user_settings().await?;
         self.api
             .set_user_settings(&soundboard::write_join_sound(&current, server, sound))

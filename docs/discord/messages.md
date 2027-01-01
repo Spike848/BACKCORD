@@ -1594,8 +1594,9 @@ its desktop client does:
   1180px of the end, or with nothing found, `GET /gifs/suggest?q=&limit=5`
   offers other terms, as
   buttons under the results ("Your perfect GIF is in another castle").
-- A click sends the GIF's page URL as a message, keeping a reply that was
-  being written, and a search's pick is reported with `POST /gifs/select`
+- A click sends the GIF's page URL as a message, as the answer to the
+  message being replied to, if any, while what was being written stays, and a
+  search's pick is reported with `POST /gifs/select`
   `{id, q}`. Discord unfurls the URL into a gifv embed, whose picture BACKCORD
   plays. Shift and a click puts the URL in the message instead.
 - A favourite's thumbnail is kept in `discord-gifs/`: a video, or a file up to

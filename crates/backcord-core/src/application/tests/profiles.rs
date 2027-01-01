@@ -589,12 +589,66 @@ fn a_profile_card_messages_its_person_in_their_dm() {
         "hi"
     ));
     assert!(app.pending_message.is_none());
+    assert_eq!(app.state.drafts["discord:@me:31"], "hi", "kept to send");
 
-    // One that couldn't start drops its message.
+    // One too long to go waits in the DM's composer.
+    let long = "x".repeat(2001);
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    app.apply(Event::SendResult {
+        room: "discord:@me:31".into(),
+        body: "hi Bob".into(),
+        result: Ok(()),
+    });
+    app.dispatch(message("2", &long));
+    let effects = ready(&mut app, "discord:@me:30");
+    assert!(!sends(&effects, "discord:@me:30", &long));
+    assert_eq!(
+        app.state.drafts["discord:@me:30"],
+        format!("half written\n{long}")
+    );
+
+    // One that couldn't start keeps its message for when the DM is there.
     app.apply(discord_event(snapshot(&[("30", "2")])));
     app.dispatch(message("3", "hi again"));
     app.apply(Event::DmStarted(Err("Could not start the DM".into())));
     assert!(app.pending_message.is_none());
+    app.state.drafts.remove("discord:@me:31");
+    app.apply(discord_event(snapshot(&[("30", "2"), ("31", "3")])));
+    assert_eq!(app.state.drafts["discord:@me:31"], "hi again");
+}
+
+/// The box to message someone showed beside their own DM while a friend
+/// request waited, and what was written in it went nowhere.
+#[test]
+#[cfg(feature = "discord")]
+fn a_request_offers_no_message_in_its_own_dm() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        conversations: vec![Arc::new(Conversation {
+            id: "30".into(),
+            name: "DM".into(),
+            person: Some("2".into()),
+            people: 2,
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    app.state.friend_requests = vec![chat::FriendRequest {
+        id: "2".into(),
+        name: "Ann".into(),
+        username: None,
+        avatar: None,
+        incoming: true,
+        spam: false,
+        since: None,
+    }];
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    assert!(app.person_choices("2").contains(&MenuChoice::Message));
+    app.dispatch(Action::Open("discord:@me:30".into()));
+    assert!(!app.person_choices("2").contains(&MenuChoice::Message));
 }
 
 #[test]

@@ -1092,3 +1092,75 @@ fn a_private_channel_starts_with_its_private_categorys_roles() {
     assert_eq!(roles("discord:10:11"), ["20"]);
     assert!(roles("discord:10:12").is_empty());
 }
+
+/// Gives @everyone in the test server just these rights.
+#[cfg(feature = "discord")]
+fn everyone_may(bits: u64) -> impl FnOnce(&mut backcord_discord::ready::Server) {
+    move |server| {
+        server.put_role(&serde_json::json!({
+            "id": "10", "name": "@everyone", "position": 0, "permissions": bits.to_string()
+        }));
+    }
+}
+
+/// Each letter typed of Auto Voice Status let it set the channel's again,
+/// past the five a minute it keeps to.
+#[test]
+#[cfg(feature = "discord")]
+fn auto_voice_status_keeps_to_its_limit_while_its_text_changes() {
+    use backcord_discord::ready::permission;
+    let mut app = discord_server();
+    change_server(
+        &mut app,
+        everyone_may(permission::VIEW_CHANNEL | permission::SET_VOICE_CHANNEL_STATUS),
+    );
+    app.state.voice.room = Some("discord:10:14".into());
+    app.state.voice.phase = voice::Phase::Connected;
+    let sets = (1..=12)
+        .flat_map(|length| {
+            app.dispatch(Action::AutoVoiceStatus(Some(
+                crate::application::AutoVoiceStatus {
+                    status: String::new(),
+                    plain: "Hello, world"[..length].into(),
+                    learn: false,
+                    excluded: vec![],
+                },
+            )))
+        })
+        .filter(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::SetVoiceStatus { .. }))
+            )
+        })
+        .count();
+    assert_eq!(sets, 5);
+}
+
+/// Showing the hidden channels told of each as a new one.
+#[test]
+#[cfg(feature = "discord")]
+fn hidden_channels_shown_are_not_new_ones() {
+    crate::extras::set_new_channel_alerts(true);
+    let mut app = discord_server();
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let marks = Arc::make_mut(&mut snapshot.servers[0].marks);
+    marks.channels[1].access = backcord_discord::ready::Access::Hidden;
+    app.apply(discord_event(snapshot));
+    let hidden = app.dispatch(Action::ShowHiddenChannels(true));
+    let listed = app.discord_index.rooms().count();
+    let back = app.dispatch(Action::ShowHiddenChannels(false));
+    assert!(
+        app.discord_index.rooms().count() < listed,
+        "some are hidden"
+    );
+    let again = app.dispatch(Action::ShowHiddenChannels(true));
+    crate::extras::set_new_channel_alerts(false);
+    for effects in [hidden, back, again] {
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Notify(_)))
+        );
+    }
+}

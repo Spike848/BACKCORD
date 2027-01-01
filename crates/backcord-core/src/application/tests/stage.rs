@@ -428,7 +428,7 @@ fn a_menu_on_the_stage_invites_and_moves() {
 fn the_audience_starts_no_video() {
     use crate::voice::Command as Voice;
     let mut app = on_stage(Some("News"), true, true, false);
-    assert!(app.stage_video_refused().is_some());
+    assert!(app.video_refused().is_some());
     assert!(app.dispatch(Action::Voice(Voice::Video(true))).is_empty());
     assert_eq!(
         app.state.notice.as_deref(),
@@ -440,7 +440,38 @@ fn the_audience_starts_no_video() {
         StageRole::Audience { hand: false }
     );
     let app = on_stage(Some("News"), true, false, false);
-    assert!(app.stage_video_refused().is_none(), "a speaker");
+    assert!(app.video_refused().is_none(), "a speaker");
+}
+
+/// A voice channel that doesn't give Video starts no camera nor stream, and
+/// says which permission is missing.
+#[test]
+fn without_the_video_permission_no_camera_nor_stream_starts() {
+    use crate::voice::Command as Voice;
+    use backcord_discord::ready::permission::{CONNECT, SPEAK, STREAM, VIEW_CHANNEL};
+    let given = |everyone: u64| {
+        let mut app = on_stage(None, false, false, false);
+        change_server(&mut app, |server| {
+            server.voice_channels[0].stage = false;
+            server.owner_id = Some("2".into());
+            for held in std::sync::Arc::make_mut(&mut server.roles).values_mut() {
+                *held = everyone;
+            }
+            server.voice_channels[0].overwrites = Default::default();
+        });
+        app
+    };
+    let mut app = given(VIEW_CHANNEL | CONNECT | SPEAK);
+    for command in [Voice::Video(true), Voice::GoLiveBlank] {
+        app.state.notice = None;
+        assert!(app.dispatch(Action::Voice(command)).is_empty());
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some("You need the Video permission to use your camera or go live here.")
+        );
+    }
+    let app = given(VIEW_CHANNEL | CONNECT | SPEAK | STREAM);
+    assert_eq!(app.video_refused(), None);
 }
 
 /// The channel list's top says of a live stage, but not of the one the call

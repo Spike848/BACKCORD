@@ -193,7 +193,7 @@ impl Application {
                 // What was to happen once the DM opened doesn't: it used to
                 // wait, and the next DM opened rang the person.
                 self.pending_call = None;
-                self.pending_message = None;
+                self.drop_pending_message();
             }
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
                 self.state.busy = false;
@@ -414,7 +414,7 @@ impl Application {
         if self.starting_dm {
             self.starting_dm = false;
             self.pending_call = None;
-            self.pending_message = None;
+            self.drop_pending_message();
         }
         self.stop_loading();
     }
@@ -424,6 +424,17 @@ impl Application {
     /// until BACKCORD restarted: the Shop stayed loading, and a checkout or
     /// a bot's form stayed open, as neither closes while it's being sent.
     fn stop_loading(&mut self) {
+        if let Some(open) = &mut self.state.call_sound
+            && std::mem::take(&mut open.page.busy)
+        {
+            open.page.error = Some(STOPPED.into());
+        }
+        if let Some(page) = &mut self.state.boosts_page
+            && std::mem::take(&mut page.loading)
+        {
+            page.error = Some(STOPPED.into());
+        }
+        self.feed_stopped();
         self.interactions_stopped(STOPPED);
         self.profile_editor_stopped();
         self.server_dialogs_stopped();
@@ -748,6 +759,7 @@ impl Application {
         crate::account_counts::leave_account();
         self.forget_exit_leave();
         let was = std::mem::take(self);
+        self.game_kept = was.game_before().cloned();
         self.reaction_uses = was.reaction_uses;
         // The runs of Delete all DMs go on counting: one of the account that
         // goes may still end, and isn't the next one's.

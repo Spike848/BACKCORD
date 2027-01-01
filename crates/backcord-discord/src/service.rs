@@ -98,6 +98,7 @@ pub use publisher::set_window_hidden;
 pub use purging::{KindPurged, Purged, Setback, setback};
 pub use searching::{Found, Searched};
 pub use servers::{GuildSound, JoinRequest, Webhook};
+pub use session::stale_after;
 
 use calls::EFFECTS;
 use channels::{DEFAULT_ARCHIVE, FeedPlace};
@@ -1380,6 +1381,9 @@ pub struct Discord {
     /// Changes to the status settings on their way; see
     /// [`Self::change_status_settings`].
     status_writes: Arc<StatusWrites>,
+    /// Held while another of the account's settings is read and written
+    /// back: two at once, and the second undoes the first.
+    settings_writes: Arc<tokio::sync::Mutex<()>>,
     /// What's asked of the linked Spotify's player; see [`Self::spotify`].
     spotify_controls: tokio::sync::broadcast::Sender<crate::SpotifyControl>,
     /// Listen Along asks, see [`Self::listen_along`].
@@ -1609,6 +1613,7 @@ impl Discord {
             kept_settings,
             autocompletes: interactions::Autocompletes::default(),
             status_writes: Arc::default(),
+            settings_writes: Arc::default(),
             spotify_controls,
             spotify_along,
             detected,

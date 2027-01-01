@@ -605,6 +605,7 @@ fn tab_reaches_a_dialogs_rows_to_tick() {
             length: String::new(),
             others: Vec::new(),
             pending: 0,
+            done: Vec::new(),
         });
     });
     let first = backcord_core::application::BAN_REASONS[0];

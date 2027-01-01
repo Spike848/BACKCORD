@@ -57,6 +57,9 @@ fn on_white(picture: &image::RgbaImage) -> image::RgbImage {
 /// A picture as a JPEG of at most `budget` bytes, upright, as the JPEG
 /// doesn't say how it's turned.
 pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
+    if moves(|| Some(std::io::Cursor::new(data))).unwrap_or(false) {
+        bail!("the picture moves, and would stop");
+    }
     let image = crate::still::upright(data, image::Limits::default())
         .context("not a picture BACKCORD can read")?;
     let image = image::DynamicImage::ImageRgb8(if image.color().has_alpha() {
@@ -129,6 +132,28 @@ impl Format {
     }
 }
 
+/// Whether the picture `open` gives moves, as a PNG or a WebP may; none where
+/// it can't be read, or is of another format than [`Format`]'s.
+fn moves<R: std::io::BufRead + std::io::Seek>(open: impl Fn() -> Option<R>) -> Option<bool> {
+    let format = image::ImageReader::new(open()?)
+        .with_guessed_format()
+        .ok()?
+        .format()?;
+    match format {
+        image::ImageFormat::Png => image::codecs::png::PngDecoder::new(open()?)
+            .ok()?
+            .is_apng()
+            .ok(),
+        image::ImageFormat::WebP => Some(
+            image::codecs::webp::WebPDecoder::new(open()?)
+                .ok()?
+                .has_animation(),
+        ),
+        image::ImageFormat::Jpeg => Some(false),
+        _ => None,
+    }
+}
+
 /// How large the picture at `path` is, as it shows; none for a file that
 /// isn't one of [`Format`]'s, or that moves, which would stop.
 pub fn measured(path: &Path) -> Option<(u32, u32)> {
@@ -138,18 +163,7 @@ pub fn measured(path: &Path) -> Option<(u32, u32)> {
         .with_guessed_format()
         .ok()?
         .format()?;
-    let moves = match format {
-        image::ImageFormat::Png => image::codecs::png::PngDecoder::new(open()?)
-            .ok()?
-            .is_apng()
-            .ok()?,
-        image::ImageFormat::WebP => image::codecs::webp::WebPDecoder::new(open()?)
-            .ok()?
-            .has_animation(),
-        image::ImageFormat::Jpeg => false,
-        _ => return None,
-    };
-    if moves {
+    if moves(open)? {
         return None;
     }
     let mut decoder = image::ImageReader::with_format(open()?, format)
@@ -402,6 +416,31 @@ mod tests {
         let (top, bottom) = (made.get_pixel(16, 2), made.get_pixel(16, 61));
         assert!(top[0] > 200 && top[2] < 60, "{top:?}");
         assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+    }
+
+    /// Too large for the channel, one that moves went as a still JPEG of its
+    /// first picture, and nothing said so.
+    #[test]
+    fn a_moving_picture_isnt_made_a_still_one() {
+        let mut moving = Vec::new();
+        let mut encoder = png::Encoder::new(&mut moving, 16, 16);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_animated(2, 0).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        for shade in [0, 200] {
+            writer.set_frame_delay(100, 1000).unwrap();
+            writer.write_image_data(&[shade; 16 * 16 * 4]).unwrap();
+        }
+        writer.finish().unwrap();
+        assert!(picture(&moving, 100_000).is_err());
+    }
+
+    /// Laid over a clip, a phone's photo lay on its side.
+    #[test]
+    fn a_phone_photo_lies_upright_over_a_clip() {
+        let laid = crate::clips::edit::image_overlay(&crate::still::tests::phone_photo())
+            .expect("a picture");
+        assert_eq!((laid.width, laid.height), (32, 64));
     }
 
     #[test]

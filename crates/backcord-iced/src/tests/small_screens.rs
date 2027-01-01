@@ -749,6 +749,7 @@ fn a_bans_answer_stays_in_the_smallest_window() {
         length: String::new(),
         others: Vec::new(),
         pending: 0,
+        done: Vec::new(),
     });
     foot_in_sight(&mut app, "a ban", &["Discord said no.", "Cancel", "Ban"]);
 }

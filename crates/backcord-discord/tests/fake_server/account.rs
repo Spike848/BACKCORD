@@ -1710,6 +1710,37 @@ async fn privacy_settings_are_kept_by_discord() {
     assert!(status_settings(server).custom.flatten().is_some());
 }
 
+/// Two privacy changes at once: the second, made on settings read before
+/// the first was written, undid it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn privacy_changes_made_together_are_all_kept() {
+    use backcord_discord::privacy::Change;
+    let Fixture { _fake, discord, .. } =
+        Fixture::start("privacy_changes_made_together_are_all_kept").await;
+    snapshot_where(&discord, |snapshot| snapshot.status_settings.is_some()).await;
+    let dms = Change::DmsIn {
+        server: "100".into(),
+        allowed: false,
+    };
+    let activity = Change::ActivityIn {
+        server: "100".into(),
+        shared: false,
+    };
+    let (first, second, volume, previews) = tokio::join!(
+        discord.set_privacy(dms),
+        discord.set_privacy(activity),
+        discord.set_soundboard_volume(37.0),
+        discord.set_stream_previews_hidden(true),
+    );
+    first.and(second).and(volume).and(previews).unwrap();
+    snapshot_where(&discord, |snapshot| {
+        let privacy = &snapshot.privacy;
+        !privacy.dms_allowed_in("100") && !privacy.activity_shared_in("100")
+    })
+    .await;
+}
+
 /// The Favorites go to Alice's settings whole, show at once and come back
 /// with Discord's settings update; her status, in another field, stays as
 /// it was.

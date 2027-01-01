@@ -247,6 +247,9 @@ impl<'a> Page<'a> {
                         )),
                         theme.text,
                     ));
+                    options.push(
+                        action(theme, tr("Stop"), Kind::Plain, Some(bulk(MassInput::Stop))).into(),
+                    );
                 } else if let Some((done, failed)) = dialog.ended {
                     options.push(form::note_in(
                         backcord_iced_kit::i18n::t(format!(
@@ -314,6 +317,15 @@ impl<'a> Page<'a> {
                     options.push(form::note_in(
                         backcord_iced_kit::i18n::t(note),
                         theme.secondary,
+                    ));
+                }
+                let adds = dialog.to_add.len();
+                if adds > 0 {
+                    options.push(run(
+                        MassKind::AddFriends,
+                        adds,
+                        backcord_iced_kit::i18n::t(format!("Send the friend requests ({adds})")),
+                        backcord_iced_kit::i18n::t(format!("Click again to send them ({adds})")),
                     ));
                 }
                 options.push(form::heading(theme, tr("CLOSED DMS")));

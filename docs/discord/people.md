@@ -2070,7 +2070,9 @@ ignored; a Custom Activity alone isn't one, though a game under it counts),
 the status goes to the one chosen, Do Not Disturb unless another is, and
 back to the one before once none plays, unless it was changed meanwhile.
 One set for a time goes back until the same time, or to Online once that
-has passed. A status already the one chosen, or Invisible, is left as it is.
+has passed. The one before is kept in `layout.json` (`game_before`), with its
+account's id: with BACKCORD closed during the game, it comes back at the next
+start. A status already the one chosen, or Invisible, is left as it is.
 The snapshot's `game_running` says whether a game plays.
 
 Ignore Activities (`own_activity::Ignored`), as Equicord's IgnoreActivities

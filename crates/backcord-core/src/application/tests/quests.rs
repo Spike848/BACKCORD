@@ -727,3 +727,17 @@ fn the_quest_bar_shows_the_one_that_matters_most() {
     );
     assert_eq!(bar(&app), None, "every Quest feature off");
 }
+
+/// Claimed Quests, open as a reward was claimed, stayed on "Loading".
+#[test]
+fn claimed_quests_read_again_while_they_show() {
+    let mut app = opened();
+    app.apply(Event::Quests(QuestAnswer::Claimed(Ok(Vec::new()))));
+    input(&mut app, QuestInput::Tab(QuestTab::Claimed));
+    app.apply(Event::Quests(QuestAnswer::Claimed(Ok(Vec::new()))));
+    let effects = app.apply(Event::Quests(QuestAnswer::Rewarded {
+        quest: "1".into(),
+        result: Ok(()),
+    }));
+    assert!(asked(&effects).contains(&&QuestAsk::Claimed));
+}

@@ -279,6 +279,9 @@ pub enum Setting {
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
     let prefs = &mut cx.layout.prefs;
     let mut roster = false;
+    // A server's address or key goes out once its typing rests
+    // (`Typing::Presence`).
+    let typing = matches!(setting, Setting::Text(..));
     match setting {
         Setting::On(plugin, on) => {
             prefs.presence_on.insert(plugin.key().to_owned(), on);
@@ -300,7 +303,9 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
     if roster {
         cx.request(Request::Changed(Shown::Roster));
     }
-    apply(&cx.layout.prefs);
+    if !typing {
+        apply(&cx.layout.prefs);
+    }
 }
 
 /// The sources Media Rich Presence asks, as `prefs` has them.
