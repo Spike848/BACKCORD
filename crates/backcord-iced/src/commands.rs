@@ -870,7 +870,7 @@ fn options_of(choice: &CommandRow) -> String {
         if !takes.is_empty() {
             takes.push_str("  ");
         }
-        takes += &backcord_iced_kit::i18n::tf("+{} optional", &[choice.optional.to_string()]);
+        takes += &*backcord_iced_kit::i18n::tf("+{} optional", &[choice.optional.to_string()]);
     }
     takes
 }

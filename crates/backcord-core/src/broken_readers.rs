@@ -3,6 +3,7 @@
 //! files. The others' tests are beside them, named `broken_data_...` too.
 //! See backcord-discord's broken.rs, which makes the data.
 
+#[cfg(feature = "discord")]
 use serde_json::json;
 
 use crate::{
@@ -205,6 +206,7 @@ fn broken_data_small_files_of_every_kind_are_read_or_left() {
         r#"{"syncedLyrics": "[00:01.00] one\n[99:59.999][01:02] two é\n[00:03]"}"#.into(),
     ];
     throw("small files", samples, 300 * MIB, |data| {
+        #[cfg(feature = "discord")]
         crate::emojiplus_packs::archive_files(data, ".png");
         crate::hide_eyes::Cascade::parse(data);
         #[cfg(feature = "discord")]
