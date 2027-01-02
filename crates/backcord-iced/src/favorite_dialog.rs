@@ -63,7 +63,7 @@ fn asked(state: &AppState, place: String, choice: MenuChoice) -> Option<Shown> {
         .iter()
         .find(|room| room.id == place)?
         .name
-        .to_string();
+        .clone();
     Some(Shown::Nickname {
         room: place,
         own,

@@ -2,19 +2,17 @@
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
-## Novità della 1.9.9
+## Novità della 2.0
 
 | Funzione | Descrizione |
 |---|---|
-| <b>Schermo intero senza lampi</b> | Webcam e dirette crescono dal loro riquadro fino a tutto lo schermo e tornano indietro, anche con un doppio clic. |
-| <b>Trascina quante persone vuoi</b> | Le selezioni, le porti in un altro canale vocale e si spostano tutte, al ritmo che Discord permette, con Ferma. |
-| <b>Lavagna e Disegna sulla diretta</b> | Una lavagna per tutta la chiamata, e penna, frecce e riquadri sopra il tuo schermo: chi guarda li vede da qualsiasi client. |
-| <b>Comandi e Stage come su Discord</b> | I comandi / divisi per app, con le opzioni da riempire nella riga in cui scrivi; negli Stage pubblico, richieste di parola e inviti a parlare. |
-| <b>Finestre tutte loro</b> | Membri, ricerca, profilo e video si staccano e vanno su un altro schermo. |
-| <b>Il mio ordine dei canali</b> | Trascina canali e categorie come vuoi tu: lo vedi solo tu, il server non cambia. |
-| <b>Cancella i miei messaggi nei server</b> | Scegli i server e i filtri, conti e poi cancelli solo i messaggi scritti da te. Si può fermare, non annullare. |
-| <b>Tema da un'immagine</b> | Un tema intero dai colori di un'immagine, da provare prima di salvarlo. |
-| <b>Più leggero</b> | Ciò che non si vede non viene più disegnato, e la finestra ridotta a icona riposa. |
+| <b>Collegamenti come su Discord</b> | Una pagina sola per account collegati e app autorizzate: tutti i servizi, Bluesky, Mastodon e il tuo dominio con la sua verifica, e i server a cui un collegamento ti fa entrare. |
+| <b>Overlay di gioco sempre trasparente</b> | Dietro ad avatar e nomi non resta più un riquadro nero quando lo schermo cambia. |
+| <b>Condividi BACKCORD</b> | Anche le finestre di BACKCORD si possono trasmettere in una chiamata. |
+| <b>Push to talk con i suoi suoni</b> | I suoni di quando premi e lasci il tasto, come su Discord. |
+| <b>Soprannomi nei Preferiti</b> | Dai un nome tuo a un canale o a una chat, solo nei Preferiti; eliminare una categoria ora chiede conferma. |
+| <b>Ctrl+, apre le impostazioni</b> | E le pagine hanno tutte lo stesso aspetto. |
+| <b>Più veloce</b> | Immagini, scorrimento, dirette e riduzione del rumore con meno lavoro per il processore: circa il 18% in meno nello stesso giro di prove, a parità di memoria. |
 
 ## L'elenco completo
 

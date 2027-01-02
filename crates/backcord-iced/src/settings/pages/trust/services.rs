@@ -464,6 +464,7 @@ pub const NOT_SERVICES: &[&str] = &[
     "dns.example",
     "evil.example",
     "example.com",
+    "example.org",
     "ns.adobe.com",
     "www.w3.org",
     "zipline.example.com",

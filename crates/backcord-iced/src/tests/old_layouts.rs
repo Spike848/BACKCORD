@@ -12,7 +12,7 @@ use crate::layout::{LAYOUT, Layout, flush, forget, store};
 
 /// The first release there's a tag of, those after which a key or a shape
 /// went or many came, and the last one.
-const RELEASES: [(&str, &str); 9] = [
+const RELEASES: [(&str, &str); 10] = [
     ("1.2.7", include_str!("old_layouts/1.2.7.json")),
     ("1.3.1", include_str!("old_layouts/1.3.1.json")),
     ("1.5.7", include_str!("old_layouts/1.5.7.json")),
@@ -22,6 +22,7 @@ const RELEASES: [(&str, &str); 9] = [
     ("1.8.8", include_str!("old_layouts/1.8.8.json")),
     ("1.9.0", include_str!("old_layouts/1.9.0.json")),
     ("1.9.8", include_str!("old_layouts/1.9.8.json")),
+    ("1.9.9", include_str!("old_layouts/1.9.9.json")),
 ];
 
 /// The settings that went with what they set.
