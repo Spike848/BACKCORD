@@ -423,7 +423,7 @@ impl SideRow {
                     + 6.0
             }
             SideRow::DmHeading => 40.0,
-            SideRow::Banner => super::BANNER - GAP,
+            SideRow::Banner => super::BANNER + super::UNDER_BANNER - GAP,
             SideRow::Goal(_) => super::lead::GOAL,
             SideRow::LeadSpace => 4.0,
             SideRow::EventPrompt(_) => EVENT_PROMPT,
@@ -434,9 +434,8 @@ impl SideRow {
             | SideRow::Browse { .. }
             | SideRow::Members { .. } => room_tall(),
             SideRow::Pinned | SideRow::Suggested => 36.0,
-            SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadLine | SideRow::LeadEnd => {
-                9.0
-            }
+            SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadEnd => 9.0,
+            SideRow::LeadLine => super::lead::LINE,
             SideRow::Heading { .. } => heading_height(),
             SideRow::Top(_) => room_tall(),
             SideRow::DmFolder { .. } => super::DM_FOLDER,

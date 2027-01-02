@@ -431,7 +431,7 @@ still until its first frame. Once it's gone the header has its line,
 level with the line under the conversation's header: both headers are
 `header::HEIGHT` tall over it.
 The list's first rows (`lead_rows`), which scroll with the channels: room
-for the banner, if it has one; the Boost Goal bar while the server shows
+for the banner, if it has one, and 13 px under it as Discord leaves; the Boost Goal bar while the server shows
 it, a 24 px pill filled as far as its boosts are to the next level's need,
 and a line; then, each as tall as a channel's, the "N Events" row on a
 server with events or one where this account may create them, Server

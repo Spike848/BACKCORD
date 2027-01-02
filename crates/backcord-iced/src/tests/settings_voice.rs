@@ -777,9 +777,9 @@ fn how_calls_connect_is_chosen_and_kept() {
     assert!(!app.layout.voice.quality_of_service && !app.layout.voice.persistent_codes);
 }
 
-/// Push to talk's sounds are off until turned on; the others play.
+/// Push to talk's sounds play as Discord's do, until turned off.
 #[test]
-fn push_to_talks_sounds_start_off() {
+fn push_to_talks_sounds_start_on() {
     use crate::settings::Pref;
     use backcord_core::sounds::Sound;
     let (mut app, _folder) = preview();
@@ -787,10 +787,10 @@ fn push_to_talks_sounds_start_off() {
         .iter()
         .position(|&sound| sound == Sound::TalkStart)
         .unwrap();
-    assert_eq!(app.layout.voice.sound_gain(Sound::TalkStart), 0.0);
+    assert_eq!(app.layout.voice.sound_gain(Sound::TalkStart), 1.0);
     assert_eq!(app.layout.voice.sound_gain(Sound::Moved), 1.0);
     open(&mut app, Section::Notifications);
-    for (percent, kept) in [(100, Some(&100)), (0, None)] {
+    for (percent, kept) in [(0, Some(&0)), (100, None)] {
         let _ = app.update(Message::Settings(Event::Pref(Pref::EachSound(
             press, percent, true,
         ))));

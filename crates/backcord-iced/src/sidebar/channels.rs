@@ -174,7 +174,7 @@ impl<'a> super::View<'a> {
                 let spot = self.cx.pressed;
                 let room = container(Space::new())
                     .width(Length::Fill)
-                    .height(super::BANNER - GAP);
+                    .height(super::BANNER + super::UNDER_BANNER - GAP);
                 RightPress::new(room, move |_| Message::Side(Event::HeaderAt(spot.get()))).into()
             }
             SideRow::Goal(goal) => self.goal_row(*goal),
@@ -253,12 +253,24 @@ impl<'a> super::View<'a> {
             .height(36)
             .align_y(Alignment::Center)
             .into(),
-            SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadLine | SideRow::LeadEnd => {
+            SideRow::PinnedEnd | SideRow::SuggestedEnd => {
                 container(bar(theme.line, Length::Fill, 1))
                     .height(9)
                     .align_y(Alignment::Center)
                     .into()
             }
+            SideRow::LeadLine => container(bar(theme.line, Length::Fill, 1))
+                .height(super::lead::LINE)
+                .padding(Padding {
+                    top: 4.0,
+                    ..Padding::ZERO
+                })
+                .into(),
+            // Nearer the channels' heading, which has room over it.
+            SideRow::LeadEnd => container(bar(theme.line, Length::Fill, 1))
+                .height(9)
+                .align_y(Alignment::End)
+                .into(),
             SideRow::Heading {
                 name,
                 fold,

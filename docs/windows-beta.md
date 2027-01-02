@@ -200,7 +200,9 @@ file that takes its sound to a shared screen is marked for it
 Windows has no screen sharing dialog for BACKCORD to use, so the share menu
 lists what there is to share above the resolution: the screens as pictures, two
 to a row, named "Entire screen" (or "Screen 1", "Screen 2", … with several),
-then each window with a title. BACKCORD's own windows aren't listed. libwebrtc's
+then each window with a title. BACKCORD's own windows come last, which
+`job::own_windows` lists; such a share's sound is BACKCORD's media alone, never
+the call (`sink::heard_of`). libwebrtc's
 capturers make the list, on a short-lived thread as the menu opens, and the
 worker finds the picked one by its id. The menu opens with the screens' names;
 their pictures come from a worker job (`Job::Glance`) that takes one frame of

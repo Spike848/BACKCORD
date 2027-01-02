@@ -579,10 +579,7 @@ impl Voice {
 
     /// The volume of one of BACKCORD's sounds, in percent of them all's.
     pub fn sound_percent(&self, sound: backcord_core::sounds::Sound) -> u8 {
-        self.each_sound
-            .get(&sound)
-            .copied()
-            .unwrap_or(sound.default_percent())
+        self.each_sound.get(&sound).copied().unwrap_or(100)
     }
 
     /// How loud one of BACKCORD's sounds plays, as a gain.

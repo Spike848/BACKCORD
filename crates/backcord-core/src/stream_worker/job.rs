@@ -241,8 +241,8 @@ pub struct Shareable {
 }
 
 /// What BACKCORD can share: the screens, then the windows, unless
-/// [`portal_picks`], then the cameras. On Windows, BACKCORD's own windows
-/// aren't among them, nor its console's.
+/// [`portal_picks`], then the cameras. BACKCORD's own windows are among them, as
+/// Discord's are; on Windows, not its console's.
 pub fn shareable() -> Vec<Shareable> {
     let mut listed = screens_and_windows();
     listed.extend(crate::camera::list().into_iter().map(|device| Shareable {
@@ -252,7 +252,7 @@ pub fn shareable() -> Vec<Shareable> {
     listed
 }
 
-fn screens_and_windows() -> Vec<Shareable> {
+pub(super) fn screens_and_windows() -> Vec<Shareable> {
     if portal_picks() {
         return Vec::new();
     }
@@ -286,7 +286,68 @@ fn screens_and_windows() -> Vec<Shareable> {
                 title,
             })
         });
-    screens.chain(windows).collect()
+    let listed = screens.chain(windows);
+    #[cfg(windows)]
+    let listed = listed.chain(own_windows());
+    listed.collect()
+}
+
+/// BACKCORD's own windows, which libwebrtc leaves out in the process that has
+/// them: reading a window's title there can wait on the thread that made
+/// it. Windows' own copy of it is read instead, which waits on nobody. The
+/// worker that captures them is a process of its own, and finds them.
+#[cfg(windows)]
+fn own_windows() -> Vec<Shareable> {
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            UI::WindowsAndMessaging::{
+                EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW,
+                GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindowVisible,
+                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+            },
+        },
+        core::BOOL,
+    };
+    unsafe extern "system" fn one(window: HWND, listed: LPARAM) -> BOOL {
+        // SAFETY: EnumWindows hands back the list below, while it runs; the
+        // calls take any window, one closed since included.
+        unsafe {
+            let listed = &mut *(listed.0 as *mut Vec<Shareable>);
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process != std::process::id()
+                || !IsWindowVisible(window).as_bool()
+                || IsIconic(window).as_bool()
+            {
+                return true.into();
+            }
+            // As libwebrtc lists others': no tool's window, nor one under
+            // another.
+            let style = GetWindowLongW(window, GWL_EXSTYLE) as u32;
+            let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
+            if style & WS_EX_TOOLWINDOW.0 != 0 || (owned && style & WS_EX_APPWINDOW.0 == 0) {
+                return true.into();
+            }
+            let mut title = [0; 512];
+            let length = InternalGetWindowText(window, &mut title).max(0) as usize;
+            let title = String::from_utf16_lossy(&title[..length]);
+            if !title.trim().is_empty() {
+                listed.push(Shareable {
+                    source: Source::Window(window.0 as u64),
+                    title,
+                });
+            }
+        }
+        true.into()
+    }
+    let mut listed = Vec::new();
+    // SAFETY: `one` gets the list, which outlives the call.
+    let all = unsafe { EnumWindows(Some(one), LPARAM(&raw mut listed as isize)) };
+    if let Err(error) = all {
+        tracing::warn!(%error, "BACKCORD's own windows aren't listed to share");
+    }
+    listed
 }
 
 pub(super) fn sources(

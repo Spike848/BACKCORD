@@ -845,7 +845,7 @@ pub fn system_mute(id: Option<&str>) -> Option<super::SystemMute> {
 }
 
 #[cfg(feature = "discord")]
-pub use others::{AppVolumes, others, playing_apps};
+pub use others::{AppVolumes, others, own_window, playing_apps};
 
 /// Other applications' sound, through process loopback, from Windows 10's
 /// 2004 update on: one stream of everything the system plays but BACKCORD's own
@@ -1860,6 +1860,12 @@ mod others {
         // SAFETY: a window handle libwebrtc listed; a closed one gives 0.
         unsafe { GetWindowThreadProcessId(HWND(window as usize as *mut _), Some(&mut process)) };
         (process != 0).then_some(process)
+    }
+
+    /// Whether `window` is of the BACKCORD this is, or that started this
+    /// stream worker.
+    pub fn own_window(window: u64) -> bool {
+        window_process(window) == Some(backcord_process())
     }
 
     /// A loopback stream of `process` and the processes it started, when

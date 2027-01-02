@@ -2,9 +2,8 @@
 //! mute and deafen, a new message or mention, someone starting or stopping a
 //! stream, and someone starting or stopping watching one. Each is Discord's
 //! own, downloaded from Discord's web client the first time it plays and
-//! kept in the data folder, or a file chosen in its place. Push to talk's,
-//! the camera's, a move's, a lost call's and an Activity's BACKCORD makes
-//! itself ([`crate::fun_sounds::notes`]).
+//! kept in the data folder, or a file chosen in its place. The camera's,
+//! a move's, a lost call's and an Activity's BACKCORD makes itself ([`crate::fun_sounds::notes`]).
 
 use std::path::{Path, PathBuf};
 #[cfg(feature = "discord")]
@@ -83,7 +82,7 @@ impl Sound {
     /// Discord's own sound for this, as its web client names the file under
     /// `discord.com/assets/`: user_join, user_leave, mute, unmute, deafen,
     /// undeafen, message1, mention1, stream_user_joined, stream_user_left,
-    /// stream_started and stream_ended. A file's name is its contents' hash,
+    /// stream_started, stream_ended, ptt_start and ptt_stop. A file's name is its contents' hash,
     /// so a name stays the same file. None for those BACKCORD makes.
     pub fn discord_file(self) -> Option<&'static str> {
         Some(match self {
@@ -99,9 +98,9 @@ impl Sound {
             Self::ViewerLeave => "24ae9dc0184bd570.mp3",
             Self::StreamStart => "abe52a3c92953edb.mp3",
             Self::StreamStop => "cbff07b5a83e0321.mp3",
-            Self::TalkStart
-            | Self::TalkStop
-            | Self::CameraOn
+            Self::TalkStart => "f5c8ec31889c5317.mp3",
+            Self::TalkStop => "34b5969be3a063ba.mp3",
+            Self::CameraOn
             | Self::CameraOff
             | Self::Moved
             | Self::Disconnected
@@ -110,23 +109,12 @@ impl Sound {
         })
     }
 
-    /// Its own volume unless changed, in percent: push to talk's are off,
-    /// as they'd play at each press.
-    pub fn default_percent(self) -> u8 {
-        match self {
-            Self::TalkStart | Self::TalkStop => 0,
-            _ => 100,
-        }
-    }
-
     /// The notes of one BACKCORD makes, each a frequency in Hz and how long
     /// until the next, in seconds: rising as something starts, falling as
     /// it ends.
     #[cfg(feature = "discord")]
     fn notes(self) -> Option<&'static [(f32, f32)]> {
         Some(match self {
-            Self::TalkStart => &[(698.5, 0.06)],
-            Self::TalkStop => &[(523.3, 0.06)],
             Self::CameraOn => &[(587.3, 0.08), (880.0, 0.22)],
             Self::CameraOff => &[(880.0, 0.08), (587.3, 0.22)],
             Self::Moved => &[(523.3, 0.07), (659.3, 0.07), (523.3, 0.2)],
@@ -480,7 +468,7 @@ mod tests {
             .iter()
             .filter_map(|sound| sound.discord_file())
             .collect();
-        assert_eq!(files.len(), 12);
+        assert_eq!(files.len(), 14);
         for file in files {
             let (hash, extension) = file.split_once('.').unwrap();
             assert_eq!(extension, "mp3");
@@ -514,8 +502,6 @@ mod tests {
                     .all(|last| last.abs() < 200)
             );
         }
-        assert_eq!(Sound::TalkStart.default_percent(), 0, "off unless chosen");
-        assert_eq!(Sound::Moved.default_percent(), 100);
     }
 
     #[test]

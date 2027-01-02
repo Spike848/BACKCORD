@@ -355,12 +355,7 @@ impl<'a> Page<'a> {
             let file = preset.and_then(|preset| preset.files.get(&sound));
             // Its switch: off is its volume at 0%, on its own again.
             let (icon, label, switched) = if value == 0 {
-                let on = u32::from(sound.default_percent());
-                (
-                    Icon::VolumeOff,
-                    tr("Turn on"),
-                    if on == 0 { 100 } else { on },
-                )
+                (Icon::VolumeOff, tr("Turn on"), 100)
             } else {
                 (Icon::Volume, tr("Turn off"), 0)
             };

@@ -941,6 +941,13 @@ fn a_video_file_shares_only_backcords_media_until_a_screen_follows() {
     assert!(!sink.media_only, "a screen's applications are heard again");
     sink.sound_of(&Source::Window(2));
     assert_eq!((sink.window, sink.media_only), (Some(2), false));
+    // BACKCORD's own window goes without the call, which whoever watches
+    // from it would hear twice: with what its players play alone.
+    assert_eq!(sink::heard_of(&Source::Window(2), |_| true), (None, true));
+    assert_eq!(
+        sink::heard_of(&Source::Window(2), |_| false),
+        (Some(2), false)
+    );
 }
 
 #[test]
@@ -1597,4 +1604,72 @@ fn shares_a_listed_screen_and_window() {
             }
         ]
     );
+}
+
+/// BACKCORD's own window can be picked, and the worker, a process of its own,
+/// has its picture where BACKCORD_STREAM_WORKER names BACKCORD's program.
+#[cfg(windows)]
+#[test]
+fn backcords_own_windows_can_be_shared() {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DispatchMessageW, GetMessageW, MSG, WINDOW_EX_STYLE, WS_EX_TOOLWINDOW,
+            WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        },
+        core::w,
+    };
+    let (sender, made) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let make = |style: WINDOW_EX_STYLE, title| {
+            // SAFETY: a system class, and titles that last.
+            unsafe {
+                CreateWindowExW(
+                    style,
+                    w!("STATIC"),
+                    title,
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    0,
+                    0,
+                    320,
+                    200,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("a window")
+        };
+        let window = make(WINDOW_EX_STYLE(0), w!("BACKCORD to share"));
+        make(WS_EX_TOOLWINDOW, w!("BACKCORD tool"));
+        sender.send(window.0 as u64).unwrap();
+        let mut message = MSG::default();
+        // SAFETY: this thread's own messages.
+        unsafe {
+            while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+    });
+    let window = made.recv().unwrap();
+    let listed = screens_and_windows();
+    let ours: Vec<_> = listed
+        .iter()
+        .filter(|listed| listed.title.starts_with("BACKCORD t"))
+        .collect();
+    assert_eq!(ours.len(), 1, "{ours:?}");
+    assert_eq!(ours[0].source, Source::Window(window));
+    assert!(crate::audio_io::own_window(window));
+    if std::env::var_os("BACKCORD_STREAM_WORKER").is_none() {
+        return;
+    }
+    let (_worker, mut reports) = Worker::glance(vec![], vec![window], 320, 200).unwrap();
+    let picture = loop {
+        match reports.blocking_recv().expect("a report") {
+            Report::Screen { id, rgba, .. } if id == window => break rgba,
+            Report::Ended { error } => panic!("no picture: {error:?}"),
+            _ => {}
+        }
+    };
+    assert!(picture.chunks(4).any(|pixel| pixel[0] > 100), "it's black");
 }

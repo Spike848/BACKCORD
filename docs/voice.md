@@ -385,19 +385,18 @@ same moment wins, and a stream starting or ending makes no viewer sound.
 
 The sounds are Discord's own: user_join, user_leave, mute, unmute, deafen,
 undeafen, message1, mention1, stream_user_joined, stream_user_left,
-stream_started and stream_ended, as Discord's web client loads them from
+stream_started, stream_ended, ptt_start and ptt_stop, as Discord's web client loads them from
 `discord.com/assets/` (`Sound::discord_file` names each file by its hash).
 BACKCORD bundles none: `sounds.rs` downloads each the first time it plays,
 through `Api::client_asset`, and keeps it in the data folder's `sounds/` as
 `discord-<file>`. Tests download nothing.
 
-Eight more are BACKCORD's own, a few soft notes `fun_sounds::notes` makes as
+Six more are BACKCORD's own, a few soft notes `fun_sounds::notes` makes as
 they play (`Sound::notes`), rising as something starts and falling as it ends:
-push to talk's key pressed and let go, this account's camera going on and off,
+this account's camera going on and off,
 being moved to another channel, the call disconnecting (it ended by itself, or
 someone ended it, where leaving keeps user_leave), and an Activity starting or
-ending in the call's channel. Push to talk's two are off unless turned on
-(`Sound::default_percent`), and play from the thread that hears the key
+ending in the call's channel. Push to talk's two play from the thread that hears the key
 (`sounds::talk`), only in a call, unmuted and undeafened.
 
 A sound is read and decoded as the

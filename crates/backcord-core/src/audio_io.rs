@@ -736,7 +736,14 @@ fn cushion(queue: u32, coming: u32) -> u32 {
 }
 
 #[cfg(all(feature = "discord", windows))]
-pub(crate) use platform::AppVolumes;
+pub(crate) use platform::{AppVolumes, own_window};
+
+/// Whether BACKCORD itself has this window; known on Windows alone, where a
+/// shared window's sound is its application's.
+#[cfg(all(feature = "discord", not(windows)))]
+pub(crate) fn own_window(_: u64) -> bool {
+    false
+}
 
 /// The programs playing sound now, by name, BACKCORD's own left out; none
 /// where the system doesn't say (Linux lists them as a stream starts).

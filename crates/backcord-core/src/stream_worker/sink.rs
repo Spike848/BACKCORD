@@ -47,7 +47,7 @@ pub(super) struct Sink {
     /// The window shared, whose application alone the stream's sound is
     /// of; none for a screen.
     pub(super) window: Option<u64>,
-    /// A video file is shared: the stream's sound is BACKCORD's own media
+    /// A video file or BACKCORD's own window is shared: the stream's sound is BACKCORD's own media
     /// alone, no other application's.
     pub(super) media_only: bool,
     /// Frames go out blurred whole ([`Control::Blur`]).
@@ -144,6 +144,17 @@ fn log_encoder(encoder: &Encoder) {
         height,
         "encoding the stream"
     );
+}
+
+/// Whose sound goes with `source`: a window's application's, and whether
+/// BACKCORD's own media's alone. That's all its `own` windows' sound has, as a
+/// video file's: the rest is the call, which whoever watches hears already.
+pub(super) fn heard_of(source: &Source, own: impl Fn(u64) -> bool) -> (Option<u64>, bool) {
+    match source {
+        Source::Window(id) if own(*id) => (None, true),
+        Source::Window(id) => (Some(*id), false),
+        source => (None, matches!(source, Source::File(_))),
+    }
 }
 
 impl Sink {
@@ -499,11 +510,7 @@ impl Sink {
     /// application's, heard again when that changes.
     pub(super) fn sound_of(&mut self, source: &Source) {
         self.showing.shares(source);
-        let window = match source {
-            Source::Window(id) => Some(*id),
-            _ => None,
-        };
-        let media_only = matches!(source, Source::File(_));
+        let (window, media_only) = heard_of(source, crate::audio_io::own_window);
         if (window, media_only) == (self.window, self.media_only) {
             return;
         }

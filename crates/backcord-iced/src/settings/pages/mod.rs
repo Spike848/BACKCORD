@@ -991,7 +991,7 @@ impl Settings {
                 };
                 let each = &mut cx.layout.voice.each_sound;
                 let value = value.min(100) as u8;
-                if value == sound.default_percent() {
+                if value == 100 {
                     each.remove(&sound);
                 } else {
                     each.insert(sound, value);

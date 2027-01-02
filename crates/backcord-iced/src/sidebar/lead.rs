@@ -24,7 +24,9 @@ use super::Event;
 /// The Boost Goal bar's height, and the room over and under it.
 const BAR: f32 = 24.0;
 const OVER: f32 = 6.0;
-const UNDER: f32 = 2.0;
+const UNDER: f32 = 6.0;
+/// The line after it, with the room under it before the rows.
+pub(super) const LINE: f32 = 16.0;
 /// Its row's height, but for the gap after it.
 pub(super) const GOAL: f32 = OVER + BAR + UNDER;
 /// What the bar's row is known by to the pointer.
@@ -459,7 +461,11 @@ mod tests {
             ..plain.clone()
         };
         assert_eq!(lead_rows(&banner).first(), Some(&SideRow::Banner));
-        assert_eq!(height(&banner) - height(&plain), super::super::BANNER);
+        // As far under the banner as Discord's.
+        assert_eq!(
+            height(&banner) - height(&plain),
+            super::super::BANNER + super::super::UNDER_BANNER
+        );
         // The bar, then a line, the rows, and a line before the channels.
         let boosted = SideHeader {
             goal: Some(BoostGoal::of(7)),

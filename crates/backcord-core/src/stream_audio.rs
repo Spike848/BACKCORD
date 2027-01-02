@@ -204,12 +204,11 @@ impl Capture {
     ) -> Result<Self> {
         let inputs = Inputs::default();
         let stop = Arc::new(AtomicBool::new(false));
-        // On Windows a shared window's application alone is heard, and
-        // BACKCORD's own windows can't be shared there; elsewhere every
-        // application is.
+        // On Windows a shared window's application alone is heard, which
+        // isn't BACKCORD (`heard_of`); elsewhere every application is.
         let media = media.filter(|_| window.is_none() || !cfg!(windows));
         let others = if media_only {
-            Err(anyhow::anyhow!("a video file is shared: its sound alone"))
+            Err(anyhow::anyhow!("BACKCORD's own media alone is shared"))
         } else {
             listen(inputs.clone(), stop.clone(), window)
         };
