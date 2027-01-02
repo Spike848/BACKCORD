@@ -283,6 +283,8 @@ pub struct App {
     pub icon: Option<crate::icon_viewer::Shown>,
     /// Folder colour's dialog, while a rail folder's is open.
     pub folder_colour: Option<crate::folder_colour::Shown>,
+    /// The Favorites' dialog, while it's open.
+    pub favorite_dialog: Option<crate::favorite_dialog::Shown>,
     /// Message Logger's log, while its window is open.
     pub message_log: Option<crate::message_log::Shown>,
     /// Keyboard Combos, Discord's list of the shortcuts, while it's open.
@@ -738,6 +740,7 @@ impl App {
             viewer: Default::default(),
             icon: None,
             folder_colour: None,
+            favorite_dialog: None,
             message_log: None,
             combos: false,
             first_steps: None,
@@ -1214,6 +1217,7 @@ impl App {
             Message::Image(event) => self.image_event(event),
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
+            Message::FavoriteDialog(event) => crate::favorite_dialog::update(self, event),
             Message::Logger(event) => crate::message_log::update(self, event),
             Message::Shortcut(shortcut) => self.shortcut(shortcut),
             Message::Combos(open) => {

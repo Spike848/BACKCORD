@@ -14179,3 +14179,5 @@ New channels start with the server's own permissions: a template holds none, so 
 Creating channels: {} of {}…	Creazione canali: {} di {}…
 Not reached: {}. Those created stay in the server.	Non raggiunti: {}. Quelli creati restano nel server.
 Its category wasn't made.	La sua categoria non è stata creata.
+Shown in your Favorites alone. Leave it empty for its own name.	Si vede solo nei tuoi Preferiti. Lascialo vuoto per il suo nome.
+What it holds stays in your Favorites.	Quello che contiene resta nei tuoi Preferiti.

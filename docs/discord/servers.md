@@ -923,7 +923,7 @@ mentions as anywhere else. A conversation opens there without leaving the
 Favorites, and so does one of them opened from elsewhere (a link, a
 notification) while they're open. A category folds on a click, keeping
 the open conversation, and its menu has Create Category, Rename Category
-and Delete Category. A category is named in place; one made and left
+and Delete Category, which asks first. A category is named in place; one made and left
 unnamed isn't kept, and one deleted leaves what it held in no category.
 Dragged onto a category's heading, a conversation goes into it, last;
 onto another conversation, before it, in that one's category or in none.
@@ -945,12 +945,12 @@ as it came, since a PATCH puts each top-level field in place of the old. A
 category made here takes an id made as Discord makes its ids, from the
 time. A change shows at once, the tracker taking it before Discord's
 update agrees, and changes close together go as one, the last, 800 ms
-after, as the server list's moves do. A channel's nickname shows in place
-of its name; BACKCORD doesn't set one.
+after, as the server list's moves do. A conversation's nickname shows in place
+of its name, in the Favorites alone; Change nickname, in its menu there,
+sets it or, left empty, takes it off (`favorite_dialog.rs`).
 
-Not there yet: Discord's confirmation before a category is deleted,
-setting a nickname, adding the threads this account joins and removing
-read ones, hiding the Favorites (`guild_visible`: BACKCORD shows the star
+Not there yet: adding the threads this account joins and removing read
+ones, hiding the Favorites (`guild_visible`: BACKCORD shows the star
 whatever it says), and the limit Discord sets for accounts without Nitro,
 which BACKCORD doesn't count; Discord refuses a write past it, and
 BACKCORD logs it.

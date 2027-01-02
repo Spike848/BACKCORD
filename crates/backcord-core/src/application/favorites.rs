@@ -16,7 +16,8 @@ use crate::chat::Favorite;
 pub const FAVORITES: &str = "favorites";
 /// The start of a Favorites category's place id, before Discord's id.
 pub const FAVORITE_CATEGORY: &str = "favorites-category:";
-/// The longest name a category takes, in characters.
+/// The longest name a category takes, or a conversation is given, in
+/// characters.
 pub const FAVORITE_CATEGORY_NAME: usize = 100;
 
 /// A change to the Favorites.
@@ -25,6 +26,12 @@ pub enum FavoriteChange {
     /// A conversation added, by room id, last of those in no category.
     Add(String),
     Remove(String),
+    /// A conversation, by room id, named so among the Favorites alone; with
+    /// no name, by its own again.
+    Nickname {
+        room: String,
+        name: String,
+    },
     /// A new category, named, last.
     NewCategory(String),
     /// A category, by its place id, named; a new one given no name goes.
@@ -88,6 +95,12 @@ impl AppState {
         } else {
             MenuChoice::AddToFavorites
         })
+    }
+
+    /// Whether a conversation's menu offers it a nickname: in the Favorites,
+    /// for one of them, as it shows nowhere else.
+    pub fn may_nickname_favorite(&self, room: &str) -> bool {
+        !self.preview && self.navigation == Navigation::Favorites && self.is_favorite(room)
     }
 
     fn favoritable(&self, room: &str) -> bool {
@@ -154,6 +167,15 @@ impl Application {
             FavoriteChange::Remove(room) => {
                 let id = network_id(&room);
                 items.retain(|item| item.category || item.id != id);
+            }
+            FavoriteChange::Nickname { room, name } => {
+                let id = network_id(&room);
+                if let Some(item) = items
+                    .iter_mut()
+                    .find(|item| !item.category && item.id == id)
+                {
+                    item.name = name.trim().chars().take(FAVORITE_CATEGORY_NAME).collect();
+                }
             }
             FavoriteChange::NewCategory(name) => items.push(Favorite {
                 id: state.new_favorite_id(),

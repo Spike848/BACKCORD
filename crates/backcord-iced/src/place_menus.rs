@@ -44,6 +44,9 @@ pub fn place_choices(app: &App, id: &str, header: bool) -> Vec<MenuChoice> {
     if !header && let Some(choice) = core.state.favorite_choice(id) {
         let at = usize::from(choices.first() == Some(&MenuChoice::MarkRead));
         choices.insert(at, choice);
+        if core.state.may_nickname_favorite(id) {
+            choices.insert(at + 1, MenuChoice::FavoriteNickname);
+        }
     }
     // A right click on a server in the list leaves Channels & Roles to its
     // header's dropdown and the row over its channels.
@@ -665,6 +668,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         }
         MenuChoice::AddToFavorites
         | MenuChoice::RemoveFromFavorites
+        | MenuChoice::FavoriteNickname
         | MenuChoice::CreateFavoriteCategory
         | MenuChoice::RenameFavoriteCategory
         | MenuChoice::DeleteFavoriteCategory => {
@@ -1425,6 +1429,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::DeleteDmFolder => Icon::Trash,
         C::AddToFavorites => Icon::Star,
         C::RemoveFromFavorites => Icon::StarFilled,
+        C::FavoriteNickname => Icon::Pencil,
         C::CreateFavoriteCategory => Icon::FolderPlus,
         C::RenameFavoriteCategory => Icon::Pencil,
         C::DeleteFavoriteCategory => Icon::Trash,
@@ -1526,6 +1531,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::DeleteDmFolder => backcord_iced_kit::i18n::tr("Delete folder"),
         MenuChoice::AddToFavorites => backcord_iced_kit::i18n::tr("Add to Favorites"),
         MenuChoice::RemoveFromFavorites => backcord_iced_kit::i18n::tr("Remove from Favorites"),
+        MenuChoice::FavoriteNickname => backcord_iced_kit::i18n::tr("Change nickname"),
         MenuChoice::CreateFavoriteCategory => backcord_iced_kit::i18n::tr("Create Category"),
         MenuChoice::RenameFavoriteCategory => backcord_iced_kit::i18n::tr("Rename Category"),
         MenuChoice::DeleteFavoriteCategory => backcord_iced_kit::i18n::tr("Delete Category"),

@@ -312,10 +312,12 @@ pub enum MenuChoice {
     /// of Discord's preset colours and a colour pad.
     FolderColour,
     /// Add a Discord channel, thread or DM to the account's Favorites, or
-    /// take it out; make a category of them, rename one, or delete it. See
+    /// take it out, or name it there; make a category of them, rename one, or
+    /// delete it. See
     /// `favorites.rs`.
     AddToFavorites,
     RemoveFromFavorites,
+    FavoriteNickname,
     CreateFavoriteCategory,
     RenameFavoriteCategory,
     DeleteFavoriteCategory,

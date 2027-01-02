@@ -275,6 +275,9 @@ pub enum Message {
     Icon(crate::icon_viewer::Event),
     /// A rail folder's name and colour (`folder_colour.rs`).
     FolderColour(crate::folder_colour::Event),
+    /// A nickname for one of the Favorites, or a category of them about to
+    /// be deleted (`favorite_dialog.rs`).
+    FavoriteDialog(crate::favorite_dialog::Event),
     /// Message Logger's log (`message_log.rs`).
     Logger(crate::message_log::Event),
     /// Keyboard Combos opens, or closes (`shortcuts.rs`).

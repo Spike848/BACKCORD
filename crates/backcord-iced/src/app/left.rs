@@ -58,6 +58,7 @@ impl App {
             status,
             icon,
             folder_colour,
+            favorite_dialog,
             message_log,
             stamp,
             last_server,
@@ -234,6 +235,7 @@ impl App {
         *status = Default::default();
         *icon = None;
         *folder_colour = None;
+        *favorite_dialog = None;
         *message_log = None;
         *stamp = None;
         *last_server = None;

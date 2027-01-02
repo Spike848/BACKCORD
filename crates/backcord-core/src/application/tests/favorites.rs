@@ -192,3 +192,33 @@ fn the_favorites_discord_keeps_show() {
         Some("Games")
     );
 }
+
+/// A nickname is the Favorites' alone: offered there, kept by Discord with
+/// them, and taken off by leaving it empty.
+#[test]
+fn a_favorite_takes_a_nickname_there_alone() {
+    let mut app = with_dm();
+    let general = "discord:10:11";
+    let named = |app: &Application| app.state.favorite(general).map(|item| item.name.clone());
+    let nickname = |app: &mut Application, name: &str| {
+        app.dispatch(Action::Favorite(FavoriteChange::Nickname {
+            room: general.into(),
+            name: name.into(),
+        }))
+    };
+    assert!(nickname(&mut app, "Base").is_empty(), "not one of them");
+    app.dispatch(Action::Favorite(FavoriteChange::Add(general.into())));
+    assert!(!app.state.may_nickname_favorite(general), "outside them");
+    app.dispatch(Action::Navigate(Navigation::Favorites));
+    assert!(app.state.may_nickname_favorite(general));
+    assert!(!app.state.may_nickname_favorite("discord:@me:30"));
+
+    let effects = nickname(&mut app, "  Base  ");
+    assert_eq!(sent(&effects).unwrap()[0].name, "Base");
+    assert_eq!(named(&app).as_deref(), Some("Base"));
+    assert!(nickname(&mut app, "Base").is_empty(), "the same again");
+    nickname(&mut app, &"a".repeat(150));
+    assert_eq!(named(&app).unwrap().len(), FAVORITE_CATEGORY_NAME);
+    let effects = nickname(&mut app, " ");
+    assert_eq!(sent(&effects).unwrap()[0].name, "");
+}

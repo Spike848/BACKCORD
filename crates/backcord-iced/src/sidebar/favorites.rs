@@ -220,12 +220,15 @@ pub fn drop_rooms(app: &mut App, rooms: Vec<String>, target: DmTarget) -> Task<M
 }
 
 /// A menu's row about the Favorites: a conversation added or taken out, a
-/// category made or renamed in place, or deleted.
+/// category made or renamed in place; a nickname and a category deleted
+/// each have a dialog (`favorite_dialog.rs`).
 pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message> {
     let change = match choice {
         MenuChoice::AddToFavorites => FavoriteChange::Add(place),
         MenuChoice::RemoveFromFavorites => FavoriteChange::Remove(place),
-        MenuChoice::DeleteFavoriteCategory => FavoriteChange::Delete(place),
+        MenuChoice::FavoriteNickname | MenuChoice::DeleteFavoriteCategory => {
+            return crate::favorite_dialog::open(app, place, choice);
+        }
         MenuChoice::RenameFavoriteCategory | MenuChoice::CreateFavoriteCategory => {
             keep_name(app);
             let mut went = Task::none();

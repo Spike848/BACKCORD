@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::arrange::{DmTarget, Event as Drag};
+use crate::favorite_dialog::{Event as Dialog, Shown};
 use crate::sidebar::{Event, SideRow};
 use backcord_core::{
     application::{FAVORITE_CATEGORY, Navigation},
@@ -16,6 +17,7 @@ fn account() -> (App, tempfile::TempDir, String, String) {
     let (mut app, folder) = preview();
     change(&mut app, |state| {
         state.preview = false;
+        state.account = Some("1".into());
         for room in &mut state.rooms {
             Arc::make_mut(room).network = Network::Discord;
         }
@@ -198,7 +200,55 @@ fn a_category_is_named_in_place_filled_by_dragging_and_deleted() {
             .map(|c| c.name.clone()),
         Some("Friends".into())
     );
+    // Deleting it asks first, as Discord does.
     menu(&mut app, &place);
     choose(&mut app, "Delete Category");
+    assert!(app.client.state().favorite_category(&place).is_some());
+    app.win.menu = None;
+    assert!(shows(
+        &app,
+        "Are you sure you want to delete Friends? This cannot be undone."
+    ));
+    let _ = app.update(Message::FavoriteDialog(Dialog::Close));
+    assert!(app.client.state().favorite_category(&place).is_some());
+    menu(&mut app, &place);
+    choose(&mut app, "Delete Category");
+    let _ = app.update(Message::FavoriteDialog(Dialog::Done));
+    assert!(app.favorite_dialog.is_none());
     assert_eq!(listed(&app), [channel, dm]);
+}
+
+#[test]
+fn a_favorite_is_given_a_nickname_from_its_menu() {
+    let (mut app, _folder, channel, _dm) = account();
+    menu(&mut app, &channel);
+    choose(&mut app, "Add to Favorites");
+    menu(&mut app, &channel);
+    assert!(!labels(&app).iter().any(|label| label == "Change nickname"));
+    let _ = app.update(Message::Rail(crate::rail::Event::Favorites));
+    let name = |app: &App| {
+        app.sidebar.rows.iter().find_map(|row| match row {
+            SideRow::Room(row) if row.id == channel => Some(row.name.clone()),
+            _ => None,
+        })
+    };
+    let own = name(&app).expect("listed");
+    menu(&mut app, &channel);
+    choose(&mut app, "Change nickname");
+    app.win.menu = None;
+    assert!(shows(&app, "Nickname"));
+    let _ = app.update(Message::FavoriteDialog(Dialog::Name("Base".into())));
+    let _ = app.update(Message::FavoriteDialog(Dialog::Done));
+    assert_eq!(name(&app).as_deref(), Some("Base"));
+
+    // It opens on the nickname; emptied, the channel has its own name again.
+    menu(&mut app, &channel);
+    choose(&mut app, "Change nickname");
+    assert!(matches!(
+        &app.favorite_dialog,
+        Some(Shown::Nickname { typed, .. }) if typed == "Base"
+    ));
+    let _ = app.update(Message::FavoriteDialog(Dialog::Name(String::new())));
+    let _ = app.update(Message::FavoriteDialog(Dialog::Done));
+    assert_eq!(name(&app), Some(own));
 }

@@ -60,6 +60,8 @@ pub enum Layer {
     Report,
     /// A rail folder's name and colour.
     FolderColour,
+    /// A nickname for one of the Favorites, or a category of them deleted.
+    FavoriteDialog,
     /// Message Logger's log, over Settings it opens from.
     MessageLog,
     /// Keyboard Combos.
@@ -172,7 +174,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 87] = [
+const LAYERS: [Layer; 88] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -202,6 +204,7 @@ const LAYERS: [Layer; 87] = [
     Layer::ChatExport,
     Layer::Report,
     Layer::FolderColour,
+    Layer::FavoriteDialog,
     Layer::MessageLog,
     Layer::Combos,
     Layer::FirstSteps,
@@ -413,6 +416,7 @@ impl Layer {
                 | Layer::ChatExport
                 | Layer::Report
                 | Layer::FolderColour
+                | Layer::FavoriteDialog
                 | Layer::MessageLog
                 | Layer::Combos
                 | Layer::FirstSteps
@@ -597,6 +601,7 @@ impl Layer {
                 | Layer::ChatExport
                 | Layer::Report
                 | Layer::FolderColour
+                | Layer::FavoriteDialog
                 | Layer::MessageLog
                 | Layer::ModifyAttachment
                 | Layer::SplitCuts
@@ -652,6 +657,7 @@ impl App {
             Layer::ChatExport => state.chat_export.is_some(),
             Layer::Report => state.report.is_some(),
             Layer::FolderColour => self.folder_colour.is_some(),
+            Layer::FavoriteDialog => self.favorite_dialog.is_some(),
             Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
             Layer::FirstSteps => self.first_steps.is_some(),
@@ -1657,6 +1663,9 @@ impl App {
             Layer::FolderColour => {
                 self.folder_colour = None;
                 Task::none()
+            }
+            Layer::FavoriteDialog => {
+                crate::favorite_dialog::update(self, crate::favorite_dialog::Event::Close)
             }
             Layer::MessageLog => crate::message_log::update(self, crate::message_log::Event::Close),
             Layer::Combos => {

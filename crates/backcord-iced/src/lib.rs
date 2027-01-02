@@ -161,6 +161,7 @@ mod colour_labels;
 mod confetti;
 mod custom_icon;
 mod eye_glow;
+mod favorite_dialog;
 mod file_dialog;
 mod file_hosts;
 mod file_view;
