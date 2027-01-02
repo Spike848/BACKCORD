@@ -23,6 +23,7 @@
   "Plug-in personali": "Your own plugins"
  },
  "functions": {
+  "Collegamenti e app autorizzate": "Connections and authorized apps",
   "Cartelle tra i messaggi diretti": "Direct message folders",
   "Sfondi in movimento": "Moving backgrounds",
   "Lista dei desideri e Bacheca in ordine": "Wishlist and Board in order",
@@ -216,6 +217,5 @@
   "backcord-discord/people_plus": "People plug-ins, all kept on this PC and shown only in BACKCORD's window: User PFP and Edit Users (an avatar and a banner of your choice for anyone, yourself too), Disguise (someone shows with another person's name and avatar), Friend Tags (your own tags on friends, which the quick switcher finds with &), Streaks (the days in a row you and someone wrote each other in your DM), the pronouns profiles said, for User Messages Pronouns, and I Remember You (everyone and every server this account met, kept in case they're lost).",
   "backcord-discord/presence_editor": "RPC Editor changes the type, name, details and state of the activity this account shows, by rules; RPC Mirror shares the game one account shows with the others signed in here.",
   "backcord-discord/shop": "Discord's Shop: the catalog (GET /collectibles-categories/v2), what this account owns (GET /users/@me/collectibles-purchases), its Orbs (GET /users/@me/virtual-currency/balance) and saved payment methods (GET /users/@me/billing/payment-sources); the price Discord would charge, taxes and all (GET /store/skus/{sku}/purchase), the purchase itself (POST /store/skus/{sku}/purchase) and a claim with Orbs (POST /virtual-currency/skus/{sku}/redeem)."
- },
- "Collegamenti e app autorizzate": "Connections and authorized apps"
+ }
 }
