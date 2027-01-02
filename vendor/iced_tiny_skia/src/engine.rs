@@ -734,10 +734,15 @@ impl Engine {
     ) {
         match image {
             #[cfg(feature = "image")]
-            Image::Raster { image, bounds, .. } => {
+            Image::Raster { image, bounds, clip_bounds } => {
                 // BACKCORD port (patch 32): where a turned picture reaches;
                 // stock took it unturned, and left its corners out.
                 let physical_bounds = (*bounds * _transformation).rotate(image.rotation);
+                let Some(_clip_bounds) =
+                    picture_clip(physical_bounds, *clip_bounds * _transformation, _clip_bounds)
+                else {
+                    return;
+                };
 
                 if !_clip_bounds.intersects(&physical_bounds) {
                     return;
@@ -786,8 +791,13 @@ impl Engine {
                 }
             }
             #[cfg(feature = "svg")]
-            Image::Vector { svg, bounds, .. } => {
+            Image::Vector { svg, bounds, clip_bounds } => {
                 let physical_bounds = *bounds * _transformation;
+                let Some(_clip_bounds) =
+                    picture_clip(physical_bounds, *clip_bounds * _transformation, _clip_bounds)
+                else {
+                    return;
+                };
 
                 if !_clip_bounds.intersects(&physical_bounds) {
                     return;
@@ -1069,6 +1079,23 @@ fn rounded_box_sdf(
     let y = (to_center.y.abs() - size.height() + radius).max(0.0);
 
     (x.powf(2.0) + y.powf(2.0)).sqrt() - radius
+}
+
+/// BACKCORD port (patch 42): what a picture reaching `bounds` may draw in:
+/// the region's `clip`, and its `own` where it's larger than that, as a
+/// cropped one is; stock left its own out. One that fits its own isn't cut by
+/// it, as the two may round to whole pixels differently.
+pub(crate) fn picture_clip(
+    bounds: Rectangle,
+    own: Rectangle,
+    clip: Rectangle,
+) -> Option<Rectangle> {
+    // Scaled, the same edge may come out a hair apart.
+    if bounds.is_within(&own.expand(0.01)) {
+        Some(clip)
+    } else {
+        own.intersection(&clip)
+    }
 }
 
 /// The pixels `clipped` draws at a time, four bytes each: a quarter of a

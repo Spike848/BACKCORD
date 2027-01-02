@@ -271,3 +271,7 @@ iced_tiny_skia and carrying each marked change over.
    two megabytes of them at most, so a picture moving over it copies its rows
    in. One that breathes never gets there and is worked out as before.
    Tests in `engine.rs`.
+42. `engine.rs` `picture_clip`, from `draw_image`, `hidden.rs`: a picture
+   larger than its own clip (a cropped one) draws inside it alone, as on the
+   GPU. Stock left the clip out: the wallpaper, cut to the window's shape, was
+   drawn over the title bar too, with no veil on it. Test in `hidden.rs`.

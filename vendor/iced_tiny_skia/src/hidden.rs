@@ -73,10 +73,13 @@ pub fn parts(
         let bounds = layer.bounds * scale;
         let images = if turned { &[] } else { layer.images.as_slice() };
         for (number, image) in images.iter().enumerate().rev() {
-            let Image::Raster { image, bounds: at, .. } = image else {
+            let Image::Raster { image, bounds: at, clip_bounds } = image else {
                 continue;
             };
-            let Some(solid) = solid(image, *at, scale).and_then(|solid| within(solid, bounds))
+            // Patch 42: it hides only what its own clip lets it draw over.
+            let Some(solid) =
+                crate::engine::picture_clip(*at * scale, *clip_bounds * scale, bounds)
+                    .and_then(|shows| within(solid(image, *at, scale)?, shows))
             else {
                 continue;
             };
@@ -340,6 +343,40 @@ mod tests {
         let found = parts(renderer.layers.as_slice(), whole, 1.0, |_| true);
         let all = Part { region: whole, first_layer: 0, first: First::Ground };
         assert_eq!(found, [all]);
+    }
+
+    /// A picture larger than its clip (a cropped background, a zoomed one)
+    /// shows inside the clip alone, whether it's drawn at its own size,
+    /// scaled or turned, and hides nothing outside it.
+    #[test]
+    fn a_picture_keeps_to_its_clip() {
+        let clip = rect(40.0, 32.0, 100.0, 80.0);
+        let size = Size::new(200, 160);
+        let viewport = Viewport::with_physical_size(size, 1.0);
+        for (at, turned) in [
+            (rect(10.0, 10.0, 180.0, 140.0), 0.0),
+            (rect(5.0, 5.0, 190.0, 150.0), 0.0),
+            (rect(10.0, 10.0, 180.0, 140.0), 0.2),
+        ] {
+            let mut renderer = crate::Renderer::new(Font::default(), Pixels(16.0));
+            renderer.reset(rect(0.0, 0.0, 200.0, 160.0));
+            let image = Picture {
+                rotation: core::Radians(turned),
+                ..Picture::new(Handle::from_rgba(180, 140, vec![255; 180 * 140 * 4]))
+            };
+            renderer.draw_image(image, at, clip);
+            let mut frame = vec![0x5a_u8; 200 * 160 * 4];
+            let mut pixels =
+                tiny_skia::PixmapMut::from_bytes(&mut frame, 200, 160).expect("a frame");
+            let whole = [rect(0.0, 0.0, 200.0, 160.0)];
+            renderer.draw(&mut pixels, &viewport, &whole, Color::BLACK);
+            for (number, pixel) in frame.chunks_exact(4).enumerate() {
+                let (x, y) = (number % 200, number / 200);
+                let inside = (40..140).contains(&x) && (32..112).contains(&y);
+                let wanted = if inside { 255 } else { 0 };
+                assert_eq!(pixel[0], wanted, "{x}, {y} of {at:?} turned {turned}");
+            }
+        }
     }
 
     #[test]
