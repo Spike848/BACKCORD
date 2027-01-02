@@ -42,7 +42,9 @@ the window opens; the dev shell and the Nix package put Nixpkgs' on the
 library path. On Windows it draws with DX12 rather than Vulkan, presenting
 through DirectComposition, whose swap chains keep their alpha, so the game
 overlay's transparent window shows what's under it (Vulkan's and a window
-handle's swap chains are opaque there). A start that opens a window looks
+handle's swap chains are opaque there). A see-through window it draws is
+made without the sheet Windows keeps behind every other
+(`iced_runtime::sheet`), which could come out black. A start that opens a window looks
 for the adapters, which starts the graphics driver, on a thread of its own
 (`iced_wgpu::start_ahead`) beside what the start reads from disk, and makes
 the likely card's device and pipelines there too, and the fonts are read on

@@ -14,6 +14,8 @@ pub mod font;
 pub mod image;
 pub mod keyboard;
 pub mod pictures;
+/// BACKCORD: what Windows keeps behind a see-through window.
+pub mod sheet;
 pub mod system;
 pub mod task;
 pub mod user_interface;

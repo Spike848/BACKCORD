@@ -10,15 +10,19 @@
 //!
 //! winit gives the window `WS_EX_LAYERED | WS_EX_TRANSPARENT` while the
 //! pointer goes through it; its own styles are added back whenever winit
-//! sets the window's styles again.
+//! sets the window's styles again. What's behind it is kept see-through the
+//! same way, every second.
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-        MonitorFromWindow,
+    Graphics::{
+        Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
+        Gdi::{
+            CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
+            MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+        },
     },
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
@@ -33,7 +37,7 @@ use windows_sys::Win32::{
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetTimer, SetWindowLongPtrW,
             SetWindowPos, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_MOUSEACTIVATE,
             WM_NCDESTROY, WM_STYLECHANGING, WM_TIMER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         },
     },
 };
@@ -105,6 +109,30 @@ pub fn hidden_by_full_screen() -> bool {
     HIDDEN_BY_FULL_SCREEN.load(Ordering::Relaxed)
 }
 
+/// Hides the sheet Windows keeps behind the window again, as winit did when
+/// it made it: whatever loses that, as the screen changing under a game may,
+/// leaves it black behind the overlay. One the GPU draws has no such sheet
+/// (`iced_runtime::sheet`).
+fn see_through(window: HWND) {
+    // SAFETY: reads the window's styles, and gives Windows an empty region
+    // that is let go of after, as it keeps a copy.
+    unsafe {
+        let styles = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        if styles & WS_EX_NOREDIRECTIONBITMAP != 0 {
+            return;
+        }
+        let nothing = CreateRectRgn(0, 0, -1, -1);
+        let behind = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: 1,
+            hRgnBlur: nothing,
+            fTransitionOnMaximized: 0,
+        };
+        DwmEnableBlurBehindWindow(window, &behind);
+        DeleteObject(nothing);
+    }
+}
+
 /// Puts it above every other topmost window, without activating it;
 /// not over a game in exclusive full screen, which would leave it.
 fn raise(window: HWND) {
@@ -139,6 +167,7 @@ unsafe extern "system" fn follow(
 ) -> LRESULT {
     match message {
         WM_TIMER if wparam == TIMER => {
+            see_through(window);
             raise(window);
             return 0;
         }

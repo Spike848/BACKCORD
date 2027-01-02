@@ -1084,7 +1084,8 @@ Discord's newer overlay out of the game is, transparent and undecorated,
 above every other, out of the taskbar and, on Windows, out of screen
 captures, that the pointer goes through while it's locked. Only its
 pills, avatars and notifications show; the rest of it is see-through, on
-the GPU too ([the window](window.md#building-and-running)). What's asked
+the GPU too ([the window](window.md#building-and-running)); on the CPU, what
+Windows keeps behind it is hidden again every second. What's asked
 of its window waits until iced has made it, as iced drops what's asked of
 a window not there yet. It shows over games in a window or borderless full
 screen, not over exclusive full screen, which hides every other window; on

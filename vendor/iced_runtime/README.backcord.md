@@ -32,3 +32,8 @@ it, and BACKCORD's side, which notes when a window stops answering, is
 presented was drawn (`presented_at`), which `crates/backcord-iced/src/stream_proof.rs`
 waits for before a screen is shared, and calls once as the first frame was
 (`on_presented`), for the log's `startup:` line.
+
+`src/sheet.rs` (new): whether a see-through window is made without the sheet
+Windows keeps behind it (`WS_EX_NOREDIRECTIONBITMAP`), as those the GPU draws are:
+it came out black behind the game overlay. `vendor/iced_winit` asks it as it makes
+a window (`src/conversion.rs`).

@@ -102,6 +102,12 @@ pub fn window_attributes(
         attributes = attributes
             .with_skip_taskbar(settings.platform_specific.skip_taskbar);
 
+        // BACKCORD: nothing of Windows' own behind a see-through window,
+        // which could show black there.
+        attributes = attributes.with_no_redirection_bitmap(
+            crate::runtime::sheet::without(settings.transparent),
+        );
+
         attributes = attributes.with_undecorated_shadow(
             settings.platform_specific.undecorated_shadow,
         );

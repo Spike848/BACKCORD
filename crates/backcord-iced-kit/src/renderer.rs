@@ -14,6 +14,7 @@ pub fn choose(gpu: bool) {
     GPU.store(gpu, Ordering::Relaxed);
     iced_wgpu::set_enabled(gpu);
     iced_tiny_skia::set_enabled(!gpu);
+    iced_runtime::sheet::set_composed(gpu);
     // What the GPU reports, in BACKCORD's log rather than a panic.
     iced_wgpu::set_error_report(|error| tracing::error!(target: "backcord::gpu", "{error}"));
 }
