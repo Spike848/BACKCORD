@@ -86,7 +86,7 @@ mod language;
 pub use language::{Translation, language, show_language};
 mod overlay;
 pub use overlay::OverlayEvent;
-mod linked;
+pub mod linked;
 pub use linked::app_pictures;
 pub mod automation_extras_page;
 pub mod call_extras_page;

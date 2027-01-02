@@ -542,13 +542,37 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
-    /// The page on `kind`'s service that links an account of it.
-    pub(crate) async fn authorize_connection(&self, kind: &str) -> Result<String> {
-        let path = format!("/connections/{}/authorize", encode(kind));
+    /// The page on `kind`'s service that links an account of it, `handle`'s
+    /// where the service needs to know whose.
+    pub(crate) async fn authorize_connection(
+        &self,
+        kind: &str,
+        handle: Option<&str>,
+    ) -> Result<String> {
+        let mut path = format!("/connections/{}/authorize", encode(kind));
+        if let Some(handle) = handle {
+            path.push_str("?handle=");
+            path.push_str(&encode(handle));
+        }
         let answer = self.json(self.request(Method::GET, &path)).await?;
         crate::changes::text("/connections/:x/authorize", &answer, "url")
             .map(str::to_owned)
             .context("Discord's answer had no page")
+    }
+
+    /// Links `domain`, which has to show its proof: without one it's refused
+    /// with [`super::failures::Unproved`].
+    pub(crate) async fn link_domain(&self, domain: &str) -> Result<()> {
+        let path = format!("/users/@me/connections/domain/{}", encode(domain));
+        self.empty(with_json(self.request(Method::POST, &path), &json!({})))
+            .await
+    }
+
+    /// Joins the server of a connection's integration.
+    pub(crate) async fn join_integration(&self, id: &str) -> Result<()> {
+        let path = format!("/integrations/{}/join", encode(id));
+        self.empty(with_json(self.request(Method::POST, &path), &json!({})))
+            .await
     }
 
     /// The applications this account authorized.

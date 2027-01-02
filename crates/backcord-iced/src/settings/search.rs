@@ -2109,8 +2109,18 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Connections,
-        "ADD CONNECTION",
-        "link spotify steam twitch youtube github account collega",
+        "ADD NEW CONNECTION",
+        "link spotify steam twitch youtube github bluesky mastodon domain website account collega dominio sito",
+    ),
+    entry(
+        Section::Connections,
+        "CONNECTED ACCOUNTS",
+        "unlink disconnect join server display on profile scollega entra mostra profilo",
+    ),
+    entry(
+        Section::Connections,
+        "AUTHORIZED APPS",
+        "deauthorize revoke bots permissions third party revoca permessi terze parti",
     ),
     sometimes(
         Section::Messages,

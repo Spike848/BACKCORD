@@ -872,7 +872,8 @@ fn framed(svg: &str, transform: &str) -> String {
 }
 
 /// A service an account links to, as Discord lists connections: its logo,
-/// from Simple Icons (`icons/brand-*.svg`).
+/// from Simple Icons (`icons/brand-*.svg`), but Letterboxd's, its three
+/// dots drawn for BACKCORD.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Brand {
     Spotify,
@@ -891,6 +892,7 @@ pub enum Brand {
     EpicGames,
     RiotGames,
     LeagueOfLegends,
+    Letterboxd,
     Bluesky,
     Roblox,
     Paypal,
@@ -924,6 +926,7 @@ impl Brand {
             Brand::EpicGames => brand!("epicgames"),
             Brand::RiotGames => brand!("riotgames"),
             Brand::LeagueOfLegends => brand!("leagueoflegends"),
+            Brand::Letterboxd => brand!("letterboxd"),
             Brand::Bluesky => brand!("bluesky"),
             Brand::Roblox => brand!("roblox"),
             Brand::Paypal => brand!("paypal"),
@@ -957,6 +960,7 @@ impl Brand {
             "epicgames" => brand(Brand::EpicGames, None),
             "riotgames" => brand(Brand::RiotGames, Some(0xEB0029)),
             "leagueoflegends" => brand(Brand::LeagueOfLegends, Some(0xC28F2C)),
+            "letterboxd" => brand(Brand::Letterboxd, Some(0x00C030)),
             "bluesky" => brand(Brand::Bluesky, Some(0x0285FF)),
             "roblox" => brand(Brand::Roblox, None),
             "paypal" => brand(Brand::Paypal, Some(0x009CDE)),

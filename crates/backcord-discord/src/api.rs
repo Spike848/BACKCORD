@@ -32,8 +32,8 @@ mod sign_in;
 
 pub use failures::{
     DiscordError, INVALID_REMOTE_AUTH_TICKET, InvalidLogin, Lost, Refused, Resting, SlowDown,
-    Stalled, TooLarge, code, files_refused, forbidden, lasting_refusal, lost, may_work_later,
-    resting, slow_down, unanswered,
+    Stalled, TooLarge, Unproved, code, files_refused, forbidden, lasting_refusal, lost,
+    may_work_later, resting, slow_down, unanswered,
 };
 pub use files::{FilePart, Kept, NewFile, Upload, upload_limit};
 pub use messages::{NewAnswer, NewPoll, Searched, Sending, Span, VoiceClip};

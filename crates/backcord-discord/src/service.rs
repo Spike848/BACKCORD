@@ -870,6 +870,8 @@ pub enum Live {
     /// USER_UPDATE carried Family Center's links, one of which may have
     /// changed: the page reads them again if it's open.
     FamilyLinks,
+    /// USER_CONNECTIONS_UPDATE: the account's connections, as they are now.
+    Connections(Vec<crate::connections::Connection>),
     /// SAVED_MESSAGE_DELETE: a bookmark or reminder was taken away.
     SavedMessageDeleted {
         channel: String,

@@ -1136,6 +1136,7 @@ pub fn live(
     let event = match event.map(|live| {
         super::interactions::live(live, events)
             .and_then(|live| super::family::live(live, events))
+            .and_then(|live| super::linked::live(live, events))
             .and_then(|live| super::bookmarks::live(live, discord, events))
     }) {
         Ok(Some(live)) => Ok(live),

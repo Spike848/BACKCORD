@@ -154,6 +154,21 @@ pub fn code(error: &anyhow::Error) -> Option<u64> {
         .map(|refusal| refusal.code)
 }
 
+/// Discord's code for a domain that doesn't show its proof.
+const DOMAIN_UNPROVED: u64 = 50187;
+
+/// A domain doesn't show that it's the account's: this is what to put on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unproved(pub String);
+
+impl std::fmt::Display for Unproved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The domain doesn't show its proof.")
+    }
+}
+
+impl std::error::Error for Unproved {}
+
 /// Where a request that got no answer may have ended up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lost {
@@ -316,6 +331,11 @@ pub(super) fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
     });
     if invalid {
         return detail.context(InvalidLogin);
+    }
+    if body["code"] == DOMAIN_UNPROVED
+        && let Some(proof) = body["proof"].as_str()
+    {
+        return detail.context(Unproved(proof.to_owned()));
     }
     // A suspended account's sign-in answers with the token for its appeal.
     if status == StatusCode::FORBIDDEN

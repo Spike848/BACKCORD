@@ -74,7 +74,6 @@ impl<'a> Page<'a> {
             | Section::BackySendTrail
             | Section::Stalking => self.backy_page(section),
             Section::Connections => self.connections_page(),
-            Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),
             Section::GiftInventory => self.gift_inventory_page(),
         }
@@ -185,8 +184,8 @@ impl<'a> Page<'a> {
             self.sign_out_dialog()
         } else if changes_account(section) {
             self.account_dialog().or_else(|| self.log_out_dialog())
-        } else if LINKED_PAGES.contains(&section) {
-            self.unlink_dialog()
+        } else if section == Section::Connections {
+            self.unlink_dialog().or_else(|| self.adding_dialog())
         } else if section == Section::FamilyCenter {
             self.family_dialog()
         } else if section == Section::ServerBoost {

@@ -106,6 +106,7 @@ CC0 1.0), but for brand-xbox and brand-amazonmusic, which that version no
 longer has, from Simple Icons 11. They mark the services an account links to
 (Discord's connections) in a profile, each drawn in its brand's colour or the
 text's, and each brand's own guidelines apply to it rather than the ISC licence.
+brand-letterboxd.svg, its three dots, was drawn for BACKCORD.
 
 `phoenix/` holds Phoenix's drawings of some icons, which every theme draws in
 place of the ones above, drawn

@@ -1987,10 +1987,13 @@ impl Session<'_> {
     /// it answers, or if it can't, the links known stay.
     fn ask_connections(&self) {
         let (api, spotify) = (self.shared.api.clone(), self.shared.spotify.clone());
-        let me = self.tracker.me.clone();
+        let (me, live) = (self.tracker.me.clone(), self.shared.live.clone());
         tokio::spawn(async move {
             match api.connections().await {
                 Ok(connections) => {
+                    let _ = live.send(Live::Connections(crate::connections::connections(
+                        &connections,
+                    )));
                     spotify.send_if_modified(|accounts| accounts.keep(&me, &connections));
                 }
                 Err(error) => tracing::warn!(%error, "could not load the account's connections"),

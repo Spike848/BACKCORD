@@ -270,7 +270,6 @@ fn activities_and_authorizations_list_connections_and_apps() {
     open(&mut app, Section::Extras);
     let _ = app.update(Message::Settings(Event::Search("authoriz".into())));
     assert!(shows(&app, "Connections"));
-    assert!(shows(&app, "Authorized Apps"));
     assert!(!present(&app, "Themes"));
     let _ = app.update(Message::Settings(Event::Search(String::new())));
     open(&mut app, Section::Connections);
@@ -279,7 +278,11 @@ fn activities_and_authorizations_list_connections_and_apps() {
     assert!(shows(&app, "Display details on profile"));
     assert!(shows(&app, "This account has been revoked."));
     assert!(shows(&app, "Reconnect"));
-    assert!(shows(&app, "ADD CONNECTION"));
+    assert!(shows(&app, "ADD NEW CONNECTION"));
+    assert!(shows(&app, "2 connections"));
+    // A server its connection opens, not joined yet.
+    assert!(shows(&app, "Steam Players"));
+    assert!(shows(&app, "Join"));
     interact(&mut app, |ui| {
         ui.click("Display on profile")
             .expect("Steam's first choice");
@@ -312,7 +315,8 @@ fn activities_and_authorizations_list_connections_and_apps() {
     ));
     assert!(!present(&app, "Unlink alice"), "Escape closed the question");
     assert!(app.win.settings.is_open());
-    open(&mut app, Section::AuthorizedApps);
+    // The apps are on the same page, under them.
+    assert!(shows(&app, "AUTHORIZED APPS"));
     assert!(shows(&app, "Statbot"));
     assert!(shows(&app, "Access your username, avatar, and banner"));
     assert!(shows(&app, "Know what servers you're in"));
@@ -324,6 +328,59 @@ fn activities_and_authorizations_list_connections_and_apps() {
         &app,
         "This action will remove the link between your Discord account and Statbot"
     ));
+}
+
+/// Connections' View more lists every service by name; Bluesky asks for a
+/// handle, and a domain shows what to put on it, each in a dialog Escape
+/// closes.
+#[test]
+fn a_connection_is_added_through_its_dialog() {
+    use backcord_core::application::{Adding, LinkedInput};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Connections);
+    let linked = |app: &mut App, input| {
+        let _ = app.update(Message::Settings(Event::Linked(input)));
+    };
+    linked(&mut app, LinkedInput::Add(Some(Adding::Services)));
+    assert!(shows(&app, "Add New Connection"));
+    assert!(shows(&app, "League of Legends"));
+    interact(&mut app, |ui| {
+        ui.click("Bluesky").expect("the service's button");
+    });
+    assert!(shows(&app, "Connect your Bluesky Account"));
+    assert!(!present(&app, "League of Legends"), "one dialog at a time");
+    linked(&mut app, LinkedInput::Type("alice.bsky.social".into()));
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("the dialog's button");
+    });
+    assert!(shows(&app, "The preview can't change a Discord account."));
+    let escape = |app: &mut App| {
+        let _ = app.update(Message::Key(
+            Key::Named(key::Named::Escape),
+            Default::default(),
+        ));
+    };
+    escape(&mut app);
+    assert!(!present(&app, "Connect your Bluesky Account"));
+    assert!(app.win.settings.is_open());
+    linked(
+        &mut app,
+        LinkedInput::Add(Some(Adding::Domain {
+            typed: "example.org".into(),
+            proof: Some("dh=1".into()),
+            by_file: false,
+        })),
+    );
+    for words in ["Connect your Domain", "_discord.example.org", "TXT", "dh=1"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    interact(&mut app, |ui| {
+        ui.click("Verify using HTTPS").expect("the other way");
+    });
+    assert!(shows(&app, "https://example.org/.well-known/discord"));
+    assert!(!present(&app, "TXT"));
+    escape(&mut app);
+    assert!(!present(&app, "Connect your Domain"));
 }
 
 /// Billing Settings: Server Boost lists the preview's boosts, one unused

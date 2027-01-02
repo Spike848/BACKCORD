@@ -7,7 +7,9 @@
 use backcord_discord::connections;
 
 use super::*;
-use crate::chat::{AuthorizedApp, ConnectionSetting, LinkedAccount, LinkedAnswer, LinkedAsk};
+use crate::chat::{
+    AuthorizedApp, ConnectionSetting, LinkedAccount, LinkedAnswer, LinkedAsk, LinkedServer,
+};
 
 /// Carries out a command of Connections or Authorized Apps, or gives back
 /// any other.
@@ -34,6 +36,16 @@ pub(super) fn command(
     None
 }
 
+/// Tells the page the connections changed, or gives back any other event.
+pub(super) fn live(live: Live, events: &UnboundedSender<Event>) -> Option<Live> {
+    let Live::Connections(found) = live else {
+        return Some(live);
+    };
+    let found = found.into_iter().map(linked_account).collect();
+    let _ = events.send(Event::Linked(LinkedAnswer::Listed(found)));
+    None
+}
+
 fn failed(ask: LinkedAsk, why: String) -> LinkedAnswer {
     match ask {
         LinkedAsk::Connections => LinkedAnswer::Connections(Err(why)),
@@ -54,8 +66,13 @@ fn failed(ask: LinkedAsk, why: String) -> LinkedAnswer {
             id,
             result: Err(why),
         },
-        LinkedAsk::Connect(kind) => LinkedAnswer::Connect {
+        LinkedAsk::Connect { kind, .. } => LinkedAnswer::Connect {
             kind,
+            result: Err(why),
+        },
+        LinkedAsk::Domain(_) => LinkedAnswer::Domain(Err(why)),
+        LinkedAsk::Join(id) => LinkedAnswer::Joined {
+            id,
             result: Err(why),
         },
         LinkedAsk::Apps => LinkedAnswer::Apps(Err(why)),
@@ -99,9 +116,19 @@ async fn run(ask: LinkedAsk, discord: &Discord) -> LinkedAnswer {
             let result = discord.disconnect(&kind, &id).await.map_err(words);
             LinkedAnswer::Disconnected { kind, id, result }
         }
-        LinkedAsk::Connect(kind) => {
-            let result = discord.connect_page(&kind).await.map_err(words);
+        LinkedAsk::Connect { kind, handle } => {
+            let result = discord
+                .connect_page(&kind, handle.as_deref())
+                .await
+                .map_err(words);
             LinkedAnswer::Connect { kind, result }
+        }
+        LinkedAsk::Domain(domain) => {
+            LinkedAnswer::Domain(discord.link_domain(&domain).await.map_err(words))
+        }
+        LinkedAsk::Join(id) => {
+            let result = discord.join_integration(&id).await.map_err(words);
+            LinkedAnswer::Joined { id, result }
         }
         LinkedAsk::Apps => LinkedAnswer::Apps(
             discord
@@ -140,6 +167,17 @@ fn linked_account(found: connections::Connection) -> LinkedAccount {
         revoked: found.revoked,
         visible: found.visible,
         metadata_visible: found.metadata_visible,
+        servers: found
+            .servers
+            .into_iter()
+            .map(|server| LinkedServer {
+                id: server.id,
+                server: format!("discord:{}", server.guild),
+                name: server.name,
+                icon: server.icon,
+                account: server.account,
+            })
+            .collect(),
     }
 }
 
@@ -187,6 +225,7 @@ mod tests {
             metadata_visible: None,
             show_activity: false,
             friend_sync,
+            servers: vec![],
         };
         let steam = linked_account(found("steam", false));
         assert_eq!(steam.show_activity, Some(false));

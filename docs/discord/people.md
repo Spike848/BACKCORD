@@ -680,8 +680,8 @@ among equals), with one game at most (`activity::own`,
 a "..." menu, as Discord's: View All Activity opens the full profile on its
 Activity tab, and on one's own game Manage Privacy opens Settings' game
 activity section. Discord's client sends a Spotify or console activity's
-Manage Privacy to its Connections settings, which BACKCORD doesn't have, so
-those have none, as other kinds have none in the client. A song's times read
+Manage Privacy to its Connections settings: here those have none, as other
+kinds have none in the client. A song's times read
 as the client's, `03:05` and `01:02:03`.
 
 The card and the full profile of someone this account blocked or ignores

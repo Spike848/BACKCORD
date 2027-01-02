@@ -380,9 +380,26 @@ impl Discord {
         self.api.delete_connection(kind, id).await
     }
 
-    /// The page on a service that links an account of it to this one.
-    pub async fn connect_page(&self, kind: &str) -> Result<String> {
-        self.api.authorize_connection(kind).await
+    /// The page on a service that links an account of it to this one,
+    /// `handle`'s where the service needs to know whose.
+    pub async fn connect_page(&self, kind: &str, handle: Option<&str>) -> Result<String> {
+        self.api.authorize_connection(kind, handle).await
+    }
+
+    /// Links a domain, or gives the proof to put on it first.
+    pub async fn link_domain(&self, domain: &str) -> Result<Option<String>> {
+        match self.api.link_domain(domain).await {
+            Ok(()) => Ok(None),
+            Err(error) => match error.downcast_ref::<crate::api::Unproved>() {
+                Some(crate::api::Unproved(proof)) => Ok(Some(proof.clone())),
+                None => Err(error),
+            },
+        }
+    }
+
+    /// Joins the server of a connection's integration.
+    pub async fn join_integration(&self, id: &str) -> Result<()> {
+        self.api.join_integration(id).await
     }
 
     /// The applications this account authorized.

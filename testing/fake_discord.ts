@@ -4822,15 +4822,19 @@ function reportRefused(kind: string, sent: Record<string, any>): string | null {
 // her GitHub one, whose access was revoked; PATCH
 // /users/@me/connections/{type}/{id} changes `visibility`,
 // `metadata_visibility`, `show_activity` and `friend_sync` and answers with
-// the connection, DELETE unlinks it. GET /connections/{type}/authorize
-// answers with an example.org page for the services Discord adds, 400 for
-// others. GET /oauth2/tokens lists one app she authorized, which DELETE
+// the connection, DELETE unlinks it, each telling the window with
+// USER_CONNECTIONS_UPDATE. GET /connections/{type}/authorize answers with an
+// example.org page for the services Discord adds, 400 for others, and for
+// Bluesky and Mastodon without a `handle`. POST
+// /users/@me/connections/domain/{domain} refuses with a proof until POST
+// /_control/domain-proved. POST /integrations/{id}/join takes Steam's 5501. GET /oauth2/tokens lists one app she authorized, which DELETE
 // /oauth2/tokens/{id} revokes. GET /_control/linked-state says what's left.
 const startingConnections = () => [
-  { type: "steam", id: "76561198000000001", name: "alice", verified: true, visibility: 1, metadata: { game_count: "12" }, metadata_visibility: 0, show_activity: true, friend_sync: false, two_way_link: false, revoked: false, integrations: [] },
+  { type: "steam", id: "76561198000000001", name: "alice", verified: true, visibility: 1, metadata: { game_count: "12" }, metadata_visibility: 0, show_activity: true, friend_sync: false, two_way_link: false, revoked: false, integrations: [{ id: "5501", type: "twitch", account: { id: "9", name: "streamer" }, guild: { id: "1290000000000000042", name: "Streamer's Server", icon: null } }] },
   { type: "github", id: "4242", name: "alice-gh", verified: true, visibility: 0, metadata_visibility: 0, show_activity: false, friend_sync: false, two_way_link: false, revoked: true, integrations: [] },
 ];
-let connections = startingConnections();
+let connections: any[] = startingConnections();
+let domainProved = false;
 let oauthTokens = [
   { id: "1300000000000000000", scopes: ["identify", "guilds"], application: { id: "1290000000000000000", name: "Statbot", icon: "abcdef", description: "Server statistics.", bot_public: true, flags: 0 } },
 ];
@@ -4929,17 +4933,30 @@ async function familyCenter(req: Request, method: string, path: string): Promise
   return json(wireFamily());
 }
 
-const CONNECTABLE = new Set(["amazon-music", "battlenet", "bluesky", "bungie", "crunchyroll", "ebay", "epicgames", "facebook", "github", "leagueoflegends", "paypal", "playstation", "reddit", "riotgames", "roblox", "spotify", "steam", "tiktok", "twitch", "twitter", "xbox", "youtube"]);
+const CONNECTABLE = new Set(["amazon-music", "battlenet", "bluesky", "bungie", "crunchyroll", "ebay", "epicgames", "facebook", "github", "leagueoflegends", "letterboxd", "mastodon", "paypal", "playstation", "reddit", "riotgames", "roblox", "spotify", "steam", "tiktok", "twitch", "twitter", "xbox", "youtube"]);
 
 function accountLinks(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
   if (method === "GET" && path === "/users/@me/connections") return json(connections);
   let found: RegExpMatchArray | null;
+  const changed = () => dispatch("USER_CONNECTIONS_UPDATE", { user_id: ALICE });
+  if (method === "POST" && (found = path.match(/^\/users\/@me\/connections\/domain\/([^/]+)$/))) {
+    const domain = decodeURIComponent(found[1]!);
+    if (!domainProved) return json({ message: "Unable to validate domain.", code: 50187, proof: "dh=fakeproof" }, 400);
+    const linked = { type: "domain", id: domain, name: domain, verified: true, visibility: 1, metadata_visibility: 0, show_activity: false, friend_sync: false, two_way_link: false, revoked: false, integrations: [] };
+    connections.push(linked);
+    changed();
+    return json(linked);
+  }
+  if (method === "POST" && (found = path.match(/^\/integrations\/(\d+)\/join$/))) {
+    return found[1] === "5501" ? empty() : json({ message: "Unknown Integration", code: 10005 }, 404);
+  }
   if ((found = path.match(/^\/users\/@me\/connections\/([\w-]+)\/([^/]+)$/)) && (method === "PATCH" || method === "DELETE")) {
     const [, type, id] = found;
     const connection = connections.find((one) => one.type === type && one.id === id);
     if (!connection) return json({ message: "Unknown Connection", code: 10017 }, 404);
     if (method === "DELETE") {
       connections = connections.filter((one) => one !== connection);
+      changed();
       return empty();
     }
     return (async () => {
@@ -4950,11 +4967,17 @@ function accountLinks(req: Request, method: string, path: string): Promise<Respo
       for (const field of ["show_activity", "friend_sync"] as const) {
         if (field in sent) connection[field] = Boolean(sent[field]);
       }
+      changed();
       return json(connection);
     })();
   }
   if (method === "GET" && (found = path.match(/^\/connections\/([\w-]+)\/authorize$/))) {
     if (!CONNECTABLE.has(found[1]!)) return json({ message: "Invalid connection type", code: 50035 }, 400);
+    const handle = new URL(req.url).searchParams.get("handle");
+    if (["bluesky", "mastodon"].includes(found[1]!)) {
+      if (!handle) return fieldError("handle", "BASE_TYPE_REQUIRED", "This field is required");
+      return json({ url: `https://example.org/connect/${found[1]}?handle=${handle}` });
+    }
     return json({ url: `https://example.org/connect/${found[1]}` });
   }
   if (method === "GET" && path === "/oauth2/tokens") return json(oauthTokens);
@@ -13340,7 +13363,7 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-exchanges", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "family-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state", "reports",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "domain-proved", "family-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state", "reports",
   "shop-large", "shop-pictures",
 ]);
 
@@ -14166,6 +14189,10 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/stage-starts") return Response.json(stageStarts);
     if (path === "/_control/devices") return Response.json(authSessions.map((session) => session.id_hash));
     if (path === "/_control/account-changes") return Response.json(accountChanges);
+    if (path === "/_control/domain-proved") {
+      domainProved = true;
+      return json({});
+    }
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
     if (path === "/_control/family-state") {
       if (req.method === "POST") {

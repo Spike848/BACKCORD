@@ -1,4 +1,4 @@
-# Tutte le funzioni (785)
+# Tutte le funzioni (786)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -211,6 +211,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **DNS cifrato** | Risolve i nomi con DNS over HTTPS. |
 | **Link senza tracciamento** | Toglie i parametri di tracciamento dai link che invii. |
 | **Account e dispositivi** | Cambi nome utente, email e password, 2FA con codice QR e codici di backup, disconnetti i dispositivi uno per uno o tutti, con l'orario esatto dell'ultimo uso. |
+| **Collegamenti e app autorizzate** | In una pagina sola gli account collegati (Steam, Spotify, Twitch e altri 22, anche Bluesky, Mastodon e un tuo dominio), cosa mostra ognuno, i server dei creatori a cui sei abbonato, e le app autorizzate con quello che possono fare, da revocare. |
 | **Riaccesso guidato** | Se Discord chiude l'accesso di questo dispositivo (disconnessione da Dispositivi, nuova password o controllo di sicurezza), BACKCORD porta subito alla schermata di accesso e dice perché, invece di restare "non connesso". |
 | **Accesso con passkey** | Passkey e chiavi di sicurezza di Windows per entrare senza password, come secondo fattore, nel reset della password e nelle conferme. |
 | **Password Protect** | Server, canali e DM che scegli chiedono la password di Blocco app ogni volta che si aprono. |

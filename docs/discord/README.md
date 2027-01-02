@@ -12,7 +12,7 @@
 | [Friends](people.md#friends-and-requests) and [profiles](people.md#profiles) | Friends list, friend requests, adding by username, profile cards with their badges and [the badge directory](people.md#the-badge-directory) a click on one opens, others' server tags and their servers' cards, the DM panel, custom status, [editing one's profile](people.md#editing-ones-main-profile), with its theme, name style and server tag, and [server profiles](people.md#editing-ones-server-profile), notes, friend nicknames, removing friends, ignoring, blocking and unblocking, also [from a profile](people.md#profiles), [reporting a message, a user or a profile](people.md#reports) through Discord's own menus, [the blocked list](people.md#friends-and-requests), [alerts when someone removes this account](people.md#relationship-alerts), [Badge Spoofer](people.md#badge-spoofer) on one's own profile, here alone, [privacy and safety settings](people.md#privacy-and-safety), also a server's | A list of the ignored; a report tried against real Discord |
 | [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; approving another device's login from its QR code's link; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, adding (on Windows), renaming and removing passkeys and security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys on Linux (the web app does); removing an assigned age group; regenerating backup codes |
 | [Data and email](#data-and-email) | Data & Privacy's How Discord Uses My Data: requesting all the account's data, choosing what to include, what Discord says of the last request and when the next can be asked; the consents to improve and to personalize Discord; Notifications' email settings, one switch a kind of email | A check by hand through real Discord; unsubscribing from all marketing emails in one go; third-party data for Sponsored Content |
-| [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Connections and Authorized Apps: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
+| [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Connections and Authorized Apps: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser, with a handle for Bluesky and Mastodon, or a domain by its proof; joining the servers of creators subscribed to; the authorized apps with what they may do, deauthorizing them | The desktop app's own screens for PlayStation, Xbox and Crunchyroll, which open in the browser; a check of a domain and a handle against real Discord; Contact Sync; an app's other authorizations |
 | [Family Center](#family-center) | Settings' Family Center for a parent's and a teen's account: the links, requests received and sent, linking with a teen's code or its QR code, unlinking, and the week's activity with its counts and lists | A check against real Discord; the activity of a second teen, lists longer than Discord's first answer, and the settings a parent may change, which have no documented route |
 | [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts or gifts; the cancellation's billing date and its invoice preview; the gift styles |
 | [Nitro, Subscriptions and Billing](billing.md) | Nitro's plans at the country's prices, subscribing with a saved payment method and changing plan at the total of Discord's preview, once per confirmation; subscriptions with their renewal, canceling at the period's end and resuming; payment methods, the default one, removing one, its address on a click; the payments made | A check against real Discord; trials, offers, pausing, changing a subscription's method; adding a method, which stays on Discord's page |
@@ -396,9 +396,10 @@ request, and the answer's shape of `POST /users/@me/consent`.
 
 ## Connections and authorized apps
 
-Settings' User Settings has Discord's Connections and Authorized Apps
+Settings' User Settings has Discord's Connections, with Authorized Apps
+under them on the one page as in Discord's desktop app
 (`backcord-discord/src/connections.rs`, `discord_text/linked.rs`,
-`application/linked.rs`). Each list is read as its page shows (or with
+`application/linked.rs`). Each list is read as the page shows (or with
 Refresh or Retry), only for a Discord account.
 
 - **Connections.** `GET /users/@me/connections`, Contact Sync left out.
@@ -411,13 +412,23 @@ Refresh or Retry), only for a Discord account.
   /users/@me/connections/{type}/{id}`: shown changed at once and put back
   if Discord refuses. Disconnect asks, as Discord's Unlink does, then
   `DELETE`s it. A `revoked` one offers Reconnect instead of its choices.
-- **Adding one.** Add Connection lists the services Discord adds through
-  their own page; `GET /connections/{type}/authorize` gives its `url`,
-  which opens in the browser (`Effect::OpenPage`), as Discord's desktop
-  app does; the browser finishes it on discord.com, signed in there. The
-  list is read again as the window has the focus back
-  (`Action::WindowFocused`). Domains (a DNS record checked) and Mastodon
-  (a server asked first) aren't offered.
+- **Adding one.** Add New Connection, and the row of logos over the list
+  (ten of them, then View more), as the desktop app has them. `GET
+  /connections/{type}/authorize` gives a service's `url`, which opens in the
+  browser (`Effect::OpenPage`), as Discord's desktop app does; the browser
+  finishes it on discord.com, signed in there. Bluesky and Mastodon ask for
+  the handle first (`handle` in the query). A domain is added with `POST
+  /users/@me/connections/domain/{domain}`: until Discord finds its proof it
+  refuses (50187) with the `proof` to publish, in a TXT record of
+  `_discord.{domain}` or at `https://{domain}/.well-known/discord`, both to
+  copy, and Verify asks again. The list is read again as the window has the
+  focus back (`Action::WindowFocused`) and at
+  `USER_CONNECTIONS_UPDATE`. PlayStation, Xbox and Crunchyroll open their page
+  in the browser too: the desktop app's two-way screens for them, with the
+  consoles' codes, aren't here.
+- **Creators' servers.** A connection's `integrations` (Twitch and YouTube
+  subscribers') each show their server with Join, `POST
+  /integrations/{id}/join`.
 - **Authorized Apps.** `GET /oauth2/tokens`: each application's icon
   (`/app-icons/{id}/{icon}.png`), name and description, the day its
   authorization's snowflake was made, and its `scopes` in the words of

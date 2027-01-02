@@ -6290,7 +6290,27 @@ In order to delete or disable your account you must first transfer ownership of 
 Activities & Authorizations	Attività e Autorizzazioni
 Authorized Apps	App autorizzate
 These are accounts from other platforms. Connecting them here can unlock new features on Discord, like the ability to share what you're currently listening to, get paid safely and securely, and more.	Questi sono account di altre piattaforme. Collegarli qui può sbloccare nuove funzioni su Discord, come mostrare cosa stai ascoltando, ricevere pagamenti in modo sicuro e altro ancora.
-ADD CONNECTION	AGGIUNGI COLLEGAMENTO
+ADD NEW CONNECTION	AGGIUNGI NUOVO COLLEGAMENTO
+Add New Connection	Aggiungi nuovo collegamento
+CONNECTED ACCOUNTS	ACCOUNT COLLEGATI
+AUTHORIZED APPS	APP AUTORIZZATE
+View more	Mostra altri
+Domain	Dominio
+1 connection	1 collegamento
+{} connections	{} collegamenti
+Connect your {} Account	Collega il tuo account {}
+Verify your {} account and show it off on your profile!	Verifica il tuo account {} e mostralo sul tuo profilo!
+Handle	Nome utente completo
+Connect your Domain	Collega il tuo dominio
+Verify ownership of your domain and show it off on your profile!	Verifica che il dominio sia tuo e mostralo sul tuo profilo!
+Sign in to your domain name provider	Accedi al sito dove hai registrato il dominio
+Create a new DNS record:	Crea un nuovo record DNS:
+Create a new file on your website:	Crea un nuovo file sul tuo sito:
+It may take a few minutes for the DNS record to propagate.	Possono servire alcuni minuti prima che il record DNS sia visibile.
+Verify using HTTPS	Verifica con HTTPS
+Verify using DNS	Verifica con DNS
+Write a domain, such as example.org.	Scrivi un dominio, come example.org.
+Discord didn't find it yet. A new DNS record can take a few minutes: try again later.	Discord non l'ha ancora trovato. Un nuovo record DNS può metterci alcuni minuti: riprova più tardi.
 Refresh	Aggiorna
 No Connections	Nessun collegamento
 Connect your accounts to unlock special Discord integrations	Collega i tuoi account per sbloccare integrazioni speciali di Discord

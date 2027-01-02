@@ -1096,7 +1096,7 @@ Where a change goes, in order, and the commands that check it. Docs change in th
 
 ## 17. Function index
 
-785 functions.
+786 functions.
 
 - **Selecting many at once** (16): People in voice, Server members, Move everyone together, Messages, Clear all, Delete all DMs, Delete my messages in servers, Drag into voice, Move by role, Split into teams, Save who sits where, Voice room plans, Preview Group Moves, Bring everyone back in…, Reliable bulk actions, Selection that scrolls
 - **Quests and Questify** (7): Auto-complete quests, Auto-enrol, Quests page, Captcha in a window, Questify, Claim rewards, Orbs balance

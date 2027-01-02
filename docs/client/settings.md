@@ -1073,18 +1073,22 @@ library's client.
 Deauthorizing an app here also forgets that an Activity of its name was
 allowed to use the account, so it asks again.
 
-Discord's Connections and Authorized Apps (`pages/linked.rs`), in User
-Settings; a search for this name finds both. Each
-page reads its list as it shows (`AppState::linked`), says Loading...
+Discord's Connections, with Authorized Apps under them on the one page
+(`pages/linked.rs`), in User Settings; a search for this name or for
+Authorized Apps finds it. Each of the two reads its list as the page shows (`AppState::linked`), says Loading...
 until then, Something went wrong... with Retry when the read fails, and
 for an account with no Discord only "Link a Discord account to see this
 page."
 
-- Connections: what they're for, Add Connection's services as buttons with
-  their logos, each opening its page in the browser, and Refresh; then each
+- Connections: what they're for, the logos of ten services with View more,
+  Add New Connection and Refresh; then how many there are, and each
   connection's card, its logo, name, service and verified tick, Disconnect,
-  and its switches, or for a revoked one Reconnect. A refused change or
-  link says why above.
+  and its switches, or for a revoked one Reconnect, and Join for the servers
+  it opens. A refused change or link says why above.
+- Add New Connection and View more open a dialog with every service, each
+  opening its page in the browser. Bluesky and Mastodon ask for the handle
+  first; Domain for the domain, then shows what to put in its DNS record or
+  its file, each with Copy, and Verify. Escape closes it.
 - Authorized Apps: each app's card, its icon, name, the day it was
   authorized, Deauthorize, its description and PERMISSIONS, what each scope
   lets it do.

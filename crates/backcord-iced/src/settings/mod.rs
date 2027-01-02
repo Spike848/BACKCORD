@@ -324,10 +324,9 @@ pub enum Section {
     BackyPresenceLab,
     BackySendTrail,
     Stalking,
-    /// The accounts on other services linked to the Discord account.
+    /// The accounts on other services linked to the Discord account, and the
+    /// applications it authorized.
     Connections,
-    /// The applications the Discord account authorized.
-    AuthorizedApps,
     /// The account's Server Boosts: where each is, moving and canceling
     /// them.
     ServerBoost,
@@ -384,7 +383,6 @@ impl Section {
             Section::BackySendTrail => "backy-send-trail",
             Section::Stalking => "stalking",
             Section::Connections => "connections",
-            Section::AuthorizedApps => "authorized-apps",
             Section::ServerBoost => "server-boost",
             Section::GiftInventory => "gift-inventory",
         }
@@ -430,7 +428,6 @@ impl Section {
             Section::BackySendTrail => backcord_iced_kit::i18n::tr("Backy Send Trail"),
             Section::Stalking => backcord_iced_kit::i18n::tr("Stalking"),
             Section::Connections => backcord_iced_kit::i18n::tr("Connections"),
-            Section::AuthorizedApps => backcord_iced_kit::i18n::tr("Authorized Apps"),
             Section::ServerBoost => backcord_iced_kit::i18n::tr("Server Boost"),
             Section::GiftInventory => backcord_iced_kit::i18n::tr("Gift Inventory"),
         }
@@ -440,7 +437,7 @@ impl Section {
         match self {
             Section::Account => Icon::User,
             Section::PasswordSecurity => Icon::Lock,
-            Section::AccountStatus => Icon::Verified,
+            Section::AccountStatus => Icon::CircleCheckFilled,
             Section::Devices => Icon::Smartphone,
             Section::FamilyCenter => Icon::Users,
             Section::Nitro => Icon::Gem,
@@ -475,7 +472,6 @@ impl Section {
             | Section::BackySendTrail
             | Section::Stalking => Icon::Backy,
             Section::Connections => Icon::Globe,
-            Section::AuthorizedApps => Icon::Verified,
             Section::ServerBoost => Icon::Gem,
             Section::GiftInventory => Icon::Shop,
         }
@@ -514,6 +510,7 @@ impl Section {
             Section::StreamerMode => &["Stream Proof"],
             Section::About => &["What's New"],
             Section::Help => &["Find a function"],
+            Section::Connections => &["Authorized Apps", "Activities & Authorizations"],
             Section::Services => &["Copy report", "Plugin permissions"],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language", "Translate Messages"],
@@ -561,13 +558,9 @@ impl Section {
     }
 
     /// What a search finds it by besides its title, in English: settings
-    /// named apart from it, and Activities & Authorizations, the name
-    /// Connections and Authorized Apps go by together.
+    /// named apart from it.
     fn other_names(self) -> impl Iterator<Item = &'static str> {
-        self.terms()
-            .iter()
-            .copied()
-            .chain(LINKED_PAGES.contains(&self).then_some(LINKED))
+        self.terms().iter().copied()
     }
 
     /// Whether a word of its title starts with `query`, folded: what's
@@ -578,10 +571,6 @@ impl Section {
     }
 }
 
-/// Discord's Connections and Authorized Apps, by the name BACKCORD's search
-/// finds both with.
-const LINKED: &str = "Activities & Authorizations";
-const LINKED_PAGES: [Section; 2] = [Section::Connections, Section::AuthorizedApps];
 /// The pages of what the account pays for, which share a dialog.
 const BILLING_PAGES: [Section; 3] = [Section::Nitro, Section::Subscriptions, Section::Billing];
 
@@ -609,7 +598,6 @@ const GROUPS: [(&str, &[Section]); 7] = [
             Section::AccountStatus,
             Section::Devices,
             Section::Connections,
-            Section::AuthorizedApps,
             Section::FamilyCenter,
         ],
     ),

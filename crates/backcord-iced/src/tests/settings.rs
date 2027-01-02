@@ -326,7 +326,6 @@ fn the_column_goes_from_what_is_used_most_to_billing() {
         "Account Status",
         "Devices",
         "Connections",
-        "Authorized Apps",
         "Family Center",
         "App Settings",
         "Themes",

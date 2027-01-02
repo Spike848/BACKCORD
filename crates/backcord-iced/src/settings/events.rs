@@ -224,8 +224,8 @@ impl Settings {
                 }
                 Section::Connections => {
                     cx.dispatch(Action::Linked(LinkedInput::LoadConnections));
+                    cx.dispatch(Action::Linked(LinkedInput::LoadApps));
                 }
-                Section::AuthorizedApps => cx.dispatch(Action::Linked(LinkedInput::LoadApps)),
                 Section::DataPrivacy => {
                     cx.dispatch(Action::Data(DataInput::LoadPrivacy));
                     cx.dispatch(Action::Security(SecurityInput::LoadAccount));
@@ -589,9 +589,15 @@ impl Settings {
                         cx.keep("activity_grants", &cx.layout.prefs.activity_grants);
                     }
                 }
+                let opens = matches!(input, LinkedInput::Connect(_));
                 cx.dispatch(Action::Linked(input));
                 // A dialog, or the apps' icons, may show.
                 cx.touch();
+                if opens && cx.state().linked.adding.is_some() {
+                    return iced::widget::operation::focus(iced::widget::Id::new(
+                        pages::linked::ADDING_FIELD,
+                    ));
+                }
             }
             Event::Inventory(input) => {
                 let picking =
@@ -1263,6 +1269,10 @@ impl Settings {
             }
             return;
         }
+        if linked.adding.is_some() {
+            cx.dispatch(Action::Linked(LinkedInput::Add(None)));
+            return;
+        }
         let family = &cx.state().family;
         if family.asking.is_some() {
             if !family.busy {
@@ -1355,6 +1365,7 @@ impl Closes for Settings {
         cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
         cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
+        cx.dispatch(Action::Linked(LinkedInput::Add(None)));
         cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
         // What was read of payments isn't kept.
         cx.dispatch(Action::Billing(BillingInput::Forget));

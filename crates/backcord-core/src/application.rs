@@ -208,7 +208,7 @@ pub use join::{InviteCard, JoinDialog};
 pub use limits::{Disabled, FORWARD_FROM_AGE_RESTRICTED, FORWARD_TO_AGE_RESTRICTED};
 pub use link_cards::{EventCard, MessageCard, QuestCard};
 pub use link_prompts::{EventPrompt, GiftPrompt, OAuthPrompt, permission_names};
-pub use linked::{Linked, LinkedInput, Unlink};
+pub use linked::{Adding, Linked, LinkedInput, Unlink};
 pub use media_wall::{MediaWall, WallKind};
 pub use members::{BAN_HISTORY, LONGEST_TIMEOUT, RoleChoice, TIMEOUT_TIMES, timeout_length};
 #[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]

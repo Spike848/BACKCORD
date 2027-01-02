@@ -5,7 +5,9 @@
 //! the activity it brings and its friends synced as chosen (`PATCH
 //! /users/@me/connections/{type}/{id}`), and unlinked (`DELETE`). A new one
 //! starts on the service's page, whose address `GET
-//! /connections/{type}/authorize` gives. Authorized apps are the OAuth2
+//! /connections/{type}/authorize` gives, for some with the account's
+//! `handle`; a domain is linked once it shows a proof (`POST
+//! /users/@me/connections/domain/{domain}`). Authorized apps are the OAuth2
 //! authorizations (`GET /oauth2/tokens`), each with what it may do,
 //! revoked with `DELETE /oauth2/tokens/{id}`. See
 //! https://docs.discord.food/resources/connected-accounts and
@@ -31,6 +33,23 @@ pub struct Connection {
     pub metadata_visible: Option<bool>,
     pub show_activity: bool,
     pub friend_sync: bool,
+    /// The servers of creators the account supports there, which the
+    /// connection lets it join.
+    pub servers: Vec<Server>,
+}
+
+/// A server a connection lets the account join (its `integrations`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    /// The integration's id, which joining takes.
+    pub id: String,
+    /// The server's id.
+    pub guild: String,
+    pub name: String,
+    /// The address of the server's icon, if it has one.
+    pub icon: Option<String>,
+    /// The creator's name on the service.
+    pub account: String,
 }
 
 /// One of a connection's choices, as `PATCH` names its field.
@@ -68,21 +87,24 @@ pub struct Authorization {
     pub scopes: Vec<String>,
 }
 
-/// The services a connection can be added for, in the order Discord's
-/// client lists them, that start on the service's own page. Domains (a DNS
-/// record checked) and the services Discord no longer adds (Instagram,
-/// Samsung, Skype) aren't among them.
-pub const SERVICES: [&str; 22] = [
+/// The services a connection can be added for, by name. Each starts on its
+/// own page, [`handle_example`]'s once it's known whose, except a domain.
+/// Those Discord no longer adds (Instagram, Samsung, Skype) aren't among
+/// them.
+pub const SERVICES: [&str; 25] = [
     "amazon-music",
     "battlenet",
     "bluesky",
     "bungie",
     "crunchyroll",
+    "domain",
     "ebay",
     "epicgames",
     "facebook",
     "github",
     "leagueoflegends",
+    "letterboxd",
+    "mastodon",
     "paypal",
     "playstation",
     "reddit",
@@ -96,6 +118,49 @@ pub const SERVICES: [&str; 22] = [
     "xbox",
     "youtube",
 ];
+
+/// The services Connections shows at once, in Discord's own order; the
+/// rest are behind View more.
+pub const FIRST: [&str; 10] = [
+    "twitch",
+    "youtube",
+    "battlenet",
+    "steam",
+    "reddit",
+    "spotify",
+    "xbox",
+    "github",
+    "playstation",
+    "epicgames",
+];
+
+/// What a handle looks like on a service that has many servers, whose page
+/// Discord gives only for a handle; none for a service with one page.
+pub fn handle_example(kind: &str) -> Option<&'static str> {
+    match kind {
+        "bluesky" => Some("example.bsky.social"),
+        "mastodon" => Some("@example@mastodon.social"),
+        _ => None,
+    }
+}
+
+/// The domain in what was typed, which may be a whole address; none when
+/// it isn't one.
+pub fn domain_of(typed: &str) -> Option<String> {
+    let typed = typed.trim().to_lowercase();
+    let host = typed
+        .strip_prefix("https://")
+        .or_else(|| typed.strip_prefix("http://"))
+        .unwrap_or(&typed);
+    let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+    let named = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|letter| letter.is_alphanumeric() || letter == '-')
+    };
+    (host.contains('.') && host.split('.').all(named)).then(|| host.to_owned())
+}
 
 /// A service's name as Discord's client writes it; the type itself for
 /// one it doesn't know.
@@ -114,6 +179,7 @@ pub fn service_name(kind: &str) -> &str {
         "github" => "GitHub",
         "instagram" => "Instagram",
         "leagueoflegends" => "League of Legends",
+        "letterboxd" => "Letterboxd",
         "mastodon" => "Mastodon",
         "paypal" => "PayPal",
         "playstation" | "playstation-stg" => "PlayStation Network",
@@ -184,6 +250,29 @@ pub fn connection(found: &Value) -> Option<Connection> {
         metadata_visible: has_details.then(|| found["metadata_visibility"].as_u64() == Some(1)),
         show_activity: found["show_activity"].as_bool().unwrap_or(false),
         friend_sync: found["friend_sync"].as_bool().unwrap_or(false),
+        servers: found["integrations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(server)
+            .collect(),
+    })
+}
+
+fn server(found: &Value) -> Option<Server> {
+    let guild = &found["guild"];
+    let id = guild["id"].as_str()?;
+    Some(Server {
+        id: found["id"].as_str()?.to_owned(),
+        guild: id.to_owned(),
+        name: guild["name"].as_str().unwrap_or_default().to_owned(),
+        icon: guild["icon"]
+            .as_str()
+            .map(|icon| crate::ready::server_icon(id, icon)),
+        account: found["account"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
     })
 }
 
@@ -242,6 +331,50 @@ mod tests {
         assert!(found[1].revoked && !found[1].visible);
         assert_eq!(service_name("playstation"), "PlayStation Network");
         assert_eq!(Setting::Visible.body(false), json!({"visibility": 0}));
+    }
+
+    #[test]
+    fn a_creators_servers_come_with_the_connection() {
+        let answer = json!([{"type": "twitch", "id": "5", "name": "alice", "integrations": [
+            {"id": "77", "type": "twitch", "account": {"id": "9", "name": "streamer"},
+             "guild": {"id": "42", "name": "Streamer's", "icon": "abc"}},
+            {"id": "78", "type": "twitch", "account": {"id": "8", "name": "gone"}},
+        ]}]);
+        let found = connections(&answer);
+        assert_eq!(found[0].servers.len(), 1, "one without a server is none");
+        let server = &found[0].servers[0];
+        assert_eq!((server.id.as_str(), server.guild.as_str()), ("77", "42"));
+        assert_eq!(server.account, "streamer");
+        assert!(
+            server
+                .icon
+                .as_deref()
+                .is_some_and(|icon| icon.contains("/icons/42/abc"))
+        );
+    }
+
+    #[test]
+    fn a_domain_is_read_as_its_typed() {
+        for (typed, domain) in [
+            ("example.org", Some("example.org")),
+            ("  HTTPS://Example.org/about?x=1 ", Some("example.org")),
+            ("blog.example.co.uk", Some("blog.example.co.uk")),
+            ("example", None),
+            ("exa mple.org", None),
+            ("example..org", None),
+            (".org", None),
+            ("", None),
+        ] {
+            assert_eq!(domain_of(typed).as_deref(), domain, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn every_service_first_shown_is_one_that_can_be_added() {
+        assert!(FIRST.iter().all(|kind| SERVICES.contains(kind)));
+        assert!(SERVICES.iter().all(|kind| service_name(kind) != *kind));
+        assert!(handle_example("bluesky").is_some() && handle_example("mastodon").is_some());
+        assert!(handle_example("twitch").is_none());
     }
 
     #[test]

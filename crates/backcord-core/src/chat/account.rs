@@ -107,6 +107,21 @@ pub struct LinkedAccount {
     /// synced: none where the service has no such choice.
     pub show_activity: Option<bool>,
     pub friend_sync: Option<bool>,
+    /// The servers it lets the account join, a creator's it supports.
+    pub servers: Vec<LinkedServer>,
+}
+
+/// A server a connection lets the account join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedServer {
+    /// What joining it takes.
+    pub id: String,
+    /// The server, as the servers list names it.
+    pub server: String,
+    pub name: String,
+    pub icon: Option<String>,
+    /// The creator, by their name on the service.
+    pub account: String,
 }
 
 impl LinkedAccount {
@@ -187,8 +202,16 @@ pub enum LinkedAsk {
         kind: String,
         id: String,
     },
-    /// The page on `kind`'s service that links an account of it.
-    Connect(String),
+    /// The page on `kind`'s service that links an account of it, `handle`'s
+    /// where the service needs to know whose.
+    Connect {
+        kind: String,
+        handle: Option<String>,
+    },
+    /// Link a domain.
+    Domain(String),
+    /// Join a connection's server, by its [`LinkedServer::id`].
+    Join(String),
     Apps,
     /// Revoke an authorization by its id.
     Deauthorize(String),
@@ -198,6 +221,8 @@ pub enum LinkedAsk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkedAnswer {
     Connections(Result<Vec<LinkedAccount>, String>),
+    /// The connections changed, here or elsewhere: these are all of them.
+    Listed(Vec<LinkedAccount>),
     Set {
         kind: String,
         id: String,
@@ -213,6 +238,12 @@ pub enum LinkedAnswer {
     Connect {
         kind: String,
         result: Result<String, String>,
+    },
+    /// The domain is linked, or has to show this proof first.
+    Domain(Result<Option<String>, String>),
+    Joined {
+        id: String,
+        result: Result<(), String>,
     },
     Apps(Result<Vec<AuthorizedApp>, String>),
     Deauthorized {

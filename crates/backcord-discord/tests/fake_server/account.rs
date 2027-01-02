@@ -1298,7 +1298,8 @@ async fn reads_the_standing_asks_a_review_and_deletes_the_account() {
 
 /// Connections and Authorized Apps: Steam's choices changed and kept, the
 /// revoked GitHub unlinked, the page that links Twitch (and none for a
-/// service Discord doesn't add), and the authorized app revoked.
+/// service Discord doesn't add, or Bluesky without a handle), a domain
+/// linked once proved, a server joined, and the authorized app revoked.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn changes_connections_and_revokes_an_authorized_app() {
@@ -1327,10 +1328,38 @@ async fn changes_connections_and_revokes_an_authorized_app() {
         "gone"
     );
     assert_eq!(
-        discord.connect_page("twitch").await.unwrap(),
+        discord.connect_page("twitch", None).await.unwrap(),
         "https://example.org/connect/twitch"
     );
-    assert!(discord.connect_page("skype").await.is_err());
+    assert!(discord.connect_page("skype", None).await.is_err());
+    // Bluesky's page is the handle's server's, so it needs one.
+    assert!(discord.connect_page("bluesky", None).await.is_err());
+    assert_eq!(
+        discord
+            .connect_page("bluesky", Some("alice.bsky.social"))
+            .await
+            .unwrap(),
+        "https://example.org/connect/bluesky?handle=alice.bsky.social"
+    );
+
+    // A domain is refused with its proof until the proof is where it says.
+    let proof = discord.link_domain("example.org").await.unwrap();
+    assert_eq!(proof.as_deref(), Some("dh=fakeproof"));
+    control(server, "POST", "/_control/domain-proved", "");
+    assert_eq!(discord.link_domain("example.org").await.unwrap(), None);
+    let domain = discord.connections().await.unwrap().pop().unwrap();
+    assert_eq!(
+        (domain.kind.as_str(), domain.name.as_str()),
+        ("domain", "example.org")
+    );
+    discord.disconnect("domain", &domain.id).await.unwrap();
+
+    // The server a connection opens is joined through its integration.
+    discord
+        .join_integration(&steam.servers[0].id)
+        .await
+        .unwrap();
+    assert!(discord.join_integration("1").await.is_err());
 
     let apps = discord.authorized_apps().await.unwrap();
     assert_eq!(apps.len(), 1);
